@@ -238,10 +238,25 @@ export function ItemDetailPage() {
       )}
 
       {item.files.length > 0 && (
-        <Section title={item.files.length > 1 ? "Files" : "File"}>
+        <Section title={item.files.length > 1 ? `${item.files.length} versions` : "File"}>
           <div className="flex flex-col gap-3">
             {item.files.map((f) => (
-              <FileCard key={f.id} file={f} onPlay={() => void usePlayer.getState().open(f.path, true).then((ok) => ok && navigate("/player"))} />
+              <FileCard
+                key={f.id}
+                file={f}
+                versions={item.files.length > 1}
+                // Files are listed in the order playback chooses them.
+                plays={f.id === item.files.find((x) => !x.missing)?.id}
+                onPlay={async () => {
+                  try {
+                    await backend.playVersion(item.id, f.id);
+                    navigate("/player");
+                  } catch (e) {
+                    toast.error((e as Error).message);
+                  }
+                }}
+                onPrefer={(prefer) => void mutate(() => backend.setPreferredFile(item.id, prefer ? f.id : null))}
+              />
             ))}
           </div>
         </Section>
@@ -355,7 +370,21 @@ function TrackList({ tracks, onPlay }: { tracks: ItemSummary[]; onPlay: (t: Item
   );
 }
 
-function FileCard({ file, onPlay }: { file: FileDetail; onPlay: () => void }) {
+function FileCard({
+  file,
+  versions,
+  plays,
+  onPlay,
+  onPrefer,
+}: {
+  file: FileDetail;
+  /** The item has several files. */
+  versions: boolean;
+  /** This file is the one Play uses. */
+  plays: boolean;
+  onPlay: () => void;
+  onPrefer: (prefer: boolean) => void;
+}) {
   const describe = (s: FileDetail["streams"][number]) => {
     const parts: (string | null | undefined)[] = [s.codec?.toUpperCase(), s.profile];
     if (s.kind === "video") parts.push(s.width && s.height ? `${s.width}×${s.height}` : null, s.frameRate ? `${+s.frameRate.toFixed(3)} fps` : null, s.bitDepth ? `${s.bitDepth}-bit` : null, s.hdr);
@@ -367,13 +396,19 @@ function FileCard({ file, onPlay }: { file: FileDetail; onPlay: () => void }) {
       <div className="flex items-center gap-3">
         <FileVideo size={18} className="shrink-0 text-faint" />
         <div className="min-w-0 flex-1">
-          <div className="truncate font-mono text-xs" title={file.path}>{file.path}</div>
+          <div className="truncate text-sm font-medium" title={file.path}>{file.path.split(/[\\/]/).pop()}</div>
+          <div className="truncate font-mono text-[11px] text-faint" title={file.path}>{file.path.replace(/[\\/][^\\/]*$/, "") || "/"}</div>
           <div className="mt-0.5 text-xs text-muted">
             {[file.container, formatBytes(file.sizeBytes), formatBitrate(file.bitrate), file.durationMs ? formatTime(file.durationMs / 1000) : null].filter(Boolean).join(" · ")}
             {file.missing && <span className="ml-2 text-danger">Missing — reconnect the drive or rescan</span>}
           </div>
         </div>
-        {!file.missing && <IconButton icon={Play} label="Play this file" onClick={onPlay} />}
+        {versions && plays && (
+          <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent">{file.preferred ? "Your choice" : "Plays by default"}</span>
+        )}
+        {versions && file.preferred && <Button variant="ghost" onClick={() => onPrefer(false)}>Use the best version</Button>}
+        {versions && !plays && !file.missing && <Button variant="ghost" icon={Star} onClick={() => onPrefer(true)}>Always play this</Button>}
+        {!file.missing && <IconButton icon={Play} label={versions ? "Play this version" : "Play this file"} onClick={onPlay} />}
       </div>
       {file.streams.length > 0 && (
         <table className="mt-3 w-full text-xs">

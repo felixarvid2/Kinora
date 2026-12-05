@@ -317,6 +317,10 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
     }
+    case "play_version":
+      return mockCall<T>("play_item", { id: args.id, resume: args.resume });
+    case "set_preferred_file":
+      return r(null);
     case "queue_state":
       return r(queue);
     case "queue_add": {

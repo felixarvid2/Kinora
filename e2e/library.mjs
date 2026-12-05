@@ -83,6 +83,12 @@ try {
   await shot("season");
   const movie = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok[0];
   results.moviePoster = movie.poster;
+  // Versions: two files of one movie. The 720p one plays by default; choose
+  // the 360p one and Play uses it.
+  const files = (await invoke("item_detail", { id: movie.id })).ok.files;
+  results.versionHeights = files.map((f) => f.height);
+  await invoke("set_preferred_file", { id: movie.id, fileId: files[1].id });
+  results.preferredFirst = (await invoke("item_detail", { id: movie.id })).ok.files[0].height;
   await go(`#/item/${movie.id}`);
   results.movieText = await text();
   await shot("movie");
@@ -90,6 +96,7 @@ try {
   await exec(`const b=[...document.querySelectorAll("button")].find(b=>b.innerText.trim()==="Play"); b.click(); arguments[0](!!b)`);
   await sleep(3000);
   results.player = (await invoke("player_state", {})).ok;
+  results.playedVersion = results.player?.height;
   await shot("playing");
   await invoke("player_command", { command: { type: "stop" } });
   await sleep(1500);
@@ -211,4 +218,6 @@ if (!/#\/search\?q=lights/.test(results.searchRoute ?? "") || !/Movies[\s\S]*Har
 if (JSON.stringify(results.searchApi) !== JSON.stringify(["episode:The Holiday"])) fail("search did not find the episode by title");
 if (!results.firstCast || !results.personText?.includes(results.firstCast) || !/Northern Lights/.test(results.personText)) fail("person page did not open from the cast list");
 if (!/#\/tv\?genre=Comedy/.test(results.genreRoute ?? "") || !/Northern Lights/.test(results.genreText ?? "")) fail("genre link did not filter the TV grid");
+if (JSON.stringify(results.versionHeights) !== "[720,360]" || results.preferredFirst !== 360) fail("versions were not listed or the choice was not kept");
+if (results.playedVersion !== 360) fail("Play did not use the chosen version");
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

@@ -304,11 +304,16 @@ impl Database {
         .bind(id)
         .fetch_all(&self.pool)
         .await?;
-        let file_rows: Vec<FileRow> = sqlx::query_as(
+        // Listed in the order playback would choose them.
+        let file_rows: Vec<FileRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT f.id, f.path, f.size_bytes, f.container, f.duration_ms, f.bitrate, f.width, f.height,
-                    f.missing_since IS NOT NULL AS missing
-             FROM media_item_files m JOIN media_files f ON f.id = m.file_id WHERE m.item_id = ? ORDER BY f.height DESC, f.path",
-        )
+                    f.missing_since IS NOT NULL AS missing,
+                    COALESCE(f.id = (SELECT u.preferred_file_id FROM user_item_data u WHERE u.item_id = m.item_id AND u.user_id = ?), 0) AS preferred
+             FROM media_item_files m JOIN media_files f ON f.id = m.file_id WHERE m.item_id = ?
+             ORDER BY f.missing_since IS NOT NULL, {}, f.path",
+            crate::BEST_FILE_ORDER
+        )))
+        .bind(LOCAL_USER_ID)
         .bind(id)
         .fetch_all(&self.pool)
         .await?;
@@ -489,6 +494,8 @@ pub struct FileRow {
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub missing: bool,
+    /// The version the user chose to play.
+    pub preferred: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

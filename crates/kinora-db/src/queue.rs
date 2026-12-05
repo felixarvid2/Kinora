@@ -29,13 +29,14 @@ impl QueueRow {
     }
 }
 
-const SELECT: &str = "SELECT * FROM (
+const SELECT_HEAD: &str = "SELECT * FROM (
     SELECT i.id AS item_id, i.kind, i.title, i.runtime_ms, COALESCE(i.season_number, p.season_number) AS season_number, i.episode_number,
            gp.title AS context, i.sort_title, i.disc_number, i.track_number,
            p.year AS parent_year, p.sort_title AS parent_sort, p.season_number AS parent_season,
            (SELECT f.path FROM media_item_files m JOIN media_files f ON f.id = m.file_id
              WHERE m.item_id = i.id AND f.missing_since IS NULL
-             ORDER BY COALESCE(f.height, 0) DESC, f.size_bytes DESC LIMIT 1) AS path
+             ORDER BY ";
+const SELECT_TAIL: &str = " LIMIT 1) AS path
     FROM media_items i
     LEFT JOIN media_items p ON p.id = i.parent_id
     LEFT JOIN media_items gp ON gp.id = p.parent_id
@@ -81,7 +82,10 @@ impl Database {
             // Movies, videos, and episodes or tracks without the usual parents.
             _ => ("i.id = ?", item_id, "1", "item_id"),
         };
-        let sql = format!("{SELECT}{scope}) WHERE path IS NOT NULL AND {keep} ORDER BY {order}");
+        let sql = format!(
+            "{SELECT_HEAD}{}{SELECT_TAIL}{scope}) WHERE path IS NOT NULL AND {keep} ORDER BY {order}",
+            crate::BEST_FILE_ORDER
+        );
         let rows: Vec<QueueRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(key)
             .fetch_all(&self.pool)

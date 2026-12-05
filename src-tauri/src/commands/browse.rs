@@ -107,6 +107,16 @@ pub async fn set_favorite(
     Ok(state.db.set_favorite(id, favorite).await?)
 }
 
+/// Make a file the version that plays for an item (`None`: the best one).
+#[tauri::command]
+pub async fn set_preferred_file(
+    state: State<'_, AppState>,
+    id: i64,
+    file_id: Option<i64>,
+) -> CommandResult<()> {
+    Ok(state.db.set_preferred_file(id, file_id).await?)
+}
+
 #[tauri::command]
 pub async fn edit_item(
     state: State<'_, AppState>,

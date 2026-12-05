@@ -59,6 +59,46 @@ pub async fn play_item(
         .await
 }
 
+/// Play one particular version (file) of an item, with the same queue as
+/// `play_item`. The item's default version does not change.
+#[tauri::command]
+pub async fn play_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    id: i64,
+    file_id: i64,
+    resume: Option<bool>,
+) -> CommandResult<OpenResult> {
+    let detail = state.db.item_detail(id).await?;
+    let file = detail
+        .files
+        .iter()
+        .find(|f| f.file.id == file_id)
+        .ok_or_else(|| {
+            CommandError::Invalid(format!("file {file_id} is not a version of item {id}"))
+        })?;
+    if file.file.missing {
+        return Err(CommandError::NotFound(format!(
+            "{} is missing",
+            file.file.path
+        )));
+    }
+    let (mut rows, start) = state.db.queue_for_item(id).await?;
+    match rows.iter_mut().find(|r| r.item_id == id) {
+        Some(row) => row.path = file.file.path.clone(),
+        None => {
+            return Err(CommandError::NotFound(format!(
+                "item {id} cannot be played"
+            )));
+        }
+    }
+    let entries = rows.into_iter().map(entry).collect();
+    playback
+        .play_queue(&app, entries, start, resume.unwrap_or(true))
+        .await
+}
+
 /// Play these items, in this order (a playlist, a selection).
 #[tauri::command]
 pub async fn play_items(

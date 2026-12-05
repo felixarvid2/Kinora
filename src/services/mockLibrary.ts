@@ -108,7 +108,7 @@ export function detail(id: number): ItemDetail {
     lockedFields: [], genres: i.kind === "movie" ? ["Drama", "Mystery"] : [], credits: i.kind === "movie" ? mockCredits(i.id) : [], externalIds: matched.has(i.id) ? [{ provider: matched.get(i.id)!.provider, externalId: matched.get(i.id)!.id }] : [], ancestors,
     files: playable ? [{
       id: i.id, path: `/media/${i.parentTitle ?? i.title}/${i.title}.mkv`, sizeBytes: 4_200_000_000, container: "matroska",
-      durationMs: i.runtimeMs, bitrate: 8_000_000, width: i.height ? Math.round((i.height * 16) / 9) : null, height: i.height, missing: false,
+      durationMs: i.runtimeMs, bitrate: 8_000_000, width: i.height ? Math.round((i.height * 16) / 9) : null, height: i.height, missing: false, preferred: false,
       streams: [
         { streamIndex: 0, kind: "video", codec: "hevc", profile: "Main 10", language: null, title: null, width: 1920, height: i.height, frameRate: 23.976, hdr: i.height === 2160 ? "HDR10" : null, channels: null, channelLayout: null, sampleRate: null, bitDepth: 10, isDefault: true, isForced: false },
         { streamIndex: 1, kind: "audio", codec: "eac3", profile: null, language: "eng", title: null, width: null, height: null, frameRate: null, hdr: null, channels: 6, channelLayout: "5.1", sampleRate: 48000, bitDepth: null, isDefault: true, isForced: false },

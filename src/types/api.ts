@@ -292,6 +292,8 @@ export interface FileDetail {
   width: number | null;
   height: number | null;
   missing: boolean;
+  /** The version the user chose to play. */
+  preferred: boolean;
   streams: StreamRecord[];
   subtitles: { path: string; format: string; language: string | null; isForced: boolean }[];
 }

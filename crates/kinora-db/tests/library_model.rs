@@ -402,3 +402,64 @@ async fn music_and_pruning() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn a_chosen_version_plays_until_it_goes_missing() {
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db
+        .create_library("Movies", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = db.add_library_folder(lib, "/m").await.unwrap().id;
+    let hd = file(&db, lib, folder, "/m/Arrival.2016.1080p.mkv", Some(1080)).await;
+    let uhd = file(&db, lib, folder, "/m/Arrival.2016.2160p.mkv", Some(2160)).await;
+    let other = file(&db, lib, folder, "/m/Heat.1995.mkv", Some(720)).await;
+    let arrival = ItemPlacement::Movie {
+        title: "Arrival".into(),
+        year: Some(2016),
+    };
+    let id = db.place_file(lib, hd, &arrival).await.unwrap();
+    db.place_file(lib, uhd, &arrival).await.unwrap();
+    db.place_file(
+        lib,
+        other,
+        &ItemPlacement::Movie {
+            title: "Heat".into(),
+            year: Some(1995),
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(db.playable_file(id).await.unwrap().0, uhd);
+    db.set_preferred_file(id, Some(hd)).await.unwrap();
+    assert_eq!(db.playable_file(id).await.unwrap().0, hd);
+    let (rows, _) = db.queue_for_item(id).await.unwrap();
+    assert_eq!(
+        rows[0].path, "/m/Arrival.2016.1080p.mkv",
+        "the queue uses the chosen version"
+    );
+    let files = db.item_detail(id).await.unwrap().files;
+    assert_eq!(files[0].file.id, hd, "the chosen version is listed first");
+    assert!(files[0].file.preferred && !files[1].file.preferred);
+
+    assert!(
+        db.set_preferred_file(id, Some(other)).await.is_err(),
+        "a file of another item is not a version"
+    );
+
+    // A missing chosen version falls back to the best present file.
+    db.mark_files_missing(&[hd]).await.unwrap();
+    assert_eq!(db.playable_file(id).await.unwrap().0, uhd);
+
+    db.set_preferred_file(id, None).await.unwrap();
+    assert!(
+        !db.item_detail(id)
+            .await
+            .unwrap()
+            .files
+            .iter()
+            .any(|f| f.file.preferred)
+    );
+}

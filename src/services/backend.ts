@@ -91,6 +91,8 @@ export const backend = {
   itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),
   homeRows: () => call<HomeRows>("home_rows"),
   playItem: (id: number, resume = true) => call<OpenResult>("play_item", { id, resume }),
+  playVersion: (id: number, fileId: number, resume = true) => call<OpenResult>("play_version", { id, fileId, resume }),
+  setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
   queueState: () => call<QueueView>("queue_state"),
   queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),

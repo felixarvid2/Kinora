@@ -489,6 +489,35 @@ impl Database {
         Ok(())
     }
 
+    /// Choose which file plays for an item with several versions; `None`
+    /// goes back to the best one.
+    pub async fn set_preferred_file(&self, item_id: i64, file_id: Option<i64>) -> DbResult<()> {
+        if let Some(f) = file_id {
+            let linked: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM media_item_files WHERE item_id = ? AND file_id = ?",
+            )
+            .bind(item_id)
+            .bind(f)
+            .fetch_optional(&self.pool)
+            .await?;
+            if linked.is_none() {
+                return Err(DbError::Invalid(format!(
+                    "file {f} is not a version of item {item_id}"
+                )));
+            }
+        }
+        sqlx::query(
+            "INSERT INTO user_item_data (user_id, item_id, preferred_file_id) VALUES (?, ?, ?)
+             ON CONFLICT(user_id, item_id) DO UPDATE SET preferred_file_id = excluded.preferred_file_id",
+        )
+        .bind(LOCAL_USER_ID)
+        .bind(item_id)
+        .bind(file_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Record a generated or downloaded image for an item and select it.
     /// `local_path` is relative to the data directory.
     pub async fn set_artwork(
@@ -581,17 +610,20 @@ impl Database {
         Ok(q.build_query_as().fetch_all(&self.pool).await?)
     }
 
-    /// The best file to play for an item: present, highest resolution.
+    /// The file to play for an item: the chosen version if it is present,
+    /// else the present file with the highest resolution.
     pub async fn playable_file(&self, item_id: i64) -> DbResult<(i64, String)> {
-        sqlx::query_as(
+        let sql = format!(
             "SELECT f.id, f.path FROM media_item_files m JOIN media_files f ON f.id = m.file_id
              WHERE m.item_id = ? AND f.missing_since IS NULL
-             ORDER BY COALESCE(f.height, 0) DESC, f.size_bytes DESC LIMIT 1",
-        )
-        .bind(item_id)
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or_else(|| DbError::not_found("playable file for item", item_id))
+             ORDER BY {} LIMIT 1",
+            crate::BEST_FILE_ORDER
+        );
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(item_id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or_else(|| DbError::not_found("playable file for item", item_id))
     }
 }
 

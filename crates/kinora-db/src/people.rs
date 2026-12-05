@@ -4,6 +4,9 @@ use serde::Serialize;
 
 use crate::{Database, DbError, DbResult, ItemQuery, ItemSummary};
 
+/// id, name, photo_path, provider, external_id
+type PersonRow = (i64, String, Option<String>, Option<String>, Option<String>);
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonCredit {
@@ -27,13 +30,12 @@ pub struct PersonDetail {
 
 impl Database {
     pub async fn person(&self, id: i64) -> DbResult<PersonDetail> {
-        let row: Option<(i64, String, Option<String>, Option<String>, Option<String>)> =
-            sqlx::query_as(
-                "SELECT id, name, photo_path, provider, external_id FROM people WHERE id = ?",
-            )
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?;
+        let row: Option<PersonRow> = sqlx::query_as(
+            "SELECT id, name, photo_path, provider, external_id FROM people WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
         let (id, name, photo_path, provider, external_id) =
             row.ok_or_else(|| DbError::not_found("person", id))?;
         let roles: Vec<(i64, String, Option<String>)> = sqlx::query_as(

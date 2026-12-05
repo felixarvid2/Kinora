@@ -44,6 +44,11 @@ pub use queue::QueueRow;
 /// The local user that exists in every database.
 pub const LOCAL_USER_ID: i64 = 1;
 
+/// `ORDER BY` terms that pick the file to play for an item (`m` is
+/// `media_item_files`, `f` is `media_files`): the user's chosen version,
+/// then the highest resolution, then the largest file.
+pub(crate) const BEST_FILE_ORDER: &str = "COALESCE(f.id = (SELECT u.preferred_file_id FROM user_item_data u WHERE u.item_id = m.item_id AND u.user_id = 1), 0) DESC, COALESCE(f.height, 0) DESC, f.size_bytes DESC";
+
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// Handle to the library database. Cheap to clone.
