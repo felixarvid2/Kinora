@@ -257,6 +257,8 @@ export interface ItemQuery {
   search?: string;
   /** Only these items. */
   ids?: number[];
+  /** Only items this person is credited on. */
+  personId?: number;
   limit?: number;
   offset?: number;
 }
@@ -302,7 +304,7 @@ export interface ItemDetail extends ItemSummary {
   matchStatus: "unmatched" | "matched" | "manual" | "failed";
   lockedFields: string[];
   genres: string[];
-  credits: { name: string; role: string; character: string | null; photoPath: string | null }[];
+  credits: { personId: number; name: string; role: string; character: string | null; photoPath: string | null }[];
   externalIds: { provider: string; externalId: string }[];
   ancestors: { id: number; kind: ItemKind; title: string }[];
   files: FileDetail[];
@@ -464,4 +466,16 @@ export interface PlaylistView {
 export interface NamedRef {
   id: number;
   name: string;
+}
+
+// ---- People ----
+
+export interface PersonDetail {
+  id: number;
+  name: string;
+  photoPath: string | null;
+  provider: string | null;
+  externalId: string | null;
+  /** Newest first. Roles of one item are joined, e.g. "director, writer". */
+  credits: { item: ItemSummary; role: string; character: string | null }[];
 }

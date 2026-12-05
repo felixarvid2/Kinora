@@ -65,6 +65,18 @@ try {
   results.fixMatchImages = await exec(`arguments[0]([...document.querySelectorAll("dialog[open] img")].slice(0, 3).map(i => ({src: i.src, ok: i.complete && i.naturalWidth > 0, shown: i.style.display !== "none"})))`);
   await shot("fix-match");
   await exec(`document.querySelector('dialog[open] button[aria-label="Close"]').click(); arguments[0]()`);
+  // People and genres: TVmaze gives the cast and the genres; both link on.
+  await go(`#/item/${show.ok[0].id}`);
+  results.firstCast = await exec(`const a=document.querySelector('main a[href^="#/person/"]'); arguments[0](a ? a.innerText.split("\\n")[0] : null)`);
+  await exec(`document.querySelector('main a[href^="#/person/"]').click(); arguments[0]()`);
+  await sleep(1200);
+  results.personText = await text();
+  await shot("person");
+  await go(`#/item/${show.ok[0].id}`);
+  await exec(`[...document.querySelectorAll('main a[href*="?genre="]')].find(a=>a.innerText==="Comedy").click(); arguments[0]()`);
+  await sleep(1200);
+  results.genreRoute = await exec(`arguments[0](location.hash)`);
+  results.genreText = await text();
   const seasons = await invoke("list_items", { query: { parentId: show.ok[0].id } });
   await go(`#/item/${seasons.ok[0].id}`);
   results.seasonText = await text();
@@ -197,4 +209,6 @@ if (results.playlistQueue?.length !== 4 || !/Paper\.Satellites/.test(results.pla
 if (!/Evening/.test(results.playlistsText ?? "") || !/Episodes/.test(results.playlistsText ?? "")) fail("playlists page did not list the playlists");
 if (!/#\/search\?q=lights/.test(results.searchRoute ?? "") || !/Movies[\s\S]*Harbour Lights/.test(results.searchText ?? "") || !/TV shows[\s\S]*Northern Lights/.test(results.searchText ?? "")) fail("global search did not find movies and shows");
 if (JSON.stringify(results.searchApi) !== JSON.stringify(["episode:The Holiday"])) fail("search did not find the episode by title");
+if (!results.firstCast || !results.personText?.includes(results.firstCast) || !/Northern Lights/.test(results.personText)) fail("person page did not open from the cast list");
+if (!/#\/tv\?genre=Comedy/.test(results.genreRoute ?? "") || !/Northern Lights/.test(results.genreText ?? "")) fail("genre link did not filter the TV grid");
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

@@ -84,6 +84,8 @@ export function listItems(q: ItemQuery): ItemSummary[] {
       (q.minYear === undefined || (i.year ?? 0) >= q.minYear) &&
       (q.maxYear === undefined || (i.year ?? 9999) <= q.maxYear) &&
       (!q.ids?.length || q.ids.includes(i.id)) &&
+      (!q.genre || (i.kind === "movie" && ["Drama", "Mystery"].includes(q.genre))) &&
+      (q.personId === undefined || (i.kind === "movie" && mockCredits(i.id).some((c) => c.personId === q.personId))) &&
       (!q.search || i.title.toLowerCase().includes(q.search.toLowerCase())),
   );
   const key = (i: ItemSummary): string | number =>
@@ -103,7 +105,7 @@ export function detail(id: number): ItemDetail {
   const playable = ["movie", "episode", "track", "video"].includes(i.kind);
   return {
     ...i, originalTitle: null, tagline: null, releaseDate: null, contentRating: null, matchStatus: matched.has(i.id) ? "manual" : "unmatched",
-    lockedFields: [], genres: i.kind === "movie" ? ["Drama", "Mystery"] : [], credits: [], externalIds: matched.has(i.id) ? [{ provider: matched.get(i.id)!.provider, externalId: matched.get(i.id)!.id }] : [], ancestors,
+    lockedFields: [], genres: i.kind === "movie" ? ["Drama", "Mystery"] : [], credits: i.kind === "movie" ? mockCredits(i.id) : [], externalIds: matched.has(i.id) ? [{ provider: matched.get(i.id)!.provider, externalId: matched.get(i.id)!.id }] : [], ancestors,
     files: playable ? [{
       id: i.id, path: `/media/${i.parentTitle ?? i.title}/${i.title}.mkv`, sizeBytes: 4_200_000_000, container: "matroska",
       durationMs: i.runtimeMs, bitrate: 8_000_000, width: i.height ? Math.round((i.height * 16) / 9) : null, height: i.height, missing: false,
@@ -180,4 +182,24 @@ export function reset() {
   items.length = 0;
   matched.clear();
   nextId = 1000;
+}
+
+// Invented people: every movie has the same director and two of three actors.
+const PEOPLE = ["Ingrid Varga", "Tomas Ekwall", "Mireille Okafor", "Jun Sato"];
+function mockCredits(itemId: number) {
+  const actors = [1, 2, 3].filter((n) => (itemId + n) % 3 !== 0);
+  return [
+    { personId: 100, name: PEOPLE[0]!, role: "director", character: null, photoPath: null },
+    ...actors.map((n) => ({ personId: 100 + n, name: PEOPLE[n]!, role: "actor", character: `Role ${n}`, photoPath: null })),
+  ];
+}
+
+export function person(id: number) {
+  const index = id - 100;
+  if (!PEOPLE[index]) throw { kind: "not_found", message: `person ${id} was not found` };
+  const credits = items
+    .filter((i) => i.kind === "movie")
+    .flatMap((i) => mockCredits(i.id).filter((c) => c.personId === id).map((c) => ({ item: i, role: c.role, character: c.character })))
+    .sort((a, b) => (b.item.year ?? 0) - (a.item.year ?? 0));
+  return { id, name: PEOPLE[index]!, photoPath: null, provider: null, externalId: null, credits };
 }

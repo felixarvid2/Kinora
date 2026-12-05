@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
 import { MediaGrid } from "@/components/Media";
@@ -77,6 +77,11 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   const [favorites, setFavorites] = useState(false);
   const [uhd, setUhd] = useState(false);
   const [search, setSearch] = useState("");
+  // ?genre=Drama opens the grid filtered (genre links on item pages).
+  const [params, setParams] = useSearchParams();
+  const genre = params.get("genre") ?? "";
+  const setGenre = (g: string) => setParams(g ? { genre: g } : {}, { replace: true });
+  const [genres, setGenres] = useState<string[]>([]);
   const debounced = useDebounced(search.trim(), 200);
   const [items, setItems] = useState<ItemSummary[] | null>(null);
 
@@ -86,6 +91,14 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     setLibraryId("all");
     setItems(null);
   }, [section]);
+
+  useEffect(() => {
+    if (!libraries.length) return;
+    const ids = libraryId === "all" ? libraries.map((l) => l.id) : [libraryId];
+    void Promise.all(ids.map((id) => backend.genres(id)))
+      .then((lists) => setGenres([...new Set(lists.flat())].sort((a, b) => a.localeCompare(b))))
+      .catch(() => setGenres([]));
+  }, [libraries, libraryId, revision]);
 
   const kinds = meta.views.find((v) => v.value === view)?.kinds ?? meta.views[0]!.kinds;
   const scanning = libraries.some((l) => running[l.id]);
@@ -101,6 +114,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
       unwatchedOnly: unwatched || undefined,
       favoritesOnly: favorites || undefined,
       minHeight: uhd ? 2000 : undefined,
+      genre: genre || undefined,
       search: debounced || undefined,
       limit: 2000,
     };
@@ -118,7 +132,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     };
     // `kinds` is derived from `view`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [libraries, libraryId, view, sort, descending, unwatched, favorites, uhd, debounced, revision]);
+  }, [libraries, libraryId, view, sort, descending, unwatched, favorites, uhd, genre, debounced, revision]);
 
   if (loaded && libraries.length === 0) {
     return (
@@ -135,7 +149,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     );
   }
 
-  const filtered = unwatched || favorites || uhd || debounced;
+  const filtered = unwatched || favorites || uhd || debounced || genre;
   const isVideo = section !== "music";
 
   return (
@@ -194,6 +208,14 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
             onClick={() => setDescending((d) => !d)}
           />
         </div>
+        {(genres.length > 0 || genre) && (
+          <Select
+            label="Genre"
+            value={genre}
+            onChange={setGenre}
+            options={[{ value: "", label: "All genres" }, ...(genres.includes(genre) || !genre ? genres : [genre, ...genres]).map((g) => ({ value: g, label: g }))]}
+          />
+        )}
         <div className="flex flex-wrap gap-2">
           {isVideo && <Chip icon={Eye} active={unwatched} onClick={() => setUnwatched((v) => !v)}>Unwatched</Chip>}
           <Chip icon={Heart} active={favorites} onClick={() => setFavorites((v) => !v)}>Favourites</Chip>

@@ -73,6 +73,8 @@ pub struct ItemQuery {
     pub search: Option<String>,
     /// Only these items (collections, playlists).
     pub ids: Vec<i64>,
+    /// Only items this person is credited on.
+    pub person_id: Option<i64>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -163,6 +165,13 @@ impl Database {
         }
         if q.favorites_only {
             b.push(" AND COALESCE(u.favorite, 0) = 1");
+        }
+        if let Some(p) = q.person_id {
+            b.push(
+                " AND EXISTS (SELECT 1 FROM credits c WHERE c.item_id = i.id AND c.person_id = ",
+            )
+            .push_bind(p)
+            .push(")");
         }
         if let Some(g) = &q.genre {
             b.push(" AND EXISTS (SELECT 1 FROM item_genres ig JOIN genres g ON g.id = ig.genre_id WHERE ig.item_id = i.id AND g.name = ")
@@ -274,7 +283,7 @@ impl Database {
         .fetch_all(&self.pool)
         .await?;
         let credits = sqlx::query_as(
-            "SELECT p.name, c.role, c.character, p.photo_path FROM credits c JOIN people p ON p.id = c.person_id
+            "SELECT p.id AS person_id, p.name, c.role, c.character, p.photo_path FROM credits c JOIN people p ON p.id = c.person_id
              WHERE c.item_id = ? ORDER BY CASE c.role WHEN 'director' THEN 0 WHEN 'creator' THEN 1 WHEN 'actor' THEN 2 ELSE 3 END, c.position",
         )
         .bind(id)
@@ -446,6 +455,7 @@ struct ItemExtra {
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Credit {
+    pub person_id: i64,
     pub name: String,
     pub role: String,
     pub character: Option<String>,

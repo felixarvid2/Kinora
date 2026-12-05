@@ -1,0 +1,108 @@
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router";
+import { UserRound } from "lucide-react";
+import { Button, EmptyState, Section } from "@/components/ui";
+import { MediaGrid } from "@/components/Media";
+import { artUrl, backend } from "@/services/backend";
+import type { PersonDetail } from "@/types/api";
+import { hueOf } from "@/lib/items";
+import { usePlayItem } from "@/hooks/usePlayItem";
+import { useScans } from "@/stores/scans";
+
+const ROLE_LABELS: Record<string, string> = {
+  actor: "Cast",
+  director: "Director",
+  writer: "Writer",
+  producer: "Producer",
+  composer: "Music",
+  creator: "Creator",
+  artist: "Artist",
+};
+
+export function roleLabel(role: string): string {
+  return role
+    .split(", ")
+    .map((r) => ROLE_LABELS[r] ?? r)
+    .join(", ");
+}
+
+/** A photo, or initials on a colour derived from the name. */
+export function PersonAvatar({ name, photo, size = "size-24" }: { name: string; photo: string | null; size?: string }) {
+  const src = artUrl(photo);
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+  const hue = hueOf(name);
+  return src ? (
+    <img src={src} alt="" className={`${size} shrink-0 rounded-full object-cover`} />
+  ) : (
+    <span
+      aria-hidden
+      className={`${size} flex shrink-0 items-center justify-center rounded-full font-semibold text-white/90`}
+      style={{ background: `linear-gradient(150deg, hsl(${hue} 45% 38%), hsl(${(hue + 40) % 360} 40% 22%))`, fontSize: size === "size-24" ? "1.75rem" : "0.8rem" }}
+    >
+      {initials}
+    </span>
+  );
+}
+
+/** Groups in this order; an item with several roles appears under its first. */
+const GROUP_ORDER = ["actor", "director", "creator", "writer", "producer", "composer", "artist"];
+
+export function PersonPage() {
+  const id = Number(useParams().id);
+  const [person, setPerson] = useState<PersonDetail | null>(null);
+  const [missing, setMissing] = useState(false);
+  const revision = useScans((s) => s.revision);
+  const navigate = useNavigate();
+  const play = usePlayItem();
+  useEffect(() => {
+    void backend
+      .person(id)
+      .then((p) => {
+        setPerson(p);
+        setMissing(false);
+      })
+      .catch(() => setMissing(true));
+  }, [id, revision]);
+
+  if (missing) {
+    return (
+      <EmptyState icon={UserRound} title="Person not found" action={<Button onClick={() => navigate(-1)}>Back</Button>}>
+        Nothing in your libraries credits this person any more.
+      </EmptyState>
+    );
+  }
+  if (!person) return null;
+  const groups = GROUP_ORDER.map((role) => ({
+    role,
+    items: person.credits.filter((c) => c.role.split(", ")[0] === role).map((c) => c.item),
+  })).filter((g) => g.items.length);
+  const roles = [...new Set(person.credits.flatMap((c) => c.role.split(", ")))];
+  return (
+    <article className="animate-fade-up">
+      <header className="mb-10 flex items-center gap-6">
+        <PersonAvatar name={person.name} photo={person.photoPath} />
+        <div>
+          <h1 className="font-display text-3xl font-semibold tracking-tight">{person.name}</h1>
+          <p className="mt-1.5 text-sm text-muted">
+            {roles.map((r) => roleLabel(r)).join(" · ")} · {person.credits.length} {person.credits.length === 1 ? "title" : "titles"} in your libraries
+          </p>
+          {person.provider === "tmdb" && person.externalId && (
+            <a className="mt-2 inline-block text-xs text-faint underline hover:text-muted" href={`https://www.themoviedb.org/person/${person.externalId}`} target="_blank" rel="noreferrer">
+              View on TMDB
+            </a>
+          )}
+        </div>
+      </header>
+      {groups.map((g) => (
+        <Section key={g.role} title={g.role === "actor" ? "Appears in" : roleLabel(g.role)}>
+          <MediaGrid items={g.items} onPlay={(i) => void play(i)} />
+        </Section>
+      ))}
+    </article>
+  );
+}

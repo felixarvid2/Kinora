@@ -12,6 +12,7 @@ mod lists;
 mod media;
 mod metadata;
 mod models;
+mod people;
 mod playback;
 mod queue;
 mod search;
@@ -36,6 +37,7 @@ pub use media::{
 };
 pub use metadata::{CreditInput, ItemMetadata, MatchTarget, NumberedChild, SelectedArtwork};
 pub use models::*;
+pub use people::{PersonCredit, PersonDetail};
 pub use playback::PositionUpdate;
 pub use queue::QueueRow;
 

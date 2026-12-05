@@ -5,6 +5,7 @@ import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, ListEnd, ListStart
 import { Artwork, MediaGrid } from "@/components/Media";
 import { Dialog } from "@/components/Dialog";
 import { AddToListMenu } from "@/components/Lists";
+import { PersonAvatar, roleLabel } from "@/pages/Person";
 import { Button, EmptyState, IconButton, Section, TextInput } from "@/components/ui";
 import { artUrl, backend } from "@/services/backend";
 import type { Candidate, FileDetail, ItemDetail, ItemEdit, ItemSummary } from "@/types/api";
@@ -118,7 +119,19 @@ export function ItemDetailPage() {
               )}
               {item.missing && <span className="inline-flex items-center gap-1 text-danger"><TriangleAlert size={13} /> File missing</span>}
             </div>
-            {item.genres.length > 0 && <div className="mt-3 text-sm text-muted">{item.genres.join(" · ")}</div>}
+            {item.genres.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {item.genres.map((g) => (
+                  <Link
+                    key={g}
+                    to={`/${sectionOf(item.kind)}?genre=${encodeURIComponent(g)}`}
+                    className="rounded-full border border-line px-2.5 py-0.5 text-xs text-muted transition-colors hover:border-accent/60 hover:text-fg"
+                  >
+                    {g}
+                  </Link>
+                ))}
+              </div>
+            )}
             {item.tagline && <p className="mt-4 text-base text-fg/80 italic">{item.tagline}</p>}
             {item.overview && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-fg/85">{item.overview}</p>}
 
@@ -212,10 +225,13 @@ export function ItemDetailPage() {
         <Section title="Cast & crew">
           <div className="flex flex-wrap gap-3">
             {item.credits.slice(0, 24).map((c, i) => (
-              <div key={i} className="w-40 rounded-xl border border-line bg-surface px-3 py-2">
-                <div className="truncate text-sm font-medium">{c.name}</div>
-                <div className="truncate text-xs text-muted">{c.character ?? c.role}</div>
-              </div>
+              <Link key={i} to={`/person/${c.personId}`} className="flex w-48 items-center gap-2.5 rounded-xl border border-line bg-surface px-3 py-2 transition-colors hover:border-accent/50">
+                <PersonAvatar name={c.name} photo={c.photoPath} size="size-9" />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{c.name}</span>
+                  <span className="block truncate text-xs text-muted">{c.character ?? roleLabel(c.role)}</span>
+                </span>
+              </Link>
             ))}
           </div>
         </Section>
@@ -249,6 +265,13 @@ async function collectEpisodes(item: ItemSummary): Promise<ItemSummary[]> {
   const lists = await Promise.all(seasons.map((s) => backend.listItems({ parentId: s.id, sort: "number", limit: 2000 })));
   // Specials (season 0) go last.
   return lists.flat().sort((a, b) => ((a.seasonNumber || 1000) - (b.seasonNumber || 1000)) || ((a.episodeNumber ?? 0) - (b.episodeNumber ?? 0)));
+}
+
+/** The library section an item kind belongs to, for genre links. */
+function sectionOf(kind: ItemSummary["kind"]): "movies" | "tv" | "music" {
+  if (kind === "show" || kind === "season" || kind === "episode") return "tv";
+  if (kind === "artist" || kind === "album" || kind === "track") return "music";
+  return "movies";
 }
 
 function Breadcrumbs({ item }: { item: ItemDetail }) {

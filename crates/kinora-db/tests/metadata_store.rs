@@ -234,3 +234,77 @@ async fn response_cache_expires() {
     assert!(db.cache_get("tvmaze", "/shows/2").await.unwrap().is_none());
     assert_eq!(db.cache_purge_expired().await.unwrap(), 1);
 }
+
+#[tokio::test]
+async fn person_pages_list_every_credit_once() {
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db
+        .create_library("Movies", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = db.add_library_folder(lib, "/m").await.unwrap().id;
+    let villeneuve = |role: &str| CreditInput {
+        name: "Denis Villeneuve".into(),
+        role: role.into(),
+        character: None,
+        provider: Some("tmdb".into()),
+        external_id: Some("137427".into()),
+    };
+    let mut ids = vec![];
+    for (title, year, credits) in [
+        ("Arrival", 2016, vec![villeneuve("director")]),
+        (
+            "Enemy",
+            2013,
+            vec![villeneuve("director"), villeneuve("writer")],
+        ),
+    ] {
+        let f = file(&db, lib, folder, &format!("/m/{title}.mkv")).await;
+        let id = db
+            .place_file(
+                lib,
+                f,
+                &ItemPlacement::Movie {
+                    title: title.into(),
+                    year: Some(year),
+                },
+            )
+            .await
+            .unwrap();
+        db.apply_metadata(
+            id,
+            &ItemMetadata {
+                credits,
+                ..Default::default()
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    let person_id = db.item_detail(ids[0]).await.unwrap().credits[0].person_id;
+    let p = db.person(person_id).await.unwrap();
+    assert_eq!(p.name, "Denis Villeneuve");
+    assert_eq!(p.external_id.as_deref(), Some("137427"));
+    let credits: Vec<(&str, &str)> = p
+        .credits
+        .iter()
+        .map(|c| (c.item.title.as_str(), c.role.as_str()))
+        .collect();
+    assert_eq!(
+        credits,
+        [("Arrival", "director"), ("Enemy", "director, writer")],
+        "newest first, one entry per item"
+    );
+    let filtered = db
+        .list_items(&ItemQuery {
+            person_id: Some(person_id),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 2);
+    assert!(db.person(9999).await.is_err());
+}

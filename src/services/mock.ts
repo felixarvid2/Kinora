@@ -287,6 +287,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       const kinds = ["movie", "video", "show", "episode", "artist", "album", "track"];
       return r([...lib.items.filter((i) => kinds.includes(i.kind) && hit(i.title)), ...lib.items.filter((i) => kinds.includes(i.kind) && !hit(i.title) && hit(i.overview))]);
     }
+    case "person":
+      return r(lib.person(Number(args.id)));
     case "item_detail":
       return r(lib.detail(Number(args.id)));
     case "home_rows":

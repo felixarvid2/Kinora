@@ -24,6 +24,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         library::remove_library_folder,
         browse::list_items,
         browse::search,
+        browse::person,
         browse::item_detail,
         browse::home_rows,
         browse::set_watched,

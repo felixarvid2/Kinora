@@ -26,6 +26,7 @@ import type {
   PlaybackPosition,
   PlaybackSnapshot,
   PlayerCommand,
+  PersonDetail,
   PlaylistSummary,
   PlaylistView,
   QueueCommand,
@@ -86,6 +87,7 @@ export const backend = {
 
   listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
   search: (text: string, perKind?: number) => call<ItemSummary[]>("search", { text, perKind }),
+  person: (id: number) => call<PersonDetail>("person", { id }),
   itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),
   homeRows: () => call<HomeRows>("home_rows"),
   playItem: (id: number, resume = true) => call<OpenResult>("play_item", { id, resume }),

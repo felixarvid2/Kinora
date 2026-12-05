@@ -25,6 +25,12 @@ pub async fn search(
         .await?)
 }
 
+/// A person and everything in the library they are credited on.
+#[tauri::command]
+pub async fn person(state: State<'_, AppState>, id: i64) -> CommandResult<kinora_db::PersonDetail> {
+    Ok(state.db.person(id).await?)
+}
+
 #[tauri::command]
 pub async fn item_detail(state: State<'_, AppState>, id: i64) -> CommandResult<ItemDetail> {
     Ok(state.db.item_detail(id).await?)
