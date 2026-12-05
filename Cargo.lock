@@ -2023,6 +2023,7 @@ dependencies = [
  "kinora-core",
  "kinora-db",
  "kinora-library",
+ "kinora-metadata",
  "kinora-playback",
  "libc",
  "raw-window-handle",

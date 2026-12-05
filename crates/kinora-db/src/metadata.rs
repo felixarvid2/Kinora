@@ -173,6 +173,18 @@ impl Database {
         Ok(())
     }
 
+    /// The user chose this item's match: automatic runs leave it alone.
+    pub async fn mark_manual_match(&self, item_id: i64) -> DbResult<()> {
+        sqlx::query(
+            "UPDATE media_items SET match_status = 'manual', match_attempted_at = ?1 WHERE id = ?2",
+        )
+        .bind(now())
+        .bind(item_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Seasons and episodes below a show, by number.
     pub async fn numbered_children(&self, show_id: i64) -> DbResult<Vec<NumberedChild>> {
         Ok(sqlx::query_as(

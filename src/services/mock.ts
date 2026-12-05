@@ -301,6 +301,27 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(true);
     case "cancel_scan":
       return r(false);
+    case "match_library": {
+      const libraryId = Number(args.id);
+      const pending = lib.items.filter((i) => i.libraryId === libraryId && ["movie", "show", "album", "artist"].includes(i.kind));
+      emit("library://metadata", { type: "progress", libraryId, done: 0, total: pending.length, current: pending[0]?.title ?? "" });
+      setTimeout(() => {
+        emit("library://metadata", { type: "finished", libraryId, report: { libraryId, matched: 0, noMatch: 0, skipped: pending.length, errors: [], cancelled: false, stopped: "the browser preview has no network lookups" } });
+        emit("library://changed", libraryId);
+      }, 400);
+      return r(true);
+    }
+    case "cancel_matching":
+      return r(false);
+    case "running_matches":
+      return r([]);
+    case "search_metadata":
+      return r(lib.searchCandidates(Number(args.itemId), args.query as string | undefined));
+    case "apply_match":
+      lib.applyMatch(Number(args.itemId), String(args.provider), String(args.providerId));
+      return r(lib.detail(Number(args.itemId)));
+    case "refresh_item_metadata":
+      return r({ type: "skipped", reason: "the browser preview has no network lookups" });
     case "running_scans":
       return r([]);
     case "player_state":

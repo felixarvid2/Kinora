@@ -7,6 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
   AppSettings,
+  Candidate,
   CommandError,
   HistoryEntry,
   HomeRows,
@@ -17,6 +18,7 @@ import type {
   Library,
   LibraryFolder,
   LibraryKind,
+  MatchOutcome,
   OpenResult,
   PlaybackPosition,
   PlaybackSnapshot,
@@ -57,6 +59,7 @@ export const PLAYER_ENDED_EVENT = "player://ended";
 export const PLAYER_ERROR_EVENT = "player://error";
 export const SCAN_EVENT = "library://scan";
 export const LIBRARY_CHANGED_EVENT = "library://changed";
+export const METADATA_EVENT = "library://metadata";
 
 export const backend = {
   appInfo: () => call<AppInfo>("app_info"),
@@ -84,6 +87,14 @@ export const backend = {
   scanLibrary: (id: number) => call<boolean>("scan_library", { id }),
   cancelScan: (id: number) => call<boolean>("cancel_scan", { id }),
   runningScans: () => call<number[]>("running_scans"),
+  matchLibrary: (id: number, retry = false) => call<boolean>("match_library", { id, retry }),
+  cancelMatching: (id: number) => call<boolean>("cancel_matching", { id }),
+  runningMatches: () => call<number[]>("running_matches"),
+  searchMetadata: (itemId: number, query?: string, year?: number) =>
+    call<Candidate[]>("search_metadata", { itemId, query, year }),
+  applyMatch: (itemId: number, provider: string, providerId: string) =>
+    call<ItemDetail>("apply_match", { itemId, provider, providerId }),
+  refreshItemMetadata: (itemId: number) => call<MatchOutcome>("refresh_item_metadata", { itemId }),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),

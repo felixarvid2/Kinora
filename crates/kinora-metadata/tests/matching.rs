@@ -565,3 +565,68 @@ async fn live_tvmaze_and_musicbrainz() {
         .unwrap();
     assert_eq!(details.meta.year, Some(1997));
 }
+
+#[tokio::test]
+async fn fix_match_is_kept_and_refresh_fetches_again() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Tv).await;
+    let e1 = add(
+        &db,
+        lib,
+        folder,
+        "/media/NL.S01E01.mkv",
+        episode("NL", 1, 1),
+    )
+    .await;
+    let show = db.item_detail(e1).await.unwrap().ancestors[0].id;
+    let (base, log) = serve(vec![(
+        "/shows/33046",
+        200,
+        fixture("tvmaze-show-33046.json"),
+    )])
+    .await;
+    let mut m = Matcher::new(db.clone(), paths, ProviderConfig::default()).unwrap();
+    m.http = fast_http(&db);
+    m.tvmaze = Tvmaze::new(&base);
+
+    // "NL" would never match automatically; the user picks the show.
+    m.apply_candidate(show, "tvmaze", "33046").await.unwrap();
+    let d = db.item_detail(show).await.unwrap();
+    assert_eq!(
+        (d.summary.title.as_str(), d.match_status.as_str()),
+        ("Northern Lights", "manual")
+    );
+    assert_eq!(
+        db.item_detail(e1).await.unwrap().summary.title,
+        "The Holiday"
+    );
+    // Automatic runs leave a user's choice alone…
+    assert!(db.match_targets(lib, true).await.unwrap().is_empty());
+    // …and the next scan still files "NL" episodes under the renamed show.
+    let e2 = add(
+        &db,
+        lib,
+        folder,
+        "/media/NL.S01E02.mkv",
+        episode("NL", 1, 2),
+    )
+    .await;
+    assert_eq!(db.item_detail(e2).await.unwrap().ancestors[0].id, show);
+
+    // Refresh asks the provider again instead of reading the cache.
+    let api_calls = || {
+        log.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(t, _)| t.starts_with("/shows/"))
+            .count()
+    };
+    let before = api_calls();
+    let outcome = m.refresh_item(show).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Matched { ref id, .. } if id == "33046"),
+        "{outcome:?}"
+    );
+    assert_eq!(api_calls(), before + 1);
+    assert_eq!(db.item_detail(show).await.unwrap().match_status, "manual");
+}

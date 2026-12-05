@@ -36,6 +36,13 @@ try {
     if (r.ok && r.ok.length === 0 && i > 2) break;
     await sleep(500);
   }
+  // Metadata lookup starts after each scan (TVmaze needs no key; movies
+  // need a TMDB key, so they stay unmatched here).
+  for (let i = 0; i < 120; i++) {
+    const r = await invoke("running_matches", {});
+    if (r.ok && r.ok.length === 0 && i > 2) break;
+    await sleep(500);
+  }
   await go("#/movies");
   results.moviesText = await text();
   await shot("movies");
@@ -44,7 +51,20 @@ try {
   results.tvText = await text();
   const show = await invoke("list_items", { query: { kinds: ["show"] } });
   await go(`#/item/${show.ok[0].id}`);
+  results.showText = await text();
   await shot("show");
+  results.showPoster = await exec(`const i=document.querySelector("main img"); arguments[0](i ? {src: decodeURIComponent(i.src).split("/").slice(-3).join("/"), ok: i.complete && i.naturalWidth > 0} : null)`);
+  // Fix match: the dialog searches TVmaze and lists the show.
+  await exec(`document.querySelector('button[aria-label="Fix match"]').click(); arguments[0]()`);
+  for (let i = 0; i < 20; i++) {
+    results.fixMatchText = await exec(`const d=document.querySelector("dialog[open]"); arguments[0](d ? d.innerText : "")`);
+    if (/TVmaze/i.test(results.fixMatchText)) break;
+    await sleep(500);
+  }
+  await sleep(3000);
+  results.fixMatchImages = await exec(`arguments[0]([...document.querySelectorAll("dialog[open] img")].slice(0, 3).map(i => ({src: i.src, ok: i.complete && i.naturalWidth > 0, shown: i.style.display !== "none"})))`);
+  await shot("fix-match");
+  await exec(`document.querySelector('dialog[open] button[aria-label="Close"]').click(); arguments[0]()`);
   const seasons = await invoke("list_items", { query: { parentId: show.ok[0].id } });
   await go(`#/item/${seasons.ok[0].id}`);
   results.seasonText = await text();
@@ -74,6 +94,11 @@ if (!/Harbour Lights/.test(results.moviesText ?? "")) fail("movie grid did not l
 if (!(results.posterImgs ?? []).length || !results.posterImgs.every((i) => i.ok)) fail("thumbnails did not load over asset://");
 if (!/Northern Lights/.test(results.tvText ?? "")) fail("TV grid did not list Northern Lights");
 if (!/S01E01/.test(results.seasonText ?? "")) fail("season page did not list episodes");
+if (!/The Holiday/.test(results.seasonText ?? "")) fail("episode titles were not filled in from TVmaze");
+if (!/2006/.test(results.showText ?? "") || !/tvmaze: 33046/.test(results.showText ?? "")) fail("show was not matched to TVmaze 33046");
+if (!results.showPoster?.ok || !/artwork/.test(results.showPoster.src)) fail("downloaded show poster did not load");
+if (!/Northern Lights[\s\S]*TVmaze/i.test(results.fixMatchText ?? "")) fail("fix-match dialog did not list TVmaze results");
+if (!/Not matched with an online source yet/.test(results.movieText ?? "")) fail("unmatched movie lacks the match hint");
 if (!results.player || results.player.idle || !results.player.position) fail("Play button did not start playback");
 if (!results.history?.[0]?.itemId) fail("history entry not linked to the library item");
 if (!/Continue watching/.test(results.homeText ?? "")) fail("home page lacks Continue watching");

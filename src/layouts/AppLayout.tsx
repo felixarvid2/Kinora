@@ -8,6 +8,7 @@ import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
 import { useScans } from "@/stores/scans";
+import { useMetadata } from "@/stores/metadata";
 import { initArt } from "@/services/backend";
 
 export function AppLayout() {
@@ -24,6 +25,7 @@ export function AppLayout() {
       .getState()
       .connect()
       .then(keep);
+    void useMetadata.getState().connect().then(keep);
     return () => {
       cancelled = true;
       disconnects.forEach((off) => off());

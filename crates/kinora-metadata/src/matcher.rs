@@ -55,20 +55,26 @@ pub struct Matcher {
 
 impl Matcher {
     pub fn new(db: Database, paths: AppPaths, config: ProviderConfig) -> Result<Self> {
+        let http = Http::new(Some(db.clone()))?;
+        Ok(Self::with_http(http, db, paths, config))
+    }
+
+    /// Share an [`Http`] (and so its rate limiters) between matchers.
+    pub fn with_http(http: Http, db: Database, paths: AppPaths, config: ProviderConfig) -> Self {
         let tmdb = config
             .tmdb_api_key
             .as_deref()
             .filter(|k| !k.trim().is_empty() && config.is_enabled("tmdb"))
             .map(|k| Tmdb::new(k, &config.language));
-        Ok(Self {
-            http: Http::new(Some(db.clone()))?,
+        Self {
+            http,
             db,
             paths,
             config,
             tmdb,
             tvmaze: Tvmaze::default(),
             musicbrainz: MusicBrainz::default(),
-        })
+        }
     }
 
     /// Which provider looks up `kind`, given the configuration.
@@ -144,12 +150,22 @@ impl Matcher {
         kind: LookupKind,
         id: &str,
     ) -> Result<Option<Details>> {
+        self.details_via(&self.http, provider, kind, id).await
+    }
+
+    async fn details_via(
+        &self,
+        http: &Http,
+        provider: &str,
+        kind: LookupKind,
+        id: &str,
+    ) -> Result<Option<Details>> {
         match (provider, kind) {
-            ("tmdb", LookupKind::Movie) => self.tmdb_ref()?.movie(&self.http, id).await,
-            ("tmdb", LookupKind::Show) => self.tmdb_ref()?.show(&self.http, id).await,
-            ("tvmaze", LookupKind::Show) => self.tvmaze.show(&self.http, id).await,
-            ("musicbrainz", LookupKind::Album) => self.musicbrainz.album(&self.http, id).await,
-            ("musicbrainz", LookupKind::Artist) => self.musicbrainz.artist(&self.http, id).await,
+            ("tmdb", LookupKind::Movie) => self.tmdb_ref()?.movie(http, id).await,
+            ("tmdb", LookupKind::Show) => self.tmdb_ref()?.show(http, id).await,
+            ("tvmaze", LookupKind::Show) => self.tvmaze.show(http, id).await,
+            ("musicbrainz", LookupKind::Album) => self.musicbrainz.album(http, id).await,
+            ("musicbrainz", LookupKind::Artist) => self.musicbrainz.artist(http, id).await,
             _ => Err(MetadataError::Unsupported(format!(
                 "{provider} does not provide {kind:?} metadata"
             ))),
@@ -202,6 +218,53 @@ impl Matcher {
             id: best.id,
             title: best.title,
         })
+    }
+
+    /// Apply a candidate the user picked (fix match). The item becomes
+    /// `manual`, so automatic runs do not replace the choice.
+    pub async fn apply_candidate(&self, item_id: i64, provider: &str, id: &str) -> Result<Details> {
+        let t = self.db.match_target(item_id).await?;
+        let kind = LookupKind::from_item_kind(&t.kind).ok_or_else(|| {
+            MetadataError::Unsupported(format!("{} items are not matched", t.kind))
+        })?;
+        let details = self
+            .details(provider, kind, id)
+            .await?
+            .ok_or_else(|| MetadataError::Parse(format!("{provider} has no entry {id}")))?;
+        self.apply(item_id, kind, &details).await?;
+        self.db.mark_manual_match(item_id).await?;
+        Ok(details)
+    }
+
+    /// Refresh one item: fetch the entry it is already matched to again
+    /// (ignoring the response cache), or match it from scratch if it has
+    /// none for the current provider.
+    pub async fn refresh_item(&self, item_id: i64) -> Result<MatchOutcome> {
+        let t = self.db.match_target(item_id).await?;
+        let Some(kind) = LookupKind::from_item_kind(&t.kind) else {
+            return Ok(MatchOutcome::Skipped {
+                reason: format!("{} items are not matched", t.kind),
+            });
+        };
+        let Some(provider) = self.provider_for(kind) else {
+            return Ok(MatchOutcome::Skipped {
+                reason: unsupported_reason(kind),
+            });
+        };
+        if let Some(id) = self.db.external_id(item_id, provider).await?
+            && let Some(details) = self
+                .details_via(&self.http.uncached(), provider, kind, &id)
+                .await?
+        {
+            self.apply(item_id, kind, &details).await?;
+            let title = details.meta.title.clone().unwrap_or(t.title);
+            return Ok(MatchOutcome::Matched {
+                provider: provider.into(),
+                id,
+                title,
+            });
+        }
+        self.match_item(&t).await
     }
 
     /// Apply details to an item (and, for shows, to its seasons and

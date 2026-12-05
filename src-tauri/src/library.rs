@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use kinora_library::{LibraryWatcher, ScanEvent, ScanOptions, scan_library};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::metadata::MetadataService;
 use crate::{AppState, CommandError, CommandResult};
 
 pub const SCAN_EVENT: &str = "library://scan";
@@ -50,13 +51,19 @@ impl LibraryService {
             let progress = move |event: ScanEvent| {
                 let _ = emitter.emit(SCAN_EVENT, &event);
             };
-            if let Err(e) =
-                scan_library(&state.db, &state.paths, library_id, &options, &progress).await
-            {
+            let scanned =
+                scan_library(&state.db, &state.paths, library_id, &options, &progress).await;
+            if let Err(e) = &scanned {
                 tracing::error!(library_id, error = %e, "scan failed");
                 let _ = app.emit(SCAN_EVENT, serde_json::json!({ "type": "failed", "libraryId": library_id, "message": e.to_string() }));
             }
             let _ = app.emit(CHANGED_EVENT, library_id);
+            // New items get their metadata looked up, unless the user keeps
+            // Kinora offline.
+            if scanned.is_ok() && state.settings.read().await.metadata.online_lookup {
+                app.state::<MetadataService>()
+                    .start(&app, library_id, false);
+            }
             let service = app.state::<LibraryService>();
             service
                 .scans

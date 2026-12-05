@@ -1,6 +1,6 @@
 // Sample catalogue for the in-browser mock backend. Titles are invented.
 
-import type { HomeRows, ItemDetail, ItemKind, ItemQuery, ItemSummary, LibraryKind } from "@/types/api";
+import type { Candidate, HomeRows, ItemDetail, ItemKind, ItemQuery, ItemSummary, LibraryKind } from "@/types/api";
 
 let nextId = 1000;
 export const items: ItemSummary[] = [];
@@ -99,8 +99,8 @@ export function detail(id: number): ItemDetail {
   for (let p = items.find((x) => x.id === i.parentId); p; p = items.find((x) => x.id === p!.parentId)) ancestors.unshift({ id: p.id, kind: p.kind, title: p.title });
   const playable = ["movie", "episode", "track", "video"].includes(i.kind);
   return {
-    ...i, originalTitle: null, tagline: null, releaseDate: null, contentRating: null, matchStatus: "unmatched",
-    lockedFields: [], genres: i.kind === "movie" ? ["Drama", "Mystery"] : [], credits: [], externalIds: [], ancestors,
+    ...i, originalTitle: null, tagline: null, releaseDate: null, contentRating: null, matchStatus: matched.has(i.id) ? "manual" : "unmatched",
+    lockedFields: [], genres: i.kind === "movie" ? ["Drama", "Mystery"] : [], credits: [], externalIds: matched.has(i.id) ? [{ provider: matched.get(i.id)!.provider, externalId: matched.get(i.id)!.id }] : [], ancestors,
     files: playable ? [{
       id: i.id, path: `/media/${i.parentTitle ?? i.title}/${i.title}.mkv`, sizeBytes: 4_200_000_000, container: "matroska",
       durationMs: i.runtimeMs, bitrate: 8_000_000, width: i.height ? Math.round((i.height * 16) / 9) : null, height: i.height, missing: false,
@@ -132,6 +132,34 @@ export function edit(id: number, e: { title?: string; year?: number; overview?: 
   if (e.overview !== undefined) i.overview = e.overview;
 }
 
+const matched = new Map<number, { provider: string; id: string }>();
+
+/** Fake search results, so the fix-match dialog can be exercised in a browser. */
+export function searchCandidates(id: number, query?: string): Candidate[] {
+  const i = items.find((x) => x.id === id);
+  if (!i) throw { kind: "not_found", message: `item ${id} was not found` };
+  const title = query?.trim() || i.title;
+  const kind = (i.kind === "show" ? "show" : i.kind === "album" ? "album" : i.kind === "artist" ? "artist" : "movie") as Candidate["kind"];
+  const provider = kind === "album" || kind === "artist" ? "musicbrainz" : kind === "show" ? "tvmaze" : "tmdb";
+  return [0, 1, 2].map((n) => ({
+    provider,
+    id: `${provider}-${id}-${n}`,
+    kind,
+    title: n === 0 ? title : `${title} ${["", "(Remake)", "Returns"][n]}`,
+    year: i.year ? i.year + n * 7 : null,
+    overview: n === 0 ? "The closest match for this title." : null,
+    imageUrl: null,
+    subtitle: kind === "album" ? i.parentTitle : null,
+    providerScore: 1 - n / 3,
+  }));
+}
+
+export function applyMatch(id: number, provider: string, providerId: string) {
+  const i = items.find((x) => x.id === id);
+  if (!i) return;
+  matched.set(id, { provider, id: providerId });
+}
+
 export function homeRows(): HomeRows {
   const by = (kinds: ItemKind[]) => listItems({ kinds, sort: "added", descending: true, limit: 20 });
   return {
@@ -147,5 +175,6 @@ export function homeRows(): HomeRows {
 
 export function reset() {
   items.length = 0;
+  matched.clear();
   nextId = 1000;
 }

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
-import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, Lock, Pencil, Play, RotateCcw, Star, TriangleAlert } from "lucide-react";
+import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert } from "lucide-react";
 import { Artwork, MediaGrid } from "@/components/Media";
 import { Dialog } from "@/components/Dialog";
 import { Button, EmptyState, IconButton, Section, TextInput } from "@/components/ui";
 import { artUrl, backend } from "@/services/backend";
-import type { FileDetail, ItemDetail, ItemEdit, ItemSummary } from "@/types/api";
+import type { Candidate, FileDetail, ItemDetail, ItemEdit, ItemSummary } from "@/types/api";
 import { episodeCode, formatBitrate, formatBytes, formatRuntime, hueOf, isPlayable, progressOf, resolutionLabel } from "@/lib/items";
 import { formatTime, languageName } from "@/lib/format";
 import { useScans } from "@/stores/scans";
@@ -20,6 +20,8 @@ export function ItemDetailPage() {
   const [children, setChildren] = useState<ItemSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [fixing, setFixing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const revision = useScans((s) => s.revision);
   const location = usePlayer((p) => p.snapshot?.location);
   const play = usePlayItem();
@@ -144,7 +146,37 @@ export function ItemDetailPage() {
                 onClick={() => void mutate(() => backend.setFavorite(item.id, !item.favorite))}
               />
               <IconButton icon={Pencil} label="Edit details" onClick={() => setEditing(true)} />
+              {MATCHABLE.includes(item.kind) && (
+                <>
+                  <IconButton icon={Search} label="Fix match" onClick={() => setFixing(true)} />
+                  <IconButton
+                    icon={RefreshCw}
+                    label="Refresh metadata"
+                    disabled={refreshing}
+                    onClick={async () => {
+                      setRefreshing(true);
+                      try {
+                        const r = await backend.refreshItemMetadata(item.id);
+                        if (r.type === "matched") toast.success(`Metadata updated from ${providerName(r.provider)}`);
+                        else if (r.type === "no_match") toast.info("No match found. Use Fix match to search yourself.");
+                        else toast.info(`Not looked up: ${r.reason}`);
+                        await load();
+                      } catch (e) {
+                        toast.error((e as Error).message);
+                      } finally {
+                        setRefreshing(false);
+                      }
+                    }}
+                  />
+                </>
+              )}
             </div>
+            {MATCHABLE.includes(item.kind) && item.matchStatus !== "matched" && item.matchStatus !== "manual" && (
+              <p className="mt-3 text-xs text-muted">
+                {item.matchStatus === "failed" ? "No online match was found for this title." : "Not matched with an online source yet."}{" "}
+                <button className="underline decoration-dotted hover:text-ink" onClick={() => setFixing(true)}>Find a match</button>
+              </p>
+            )}
             {progress != null && !item.watched && (
               <div className="mt-4 h-1 w-72 overflow-hidden rounded-full bg-surface-3">
                 <div className="accent-gradient h-full" style={{ width: `${progress * 100}%` }} />
@@ -196,6 +228,7 @@ export function ItemDetailPage() {
         </p>
       )}
 
+      <MatchDialog item={item} open={fixing} onClose={() => setFixing(false)} onApplied={(d) => { setItem(d); setFixing(false); void load(); toast.success("Match applied"); }} />
       <EditDialog item={item} open={editing} onClose={() => setEditing(false)} onSaved={(d) => { setItem(d); setEditing(false); toast.success("Details saved"); }} />
     </article>
   );
@@ -421,6 +454,98 @@ function EditDialog({ item, open, onClose, onSaved }: { item: ItemDetail; open: 
       </label>
       {field("genres", "Genres (comma separated)")}
       <p className="text-xs text-muted">Edited fields are locked so that metadata refreshes never overwrite them.</p>
+    </Dialog>
+  );
+}
+
+const MATCHABLE = ["movie", "show", "album", "artist"];
+
+const PROVIDERS: Record<string, string> = { tmdb: "TMDB", tvmaze: "TVmaze", musicbrainz: "MusicBrainz" };
+const providerName = (p: string) => PROVIDERS[p] ?? p;
+
+/** Search the online source and pick the right entry for an item. */
+function MatchDialog({ item, open, onClose, onApplied }: { item: ItemDetail; open: boolean; onClose: () => void; onApplied: (d: ItemDetail) => void }) {
+  const [query, setQuery] = useState("");
+  const [year, setYear] = useState("");
+  const [results, setResults] = useState<Candidate[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const search = useCallback(async (q: string, y: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const n = Number(y);
+      setResults(await backend.searchMetadata(item.id, q, y && Number.isInteger(n) ? n : undefined));
+    } catch (e) {
+      setResults(null);
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, [item.id]);
+
+  useEffect(() => {
+    if (!open) return;
+    const y = item.year ? String(item.year) : "";
+    setQuery(item.title);
+    setYear(y);
+    setResults(null);
+    void search(item.title, y);
+  }, [open, item.title, item.year, search]);
+
+  const apply = async (c: Candidate) => {
+    setBusy(true);
+    try {
+      onApplied(await backend.applyMatch(item.id, c.provider, c.id));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} title="Fix match" onClose={onClose}>
+      <form
+        className="mb-4 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void search(query, year);
+        }}
+      >
+        <TextInput aria-label="Title to search for" className="flex-1" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {item.kind !== "artist" && <TextInput aria-label="Year" className="w-20" inputMode="numeric" placeholder="Year" value={year} onChange={(e) => setYear(e.target.value)} />}
+        <Button type="submit" icon={Search} disabled={busy}>Search</Button>
+      </form>
+      {error && <p className="text-sm text-danger" role="alert">{error}</p>}
+      {busy && !results && <p className="text-sm text-muted">Searching…</p>}
+      {results && results.length === 0 && <p className="text-sm text-muted">Nothing found. Try a shorter title or remove the year.</p>}
+      {results && results.length > 0 && (
+        <ul className="flex flex-col gap-2" aria-label="Search results">
+          {results.slice(0, 12).map((c) => (
+            <li key={`${c.provider}:${c.id}`}>
+              <button
+                disabled={busy}
+                onClick={() => void apply(c)}
+                className="flex w-full items-start gap-3 rounded-xl border border-line bg-surface-2 p-2 text-left transition hover:border-accent disabled:opacity-60"
+              >
+                <div className="h-[72px] w-12 shrink-0 overflow-hidden rounded-md bg-surface-3">
+                  {c.imageUrl && <img src={c.imageUrl} alt="" loading="lazy" className="size-full object-cover" onError={(e) => (e.currentTarget.style.display = "none")} />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">
+                    {c.title} {c.year && <span className="text-muted">({c.year})</span>}
+                  </div>
+                  {c.subtitle && <div className="truncate text-xs text-muted">{c.subtitle}</div>}
+                  {c.overview && <div className="line-clamp-2 text-xs text-faint">{c.overview}</div>}
+                </div>
+                <span className="shrink-0 text-[10px] uppercase tracking-wide text-faint">{providerName(c.provider)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </Dialog>
   );
 }

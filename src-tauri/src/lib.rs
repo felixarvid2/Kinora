@@ -4,6 +4,7 @@
 mod commands;
 mod error;
 mod library;
+mod metadata;
 mod playback;
 mod state;
 
@@ -35,7 +36,9 @@ pub fn run() {
             // Artwork and thumbnails are served from the data directory only.
             app.asset_protocol_scope()
                 .allow_directory(paths.root(), true)?;
+            let metadata = metadata::MetadataService::new(&state)?;
             app.manage(state);
+            app.manage(metadata);
             app.manage(playback::PlaybackService::new());
             app.manage(library::LibraryService::default());
             start_library(app.handle().clone());

@@ -59,12 +59,17 @@ pub fn default_interval(provider: &str) -> Duration {
 pub const SEARCH_TTL: i64 = 7 * 24 * 3600;
 pub const DETAILS_TTL: i64 = 14 * 24 * 3600;
 
+/// Cheap to clone; clones share the rate limiters, so every lookup in the
+/// app counts against the same per-service budget.
+#[derive(Clone)]
 pub struct Http {
     client: reqwest::Client,
     cache: Option<Database>,
-    limiters: std::sync::Mutex<HashMap<String, std::sync::Arc<RateLimiter>>>,
+    limiters: std::sync::Arc<std::sync::Mutex<HashMap<String, std::sync::Arc<RateLimiter>>>>,
     /// Overrides for tests: provider → interval.
     intervals: HashMap<String, Duration>,
+    /// False for an explicit refresh: fetch again, then update the cache.
+    read_cache: bool,
 }
 
 impl Http {
@@ -80,7 +85,17 @@ impl Http {
             cache,
             limiters: Default::default(),
             intervals: HashMap::new(),
+            read_cache: true,
         })
+    }
+
+    /// A clone that ignores cached responses (but still stores new ones),
+    /// for when the user asks to refresh.
+    pub fn uncached(&self) -> Self {
+        Self {
+            read_cache: false,
+            ..self.clone()
+        }
     }
 
     /// Use a different request interval for a provider (tests, or a provider
@@ -116,6 +131,7 @@ impl Http {
         ttl: i64,
     ) -> Result<Option<serde_json::Value>> {
         if let Some(db) = &self.cache
+            && self.read_cache
             && let Some(hit) = db.cache_get(provider, cache_key).await?
         {
             return Ok(Some(serde_json::from_str(&hit)?));

@@ -63,8 +63,14 @@ impl Tvmaze {
     }
 }
 
+/// Full-size image, for artwork that is stored.
 fn image(v: &Value) -> Option<String> {
     non_empty(v["image"]["original"].as_str()).or_else(|| non_empty(v["image"]["medium"].as_str()))
+}
+
+/// Small image (about 210×295), for search results.
+fn thumbnail(v: &Value) -> Option<String> {
+    non_empty(v["image"]["medium"].as_str()).or_else(|| image(v))
 }
 
 fn summary(v: &Value) -> Option<String> {
@@ -87,7 +93,7 @@ pub(crate) fn parse_search(v: &Value) -> Vec<Candidate> {
                 title: s["name"].as_str()?.to_string(),
                 year: year_of(s["premiered"].as_str()),
                 overview: summary(s),
-                image_url: image(s),
+                image_url: thumbnail(s),
                 subtitle: non_empty(s["network"]["name"].as_str())
                     .or_else(|| non_empty(s["webChannel"]["name"].as_str())),
                 provider_score: r["score"].as_f64(),

@@ -10,6 +10,7 @@ import { toast } from "@/stores/toasts";
 import { SHORTCUTS, keyLabel } from "@/lib/shortcuts";
 import type { AppInfo, AppSettings, LibraryKind, ScanReport } from "@/types/api";
 import { summarise, useScans, type ScanProgress } from "@/stores/scans";
+import { summariseMatch, useMetadata } from "@/stores/metadata";
 import { relativeTime } from "@/lib/format";
 
 const TABS = [
@@ -233,6 +234,7 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
 function LibrariesTab() {
   const { libraries, create, remove, addFolder, removeFolder } = useLibraries();
   const { running, lastReport, scan, cancel } = useScans();
+  const online = useSettings((x) => x.settings?.metadata.online_lookup ?? false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<LibraryKind>("movies");
   const add = async () => {
@@ -281,6 +283,7 @@ function LibrariesTab() {
               </Button>
             </div>
             <ScanStatus progress={running[lib.id]} report={lastReport[lib.id]} lastScanned={lib.folders.map((f) => f.lastScannedAt ?? 0).reduce((a, b) => Math.max(a, b), 0)} />
+            {!running[lib.id] && <MatchStatus libraryId={lib.id} online={online} />}
             {lib.folders.length === 0 ? (
               <p className="text-sm text-muted">No folders yet.</p>
             ) : (
@@ -299,6 +302,34 @@ function LibrariesTab() {
         ))
       )}
     </>
+  );
+}
+
+function MatchStatus({ libraryId, online }: { libraryId: number; online: boolean }) {
+  const progress = useMetadata((x) => x.running[libraryId]);
+  const report = useMetadata((x) => x.lastReport[libraryId]);
+  const { match, cancel } = useMetadata.getState();
+  if (!online) return <p className="mb-3 text-xs text-muted">Online metadata is off; titles come from file names.</p>;
+  if (progress) {
+    const pct = progress.total ? (progress.done / progress.total) * 100 : 0;
+    return (
+      <div className="mb-3" role="status" aria-label="Metadata lookup">
+        <div className="mb-1.5 flex items-center justify-between gap-3 text-xs text-muted">
+          <span className="truncate">{progress.total ? `Looking up ${progress.current}` : "Preparing metadata lookup…"}</span>
+          {progress.total > 0 && <span className="shrink-0 tabular-nums">{progress.done} / {progress.total}</span>}
+          <button className="shrink-0 underline decoration-dotted hover:text-ink" onClick={() => void cancel(libraryId)}>Stop</button>
+        </div>
+        <div className="h-1 overflow-hidden rounded-full bg-surface-3">
+          <div className="accent-gradient h-full transition-[width]" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="mb-3 flex items-center gap-3 text-xs text-muted" role="status" aria-label="Metadata lookup">
+      <span>{report ? `Metadata: ${summariseMatch(report)}${report.stopped ? ` · stopped: ${report.stopped}` : ""}` : "Metadata is looked up after each scan."}</span>
+      <button className="underline decoration-dotted hover:text-ink" onClick={() => void match(libraryId, true)}>Match unmatched items</button>
+    </div>
   );
 }
 
@@ -410,8 +441,11 @@ function AboutTab() {
         A local-first media center. Playback by libmpv, media analysis by FFmpeg. Licensed under the GNU GPL v3 or later.
       </p>
       <p className="mt-3 text-xs leading-relaxed text-faint">
-        This product uses the TMDB API but is not endorsed or certified by TMDB. TV data from TVmaze (CC BY-SA). Music data
-        from MusicBrainz and the Cover Art Archive.
+        This product uses the TMDB API but is not endorsed or certified by TMDB. TV data from{" "}
+        <a className="underline" href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>, licensed{" "}
+        <a className="underline" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>. Music data
+        from <a className="underline" href="https://musicbrainz.org" target="_blank" rel="noreferrer">MusicBrainz</a> (CC0) and the
+        Cover Art Archive. Metadata is cached locally and refreshed at most every two weeks.
       </p>
     </Card>
   );

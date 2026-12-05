@@ -182,7 +182,7 @@ pub(crate) fn parse_search(v: &Value, kind: LookupKind, img: &str) -> Vec<Candid
                 title: r[title_key].as_str()?.to_string(),
                 year: year_of(r[date_key].as_str()),
                 overview: non_empty(r["overview"].as_str()),
-                image_url: image(img, r["poster_path"].as_str(), "w342"),
+                image_url: image(img, r["poster_path"].as_str(), "w154"),
                 subtitle: None,
                 // TMDB orders by relevance and popularity; keep that order.
                 provider_score: Some(1.0 - i as f64 / n),

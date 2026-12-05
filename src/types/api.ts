@@ -346,3 +346,40 @@ export type ScanEvent =
   | { type: "progress"; libraryId: number; done: number; total: number; current: string }
   | { type: "finished"; report: ScanReport }
   | { type: "failed"; libraryId: number; message: string };
+
+export type LookupKind = "movie" | "show" | "album" | "artist";
+
+/** A provider search result (fix match). */
+export interface Candidate {
+  provider: string;
+  id: string;
+  kind: LookupKind;
+  title: string;
+  year: number | null;
+  overview: string | null;
+  imageUrl: string | null;
+  /** Artist credit for albums, disambiguation for artists. */
+  subtitle: string | null;
+  providerScore: number | null;
+}
+
+export type MatchOutcome =
+  | { type: "matched"; provider: string; id: string; title: string }
+  | { type: "no_match" }
+  | { type: "skipped"; reason: string };
+
+export interface MatchReport {
+  libraryId: number;
+  matched: number;
+  noMatch: number;
+  skipped: number;
+  errors: [string, string][];
+  cancelled: boolean;
+  /** Set when the run stopped early (offline, key rejected). */
+  stopped: string | null;
+}
+
+export type MetadataEvent =
+  | { type: "progress"; libraryId: number; done: number; total: number; current: string }
+  | { type: "finished"; libraryId: number; report: MatchReport }
+  | { type: "failed"; libraryId: number; message: string };

@@ -4,6 +4,7 @@
 mod app;
 mod browse;
 mod library;
+mod metadata;
 mod playback;
 mod settings;
 
@@ -30,6 +31,12 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         browse::scan_library,
         browse::cancel_scan,
         browse::running_scans,
+        metadata::match_library,
+        metadata::cancel_matching,
+        metadata::running_matches,
+        metadata::search_metadata,
+        metadata::apply_match,
+        metadata::refresh_item_metadata,
         playback::player_open,
         playback::player_state,
         playback::player_command,

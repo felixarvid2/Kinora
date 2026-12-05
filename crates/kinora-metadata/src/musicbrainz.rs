@@ -138,6 +138,11 @@ fn cover(cover_base: &str, release_group: &str) -> String {
     format!("{cover_base}/release-group/{release_group}/front-500")
 }
 
+/// A 250 px cover for search results.
+fn cover_thumbnail(cover_base: &str, release_group: &str) -> String {
+    format!("{cover_base}/release-group/{release_group}/front-250")
+}
+
 pub(crate) fn parse_album_search(v: &Value, cover_base: &str) -> Vec<Candidate> {
     v["release-groups"]
         .as_array()
@@ -151,7 +156,7 @@ pub(crate) fn parse_album_search(v: &Value, cover_base: &str) -> Vec<Candidate> 
                 title: r["title"].as_str()?.to_string(),
                 year: year_of(r["first-release-date"].as_str()),
                 overview: non_empty(r["primary-type"].as_str()),
-                image_url: Some(cover(cover_base, &id)),
+                image_url: Some(cover_thumbnail(cover_base, &id)),
                 subtitle: artist_credit(r),
                 provider_score: r["score"].as_f64().map(|s| s / 100.0),
                 id,
