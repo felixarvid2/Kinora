@@ -1,0 +1,567 @@
+//! The matcher end to end against a local HTTP server that serves recorded
+//! (TVmaze, MusicBrainz) and schema-conformant (TMDB) responses.
+
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use kinora_core::{AppPaths, LibraryKind};
+use kinora_db::{Database, FileRecord, ItemPlacement, ItemQuery};
+use kinora_metadata::http::Http;
+use kinora_metadata::musicbrainz::MusicBrainz;
+use kinora_metadata::tmdb::Tmdb;
+use kinora_metadata::tvmaze::Tvmaze;
+use kinora_metadata::{LookupKind, MatchOutcome, Matcher, ProviderConfig};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{FIXTURES}/{name}")).unwrap()
+}
+
+type Request = (String, HashMap<String, String>);
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<Request>>>);
+
+/// A minimal HTTP/1.1 server: exact path → (status, body). Each body may
+/// contain `{BASE}`, replaced by the server's own address, and recorded
+/// TVmaze image URLs are rewritten to point at the server.
+async fn serve(routes: Vec<(&str, u16, Vec<u8>)>) -> (String, Log) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let routes: HashMap<String, (u16, Vec<u8>)> = routes
+        .into_iter()
+        .map(|(p, s, b)| {
+            let text = String::from_utf8(b.clone())
+                .map(|t| {
+                    t.replace("{BASE}", &base)
+                        .replace("https://static.tvmaze.com", &base)
+                        .into_bytes()
+                })
+                .unwrap_or(b);
+            (p.to_string(), (s, text))
+        })
+        .collect();
+    let routes = Arc::new(routes);
+    let log = Log::default();
+    let log2 = log.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let routes = routes.clone();
+            let log = log2.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let head = String::from_utf8_lossy(&buf).to_string();
+                let mut lines = head.lines();
+                let target = lines
+                    .next()
+                    .unwrap_or("")
+                    .split(' ')
+                    .nth(1)
+                    .unwrap_or("/")
+                    .to_string();
+                let headers: HashMap<String, String> = lines
+                    .filter_map(|l| l.split_once(": "))
+                    .map(|(k, v)| (k.to_ascii_lowercase(), v.to_string()))
+                    .collect();
+                log.0.lock().unwrap().push((target.clone(), headers));
+                let path = target.split('?').next().unwrap_or("/");
+                let (status, body) = routes.get(path).cloned().unwrap_or((404, b"{}".to_vec()));
+                let ctype = if body.starts_with(&[0xFF, 0xD8]) {
+                    "image/jpeg"
+                } else {
+                    "application/json"
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(&body).await;
+            });
+        }
+    });
+    (base, log)
+}
+
+async fn setup(kind: LibraryKind) -> (Database, AppPaths, tempfile::TempDir, i64, i64) {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::at(tmp.path());
+    paths.ensure().unwrap();
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db.create_library("L", kind).await.unwrap().id;
+    let folder = db.add_library_folder(lib, "/media").await.unwrap().id;
+    (db, paths, tmp, lib, folder)
+}
+
+async fn add(db: &Database, lib: i64, folder: i64, path: &str, placement: ItemPlacement) -> i64 {
+    let f = db
+        .upsert_file(&FileRecord {
+            library_id: lib,
+            folder_id: Some(folder),
+            path: path.into(),
+            size_bytes: 1,
+            modified_at: 1,
+            kind: "video".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    db.place_file(lib, f, &placement).await.unwrap()
+}
+
+fn fast_http(db: &Database) -> Http {
+    let mut http = Http::new(Some(db.clone())).unwrap();
+    for p in ["tvmaze", "tmdb", "musicbrainz", "coverartarchive"] {
+        http = http.with_interval(p, Duration::ZERO);
+    }
+    http
+}
+
+fn episode(show: &str, s: i32, e: i32) -> ItemPlacement {
+    ItemPlacement::Episode {
+        show: show.into(),
+        show_year: None,
+        season: s,
+        episode: e,
+        episode_end: None,
+        title: None,
+    }
+}
+
+#[tokio::test]
+async fn tv_show_from_tvmaze_without_a_key() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Tv).await;
+    let e1 = add(
+        &db,
+        lib,
+        folder,
+        "/media/Northern.Lights.S01E01.mkv",
+        episode("Northern Lights", 1, 1),
+    )
+    .await;
+    let e2 = add(
+        &db,
+        lib,
+        folder,
+        "/media/Northern.Lights.S01E02.mkv",
+        episode("Northern Lights", 1, 2),
+    )
+    .await;
+    let show = db.item_detail(e1).await.unwrap().ancestors[0].id;
+
+    let (base, log) = serve(vec![
+        (
+            "/search/shows",
+            200,
+            fixture("tvmaze-search-northern-lights.json"),
+        ),
+        ("/shows/33046", 200, fixture("tvmaze-show-33046.json")),
+        (
+            "/uploads/images/original_untouched/133/333650.jpg",
+            200,
+            fixture("poster.jpg"),
+        ),
+        (
+            "/uploads/images/original_untouched/133/333870.jpg",
+            200,
+            fixture("poster.jpg"),
+        ),
+    ])
+    .await;
+    let mut m = Matcher::new(db.clone(), paths.clone(), ProviderConfig::default()).unwrap();
+    m.http = fast_http(&db);
+    m.tvmaze = Tvmaze::new(&base);
+
+    let report = m
+        .match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.matched, report.no_match, report.errors.len()),
+        (1, 0, 0),
+        "{report:?}"
+    );
+
+    let d = db.item_detail(show).await.unwrap();
+    assert_eq!(d.summary.title, "Northern Lights");
+    assert_eq!(d.summary.year, Some(2006));
+    assert_eq!(d.match_status, "matched");
+    assert_eq!(d.genres, ["Comedy", "Drama"], "stored sorted by name");
+    assert!(
+        d.external_ids
+            .iter()
+            .any(|x| x.provider == "tvmaze" && x.external_id == "33046")
+    );
+    assert!(
+        d.external_ids
+            .iter()
+            .any(|x| x.provider == "imdb" && x.external_id == "tt0497863")
+    );
+    assert!(
+        d.credits
+            .iter()
+            .any(|c| c.name == "Robson Green" && c.character.as_deref() == Some("Colin"))
+    );
+    assert_eq!(
+        db.item_detail(e1).await.unwrap().summary.title,
+        "The Holiday"
+    );
+    assert_eq!(
+        db.item_detail(e2).await.unwrap().summary.title,
+        "The Driver"
+    );
+    let season = db.item_detail(e1).await.unwrap().ancestors[1].id;
+    assert!(
+        db.item_detail(season)
+            .await
+            .unwrap()
+            .summary
+            .poster
+            .is_some(),
+        "season poster"
+    );
+
+    // Second run: nothing pending, and responses come from the cache.
+    let requests = log.0.lock().unwrap().len();
+    m.match_item(&db.match_target(show).await.unwrap())
+        .await
+        .unwrap();
+    let log_now: Vec<String> = log
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(t, _)| t.clone())
+        .collect();
+    assert_eq!(
+        log_now.len(),
+        requests,
+        "cached responses were fetched again: {log_now:?}"
+    );
+    assert!(
+        m.match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+            .await
+            .unwrap()
+            .matched
+            == 0
+    );
+}
+
+#[tokio::test]
+async fn movie_from_tmdb_with_v3_key_and_artwork() {
+    let (db, paths, tmp, lib, folder) = setup(LibraryKind::Movies).await;
+    let movie = add(
+        &db,
+        lib,
+        folder,
+        "/media/Arrival.2016.mkv",
+        ItemPlacement::Movie {
+            title: "Arrival".into(),
+            year: Some(2016),
+        },
+    )
+    .await;
+    let (base, log) = serve(vec![
+        (
+            "/3/search/movie",
+            200,
+            fixture("tmdb-search-movie-arrival.json"),
+        ),
+        ("/3/movie/329865", 200, fixture("tmdb-movie-329865.json")),
+        ("/img/w780/poster-arrival.jpg", 200, fixture("poster.jpg")),
+        (
+            "/img/w1280/backdrop-arrival.jpg",
+            200,
+            fixture("poster.jpg"),
+        ),
+    ])
+    .await;
+    let config = ProviderConfig {
+        tmdb_api_key: Some("secret-v3-key".into()),
+        language: "sv-SE".into(),
+        enabled: vec![],
+    };
+    let mut m = Matcher::new(db.clone(), paths.clone(), config).unwrap();
+    m.http = fast_http(&db);
+    m.tmdb = Some(
+        Tmdb::with_base(&format!("{base}/3"), "secret-v3-key", "sv-SE")
+            .with_image_base(&format!("{base}/img")),
+    );
+
+    let outcome = m
+        .match_item(&db.match_target(movie).await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&outcome, MatchOutcome::Matched { id, .. } if id == "329865"),
+        "{outcome:?}"
+    );
+    let d = db.item_detail(movie).await.unwrap();
+    assert_eq!(d.tagline.as_deref(), Some("Why are they here?"));
+    assert_eq!(
+        d.content_rating.as_deref(),
+        Some("11"),
+        "Swedish certification for sv-SE"
+    );
+    assert_eq!(d.genres, ["Drama", "Mystery", "Science Fiction"]);
+    assert_eq!(d.credits[0].name, "Denis Villeneuve");
+    let poster = d.summary.poster.expect("poster stored");
+    assert!(poster.starts_with("cache/artwork/"), "{poster}");
+    assert!(tmp.path().join(&poster).is_file());
+    assert!(d.summary.backdrop.is_some());
+
+    // The key goes to TMDB but never into the cache or anywhere else.
+    assert!(
+        log.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(t, _)| t.contains("api_key=secret-v3-key"))
+    );
+    let leaked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_cache WHERE request_key LIKE '%secret%' OR response LIKE '%secret%'")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(leaked, 0);
+}
+
+#[tokio::test]
+async fn tmdb_v4_token_is_sent_as_bearer_and_shows_get_episodes() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Tv).await;
+    let e1 = add(
+        &db,
+        lib,
+        folder,
+        "/media/Harbour.Watch.S01E01.mkv",
+        episode("Harbour Watch", 1, 1),
+    )
+    .await;
+    let (base, log) = serve(vec![
+        (
+            "/3/search/tv",
+            200,
+            fixture("tmdb-search-tv-harbour-watch.json"),
+        ),
+        ("/3/tv/90001", 200, fixture("tmdb-tv-90001.json")),
+        (
+            "/3/tv/90001/season/1",
+            200,
+            fixture("tmdb-tv-90001-season-1.json"),
+        ),
+        ("/img/w780/still-hw-101.jpg", 200, fixture("poster.jpg")),
+    ])
+    .await;
+    let token = "eyJhbGciOiJIUzI1NiJ9.test.token";
+    let config = ProviderConfig {
+        tmdb_api_key: Some(token.into()),
+        language: "en-US".into(),
+        enabled: vec![],
+    };
+    let mut m = Matcher::new(db.clone(), paths, config).unwrap();
+    m.http = fast_http(&db);
+    m.tmdb = Some(
+        Tmdb::with_base(&format!("{base}/3"), token, "en-US")
+            .with_image_base(&format!("{base}/img")),
+    );
+    let show = db.item_detail(e1).await.unwrap().ancestors[0].id;
+    m.match_item(&db.match_target(show).await.unwrap())
+        .await
+        .unwrap();
+
+    let ep = db.item_detail(e1).await.unwrap();
+    assert_eq!(ep.summary.title, "Low Water");
+    assert_eq!(
+        ep.summary.overview.as_deref(),
+        Some("A body washes ashore.")
+    );
+    assert!(
+        ep.summary.poster.is_some(),
+        "episode still stored as thumbnail"
+    );
+    let s = db.item_detail(show).await.unwrap();
+    assert_eq!(s.content_rating.as_deref(), Some("TV-14"));
+    assert_eq!(s.credits[0].role, "creator");
+    for (target, headers) in log
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(t, _)| t.starts_with("/3/"))
+    {
+        assert!(!target.contains("api_key"), "{target}");
+        assert_eq!(
+            headers.get("authorization").map(String::as_str),
+            Some(&*format!("Bearer {token}"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn album_from_musicbrainz_with_cover() {
+    let (db, paths, tmp, lib, folder) = setup(LibraryKind::Music).await;
+    let track = add(
+        &db,
+        lib,
+        folder,
+        "/media/Radiohead/OK Computer/01 Airbag.flac",
+        ItemPlacement::Track {
+            artist: "Radiohead".into(),
+            album: "OK Computer".into(),
+            year: None,
+            disc: None,
+            track: Some(1),
+            title: "Airbag".into(),
+            genre: None,
+        },
+    )
+    .await;
+    let album = db.item_detail(track).await.unwrap().ancestors[1].id;
+    let (base, _log) = serve(vec![
+        (
+            "/ws/2/release-group",
+            200,
+            fixture("mb-search-ok-computer.json"),
+        ),
+        (
+            "/ws/2/release-group/b1392450-e666-3926-a536-22c65f834433",
+            200,
+            fixture("mb-release-group-ok-computer.json"),
+        ),
+        (
+            "/release-group/b1392450-e666-3926-a536-22c65f834433/front-500",
+            200,
+            fixture("poster.jpg"),
+        ),
+    ])
+    .await;
+    let mut m = Matcher::new(db.clone(), paths, ProviderConfig::default()).unwrap();
+    m.http = fast_http(&db);
+    m.musicbrainz = MusicBrainz::new(&format!("{base}/ws/2"), &base);
+    let outcome = m
+        .match_item(&db.match_target(album).await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Matched { .. }),
+        "{outcome:?}"
+    );
+    let d = db.item_detail(album).await.unwrap();
+    assert_eq!(d.summary.year, Some(1997));
+    assert!(
+        d.genres.contains(&"Alternative Rock".to_string()),
+        "{:?}",
+        d.genres
+    );
+    let cover = d.summary.poster.expect("cover stored");
+    assert!(tmp.path().join(cover).is_file());
+}
+
+#[tokio::test]
+async fn no_match_is_recorded_and_offline_stops_without_marking() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Tv).await;
+    add(
+        &db,
+        lib,
+        folder,
+        "/media/Zzqx.S01E01.mkv",
+        episode("Zzqx Nonexistent Show", 1, 1),
+    )
+    .await;
+
+    // Search returns nothing → the item is marked failed and not retried.
+    let (base, _) = serve(vec![("/search/shows", 200, b"[]".to_vec())]).await;
+    let mut m = Matcher::new(db.clone(), paths.clone(), ProviderConfig::default()).unwrap();
+    m.http = fast_http(&db);
+    m.tvmaze = Tvmaze::new(&base);
+    let r = m
+        .match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    assert_eq!(r.no_match, 1);
+    assert!(db.match_targets(lib, false).await.unwrap().is_empty());
+    let cached: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_cache")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(cached, 0, "an empty search result must not be cached");
+
+    // Unreachable service → the run stops and the item stays pending for a retry.
+    let mut m = Matcher::new(db.clone(), paths, ProviderConfig::default()).unwrap();
+    m.http = fast_http(&db);
+    m.tvmaze = Tvmaze::new("http://127.0.0.1:9");
+    let r = m
+        .match_library(lib, true, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    assert!(r.stopped.is_some(), "{r:?}");
+    assert_eq!(db.match_targets(lib, true).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn movies_without_a_tmdb_key_are_skipped_not_failed() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Movies).await;
+    let movie = add(
+        &db,
+        lib,
+        folder,
+        "/media/Heat.1995.mkv",
+        ItemPlacement::Movie {
+            title: "Heat".into(),
+            year: Some(1995),
+        },
+    )
+    .await;
+    let m = Matcher::new(db.clone(), paths, ProviderConfig::default()).unwrap();
+    assert!(m.provider_for(LookupKind::Movie).is_none());
+    let outcome = m
+        .match_item(&db.match_target(movie).await.unwrap())
+        .await
+        .unwrap();
+    assert!(matches!(outcome, MatchOutcome::Skipped { .. }));
+    // Still pending, so adding a key later matches it.
+    assert_eq!(db.match_targets(lib, false).await.unwrap().len(), 1);
+    let items = db.list_items(&ItemQuery::default()).await.unwrap();
+    assert_eq!(items[0].title, "Heat");
+}
+
+/// Real services. Run with `cargo test -p kinora-metadata -- --ignored`.
+#[tokio::test]
+#[ignore = "talks to the real TVmaze and MusicBrainz APIs"]
+async fn live_tvmaze_and_musicbrainz() {
+    let (db, paths, _tmp, _lib, _folder) = setup(LibraryKind::Tv).await;
+    let m = Matcher::new(db, paths, ProviderConfig::default()).unwrap();
+    let shows = m
+        .search(LookupKind::Show, "Northern Lights", Some(2006), None)
+        .await
+        .unwrap();
+    assert_eq!(shows[0].id, "33046", "{shows:?}");
+    let albums = m
+        .search(LookupKind::Album, "OK Computer", None, Some("Radiohead"))
+        .await
+        .unwrap();
+    assert_eq!(
+        albums[0].id, "b1392450-e666-3926-a536-22c65f834433",
+        "{albums:?}"
+    );
+    let details = m
+        .details("musicbrainz", LookupKind::Album, &albums[0].id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(details.meta.year, Some(1997));
+}

@@ -9,6 +9,7 @@ mod browse;
 mod error;
 mod libraries;
 mod media;
+mod metadata;
 mod models;
 mod playback;
 mod settings;
@@ -27,6 +28,7 @@ pub use browse::{
 };
 pub use error::{DbError, DbResult};
 pub use media::{FileRecord, ItemPlacement, KnownFile, StreamRecord, SubtitleRecord, sort_title};
+pub use metadata::{CreditInput, ItemMetadata, MatchTarget, NumberedChild, SelectedArtwork};
 pub use models::*;
 pub use playback::PositionUpdate;
 
@@ -114,10 +116,15 @@ pub(crate) fn now() -> i64 {
 mod tests {
     use super::*;
 
+    /// The newest embedded migration.
+    pub(crate) fn latest_schema() -> i64 {
+        crate::MIGRATOR.iter().map(|m| m.version).max().unwrap()
+    }
+
     #[tokio::test]
     async fn migrations_apply_on_fresh_database() {
         let db = Database::open_in_memory().await.unwrap();
-        assert_eq!(db.schema_version().await.unwrap(), 1);
+        assert_eq!(db.schema_version().await.unwrap(), latest_schema());
         let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
             .fetch_one(db.pool())
             .await
@@ -131,7 +138,7 @@ mod tests {
         let path = dir.path().join("lib.db");
         Database::open(&path).await.unwrap().close().await;
         let db = Database::open(&path).await.unwrap();
-        assert_eq!(db.schema_version().await.unwrap(), 1);
+        assert_eq!(db.schema_version().await.unwrap(), latest_schema());
     }
 
     #[tokio::test]

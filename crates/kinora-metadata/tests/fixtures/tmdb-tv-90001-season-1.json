@@ -1,0 +1,4 @@
+{"id":5001,"name":"Season 1","season_number":1,"poster_path":"/poster-hw-s1.jpg","episodes":[
+ {"id":7001,"season_number":1,"episode_number":1,"name":"Low Water","overview":"A body washes ashore.","air_date":"2019-03-04","runtime":58,"vote_average":7.5,"still_path":"/still-hw-101.jpg"},
+ {"id":7002,"season_number":1,"episode_number":2,"name":"Spring Tide","overview":"The harbour master lies.","air_date":"2019-03-11","runtime":57,"vote_average":7.8,"still_path":"/still-hw-102.jpg"}
+]}

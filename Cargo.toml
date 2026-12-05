@@ -5,7 +5,7 @@ members = [
     "crates/kinora-db",
     "crates/kinora-media",
     "crates/kinora-library",
-    # "crates/kinora-metadata",
+    "crates/kinora-metadata",
     "crates/kinora-playback",
     "src-tauri",
 ]

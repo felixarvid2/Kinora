@@ -1,0 +1,8 @@
+{"id":90001,"name":"Harbour Watch","original_name":"Harbour Watch","first_air_date":"2019-03-04","tagline":"Every storm has a story.",
+ "overview":"A coastguard station on a stormy island.","vote_average":7.9,"poster_path":"/poster-hw.jpg","backdrop_path":"/backdrop-hw.jpg",
+ "genres":[{"id":18,"name":"Drama"},{"id":80,"name":"Crime"}],
+ "created_by":[{"id":4242,"name":"Maren Holt"}],
+ "seasons":[{"season_number":1,"name":"Season 1","overview":"","poster_path":"/poster-hw-s1.jpg","air_date":"2019-03-04","episode_count":2}],
+ "credits":{"cast":[{"id":777,"name":"Ola Strand","character":"Erik","order":0}],"crew":[]},
+ "external_ids":{"imdb_id":"tt9990001","tvdb_id":390001},
+ "content_ratings":{"results":[{"iso_3166_1":"US","rating":"TV-14"}]}}

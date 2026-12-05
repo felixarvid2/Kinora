@@ -602,8 +602,11 @@ async fn find_or_create(
         }
         "movie" => {
             sqlx::query_scalar(
-                "SELECT id FROM media_items WHERE library_id = ? AND kind = 'movie' AND title = ? COLLATE NOCASE
-                 AND COALESCE(year, -1) = COALESCE(?, -1)",
+                "SELECT id FROM media_items i WHERE library_id = ?1 AND kind = 'movie' AND (
+                   (title = ?2 COLLATE NOCASE AND COALESCE(year, -1) = COALESCE(?3, -1))
+                   OR EXISTS (SELECT 1 FROM item_aliases a WHERE a.item_id = i.id AND a.alias = ?2
+                              AND COALESCE(a.year, -1) = COALESCE(?3, -1)))
+                 LIMIT 1",
             )
             .bind(library_id)
             .bind(k.title)
@@ -613,7 +616,10 @@ async fn find_or_create(
         }
         _ => {
             sqlx::query_scalar(
-                "SELECT id FROM media_items WHERE library_id = ? AND kind = ? AND parent_id IS ? AND title = ? COLLATE NOCASE",
+                "SELECT id FROM media_items i WHERE library_id = ?1 AND kind = ?2 AND parent_id IS ?3 AND (
+                   title = ?4 COLLATE NOCASE
+                   OR EXISTS (SELECT 1 FROM item_aliases a WHERE a.item_id = i.id AND a.alias = ?4))
+                 ORDER BY title = ?4 COLLATE NOCASE DESC LIMIT 1",
             )
             .bind(library_id)
             .bind(k.kind)

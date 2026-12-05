@@ -1,0 +1,408 @@
+//! Storage for online metadata: the provider response cache, applying
+//! matched metadata to items (respecting the user's locked fields) and the
+//! queries the matcher needs.
+
+use serde::{Deserialize, Serialize};
+use sqlx::SqliteConnection;
+
+use crate::media::sort_title;
+use crate::{Database, DbError, DbResult, now};
+
+/// Metadata for one item, as a provider delivered it. `None` leaves a field
+/// unchanged; locked fields are never touched.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ItemMetadata {
+    pub title: Option<String>,
+    pub original_title: Option<String>,
+    pub year: Option<i64>,
+    pub release_date: Option<String>,
+    pub overview: Option<String>,
+    pub tagline: Option<String>,
+    pub rating: Option<f64>,
+    pub content_rating: Option<String>,
+    pub genres: Option<Vec<String>>,
+    /// Replaces existing credits when non-empty.
+    pub credits: Vec<CreditInput>,
+    /// (provider, id) pairs, e.g. ("tmdb", "603"), ("imdb", "tt0133093").
+    pub external_ids: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreditInput {
+    pub name: String,
+    /// actor, director, writer, producer, composer, creator or artist.
+    pub role: String,
+    pub character: Option<String>,
+    /// The person's id at `provider`, so the same person is stored once.
+    pub provider: Option<String>,
+    pub external_id: Option<String>,
+}
+
+/// An item the matcher should look up.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct MatchTarget {
+    pub id: i64,
+    pub library_id: i64,
+    pub kind: String,
+    pub title: String,
+    pub year: Option<i64>,
+    /// The artist, for albums.
+    pub parent_title: Option<String>,
+}
+
+/// A child of a show (season or episode) addressed by its numbers.
+/// The selected artwork of one kind for an item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectedArtwork {
+    pub source: String,
+    pub remote_url: Option<String>,
+    /// Relative to the data folder.
+    pub local_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct NumberedChild {
+    pub id: i64,
+    pub kind: String,
+    pub season_number: Option<i64>,
+    pub episode_number: Option<i64>,
+}
+
+/// Keep an item's current title (and year) as an alias before renaming it,
+/// so that files named the old way still find the item.
+pub(crate) async fn remember_alias(conn: &mut SqliteConnection, item_id: i64) -> DbResult<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO item_aliases (item_id, alias, year)
+         SELECT id, title, year FROM media_items WHERE id = ? AND kind IN ('movie','show','artist','album')",
+    )
+    .bind(item_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+impl Database {
+    /// A cached provider response, if present and not expired.
+    pub async fn cache_get(&self, provider: &str, key: &str) -> DbResult<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT response FROM metadata_cache WHERE provider = ? AND request_key = ? AND expires_at > ?",
+        )
+        .bind(provider)
+        .bind(key)
+        .bind(now())
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    pub async fn cache_put(
+        &self,
+        provider: &str,
+        key: &str,
+        response: &str,
+        ttl_secs: i64,
+    ) -> DbResult<()> {
+        let ts = now();
+        sqlx::query(
+            "INSERT INTO metadata_cache (provider, request_key, response, fetched_at, expires_at) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(provider, request_key) DO UPDATE SET response = excluded.response,
+                 fetched_at = excluded.fetched_at, expires_at = excluded.expires_at",
+        )
+        .bind(provider)
+        .bind(key)
+        .bind(response)
+        .bind(ts)
+        .bind(ts + ttl_secs)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Drop expired cache entries. Returns how many were removed.
+    pub async fn cache_purge_expired(&self) -> DbResult<u64> {
+        Ok(
+            sqlx::query("DELETE FROM metadata_cache WHERE expires_at <= ?")
+                .bind(now())
+                .execute(&self.pool)
+                .await?
+                .rows_affected(),
+        )
+    }
+
+    /// Items the matcher should look up: movies, shows, albums and artists
+    /// that are unmatched and were not tried yet (or every unmatched or failed
+    /// one with `retry`).
+    pub async fn match_targets(&self, library_id: i64, retry: bool) -> DbResult<Vec<MatchTarget>> {
+        Ok(sqlx::query_as(
+            "SELECT i.id, i.library_id, i.kind, i.title, i.year, p.title AS parent_title
+             FROM media_items i LEFT JOIN media_items p ON p.id = i.parent_id
+             WHERE i.library_id = ?1 AND i.kind IN ('movie','show','album','artist')
+               AND (i.match_status = 'unmatched' AND (i.match_attempted_at IS NULL OR ?2)
+                    OR (?2 AND i.match_status = 'failed'))
+             ORDER BY i.added_at DESC",
+        )
+        .bind(library_id)
+        .bind(retry)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// One item as a match target, for a manual refresh or fix-match.
+    pub async fn match_target(&self, item_id: i64) -> DbResult<MatchTarget> {
+        sqlx::query_as(
+            "SELECT i.id, i.library_id, i.kind, i.title, i.year, p.title AS parent_title
+             FROM media_items i LEFT JOIN media_items p ON p.id = i.parent_id WHERE i.id = ?",
+        )
+        .bind(item_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| DbError::not_found("item", item_id))
+    }
+
+    /// Record that matching ran for an item and how it ended
+    /// (`matched`, `failed` or `unmatched` to try again later).
+    pub async fn mark_match_attempt(&self, item_id: i64, status: &str) -> DbResult<()> {
+        sqlx::query(
+            "UPDATE media_items SET match_status = CASE WHEN match_status = 'manual' THEN 'manual' ELSE ?1 END,
+                 match_attempted_at = ?2 WHERE id = ?3",
+        )
+        .bind(status)
+        .bind(now())
+        .bind(item_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Seasons and episodes below a show, by number.
+    pub async fn numbered_children(&self, show_id: i64) -> DbResult<Vec<NumberedChild>> {
+        Ok(sqlx::query_as(
+            "SELECT id, kind, season_number, episode_number FROM media_items WHERE parent_id = ?1 AND kind = 'season'
+             UNION ALL
+             SELECT e.id, e.kind, e.season_number, e.episode_number FROM media_items e
+               JOIN media_items s ON s.id = e.parent_id WHERE s.parent_id = ?1 AND e.kind = 'episode'",
+        )
+        .bind(show_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// The item's id at a provider, if it has been matched there.
+    pub async fn external_id(&self, item_id: i64, provider: &str) -> DbResult<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT external_id FROM external_ids WHERE item_id = ? AND provider = ?",
+        )
+        .bind(item_id)
+        .bind(provider)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Where the selected image of `kind` came from (`generated`, `local`, a
+    /// provider name or `user`), if there is one.
+    pub async fn artwork_source(&self, item_id: i64, kind: &str) -> DbResult<Option<String>> {
+        Ok(self
+            .selected_artwork(item_id, kind)
+            .await?
+            .map(|a| a.source))
+    }
+
+    /// The selected image of `kind`: source, remote URL and local path.
+    pub async fn selected_artwork(
+        &self,
+        item_id: i64,
+        kind: &str,
+    ) -> DbResult<Option<SelectedArtwork>> {
+        let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT source, remote_url, local_path FROM artwork WHERE item_id = ? AND kind = ? AND is_selected = 1",
+        )
+        .bind(item_id)
+        .bind(kind)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|(source, remote_url, local_path)| SelectedArtwork {
+            source,
+            remote_url,
+            local_path,
+        }))
+    }
+
+    /// Apply provider metadata to an item. Fields the user locked are left
+    /// alone; a changed title keeps the old one as an alias. With
+    /// `matched = true` the item is marked as matched.
+    pub async fn apply_metadata(
+        &self,
+        item_id: i64,
+        m: &ItemMetadata,
+        matched: bool,
+    ) -> DbResult<()> {
+        let mut tx = self.write_tx().await?;
+        let locked: String =
+            sqlx::query_scalar("SELECT locked_fields FROM media_items WHERE id = ?")
+                .bind(item_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| DbError::not_found("item", item_id))?;
+        let locked: Vec<String> = serde_json::from_str(&locked).unwrap_or_default();
+        let free = |f: &str| !locked.iter().any(|l| l == f);
+
+        if let Some(t) = m.title.as_deref().map(str::trim).filter(|t| !t.is_empty())
+            && free("title")
+        {
+            let current: String = sqlx::query_scalar("SELECT title FROM media_items WHERE id = ?")
+                .bind(item_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            if current != t {
+                remember_alias(&mut tx, item_id).await?;
+                sqlx::query("UPDATE media_items SET title = ?, sort_title = ? WHERE id = ?")
+                    .bind(t)
+                    .bind(sort_title(t))
+                    .bind(item_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        macro_rules! set {
+            ($field:ident, $col:literal) => {
+                if let Some(v) = &m.$field
+                    && free($col)
+                {
+                    // Keep the old year as part of the alias before changing it.
+                    if $col == "year" {
+                        remember_alias(&mut tx, item_id).await?;
+                    }
+                    sqlx::query(concat!(
+                        "UPDATE media_items SET ",
+                        $col,
+                        " = ? WHERE id = ?"
+                    ))
+                    .bind(v.clone())
+                    .bind(item_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            };
+        }
+        set!(original_title, "original_title");
+        set!(year, "year");
+        set!(release_date, "release_date");
+        set!(overview, "overview");
+        set!(tagline, "tagline");
+        set!(rating, "rating");
+        set!(content_rating, "content_rating");
+
+        if let Some(genres) = &m.genres
+            && free("genres")
+            && !genres.is_empty()
+        {
+            sqlx::query("DELETE FROM item_genres WHERE item_id = ?")
+                .bind(item_id)
+                .execute(&mut *tx)
+                .await?;
+            for g in genres.iter().map(|g| g.trim()).filter(|g| !g.is_empty()) {
+                sqlx::query("INSERT OR IGNORE INTO genres (name) VALUES (?)")
+                    .bind(g)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("INSERT OR IGNORE INTO item_genres (item_id, genre_id) SELECT ?, id FROM genres WHERE name = ?")
+                    .bind(item_id)
+                    .bind(g)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+
+        if !m.credits.is_empty() && free("credits") {
+            sqlx::query("DELETE FROM credits WHERE item_id = ?")
+                .bind(item_id)
+                .execute(&mut *tx)
+                .await?;
+            for (position, c) in m.credits.iter().enumerate() {
+                let person: i64 = match (&c.provider, &c.external_id) {
+                    (Some(p), Some(x)) => {
+                        sqlx::query_scalar(
+                            "INSERT INTO people (name, provider, external_id) VALUES (?, ?, ?)
+                             ON CONFLICT(provider, external_id) DO UPDATE SET name = excluded.name RETURNING id",
+                        )
+                        .bind(&c.name)
+                        .bind(p)
+                        .bind(x)
+                        .fetch_one(&mut *tx)
+                        .await?
+                    }
+                    _ => {
+                        let existing: Option<i64> =
+                            sqlx::query_scalar("SELECT id FROM people WHERE name = ? AND provider IS NULL")
+                                .bind(&c.name)
+                                .fetch_optional(&mut *tx)
+                                .await?;
+                        match existing {
+                            Some(id) => id,
+                            None => {
+                                sqlx::query_scalar("INSERT INTO people (name) VALUES (?) RETURNING id")
+                                    .bind(&c.name)
+                                    .fetch_one(&mut *tx)
+                                    .await?
+                            }
+                        }
+                    }
+                };
+                sqlx::query(
+                    "INSERT OR IGNORE INTO credits (item_id, person_id, role, character, position) VALUES (?, ?, ?, ?, ?)",
+                )
+                .bind(item_id)
+                .bind(person)
+                .bind(&c.role)
+                .bind(&c.character)
+                .bind(position as i64)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+
+        for (provider, id) in &m.external_ids {
+            sqlx::query(
+                "INSERT INTO external_ids (item_id, provider, external_id) VALUES (?, ?, ?)
+                 ON CONFLICT(item_id, provider) DO UPDATE SET external_id = excluded.external_id",
+            )
+            .bind(item_id)
+            .bind(provider)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        let ts = now();
+        sqlx::query(
+            "UPDATE media_items SET metadata_updated_at = ?1, updated_at = ?1, match_attempted_at = ?1,
+                 match_status = CASE WHEN ?2 AND match_status <> 'manual' THEN 'matched' ELSE match_status END
+             WHERE id = ?3",
+        )
+        .bind(ts)
+        .bind(matched)
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Forget a match: drop external ids and mark the item unmatched so it
+    /// can be matched again (fix match). Edited fields stay as they are.
+    pub async fn clear_match(&self, item_id: i64) -> DbResult<()> {
+        let mut tx = self.write_tx().await?;
+        sqlx::query("DELETE FROM external_ids WHERE item_id = ?")
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE media_items SET match_status = CASE WHEN match_status = 'manual' THEN 'manual' ELSE 'unmatched' END,
+                 match_attempted_at = NULL WHERE id = ?",
+        )
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}

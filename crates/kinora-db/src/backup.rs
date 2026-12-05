@@ -70,7 +70,10 @@ mod tests {
             .unwrap();
         let dest = dir.path().join("backup.db");
         db.backup_to(&dest).await.unwrap();
-        assert_eq!(Database::verify_backup(&dest).await.unwrap(), 1);
+        assert_eq!(
+            Database::verify_backup(&dest).await.unwrap(),
+            crate::tests::latest_schema()
+        );
         let restored = Database::open(&dest).await.unwrap();
         assert_eq!(restored.list_libraries().await.unwrap().len(), 1);
         assert!(db.backup_to(&dest).await.is_err(), "refuses to overwrite");

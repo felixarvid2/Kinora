@@ -352,6 +352,7 @@ impl Database {
             if t.is_empty() {
                 return Err(DbError::Invalid("title must not be empty".into()));
             }
+            crate::metadata::remember_alias(&mut tx, id).await?;
             sqlx::query("UPDATE media_items SET title = ?, sort_title = ? WHERE id = ?")
                 .bind(t)
                 .bind(sort_title(t))
