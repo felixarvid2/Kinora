@@ -244,7 +244,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
         emit("library://scan", { type: "started", libraryId: library.id });
         lib.populate(library.id, library.kind);
         setTimeout(() => {
-          emit("library://scan", { type: "finished", report: { libraryId: library.id, added: 12, updated: 0, unchanged: 0, missing: 0, restored: 0, thumbnails: 0, removedItems: 0, errors: [], cancelled: false, durationMs: 800 } });
+          emit("library://scan", { type: "finished", report: { libraryId: library.id, added: 12, updated: 0, unchanged: 0, missing: 0, restored: 0, thumbnails: 0, localArtwork: 0, removedItems: 0, errors: [], cancelled: false, durationMs: 800 } });
           emit("library://changed", library.id);
         }, 600);
       }
@@ -348,7 +348,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(["Drama", "Mystery"]);
     case "scan_library":
       emit("library://scan", { type: "started", libraryId: args.id });
-      setTimeout(() => emit("library://scan", { type: "finished", report: { libraryId: args.id, added: 0, updated: 0, unchanged: 8, missing: 0, restored: 0, thumbnails: 0, removedItems: 0, errors: [], cancelled: false, durationMs: 300 } }), 400);
+      setTimeout(() => emit("library://scan", { type: "finished", report: { libraryId: args.id, added: 0, updated: 0, unchanged: 8, missing: 0, restored: 0, thumbnails: 0, localArtwork: 0, removedItems: 0, errors: [], cancelled: false, durationMs: 300 } }), 400);
       return r(true);
     case "cancel_scan":
       return r(false);

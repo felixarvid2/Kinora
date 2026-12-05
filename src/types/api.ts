@@ -337,6 +337,8 @@ export interface ScanReport {
   missing: number;
   restored: number;
   thumbnails: number;
+  /** Images found next to the media. */
+  localArtwork: number;
   removedItems: number;
   errors: [string, string][];
   cancelled: boolean;

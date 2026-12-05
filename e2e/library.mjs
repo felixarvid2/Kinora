@@ -70,6 +70,7 @@ try {
   results.seasonText = await text();
   await shot("season");
   const movie = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok[0];
+  results.moviePoster = movie.poster;
   await go(`#/item/${movie.id}`);
   results.movieText = await text();
   await shot("movie");
@@ -168,6 +169,7 @@ if (!/2006/.test(results.showText ?? "") || !/tvmaze: 33046/.test(results.showTe
 if (!results.showPoster?.ok || !/artwork/.test(results.showPoster.src)) fail("downloaded show poster did not load");
 if (!/Northern Lights[\s\S]*TVmaze/i.test(results.fixMatchText ?? "")) fail("fix-match dialog did not list TVmaze results");
 if (!/Not matched with an online source yet/.test(results.movieText ?? "")) fail("unmatched movie lacks the match hint");
+if (!/^cache\/artwork\/local\/\d+-poster\.jpg$/.test(results.moviePoster ?? "")) fail("poster.jpg next to the movie was not used");
 if (!results.player || results.player.idle || !results.player.position) fail("Play button did not start playback");
 if (!results.history?.[0]?.itemId) fail("history entry not linked to the library item");
 if (!/Continue watching/.test(results.homeText ?? "")) fail("home page lacks Continue watching");

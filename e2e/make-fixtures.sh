@@ -7,4 +7,6 @@ mk "Movies/Harbour Lights (2019)/Harbour Lights (2019).mkv" 8 440
 mk "Movies/Paper.Satellites.2016.1080p.BluRay.x264.mkv" 6 550
 mk "TV/Northern Lights/Season 01/Northern.Lights.S01E01.Pilot.mkv" 5 330
 mk "TV/Northern Lights/Season 01/Northern.Lights.S01E02.mkv" 5 360
+# Local artwork next to a movie (poster.jpg), as Kodi/Plex/Jellyfin read it.
+ffmpeg -loglevel error -y -f lavfi -i "color=c=0x1d6f6a:s=400x600" -frames:v 1 "$dir/media/Movies/Harbour Lights (2019)/poster.jpg"
 mkdir -p "$dir/data"

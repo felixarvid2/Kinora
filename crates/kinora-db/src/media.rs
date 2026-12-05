@@ -517,6 +517,47 @@ impl Database {
         Ok(())
     }
 
+    /// One present file per playable item of a library, with its parent and
+    /// grandparent (season and show, album and artist), for finding artwork
+    /// stored next to the media.
+    pub async fn artwork_sources(&self, library_id: i64) -> DbResult<Vec<ArtworkSource>> {
+        let rows: Vec<ArtworkSourceRow> = sqlx::query_as(
+            "SELECT i.id, i.kind, MIN(f.path), p.id, p.kind, p.season_number, g.id, g.kind
+             FROM media_items i
+             JOIN media_item_files m ON m.item_id = i.id
+             JOIN media_files f ON f.id = m.file_id AND f.missing_since IS NULL
+             LEFT JOIN media_items p ON p.id = i.parent_id
+             LEFT JOIN media_items g ON g.id = p.parent_id
+             WHERE i.library_id = ? AND i.kind IN ('movie', 'video', 'episode', 'track')
+             GROUP BY i.id",
+        )
+        .bind(library_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    item_id,
+                    kind,
+                    path,
+                    parent_id,
+                    parent_kind,
+                    parent_season,
+                    grand_id,
+                    grand_kind,
+                )| ArtworkSource {
+                    item_id,
+                    kind,
+                    path,
+                    parent: parent_id.zip(parent_kind),
+                    parent_season,
+                    grandparent: grand_id.zip(grand_kind),
+                },
+            )
+            .collect())
+    }
+
     /// Items with no selected image of `kind`, for thumbnail generation.
     pub async fn items_without_artwork(
         &self,
@@ -684,4 +725,28 @@ async fn add_genre(conn: &mut SqliteConnection, item_id: i64, name: &str) -> DbR
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+type ArtworkSourceRow = (
+    i64,
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+);
+
+/// A playable item's file and its containers; see [`Database::artwork_sources`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtworkSource {
+    pub item_id: i64,
+    pub kind: String,
+    pub path: String,
+    /// (id, kind) of the season or album.
+    pub parent: Option<(i64, String)>,
+    pub parent_season: Option<i64>,
+    /// (id, kind) of the show or artist.
+    pub grandparent: Option<(i64, String)>,
 }

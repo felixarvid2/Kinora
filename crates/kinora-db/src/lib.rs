@@ -30,7 +30,9 @@ pub use browse::{
 };
 pub use error::{DbError, DbResult};
 pub use lists::{CollectionSummary, LocationEntry, PlaylistEntry, PlaylistSummary};
-pub use media::{FileRecord, ItemPlacement, KnownFile, StreamRecord, SubtitleRecord, sort_title};
+pub use media::{
+    ArtworkSource, FileRecord, ItemPlacement, KnownFile, StreamRecord, SubtitleRecord, sort_title,
+};
 pub use metadata::{CreditInput, ItemMetadata, MatchTarget, NumberedChild, SelectedArtwork};
 pub use models::*;
 pub use playback::PositionUpdate;

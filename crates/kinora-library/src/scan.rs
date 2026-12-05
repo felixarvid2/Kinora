@@ -42,6 +42,8 @@ pub struct ScanReport {
     pub missing: usize,
     pub restored: usize,
     pub thumbnails: usize,
+    /// Images found next to the media and stored.
+    pub local_artwork: usize,
     pub removed_items: u64,
     /// Files that could not be read, with the reason.
     pub errors: Vec<(String, String)>,
@@ -108,6 +110,15 @@ pub async fn scan_library(
         scan_folder(db, library.kind, folder, options, &mut report, progress).await?;
     }
 
+    if !report.cancelled {
+        let roots = library
+            .folders
+            .iter()
+            .map(|f| PathBuf::from(&f.path))
+            .collect();
+        report.local_artwork =
+            crate::artwork::apply_local_artwork(db, paths, library_id, roots).await?;
+    }
     if options.generate_thumbnails && !report.cancelled && library.kind != LibraryKind::Music {
         report.thumbnails = generate_thumbnails(db, paths, library_id, options).await?;
     }
