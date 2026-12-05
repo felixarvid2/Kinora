@@ -9,7 +9,7 @@ use tauri::{AppHandle, State};
 use crate::playback::{OpenResult, PlaybackService, QueueView, Step};
 use crate::{AppState, CommandError, CommandResult};
 
-fn entry(row: QueueRow) -> QueueEntry {
+pub(crate) fn entry(row: QueueRow) -> QueueEntry {
     QueueEntry {
         subtitle: row.subtitle(),
         item_id: Some(row.item_id),

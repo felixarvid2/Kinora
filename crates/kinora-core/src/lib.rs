@@ -5,6 +5,7 @@
 
 pub mod error;
 pub mod logging;
+pub mod m3u;
 pub mod media_kind;
 pub mod paths;
 pub mod settings;

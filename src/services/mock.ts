@@ -4,6 +4,7 @@
 
 import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import * as lib from "./mockLibrary";
+import { listCommand, playlistQueue, resetLists } from "./mockLists";
 
 type Handler = (payload: unknown) => void;
 const listeners = new Map<string, Set<Handler>>();
@@ -291,6 +292,22 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: path, resume: args.resume, fromQueue: true });
     }
+    case "play_playlist": {
+      const entries = playlistQueue(Number(args.id));
+      if (!entries.length) throw { kind: "invalid", message: "invalid data: the playlist has nothing that can be played" };
+      const start = Math.min(Number(args.start ?? 0), entries.length - 1);
+      queue = { entries, current: start, repeat: "off", hasNext: start + 1 < entries.length, hasPrevious: start > 0 };
+      emit("player://queue", queue);
+      return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
+    }
+    case "play_items": {
+      const entries = (args.ids as number[]).map((id) => lib.detail(id)).filter((d) => d.files[0]).map((d) => ({ itemId: d.id, location: d.files[0]!.path, title: d.title, subtitle: d.parentTitle, kind: d.kind, durationMs: d.runtimeMs }));
+      if (!entries.length) throw { kind: "not_found", message: "nothing to play" };
+      const start = Math.min(Number(args.start ?? 0), entries.length - 1);
+      queue = { entries, current: start, repeat: "off", hasNext: start + 1 < entries.length, hasPrevious: start > 0 };
+      emit("player://queue", queue);
+      return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
+    }
     case "queue_state":
       return r(queue);
     case "queue_add": {
@@ -371,8 +388,11 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(db.positions.slice(0, Number(args.limit ?? 20)));
     case "playable_extensions":
       return r(["mkv", "mp4", "avi", "mov", "webm", "mp3", "flac"]);
-    default:
+    default: {
+      const v = listCommand(command_, args);
+      if (v !== undefined) return r(v);
       throw { kind: "internal", message: `mock backend has no command ${command_}` };
+    }
   }
 }
 
@@ -385,6 +405,7 @@ export function resetMock() {
   db.snapshot = null;
   db.nextId = 1;
   lib.reset();
+  resetLists();
   if (ticker) clearInterval(ticker);
   ticker = null;
 }

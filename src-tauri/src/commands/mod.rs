@@ -4,6 +4,7 @@
 mod app;
 mod browse;
 mod library;
+mod lists;
 mod metadata;
 mod playback;
 mod queue;
@@ -37,6 +38,26 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         metadata::search_metadata,
         metadata::apply_match,
         metadata::refresh_item_metadata,
+        lists::list_collections,
+        lists::collection,
+        lists::create_collection,
+        lists::update_collection,
+        lists::delete_collection,
+        lists::add_to_collection,
+        lists::remove_from_collection,
+        lists::collections_of_item,
+        lists::list_playlists,
+        lists::playlist,
+        lists::create_playlist,
+        lists::update_playlist,
+        lists::delete_playlist,
+        lists::add_to_playlist,
+        lists::add_locations_to_playlist,
+        lists::remove_playlist_entry,
+        lists::move_playlist_entry,
+        lists::play_playlist,
+        lists::export_playlist,
+        lists::import_playlist,
         queue::play_item,
         queue::play_items,
         queue::queue_state,

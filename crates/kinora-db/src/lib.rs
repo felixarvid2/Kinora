@@ -8,6 +8,7 @@ mod backup;
 mod browse;
 mod error;
 mod libraries;
+mod lists;
 mod media;
 mod metadata;
 mod models;
@@ -28,6 +29,7 @@ pub use browse::{
     ItemSummary,
 };
 pub use error::{DbError, DbResult};
+pub use lists::{CollectionSummary, LocationEntry, PlaylistEntry, PlaylistSummary};
 pub use media::{FileRecord, ItemPlacement, KnownFile, StreamRecord, SubtitleRecord, sort_title};
 pub use metadata::{CreditInput, ItemMetadata, MatchTarget, NumberedChild, SelectedArtwork};
 pub use models::*;

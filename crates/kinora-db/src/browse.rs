@@ -71,6 +71,8 @@ pub struct ItemQuery {
     pub max_year: Option<i64>,
     pub min_height: Option<i64>,
     pub search: Option<String>,
+    /// Only these items (collections, playlists).
+    pub ids: Vec<i64>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -147,6 +149,14 @@ impl Database {
         }
         if let Some(parent) = q.parent_id {
             b.push(" AND i.parent_id = ").push_bind(parent);
+        }
+        if !q.ids.is_empty() {
+            b.push(" AND i.id IN (");
+            let mut sep = b.separated(", ");
+            for id in &q.ids {
+                sep.push_bind(*id);
+            }
+            b.push(")");
         }
         if q.unwatched_only {
             b.push(" AND COALESCE(u.watched, 0) = 0");

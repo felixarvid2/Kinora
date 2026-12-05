@@ -81,6 +81,9 @@ export function listItems(q: ItemQuery): ItemSummary[] {
       (!q.unwatchedOnly || !i.watched) &&
       (!q.favoritesOnly || i.favorite) &&
       (q.minHeight === undefined || (i.height ?? 0) >= q.minHeight) &&
+      (q.minYear === undefined || (i.year ?? 0) >= q.minYear) &&
+      (q.maxYear === undefined || (i.year ?? 9999) <= q.maxYear) &&
+      (!q.ids?.length || q.ids.includes(i.id)) &&
       (!q.search || i.title.toLowerCase().includes(q.search.toLowerCase())),
   );
   const key = (i: ItemSummary): string | number =>

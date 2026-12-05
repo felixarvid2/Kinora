@@ -100,6 +100,56 @@ try {
   results.afterPrevious = (await invoke("player_state", {})).ok?.location;
   await invoke("player_command", { command: { type: "stop" } });
   await sleep(1500);
+  // Collections: create one through the UI, add a movie from its page
+  // through the "Add to" menu, and check the collection page lists it.
+  await go("#/collections");
+  await exec(`[...document.querySelectorAll("button")].find(b=>b.innerText.trim()==="New collection").click(); arguments[0]()`);
+  await sleep(400);
+  await exec(`const i=document.querySelector('dialog[open] input[aria-label="Name"]'); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set; set.call(i,"Harbour films"); i.dispatchEvent(new Event("input",{bubbles:true})); arguments[0]()`);
+  await sleep(200);
+  await exec(`[...document.querySelectorAll("dialog[open] button")].find(b=>b.innerText.trim()==="Create").click(); arguments[0]()`);
+  await sleep(1200);
+  results.collectionRoute = await exec(`arguments[0](location.hash)`);
+  await go(`#/item/${movie.id}`);
+  await exec(`document.querySelector('button[aria-label="Add to playlist or collection"]').click(); arguments[0]()`);
+  await sleep(800);
+  results.addMenuText = await exec(`const d=document.querySelector('[aria-label="Add to list"]'); arguments[0](d ? d.innerText : "")`);
+  await shot("add-to-menu");
+  await exec(`[...document.querySelectorAll('[aria-label="Add to list"] button')].find(b=>b.innerText.includes("Harbour films")).click(); arguments[0]()`);
+  await sleep(800);
+  await go(results.collectionRoute);
+  results.collectionText = await text();
+  await shot("collection");
+  // Smart collection: every TV show.
+  const smartColl = (await invoke("create_collection", { name: "All shows", filter: { kinds: ["show"] } })).ok;
+  results.smartCollection = (await invoke("collection", { id: smartColl.id })).ok?.items.map((i) => i.title);
+  // Playlists: a show expands to its episodes; a loose file and an M3U
+  // round trip; a smart playlist; playing a playlist fills the queue.
+  const pl = (await invoke("create_playlist", { name: "Evening" })).ok;
+  await invoke("add_to_playlist", { id: pl.id, itemIds: [show.ok[0].id, movie.id] });
+  await invoke("add_locations_to_playlist", { id: pl.id, entries: [{ location: `${E}/media/Movies/Paper.Satellites.2016.1080p.BluRay.x264.mkv`, title: null }] });
+  let view = (await invoke("playlist", { id: pl.id })).ok;
+  await invoke("move_playlist_entry", { id: pl.id, entryId: view.entries[3].id, to: 0 });
+  view = (await invoke("playlist", { id: pl.id })).ok;
+  results.playlistTitles = view.entries.map((e) => e.title);
+  results.exported = (await invoke("export_playlist", { id: pl.id, path: `${E}/evening.m3u8` })).ok;
+  results.m3u = (await import("node:fs")).readFileSync(`${E}/evening.m3u8`, "utf8");
+  const imported = (await invoke("import_playlist", { path: `${E}/evening.m3u8` })).ok;
+  results.imported = (await invoke("playlist", { id: imported.id })).ok?.entries.map((e) => ({ title: e.title, item: e.item?.id ?? null }));
+  const smartPl = (await invoke("create_playlist", { name: "Episodes", rules: { kinds: ["episode"], sort: "number" } })).ok;
+  results.smartPlaylist = (await invoke("playlist", { id: smartPl.id })).ok?.entries.map((e) => e.title);
+  await go(`#/playlists/${pl.id}`);
+  results.playlistText = await text();
+  await shot("playlist");
+  await exec(`[...document.querySelectorAll("main button")].find(b=>b.innerText.trim()==="Play").click(); arguments[0]()`);
+  await sleep(2500);
+  results.playlistQueue = (await invoke("queue_state", {})).ok?.entries.map((e) => e.title);
+  results.playlistPlaying = (await invoke("player_state", {})).ok?.location;
+  await invoke("player_command", { command: { type: "stop" } });
+  await sleep(1000);
+  await go("#/playlists");
+  results.playlistsText = await text();
+  await shot("playlists");
   await go("#/");
   results.homeText = await text();
   await shot("home");
@@ -125,4 +175,15 @@ if (results.queueAtStart?.entries?.length !== 2 || results.queueAtStart.current 
 if (!/S01E02/.test(results.afterEof ?? "") || results.queueAfterEof?.current !== 1) fail("queue did not advance when the episode ended");
 if (!/The Holiday[\s\S]*The Driver/.test(results.queueMenuText ?? "")) fail("queue menu did not list the episodes");
 if (!/S01E01/.test(results.afterPrevious ?? "")) fail("previous did not go back in the queue");
+if (!/#\/collections\/\d+/.test(results.collectionRoute ?? "")) fail("creating a collection did not open it");
+if (!/Harbour films/.test(results.addMenuText ?? "")) fail("Add-to menu did not list the collection");
+if (!/Harbour Lights/.test(results.collectionText ?? "")) fail("collection page did not list the added movie");
+if (JSON.stringify(results.smartCollection) !== JSON.stringify(["Northern Lights"])) fail("smart collection did not select the show");
+if (results.playlistTitles?.length !== 4 || !/Paper.Satellites/.test(results.playlistTitles[0]) || results.playlistTitles[1] !== "The Holiday") fail("playlist entries or move are wrong");
+if (results.exported !== 4 || !/^#EXTM3U/.test(results.m3u ?? "") || !/#EXTINF:\d+,Northern Lights · S01E01 - The Holiday|#EXTINF:\d+,The Holiday/.test(results.m3u ?? "")) fail("M3U export is wrong");
+if (results.imported?.length !== 4 || results.imported.filter((e) => e.item).length !== 4) fail("M3U import did not map paths back to library items");
+if (JSON.stringify(results.smartPlaylist) !== JSON.stringify(["The Holiday", "The Driver"])) fail("smart playlist rules did not apply");
+if (!/Evening[\s\S]*The Holiday/.test(results.playlistText ?? "")) fail("playlist page did not list entries");
+if (results.playlistQueue?.length !== 4 || !/Paper\.Satellites/.test(results.playlistPlaying ?? "")) fail("playing a playlist did not queue it in order");
+if (!/Evening/.test(results.playlistsText ?? "") || !/Episodes/.test(results.playlistsText ?? "")) fail("playlists page did not list the playlists");
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

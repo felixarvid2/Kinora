@@ -255,6 +255,8 @@ export interface ItemQuery {
   maxYear?: number;
   minHeight?: number;
   search?: string;
+  /** Only these items. */
+  ids?: number[];
   limit?: number;
   offset?: number;
 }
@@ -412,3 +414,52 @@ export type QueueCommand =
   | { type: "clear_upcoming" }
   | { type: "shuffle" }
   | { type: "set_repeat"; mode: RepeatMode };
+
+// ---- Collections and playlists ----
+
+export interface CollectionSummary {
+  id: number;
+  name: string;
+  description: string | null;
+  kind: "manual" | "smart";
+  /** The filter of a smart collection. */
+  filter: ItemQuery | null;
+  itemCount: number;
+  /** Up to four posters for the tile (relative to the data directory). */
+  posters: string[];
+  updatedAt: number;
+}
+
+export interface CollectionView {
+  collection: CollectionSummary;
+  items: ItemSummary[];
+}
+
+export interface PlaylistSummary {
+  id: number;
+  name: string;
+  kind: "standard" | "smart";
+  rules: ItemQuery | null;
+  entryCount: number;
+  durationMs: number;
+  updatedAt: number;
+}
+
+export interface PlaylistEntry {
+  /** Null for the computed entries of smart playlists. */
+  id: number | null;
+  position: number;
+  item: ItemSummary | null;
+  location: string | null;
+  title: string;
+}
+
+export interface PlaylistView {
+  playlist: PlaylistSummary;
+  entries: PlaylistEntry[];
+}
+
+export interface NamedRef {
+  id: number;
+  name: string;
+}

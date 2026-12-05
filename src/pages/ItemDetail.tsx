@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
-import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, ListEnd, ListPlus, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert } from "lucide-react";
+import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, ListEnd, ListStart, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert } from "lucide-react";
 import { Artwork, MediaGrid } from "@/components/Media";
 import { Dialog } from "@/components/Dialog";
+import { AddToListMenu } from "@/components/Lists";
 import { Button, EmptyState, IconButton, Section, TextInput } from "@/components/ui";
 import { artUrl, backend } from "@/services/backend";
 import type { Candidate, FileDetail, ItemDetail, ItemEdit, ItemSummary } from "@/types/api";
@@ -88,7 +89,7 @@ export function ItemDetailPage() {
 
   return (
     <article className="animate-fade-up">
-      <div className="relative -mx-10 -mt-9 mb-10 overflow-hidden px-10 pt-9 pb-10">
+      <div className="relative -mx-10 -mt-9 mb-10 px-10 pt-9 pb-10">
         <div
           aria-hidden
           className="absolute inset-0 -z-10"
@@ -148,10 +149,11 @@ export function ItemDetailPage() {
               />
               {playing && item.kind !== "show" && (
                 <>
-                  <IconButton icon={ListPlus} label="Play next" onClick={() => void usePlayer.getState().enqueue([item.id], true)} />
+                  <IconButton icon={ListStart} label="Play next" onClick={() => void usePlayer.getState().enqueue([item.id], true)} />
                   <IconButton icon={ListEnd} label="Add to queue" onClick={() => void usePlayer.getState().enqueue([item.id], false)} />
                 </>
               )}
+              {item.kind !== "artist" && <AddToListMenu itemId={item.id} itemTitle={item.title} />}
               <IconButton icon={Pencil} label="Edit details" onClick={() => setEditing(true)} />
               {MATCHABLE.includes(item.kind) && (
                 <>

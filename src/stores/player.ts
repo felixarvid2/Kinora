@@ -11,6 +11,9 @@ interface PlayerStore {
   open: (location: string, resume?: boolean) => Promise<boolean>;
   /** Play a library item (its best file). */
   playItem: (id: number, resume?: boolean) => Promise<boolean>;
+  /** Play library items in this order (containers add everything in them). */
+  playItems: (ids: number[], start?: number) => Promise<boolean>;
+  playPlaylist: (id: number, start?: number) => Promise<boolean>;
   send: (command: PlayerCommand) => Promise<void>;
   queueCommand: (command: QueueCommand) => Promise<void>;
   /** Add library items after the current entry or at the end of the queue. */
@@ -52,6 +55,26 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     try {
       const result = await backend.playItem(id, resume);
       if (result.start > 1) toast.info(`Resuming at ${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}`);
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return false;
+    }
+  },
+
+  playItems: async (ids, start = 0) => {
+    try {
+      await backend.playItems(ids, start);
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return false;
+    }
+  },
+
+  playPlaylist: async (id, start = 0) => {
+    try {
+      await backend.playPlaylist(id, start);
       return true;
     } catch (e) {
       toast.error((e as Error).message);

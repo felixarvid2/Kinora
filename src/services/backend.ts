@@ -8,6 +8,8 @@ import type {
   AppInfo,
   AppSettings,
   Candidate,
+  CollectionSummary,
+  CollectionView,
   CommandError,
   HistoryEntry,
   HomeRows,
@@ -19,10 +21,13 @@ import type {
   LibraryFolder,
   LibraryKind,
   MatchOutcome,
+  NamedRef,
   OpenResult,
   PlaybackPosition,
   PlaybackSnapshot,
   PlayerCommand,
+  PlaylistSummary,
+  PlaylistView,
   QueueCommand,
   QueueView,
 } from "@/types/api";
@@ -103,6 +108,31 @@ export const backend = {
     call<ItemDetail>("apply_match", { itemId, provider, providerId }),
   refreshItemMetadata: (itemId: number) => call<MatchOutcome>("refresh_item_metadata", { itemId }),
 
+  listCollections: () => call<CollectionSummary[]>("list_collections"),
+  collection: (id: number) => call<CollectionView>("collection", { id }),
+  createCollection: (name: string, description?: string | null, filter?: ItemQuery | null) =>
+    call<CollectionSummary>("create_collection", { name, description, filter }),
+  updateCollection: (id: number, name?: string, description?: string | null, filter?: ItemQuery | null) =>
+    call<CollectionSummary>("update_collection", { id, name, description, filter }),
+  deleteCollection: (id: number) => call<void>("delete_collection", { id }),
+  addToCollection: (id: number, itemIds: number[]) => call<number>("add_to_collection", { id, itemIds }),
+  removeFromCollection: (id: number, itemId: number) => call<void>("remove_from_collection", { id, itemId }),
+  collectionsOfItem: (itemId: number) => call<NamedRef[]>("collections_of_item", { itemId }),
+  listPlaylists: () => call<PlaylistSummary[]>("list_playlists"),
+  playlist: (id: number) => call<PlaylistView>("playlist", { id }),
+  createPlaylist: (name: string, rules?: ItemQuery | null) => call<PlaylistSummary>("create_playlist", { name, rules }),
+  updatePlaylist: (id: number, name?: string, rules?: ItemQuery | null) =>
+    call<PlaylistSummary>("update_playlist", { id, name, rules }),
+  deletePlaylist: (id: number) => call<void>("delete_playlist", { id }),
+  addToPlaylist: (id: number, itemIds: number[]) => call<number>("add_to_playlist", { id, itemIds }),
+  addLocationsToPlaylist: (id: number, entries: { location: string; title?: string | null }[]) =>
+    call<number>("add_locations_to_playlist", { id, entries }),
+  removePlaylistEntry: (id: number, entryId: number) => call<void>("remove_playlist_entry", { id, entryId }),
+  movePlaylistEntry: (id: number, entryId: number, to: number) => call<void>("move_playlist_entry", { id, entryId, to }),
+  playPlaylist: (id: number, start = 0) => call<OpenResult>("play_playlist", { id, start }),
+  exportPlaylist: (id: number, path: string) => call<number>("export_playlist", { id, path }),
+  importPlaylist: (path: string) => call<PlaylistSummary>("import_playlist", { path }),
+
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
@@ -137,6 +167,21 @@ export async function pickSubtitleFile(): Promise<string | null> {
     filters: [{ name: "Subtitles", extensions: ["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"] }],
   });
   return typeof picked === "string" ? picked : null;
+}
+
+/** Ask for an M3U playlist to import. */
+export async function pickPlaylistFile(): Promise<string | null> {
+  if (!inTauri()) return window.prompt("Playlist file (.m3u)") || null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ multiple: false, filters: [{ name: "Playlists", extensions: ["m3u", "m3u8"] }] });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Ask where to save an M3U playlist. */
+export async function pickPlaylistDestination(name: string): Promise<string | null> {
+  if (!inTauri()) return window.prompt("Save playlist as", `${name}.m3u8`) || null;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return save({ defaultPath: `${name}.m3u8`, filters: [{ name: "Playlists", extensions: ["m3u8", "m3u"] }] });
 }
 
 /** Ask the user for a folder. */
