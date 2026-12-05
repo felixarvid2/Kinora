@@ -44,6 +44,8 @@ pub struct ScanReport {
     pub thumbnails: usize,
     /// Images found next to the media and stored.
     pub local_artwork: usize,
+    /// NFO files applied (new or changed).
+    pub nfo_files: usize,
     pub removed_items: u64,
     /// Files that could not be read, with the reason.
     pub errors: Vec<(String, String)>,
@@ -111,11 +113,12 @@ pub async fn scan_library(
     }
 
     if !report.cancelled {
-        let roots = library
+        let roots: Vec<PathBuf> = library
             .folders
             .iter()
             .map(|f| PathBuf::from(&f.path))
             .collect();
+        report.nfo_files = crate::nfo::apply_nfos(db, library_id, roots.clone()).await?;
         report.local_artwork =
             crate::artwork::apply_local_artwork(db, paths, library_id, roots).await?;
     }

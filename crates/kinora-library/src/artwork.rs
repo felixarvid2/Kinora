@@ -66,7 +66,7 @@ impl DirIndex {
     }
 }
 
-fn is_season_dir(name: &str) -> bool {
+pub(crate) fn is_season_dir(name: &str) -> bool {
     let n = name.to_lowercase();
     n.starts_with("season")
         || n.starts_with("series")
@@ -79,7 +79,7 @@ fn is_season_dir(name: &str) -> bool {
             && n.len() > 1)
 }
 
-fn is_disc_dir(name: &str) -> bool {
+pub(crate) fn is_disc_dir(name: &str) -> bool {
     let n = name.to_lowercase().replace([' ', '_', '-', '.'], "");
     ["cd", "disc", "disk"].iter().any(|p| {
         n.strip_prefix(p)
@@ -87,7 +87,7 @@ fn is_disc_dir(name: &str) -> bool {
     })
 }
 
-fn name_of(dir: &Path) -> &str {
+pub(crate) fn name_of(dir: &Path) -> &str {
     dir.file_name().and_then(|n| n.to_str()).unwrap_or("")
 }
 

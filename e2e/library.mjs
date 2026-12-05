@@ -83,6 +83,14 @@ try {
   await shot("season");
   const movie = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok[0];
   results.moviePoster = movie.poster;
+  // A Kodi NFO beside Paper Satellites supplies its plot, tagline, genre
+  // and director.
+  const paper = (await invoke("list_items", { query: { kinds: ["movie"], search: "satellites" } })).ok[0];
+  const paperDetail = (await invoke("item_detail", { id: paper.id })).ok;
+  results.nfo = { title: paperDetail.title, overview: paperDetail.overview, tagline: paperDetail.tagline, genres: paperDetail.genres, credits: paperDetail.credits.map((c) => `${c.role}:${c.name}`), locked: paperDetail.lockedFields };
+  await go(`#/item/${paper.id}`);
+  results.nfoText = await text();
+  await shot("nfo-movie");
   // Versions: two files of one movie. The 720p one plays by default; choose
   // the 360p one and Play uses it.
   const files = (await invoke("item_detail", { id: movie.id })).ok.files;
@@ -187,6 +195,8 @@ try {
 }
 if (results.error) fail(results.error);
 if (!/Harbour Lights/.test(results.moviesText ?? "")) fail("movie grid did not list Harbour Lights");
+if (results.nfo?.overview !== "Two amateur astronomers build a satellite out of paper & glue." || results.nfo?.tagline !== "Hand-folded orbit" || results.nfo?.genres?.join() !== "Kitchen-sink Science" || !results.nfo?.credits?.includes("director:Ada Folder") || !results.nfo?.locked?.includes("overview")) fail("NFO metadata was not applied");
+if (!/paper & glue/.test(results.nfoText ?? "") || !/Ada Folder/.test(results.nfoText ?? "")) fail("detail page did not show NFO metadata");
 if (!(results.posterImgs ?? []).length || !results.posterImgs.every((i) => i.ok)) fail("thumbnails did not load over asset://");
 if (!/Northern Lights/.test(results.tvText ?? "")) fail("TV grid did not list Northern Lights");
 if (!/S01E01/.test(results.seasonText ?? "")) fail("season page did not list episodes");

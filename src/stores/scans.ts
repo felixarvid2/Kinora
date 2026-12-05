@@ -27,6 +27,7 @@ export function summarise(r: ScanReport): string {
     r.updated && `${r.updated} updated`,
     r.missing && `${r.missing} missing`,
     r.restored && `${r.restored} restored`,
+    r.nfoFiles && `${r.nfoFiles} NFO ${r.nfoFiles === 1 ? "file" : "files"} read`,
     r.errors.length && `${r.errors.length} unreadable`,
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : "No changes";

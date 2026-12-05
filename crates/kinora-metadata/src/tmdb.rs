@@ -101,6 +101,31 @@ impl Tmdb {
         Ok(parse_search(&v, kind, &self.image_base))
     }
 
+    /// The TMDB id for an IMDb (`tt…`) or TVDB id, via `/find`.
+    pub async fn find(
+        &self,
+        http: &Http,
+        kind: LookupKind,
+        source: &str,
+        id: &str,
+    ) -> Result<Option<String>> {
+        let external_source = match source {
+            "imdb" => "imdb_id",
+            "tvdb" => "tvdb_id",
+            _ => return Ok(None),
+        };
+        let path = format!("/find/{}?external_source={external_source}", encode(id));
+        let Some(v) = self.get(http, &path, DETAILS_TTL).await? else {
+            return Ok(None);
+        };
+        let list = match kind {
+            LookupKind::Movie => "movie_results",
+            LookupKind::Show => "tv_results",
+            _ => return Ok(None),
+        };
+        Ok(v[list][0]["id"].as_i64().map(|i| i.to_string()))
+    }
+
     pub async fn movie(&self, http: &Http, id: &str) -> Result<Option<Details>> {
         let path = format!(
             "/movie/{}?append_to_response=credits,release_dates",

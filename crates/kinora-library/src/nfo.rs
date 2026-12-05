@@ -1,0 +1,337 @@
+//! NFO files next to the media (Kodi format): `movie.nfo` or `<file>.nfo`
+//! for movies, `tvshow.nfo` for shows, `<file>.nfo` for episodes,
+//! `album.nfo` and `artist.nfo` for music. Their fields count as the user's
+//! own metadata; their provider ids let matching skip the search.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use kinora_db::{ArtworkSource, CreditInput, Database, DbResult, ItemMetadata};
+use kinora_media::nfo::{self, Nfo, NfoKind};
+
+use crate::artwork::{is_disc_dir, is_season_dir, name_of};
+
+/// Provider ids worth keeping from an NFO.
+const KNOWN_IDS: [&str; 5] = ["tmdb", "imdb", "tvdb", "tvmaze", "musicbrainz"];
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FoundNfo {
+    pub item_id: i64,
+    pub path: PathBuf,
+    /// The kind of item it is for, so a `tvshow.nfo` is not applied to an episode.
+    pub expect: NfoKind,
+}
+
+fn existing(dir: &Path, names: &[String]) -> Option<PathBuf> {
+    // Exact names first, then a case-insensitive match (NAS shares).
+    for n in names {
+        let p = dir.join(n);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let lower: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| lower.contains(&n.to_lowercase()))
+        })
+}
+
+/// Which NFO belongs to which item. Never looks above a library folder.
+pub fn find_nfos(sources: &[ArtworkSource], roots: &[PathBuf]) -> Vec<FoundNfo> {
+    let is_root = |d: &Path| roots.iter().any(|r| r == d) || d.parent().is_none();
+    let mut movies_per_dir: HashMap<PathBuf, usize> = HashMap::new();
+    for s in sources
+        .iter()
+        .filter(|s| s.kind == "movie" || s.kind == "video")
+    {
+        if let Some(d) = Path::new(&s.path).parent() {
+            *movies_per_dir.entry(d.to_path_buf()).or_default() += 1;
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut push =
+        |out: &mut Vec<FoundNfo>, item_id: i64, path: Option<PathBuf>, expect: NfoKind| {
+            if let Some(path) = path
+                && seen.insert(item_id)
+            {
+                out.push(FoundNfo {
+                    item_id,
+                    path,
+                    expect,
+                });
+            }
+        };
+    for s in sources {
+        let file = Path::new(&s.path);
+        let (Some(dir), Some(stem)) = (file.parent(), file.file_stem().and_then(|s| s.to_str()))
+        else {
+            continue;
+        };
+        let own = format!("{stem}.nfo");
+        match s.kind.as_str() {
+            "movie" | "video" => {
+                let mut names = vec![own];
+                if !is_root(dir) && movies_per_dir.get(dir) == Some(&1) {
+                    names.push("movie.nfo".into());
+                }
+                push(&mut out, s.item_id, existing(dir, &names), NfoKind::Movie);
+            }
+            "episode" => {
+                push(&mut out, s.item_id, existing(dir, &[own]), NfoKind::Episode);
+                let show_dir = if is_season_dir(name_of(dir)) {
+                    dir.parent().unwrap_or(dir)
+                } else {
+                    dir
+                };
+                if let Some((show_id, _)) = &s.grandparent
+                    && !is_root(show_dir)
+                {
+                    push(
+                        &mut out,
+                        *show_id,
+                        existing(show_dir, &["tvshow.nfo".into()]),
+                        NfoKind::Show,
+                    );
+                }
+            }
+            "track" => {
+                let album_dir = if is_disc_dir(name_of(dir)) {
+                    dir.parent().unwrap_or(dir)
+                } else {
+                    dir
+                };
+                if is_root(album_dir) {
+                    continue;
+                }
+                if let Some((album_id, _)) = &s.parent {
+                    push(
+                        &mut out,
+                        *album_id,
+                        existing(album_dir, &["album.nfo".into()]),
+                        NfoKind::Other,
+                    );
+                }
+                if let (Some((artist_id, _)), Some(artist_dir)) =
+                    (&s.grandparent, album_dir.parent())
+                    && !is_root(artist_dir)
+                {
+                    push(
+                        &mut out,
+                        *artist_id,
+                        existing(artist_dir, &["artist.nfo".into()]),
+                        NfoKind::Other,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Turn a parsed NFO into metadata for an item of the expected kind.
+/// Returns None when the NFO is for a different kind of item.
+pub fn to_metadata(n: &Nfo, expect: NfoKind) -> Option<ItemMetadata> {
+    let fits = n.kind == expect
+        || n.kind == NfoKind::Other
+        // album.nfo / artist.nfo use their own root elements.
+        || expect == NfoKind::Other;
+    if !fits {
+        return None;
+    }
+    let mut credits: Vec<CreditInput> = Vec::new();
+    let person = |name: &str, role: &str, character: Option<String>| CreditInput {
+        name: name.to_string(),
+        role: role.to_string(),
+        character,
+        provider: None,
+        external_id: None,
+    };
+    credits.extend(n.directors.iter().map(|d| person(d, "director", None)));
+    credits.extend(n.writers.iter().map(|w| person(w, "writer", None)));
+    credits.extend(
+        n.actors
+            .iter()
+            .map(|a| person(&a.name, "actor", a.role.clone())),
+    );
+    Some(ItemMetadata {
+        title: n.title.clone(),
+        original_title: n.original_title.clone(),
+        year: n.year,
+        release_date: n.premiered.clone(),
+        overview: n.plot.clone(),
+        tagline: n.tagline.clone(),
+        rating: n.rating,
+        content_rating: n.content_rating.clone(),
+        genres: (!n.genres.is_empty()).then(|| n.genres.clone()),
+        credits,
+        // Ids in an episode NFO identify the episode, not the show.
+        external_ids: if expect == NfoKind::Episode {
+            vec![]
+        } else {
+            n.ids
+                .iter()
+                .filter(|(p, _)| KNOWN_IDS.contains(&p.as_str()))
+                .cloned()
+                .collect()
+        },
+    })
+}
+
+fn signature(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some(format!("{mtime}-{}", meta.len()))
+}
+
+/// Find NFO files for a library and apply new or changed ones. Returns how
+/// many were applied.
+pub async fn apply_nfos(db: &Database, library_id: i64, roots: Vec<PathBuf>) -> DbResult<usize> {
+    let sources = db.artwork_sources(library_id).await?;
+    let found = tokio::task::spawn_blocking(move || {
+        find_nfos(&sources, &roots)
+            .into_iter()
+            .filter_map(|f| {
+                let sig = signature(&f.path)?;
+                // NFOs are small; a huge file is not one.
+                let bytes = std::fs::read(&f.path).ok().filter(|b| b.len() < 4 << 20)?;
+                Some((f, sig, String::from_utf8_lossy(&bytes).into_owned()))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    let mut applied = 0;
+    for (f, sig, text) in found {
+        let parsed = nfo::parse(&text);
+        let Some(meta) = to_metadata(&parsed, f.expect) else {
+            tracing::debug!(path = %f.path.display(), "NFO is for a different kind of item");
+            continue;
+        };
+        if db.apply_local_metadata(f.item_id, &meta, &sig).await? {
+            applied += 1;
+        }
+    }
+    Ok(applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn touch(p: &Path, text: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    fn src(
+        item_id: i64,
+        kind: &str,
+        path: &Path,
+        parent: Option<i64>,
+        grand: Option<i64>,
+    ) -> ArtworkSource {
+        ArtworkSource {
+            item_id,
+            kind: kind.into(),
+            path: path.to_string_lossy().into_owned(),
+            parent: parent.map(|i| (i, "x".into())),
+            parent_season: Some(1),
+            grandparent: grand.map(|i| (i, "y".into())),
+        }
+    }
+
+    #[test]
+    fn finds_movie_show_and_episode_nfos() {
+        let t = tempfile::tempdir().unwrap();
+        let movies = t.path().join("Movies");
+        let tv = t.path().join("TV");
+        touch(&movies.join("Heat (1995)/Heat (1995).mkv"), "");
+        touch(&movies.join("Heat (1995)/MOVIE.NFO"), "<movie/>");
+        touch(&movies.join("Loose.mkv"), "");
+        touch(&movies.join("movie.nfo"), "<movie/>"); // the root's: nobody's
+        touch(&tv.join("Show/Season 1/Show.S01E01.mkv"), "");
+        touch(
+            &tv.join("Show/Season 1/Show.S01E01.nfo"),
+            "<episodedetails/>",
+        );
+        touch(&tv.join("Show/tvshow.nfo"), "<tvshow/>");
+        let sources = vec![
+            src(
+                1,
+                "movie",
+                &movies.join("Heat (1995)/Heat (1995).mkv"),
+                None,
+                None,
+            ),
+            src(2, "movie", &movies.join("Loose.mkv"), None, None),
+            src(
+                10,
+                "episode",
+                &tv.join("Show/Season 1/Show.S01E01.mkv"),
+                Some(11),
+                Some(12),
+            ),
+        ];
+        let mut found: Vec<(i64, String, NfoKind)> =
+            find_nfos(&sources, &[movies.clone(), tv.clone()])
+                .into_iter()
+                .map(|f| {
+                    (
+                        f.item_id,
+                        f.path.file_name().unwrap().to_string_lossy().into_owned(),
+                        f.expect,
+                    )
+                })
+                .collect();
+        found.sort_by_key(|f| f.0);
+        assert_eq!(
+            found,
+            vec![
+                (1, "MOVIE.NFO".into(), NfoKind::Movie),
+                (10, "Show.S01E01.nfo".into(), NfoKind::Episode),
+                (12, "tvshow.nfo".into(), NfoKind::Show),
+            ]
+        );
+    }
+
+    #[test]
+    fn metadata_from_nfo_respects_the_item_kind() {
+        let show = nfo::parse(
+            "<tvshow><title>S</title><id>79669</id><actor><name>A</name><role>R</role></actor></tvshow>",
+        );
+        assert!(
+            to_metadata(&show, NfoKind::Movie).is_none(),
+            "a tvshow.nfo is not a movie's"
+        );
+        let m = to_metadata(&show, NfoKind::Show).unwrap();
+        assert_eq!(m.external_ids, [("tvdb".to_string(), "79669".to_string())]);
+        assert_eq!(m.credits[0].character.as_deref(), Some("R"));
+        let ep = nfo::parse(
+            "<episodedetails><title>E</title><uniqueid type=\"tvdb\">123</uniqueid></episodedetails>",
+        );
+        assert!(
+            to_metadata(&ep, NfoKind::Episode)
+                .unwrap()
+                .external_ids
+                .is_empty(),
+            "episode ids are not show ids"
+        );
+        let url = nfo::parse("https://www.themoviedb.org/movie/603");
+        let m = to_metadata(&url, NfoKind::Movie).unwrap();
+        assert_eq!((m.title, m.external_ids.len()), (None, 1));
+    }
+}

@@ -63,7 +63,8 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | `media_items.match_status` | `unmatched` (named from the file only), `matched` (from a provider), `manual` (the user picked the match with "Fix match"; automatic runs leave it alone) or `failed`. |
 | `media_items.match_attempted_at` | When matching last ran for the item (migration 0002), so an item that found no match is not looked up again on every scan. "Match unmatched items" in Settings and "Refresh metadata" still retry. |
 | `item_aliases` | Names an item was known by before a provider or the user renamed it (migration 0002). Scans compare new files with these too, so a show renamed by TVmaze keeps collecting its episodes instead of growing a duplicate. |
-| `media_items.locked_fields` | A JSON array of the fields the user edited, e.g. `["title","year"]`. Metadata refreshes must skip these fields, so a manual correction is never overwritten. |
+| `media_items.locked_fields` | A JSON array of the fields the user edited, e.g. `["title","year"]`. Metadata refreshes must skip these fields, so a manual correction is never overwritten. Fields taken from an NFO file are locked the same way. |
+| `media_items.nfo_signature` | `mtime-size` of the NFO file last applied to the item (migration 0004). A scan re-applies the NFO only when this changes, so an edit made in the app afterwards stays until the NFO itself is edited. |
 | `media_item_files` | Many-to-many link between items and files (see above). Playback picks the present file with the highest resolution. |
 | `external_ids` | Provider ids (`tmdb`, `tvmaze`, `imdb`, `musicbrainz`, …), one per provider per item, indexed for reverse lookup. |
 | `genres`, `item_genres` | Case-insensitive unique genre names. Music genres currently come from file tags. |
@@ -74,7 +75,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 
 | Table | Purpose |
 | --- | --- |
-| `user_item_data` | Watched flag, play count, last played time, favourite, watch later and user rating per user and item. Marking a show or season watched writes rows for the whole subtree with one recursive CTE. |
+| `user_item_data` | Watched flag, play count, last played time, favourite, watch later and user rating per user and item. `preferred_file_id` (migration 0003) is the version the user chose to play; it is set to NULL when that file row is deleted, and a missing file is skipped. Marking a show or season watched writes rows for the whole subtree with one recursive CTE. |
 | `playback_positions` | Resume points, keyed by `(user_id, location)`, where location is a canonical path or URL, **not** an item. Files opened directly, without a library, can therefore resume too. `file_id` links the point to a library file when there is one. The selected audio and subtitle tracks and the delays are stored and restored on resume. |
 | `watch_history` | One row per playback session: start and end, final position, duration, `completed`, and the `file_id`/`item_id` when known. When a library file finishes past the watched threshold, its items are marked watched. |
 
@@ -106,8 +107,8 @@ Filters (library, kinds, parent, unwatched, favourites, genre, year range, minim
 
 ## Migrations
 
-- `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`.
-- New schema changes go into new files (`0003_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
+- New schema changes go into new files (`0005_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

@@ -343,6 +343,8 @@ export interface ScanReport {
   thumbnails: number;
   /** Images found next to the media. */
   localArtwork: number;
+  /** NFO files whose metadata was applied in this scan. */
+  nfoFiles: number;
   removedItems: number;
   errors: [string, string][];
   cancelled: boolean;

@@ -550,6 +550,9 @@ async fn live_tvmaze_and_musicbrainz() {
         .await
         .unwrap();
     assert_eq!(shows[0].id, "33046", "{shows:?}");
+    // TVmaze answers a lookup with a redirect to the show.
+    let looked_up = m.tvmaze.lookup(&m.http, "imdb", "tt0497863").await.unwrap();
+    assert_eq!(looked_up.as_deref(), Some("33046"));
     let albums = m
         .search(LookupKind::Album, "OK Computer", None, Some("Radiohead"))
         .await
@@ -629,4 +632,115 @@ async fn fix_match_is_kept_and_refresh_fetches_again() {
     );
     assert_eq!(api_calls(), before + 1);
     assert_eq!(db.item_detail(show).await.unwrap().match_status, "manual");
+}
+
+/// An IMDb id from an NFO goes through TMDB's /find and TVmaze's lookup
+/// instead of a title search, and NFO fields stay as the NFO wrote them.
+#[tokio::test]
+async fn ids_from_nfo_files_skip_the_title_search() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Movies).await;
+    // A file name no search would find.
+    let movie = add(
+        &db,
+        lib,
+        folder,
+        "/media/arv-final-cut.mkv",
+        ItemPlacement::Movie {
+            title: "arv final cut".into(),
+            year: None,
+        },
+    )
+    .await;
+    let nfo = kinora_db::ItemMetadata {
+        overview: Some("From the NFO".into()),
+        external_ids: vec![("imdb".into(), "tt2543164".into())],
+        ..Default::default()
+    };
+    db.apply_local_metadata(movie, &nfo, "1-1").await.unwrap();
+
+    let (base, log) = serve(vec![
+        (
+            "/3/find/tt2543164",
+            200,
+            br#"{"movie_results":[{"id":329865,"title":"Arrival"}],"tv_results":[]}"#.to_vec(),
+        ),
+        ("/3/movie/329865", 200, fixture("tmdb-movie-329865.json")),
+        ("/img/w780/poster-arrival.jpg", 200, fixture("poster.jpg")),
+        (
+            "/img/w1280/backdrop-arrival.jpg",
+            200,
+            fixture("poster.jpg"),
+        ),
+        ("/lookup/shows", 200, br#"{"id":33046}"#.to_vec()),
+        ("/shows/33046", 200, fixture("tvmaze-show-33046.json")),
+    ])
+    .await;
+    let config = ProviderConfig {
+        tmdb_api_key: Some("k".into()),
+        language: "en-US".into(),
+        enabled: vec![],
+    };
+    let mut m = Matcher::new(db.clone(), paths.clone(), config).unwrap();
+    m.http = fast_http(&db);
+    m.tmdb = Some(
+        Tmdb::with_base(&format!("{base}/3"), "k", "en-US").with_image_base(&format!("{base}/img")),
+    );
+    m.tvmaze = Tvmaze::new(&base);
+
+    let outcome = m
+        .match_item(&db.match_target(movie).await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&outcome, MatchOutcome::Matched { id, .. } if id == "329865"),
+        "{outcome:?}"
+    );
+    let d = db.item_detail(movie).await.unwrap();
+    assert_eq!(d.summary.title, "Arrival", "the NFO gave no title");
+    assert_eq!(d.summary.overview.as_deref(), Some("From the NFO"));
+    assert_eq!(d.tagline.as_deref(), Some("Why are they here?"));
+    assert_eq!(d.match_status, "matched");
+
+    // A show with a TVDB id from tvshow.nfo, matched through TVmaze (used
+    // for shows when there is no TMDB key).
+    m.tmdb = None;
+    let tv = db.create_library("TV", LibraryKind::Tv).await.unwrap().id;
+    let tv_folder = db.add_library_folder(tv, "/tv").await.unwrap().id;
+    let ep = add(&db, tv, tv_folder, "/tv/NL/S01E01.mkv", episode("NL", 1, 1)).await;
+    let show = db.item_detail(ep).await.unwrap().ancestors[0].id;
+    let nfo = kinora_db::ItemMetadata {
+        external_ids: vec![("tvdb".into(), "79348".into())],
+        ..Default::default()
+    };
+    db.apply_local_metadata(show, &nfo, "1-1").await.unwrap();
+    let outcome = m
+        .match_item(&db.match_target(show).await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&outcome, MatchOutcome::Matched { id, .. } if id == "33046"),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        db.item_detail(show).await.unwrap().summary.title,
+        "Northern Lights"
+    );
+
+    let targets: Vec<String> = log
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(t, _)| t.clone())
+        .collect();
+    assert!(
+        !targets.iter().any(|t| t.contains("/search")),
+        "searched although the id was known: {targets:?}"
+    );
+    assert!(
+        targets
+            .iter()
+            .any(|t| t.starts_with("/3/find/tt2543164?") && t.contains("external_source=imdb_id"))
+    );
+    assert!(targets.iter().any(|t| t == "/lookup/shows?thetvdb=79348"));
 }

@@ -31,6 +31,9 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 | Queue | Playing an episode queues the rest of the show, a track the rest of the album; play next, add to queue, reorder, remove, shuffle, repeat one/all; auto-advance when a file ends | `kinora-playback` unit tests; real app (auto-advance after end of file) |
 | Collections | Hand-picked collections and smart collections defined by rules (kind, genre, years, unwatched, favourites, 4K) | DB tests; real app (created through the UI) |
 | Playlists | Standard playlists mixing library items with loose files and URLs, smart playlists, reordering, M3U/M3U8 import (library paths map back to items) and export | DB tests, M3U unit tests; real app (export → import round trip, playing a playlist fills the queue) |
+| NFO files | Kodi `movie.nfo`, `<file>.nfo`, `tvshow.nfo`, `album.nfo` and `artist.nfo` (XML or a bare provider URL): title, plot, tagline, genres, rating, directors, writers and cast become locked fields that providers do not overwrite; TMDB/IMDb/TVDB ids let matching skip the search. Re-read only when the file changes | parser unit tests, DB test, matcher test against the API mocks (and the live TVmaze lookup in the opt-in test); real app (a fixture `.nfo` beside a movie) |
+| People and genres | Person pages with every credit; genre chips and a genre filter on library pages | DB test; real app (TVmaze cast) |
+| Versions | An item with several files lists each version; choose one to play by default, or play a single version once | DB test; real app (360p chosen over 720p, Play uses it) |
 | Search | One search box (`/` or Ctrl+K) across every library, grouped by kind, title matches first | DB test; real app |
 | Data | Database backup and verification, settings stored per section | DB tests |
 
@@ -38,7 +41,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 
 - **The video shows in a separate mpv window** on every platform, which is the default. Embedding video inside the Kinora window is experimental, Windows-only, and has not been tested on real hardware. The plan is in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#td-3-video-surface).
 - **Movies need a TMDB API key** (free, entered under Settings → Metadata). Without one, movies keep the names from their files; TV uses TVmaze and music uses MusicBrainz, which need no key. TMDB matching has been tested against a mock of its API, not yet with a real key in the app.
-- **Not yet done in phase 4:** choosing artwork from several candidates, people pages, browsing by genre, provider collections (film series), choosing between versions of an item, merging and splitting items, and NFO files. See [ROADMAP.md](ROADMAP.md).
+- **Not yet done in phase 4:** choosing artwork from several candidates, provider collections (film series), and merging and splitting items. See [ROADMAP.md](ROADMAP.md).
 - **Only built and tested on Linux so far.** The Windows build has been cross-compiled, not run. macOS has not been built.
 
 ## Installing dependencies

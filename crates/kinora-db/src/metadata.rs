@@ -247,6 +247,67 @@ impl Database {
         m: &ItemMetadata,
         matched: bool,
     ) -> DbResult<()> {
+        self.apply_metadata_inner(item_id, m, matched, None).await
+    }
+
+    /// Apply metadata from a local NFO file. NFO fields are the user's own
+    /// data: they replace what is there (even locked fields) and are then
+    /// locked, so online providers do not overwrite them. Provider ids in
+    /// the NFO are stored, so matching can use them directly. Returns false
+    /// (and changes nothing) when `signature` matches the NFO applied last.
+    pub async fn apply_local_metadata(
+        &self,
+        item_id: i64,
+        m: &ItemMetadata,
+        signature: &str,
+    ) -> DbResult<bool> {
+        let last: Option<Option<String>> =
+            sqlx::query_scalar("SELECT nfo_signature FROM media_items WHERE id = ?")
+                .bind(item_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        match last {
+            None => return Err(DbError::not_found("item", item_id)),
+            Some(Some(s)) if s == signature => return Ok(false),
+            _ => {}
+        }
+        self.apply_metadata_inner(item_id, m, false, Some(signature))
+            .await?;
+        Ok(true)
+    }
+
+    async fn apply_metadata_inner(
+        &self,
+        item_id: i64,
+        m: &ItemMetadata,
+        matched: bool,
+        nfo_signature: Option<&str>,
+    ) -> DbResult<()> {
+        // Fields an NFO provides override locks and become locked.
+        let forced: Vec<&str> = if nfo_signature.is_some() {
+            let mut f = vec![];
+            let mut add = |present: bool, name: &'static str| {
+                if present {
+                    f.push(name);
+                }
+            };
+            add(
+                m.title.as_deref().is_some_and(|t| !t.trim().is_empty()),
+                "title",
+            );
+            add(m.original_title.is_some(), "original_title");
+            add(m.year.is_some(), "year");
+            add(m.release_date.is_some(), "release_date");
+            add(m.overview.is_some(), "overview");
+            add(m.tagline.is_some(), "tagline");
+            add(m.rating.is_some(), "rating");
+            add(m.content_rating.is_some(), "content_rating");
+            add(m.genres.as_ref().is_some_and(|g| !g.is_empty()), "genres");
+            add(!m.credits.is_empty(), "credits");
+            f
+        } else {
+            vec![]
+        };
         let mut tx = self.write_tx().await?;
         let locked: String =
             sqlx::query_scalar("SELECT locked_fields FROM media_items WHERE id = ?")
@@ -254,8 +315,8 @@ impl Database {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or_else(|| DbError::not_found("item", item_id))?;
-        let locked: Vec<String> = serde_json::from_str(&locked).unwrap_or_default();
-        let free = |f: &str| !locked.iter().any(|l| l == f);
+        let mut locked: Vec<String> = serde_json::from_str(&locked).unwrap_or_default();
+        let free = |f: &str| forced.contains(&f) || !locked.iter().any(|l| l == f);
 
         if let Some(t) = m.title.as_deref().map(str::trim).filter(|t| !t.is_empty())
             && free("title")
@@ -382,6 +443,22 @@ impl Database {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        }
+
+        if let Some(sig) = nfo_signature {
+            for f in &forced {
+                if !locked.iter().any(|l| l == f) {
+                    locked.push(f.to_string());
+                }
+            }
+            sqlx::query("UPDATE media_items SET locked_fields = ?, nfo_signature = ? WHERE id = ?")
+                .bind(serde_json::to_string(&locked)?)
+                .bind(sig)
+                .bind(item_id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(());
         }
 
         let ts = now();

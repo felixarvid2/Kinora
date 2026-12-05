@@ -45,6 +45,26 @@ impl Tvmaze {
         Ok(parse_search(&v))
     }
 
+    /// The TVmaze id for a TVDB or IMDb id (`/lookup/shows`).
+    pub async fn lookup(&self, http: &Http, source: &str, id: &str) -> Result<Option<String>> {
+        let param = match source {
+            "tvdb" => "thetvdb",
+            "imdb" => "imdb",
+            _ => return Ok(None),
+        };
+        let path = format!("/lookup/shows?{param}={}", encode(id));
+        let v = http
+            .get_json(
+                PROVIDER,
+                &format!("{}{path}", self.base),
+                &path,
+                &[],
+                DETAILS_TTL,
+            )
+            .await?;
+        Ok(v.and_then(|v| v["id"].as_i64()).map(|i| i.to_string()))
+    }
+
     pub async fn show(&self, http: &Http, id: &str) -> Result<Option<Details>> {
         let path = format!(
             "/shows/{}?embed[]=seasons&embed[]=episodes&embed[]=cast",

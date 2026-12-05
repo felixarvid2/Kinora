@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 kinora-core.workspace = true
 hunch = "2"
+quick-xml = "0.38"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

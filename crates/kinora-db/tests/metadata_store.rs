@@ -308,3 +308,82 @@ async fn person_pages_list_every_credit_once() {
     assert_eq!(filtered.len(), 2);
     assert!(db.person(9999).await.is_err());
 }
+
+#[tokio::test]
+async fn nfo_fields_win_over_providers_until_the_file_changes() {
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db
+        .create_library("Movies", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = db.add_library_folder(lib, "/m").await.unwrap().id;
+    let f = file(&db, lib, folder, "/m/Arrival.2016.mkv").await;
+    let movie = db
+        .place_file(
+            lib,
+            f,
+            &ItemPlacement::Movie {
+                title: "Arrival".into(),
+                year: Some(2016),
+            },
+        )
+        .await
+        .unwrap();
+    // An earlier manual edit locked the overview.
+    db.edit_item(
+        movie,
+        &ItemEdit {
+            overview: Some("Typed in the app".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let nfo = ItemMetadata {
+        overview: Some("From movie.nfo".into()),
+        genres: Some(vec!["Drama".into()]),
+        external_ids: vec![("imdb".into(), "tt2543164".into())],
+        ..Default::default()
+    };
+    assert!(db.apply_local_metadata(movie, &nfo, "1-10").await.unwrap());
+    // The same file again changes nothing.
+    assert!(!db.apply_local_metadata(movie, &nfo, "1-10").await.unwrap());
+
+    let d = db.item_detail(movie).await.unwrap();
+    assert_eq!(d.summary.overview.as_deref(), Some("From movie.nfo"));
+    assert_eq!(d.genres, ["Drama"]);
+    assert!(d.locked_fields.iter().any(|f| f == "genres"));
+    assert!(d.locked_fields.iter().any(|f| f == "overview"));
+    assert_eq!(
+        db.external_id(movie, "imdb").await.unwrap().as_deref(),
+        Some("tt2543164")
+    );
+
+    // A provider fills in what the NFO left out, and nothing else.
+    let provider = ItemMetadata {
+        overview: Some("Provider overview".into()),
+        tagline: Some("Why are they here?".into()),
+        genres: Some(vec!["Science Fiction".into()]),
+        ..Default::default()
+    };
+    db.apply_metadata(movie, &provider, true).await.unwrap();
+    let d = db.item_detail(movie).await.unwrap();
+    assert_eq!(d.summary.overview.as_deref(), Some("From movie.nfo"));
+    assert_eq!(d.genres, ["Drama"]);
+    assert_eq!(d.tagline.as_deref(), Some("Why are they here?"));
+
+    // An edited NFO applies again.
+    let edited = ItemMetadata {
+        overview: Some("Edited movie.nfo".into()),
+        ..Default::default()
+    };
+    assert!(
+        db.apply_local_metadata(movie, &edited, "2-12")
+            .await
+            .unwrap()
+    );
+    let d = db.item_detail(movie).await.unwrap();
+    assert_eq!(d.summary.overview.as_deref(), Some("Edited movie.nfo"));
+}

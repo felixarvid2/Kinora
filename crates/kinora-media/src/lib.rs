@@ -10,6 +10,7 @@
 //! length (see TECHNICAL_DECISIONS.md).
 
 pub mod identify;
+pub mod nfo;
 pub mod probe;
 pub mod subtitles;
 pub mod thumbnail;

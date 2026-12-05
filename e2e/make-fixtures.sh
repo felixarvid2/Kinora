@@ -12,4 +12,16 @@ mk "TV/Northern Lights/Season 01/Northern.Lights.S01E01.Pilot.mkv" 5 330
 mk "TV/Northern Lights/Season 01/Northern.Lights.S01E02.mkv" 5 360
 # Local artwork next to a movie (poster.jpg), as Kodi/Plex/Jellyfin read it.
 ffmpeg -loglevel error -y -f lavfi -i "color=c=0x1d6f6a:s=400x600" -frames:v 1 "$dir/media/Movies/Harbour Lights (2019)/poster.jpg"
+# A Kodi NFO beside a movie: its plot, genre and tagline win over providers.
+cat > "$dir/media/Movies/Paper.Satellites.2016.1080p.BluRay.x264.nfo" <<'NFO'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<movie>
+  <title>Paper Satellites</title>
+  <year>2016</year>
+  <plot>Two amateur astronomers build a satellite out of paper &amp; glue.</plot>
+  <tagline>Hand-folded orbit</tagline>
+  <genre>Kitchen-sink Science</genre>
+  <director>Ada Folder</director>
+</movie>
+NFO
 mkdir -p "$dir/data"

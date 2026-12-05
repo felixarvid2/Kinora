@@ -191,6 +191,24 @@ impl Matcher {
                 reason: unsupported_reason(kind),
             });
         }
+        // An id the item already carries (from an NFO, or an earlier match
+        // whose details were lost) is used directly, without searching.
+        if let Some(provider) = self.provider_for(kind)
+            && let Some(id) = self.known_id(t.id, provider, kind).await?
+            && let Some(details) = self.details(provider, kind, &id).await?
+        {
+            self.apply(t.id, kind, &details).await?;
+            let title = details
+                .meta
+                .title
+                .clone()
+                .unwrap_or_else(|| t.title.clone());
+            return Ok(MatchOutcome::Matched {
+                provider: provider.into(),
+                id,
+                title,
+            });
+        }
         let artist = if kind == LookupKind::Album {
             t.parent_title.as_deref()
         } else {
@@ -218,6 +236,38 @@ impl Matcher {
             id: best.id,
             title: best.title,
         })
+    }
+
+    /// The item's id at `provider`: stored directly, or found from an IMDb
+    /// or TVDB id (as NFO files carry them).
+    async fn known_id(
+        &self,
+        item_id: i64,
+        provider: &str,
+        kind: LookupKind,
+    ) -> Result<Option<String>> {
+        if let Some(id) = self.db.external_id(item_id, provider).await? {
+            return Ok(Some(id));
+        }
+        for source in ["imdb", "tvdb"] {
+            let Some(other) = self.db.external_id(item_id, source).await? else {
+                continue;
+            };
+            let found = match provider {
+                crate::tmdb::PROVIDER => match &self.tmdb {
+                    Some(tmdb) => tmdb.find(&self.http, kind, source, &other).await?,
+                    None => None,
+                },
+                crate::tvmaze::PROVIDER if kind == LookupKind::Show => {
+                    self.tvmaze.lookup(&self.http, source, &other).await?
+                }
+                _ => None,
+            };
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        Ok(None)
     }
 
     /// Apply a candidate the user picked (fix match). The item becomes
