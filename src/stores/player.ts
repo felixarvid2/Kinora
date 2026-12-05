@@ -1,30 +1,38 @@
 import { create } from "zustand";
-import type { PlaybackSnapshot, PlayerCommand } from "@/types/api";
-import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT } from "@/services/backend";
+import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
+import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
 import { toast } from "./toasts";
 
 interface PlayerStore {
   snapshot: PlaybackSnapshot | null;
+  queue: QueueView | null;
   /** Start listening to backend player events. Returns a cleanup function. */
   connect: () => Promise<() => void>;
   open: (location: string, resume?: boolean) => Promise<boolean>;
   /** Play a library item (its best file). */
   playItem: (id: number, resume?: boolean) => Promise<boolean>;
   send: (command: PlayerCommand) => Promise<void>;
+  queueCommand: (command: QueueCommand) => Promise<void>;
+  /** Add library items after the current entry or at the end of the queue. */
+  enqueue: (ids: number[], next: boolean) => Promise<void>;
+  /** Previous entry, or back to the start when more than a few seconds in. */
+  previous: () => Promise<void>;
 }
 
-export const usePlayer = create<PlayerStore>((set) => ({
+export const usePlayer = create<PlayerStore>((set, get) => ({
   snapshot: null,
+  queue: null,
 
   connect: async () => {
-    const initial = await backend.playerState().catch(() => null);
-    set({ snapshot: initial });
+    const [initial, queue] = await Promise.all([backend.playerState().catch(() => null), backend.queueState().catch(() => null)]);
+    set({ snapshot: initial, queue });
     const offs = await Promise.all([
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => set({ snapshot })),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) =>
         toast.error(`Could not play ${e.location.split(/[\\/]/).pop()}: ${e.message}`),
       ),
       on(PLAYER_ENDED_EVENT, () => undefined),
+      on<QueueView>(QUEUE_EVENT, (queue) => set({ queue })),
     ]);
     return () => offs.forEach((off) => off());
   },
@@ -57,6 +65,29 @@ export const usePlayer = create<PlayerStore>((set) => ({
     } catch (e) {
       toast.error((e as Error).message);
     }
+  },
+
+  queueCommand: async (command) => {
+    try {
+      set({ queue: await backend.queue(command) });
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  },
+
+  enqueue: async (ids, next) => {
+    try {
+      const n = await backend.queueAdd(ids, next);
+      toast.success(`${n === 1 ? "1 item" : `${n} items`} ${next ? "will play next" : "added to the queue"}`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  },
+
+  previous: async () => {
+    const { snapshot, queue } = get();
+    if ((snapshot?.position ?? 0) > 3 || !queue?.hasPrevious) await get().send({ type: "seek_to", seconds: 0 });
+    else await get().queueCommand({ type: "previous" });
   },
 }));
 

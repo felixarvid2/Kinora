@@ -5,12 +5,19 @@ import {
   AudioLines,
   Captions,
   Gauge,
+  ListMusic,
   Maximize,
   Pause,
   Play,
+  Repeat,
+  Repeat1,
+  RotateCcw,
+  RotateCw,
+  Shuffle,
   SkipBack,
   SkipForward,
   Square,
+  X,
   Volume1,
   Volume2,
   VolumeX,
@@ -27,10 +34,13 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3];
 
 export function TransportButtons({ s, size = "md" }: { s: PlaybackSnapshot; size?: "md" | "lg" }) {
   const send = usePlayer((p) => p.send);
+  const queue = usePlayer((p) => p.queue);
   const big = size === "lg";
+  const inQueue = (queue?.entries.length ?? 0) > 1;
   return (
     <div className="flex items-center gap-1.5">
-      <IconButton icon={SkipBack} label="Back 10 seconds" onClick={() => send({ type: "seek_by", seconds: -10 })} />
+      {inQueue && <IconButton icon={SkipBack} label="Previous (P)" onClick={() => void usePlayer.getState().previous()} />}
+      <IconButton icon={RotateCcw} label="Back 10 seconds" onClick={() => send({ type: "seek_by", seconds: -10 })} />
       <button
         type="button"
         aria-label={s.paused ? "Play" : "Pause"}
@@ -40,7 +50,8 @@ export function TransportButtons({ s, size = "md" }: { s: PlaybackSnapshot; size
       >
         {s.paused ? <Play size={big ? 24 : 18} fill="currentColor" className="ml-0.5" /> : <Pause size={big ? 24 : 18} fill="currentColor" />}
       </button>
-      <IconButton icon={SkipForward} label="Forward 10 seconds" onClick={() => send({ type: "seek_by", seconds: 10 })} />
+      <IconButton icon={RotateCw} label="Forward 10 seconds" onClick={() => send({ type: "seek_by", seconds: 10 })} />
+      {inQueue && <IconButton icon={SkipForward} label="Next (N)" disabled={!queue?.hasNext} onClick={() => void usePlayer.getState().queueCommand({ type: "next" })} />}
       <IconButton icon={Square} label="Stop" size={15} onClick={() => send({ type: "stop" })} />
     </div>
   );
@@ -158,4 +169,65 @@ export function SpeedMenu({ s }: { s: PlaybackSnapshot }) {
 
 export function FullscreenButton() {
   return <IconButton icon={Maximize} label="Fullscreen (F)" onClick={() => void toggleFullscreen()} />;
+}
+
+const REPEAT_NEXT = { off: "all", all: "one", one: "off" } as const;
+
+/** The play queue: what plays next, with jump, remove, shuffle and repeat. */
+export function QueueMenu() {
+  const queue = usePlayer((p) => p.queue);
+  const run = usePlayer((p) => p.queueCommand);
+  const entries = queue?.entries ?? [];
+  const current = queue?.current ?? null;
+  const repeat = queue?.repeat ?? "off";
+  return (
+    <Popover trigger={(open, toggle) => <IconButton icon={ListMusic} label="Queue" active={open} onClick={toggle} disabled={!entries.length} />}>
+      {(close) => (
+        <div className="w-80" aria-label="Play queue">
+          <div className="flex items-center gap-1 px-1 pb-1">
+            <span className="flex-1 px-1.5 pt-1 text-[11px] font-semibold tracking-[0.08em] text-faint uppercase">
+              Queue · {entries.length}
+            </span>
+            <IconButton icon={Shuffle} label="Shuffle upcoming" size={15} onClick={() => void run({ type: "shuffle" })} />
+            <IconButton
+              icon={repeat === "one" ? Repeat1 : Repeat}
+              label={repeat === "off" ? "Repeat: off" : repeat === "all" ? "Repeat: all" : "Repeat: one"}
+              active={repeat !== "off"}
+              size={15}
+              onClick={() => void run({ type: "set_repeat", mode: REPEAT_NEXT[repeat] })}
+            />
+          </div>
+          <ol className="flex flex-col">
+            {entries.map((e, i) => (
+              <li key={`${i}-${e.location}`} className="group flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-current={i === current ? "true" : undefined}
+                  onClick={() => {
+                    void run({ type: "jump", index: i });
+                    close();
+                  }}
+                  className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors ${i === current ? "bg-accent-soft text-fg" : "text-muted hover:bg-surface-3 hover:text-fg"}`}
+                >
+                  <span className="w-5 shrink-0 text-right text-xs tabular-nums text-faint">{i === current ? "▶" : i + 1}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm">{e.title}</span>
+                    {e.subtitle && <span className="block truncate text-xs text-faint">{e.subtitle}</span>}
+                  </span>
+                </button>
+                {i !== current && (
+                  <IconButton icon={X} label={`Remove ${e.title} from the queue`} size={13} className="opacity-0 group-hover:opacity-100 focus:opacity-100" onClick={() => void run({ type: "remove", index: i })} />
+                )}
+              </li>
+            ))}
+          </ol>
+          {entries.length > 1 && (
+            <button type="button" className="mt-1 w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-faint hover:bg-surface-3 hover:text-fg" onClick={() => void run({ type: "clear_upcoming" })}>
+              Clear upcoming
+            </button>
+          )}
+        </div>
+      )}
+    </Popover>
+  );
 }

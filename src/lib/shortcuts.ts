@@ -7,7 +7,7 @@ export interface Shortcut {
   keys: string[];
   label: string;
   /** Builds the command; receives the seek step and current values it needs. */
-  command: (ctx: ShortcutContext) => PlayerCommand | "open" | "screenshot" | "fullscreen" | null;
+  command: (ctx: ShortcutContext) => PlayerCommand | "open" | "screenshot" | "fullscreen" | "next" | "previous" | null;
 }
 
 export interface ShortcutContext {
@@ -44,6 +44,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: [","], label: "Previous frame", command: () => ({ type: "frame_back_step" }) },
   { keys: ["PageDown"], label: "Next chapter", command: () => ({ type: "step_chapter", delta: 1 }) },
   { keys: ["PageUp"], label: "Previous chapter", command: () => ({ type: "step_chapter", delta: -1 }) },
+  { keys: ["n"], label: "Next in queue", command: () => "next" },
+  { keys: ["p"], label: "Previous in queue (or restart)", command: () => "previous" },
   { keys: ["b"], label: "A-B repeat (set A, set B, clear)", command: () => ({ type: "cycle_ab_loop" }) },
   { keys: ["s"], label: "Screenshot", command: () => "screenshot" },
   { keys: ["f"], label: "Fullscreen", command: () => "fullscreen" },

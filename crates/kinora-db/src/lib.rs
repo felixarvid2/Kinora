@@ -12,6 +12,7 @@ mod media;
 mod metadata;
 mod models;
 mod playback;
+mod queue;
 mod settings;
 
 use std::path::Path;
@@ -31,6 +32,7 @@ pub use media::{FileRecord, ItemPlacement, KnownFile, StreamRecord, SubtitleReco
 pub use metadata::{CreditInput, ItemMetadata, MatchTarget, NumberedChild, SelectedArtwork};
 pub use models::*;
 pub use playback::PositionUpdate;
+pub use queue::QueueRow;
 
 /// The local user that exists in every database.
 pub const LOCAL_USER_ID: i64 = 1;

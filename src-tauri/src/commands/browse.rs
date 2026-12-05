@@ -2,7 +2,6 @@ use kinora_db::{ItemDetail, ItemEdit, ItemQuery, ItemSort, ItemSummary};
 use tauri::{AppHandle, State};
 
 use crate::library::LibraryService;
-use crate::playback::{OpenResult, PlaybackService};
 use crate::{AppState, CommandResult};
 
 #[tauri::command]
@@ -73,18 +72,6 @@ pub async fn home_rows(state: State<'_, AppState>) -> CommandResult<HomeRows> {
         recently_watched,
         favorites: db.list_items(&favs).await?,
     })
-}
-
-#[tauri::command]
-pub async fn play_item(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    playback: State<'_, PlaybackService>,
-    id: i64,
-    resume: Option<bool>,
-) -> CommandResult<OpenResult> {
-    let (_, path) = state.db.playable_file(id).await?;
-    playback.open(&app, path, resume.unwrap_or(true)).await
 }
 
 #[tauri::command]

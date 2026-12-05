@@ -142,7 +142,9 @@ fn plays_seeks_and_reports_tracks() {
         s.duration.is_some()
             && s.tracks.len() >= 4
             && s.media_title.as_deref() == Some("Fixture Film")
+            // Width and height are observed separately; wait for both.
             && s.width.is_some()
+            && s.height.is_some()
     });
     assert!(
         (s.duration.unwrap() - 6.0).abs() < 0.2,

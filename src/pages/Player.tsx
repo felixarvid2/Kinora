@@ -17,7 +17,7 @@ import {
 import clsx from "clsx";
 import { Button, Card, EmptyState, IconButton } from "@/components/ui";
 import { SeekBar } from "@/components/SeekBar";
-import { AudioMenu, FullscreenButton, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
+import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
 import { isActive, usePlayer } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
@@ -57,7 +57,9 @@ export function PlayerPage() {
 function NowPlaying({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
   const surface = useSettings((x) => x.settings?.playback.video_surface ?? "window");
-  const title = s.mediaTitle || displayName(s.location!);
+  const entry = usePlayer((p) => (p.queue?.current != null ? p.queue.entries[p.queue.current] : undefined));
+  const fromQueue = entry?.location === s.location ? entry : undefined;
+  const title = fromQueue?.title || s.mediaTitle || displayName(s.location!);
   const video = s.tracks.find((t) => t.kind === "video" && t.id === s.videoTrack);
   const audio = s.tracks.find((t) => t.kind === "audio" && t.id === s.audioTrack);
 
@@ -74,6 +76,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
               {s.buffering ? "Buffering" : s.paused ? "Paused" : "Now playing"}
             </div>
             <h1 className="truncate font-display text-3xl font-semibold tracking-tight" title={title}>{title}</h1>
+            {fromQueue?.subtitle && <p className="mt-1 truncate text-base text-muted">{fromQueue.subtitle}</p>}
             <p className="mt-1 truncate text-sm text-faint" title={s.location!}>{s.location}</p>
             <div className="mt-4 flex flex-wrap gap-2 text-xs">
               {s.width && s.height && <Badge>{s.width}×{s.height}</Badge>}
@@ -114,6 +117,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             </div>
             <TransportButtons s={s} size="lg" />
             <div className="flex items-center justify-end gap-1">
+              <QueueMenu />
               <SpeedMenu s={s} />
               <AudioMenu s={s} />
               <SubtitleMenu s={s} />

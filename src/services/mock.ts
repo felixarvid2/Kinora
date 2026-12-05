@@ -2,11 +2,12 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PlaybackSnapshot, PlayerCommand } from "@/types/api";
+import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import * as lib from "./mockLibrary";
 
 type Handler = (payload: unknown) => void;
 const listeners = new Map<string, Set<Handler>>();
+let queue: QueueView = { entries: [], current: null, repeat: "off", hasNext: false, hasPrevious: false };
 
 function emit(event: string, payload: unknown) {
   listeners.get(event)?.forEach((h) => h(payload));
@@ -255,6 +256,10 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       const location = String(args.location ?? "").trim();
       if (!location) throw { kind: "invalid", message: "nothing to open" };
       if (db.snapshot?.location) stopMock("stopped");
+      if (!args.fromQueue) {
+        queue = { entries: [{ itemId: null, location, title: location.split(/[\\/]/).pop() ?? location, subtitle: null, kind: null, durationMs: null }], current: 0, repeat: "off", hasNext: false, hasPrevious: false };
+        emit("player://queue", queue);
+      }
       const saved = db.positions.find((p) => p.location === location);
       db.snapshot = openMock(location);
       const start = args.resume !== false && saved ? saved.positionMs / 1000 : 0;
@@ -282,7 +287,36 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       const d = lib.detail(Number(args.id));
       const path = d.files[0]?.path;
       if (!path) throw { kind: "not_found", message: "nothing to play" };
-      return mockCall<T>("player_open", { location: path, resume: args.resume });
+      queue = { entries: [{ itemId: d.id, location: path, title: d.title, subtitle: d.parentTitle, kind: d.kind, durationMs: d.runtimeMs }], current: 0, repeat: "off", hasNext: false, hasPrevious: false };
+      emit("player://queue", queue);
+      return mockCall<T>("player_open", { location: path, resume: args.resume, fromQueue: true });
+    }
+    case "queue_state":
+      return r(queue);
+    case "queue_add": {
+      const ids = args.ids as number[];
+      const added = ids.map((id) => lib.detail(id)).filter((d) => d.files[0]).map((d) => ({ itemId: d.id, location: d.files[0]!.path, title: d.title, subtitle: d.parentTitle, kind: d.kind, durationMs: d.runtimeMs }));
+      const at = args.next && queue.current != null ? queue.current + 1 : queue.entries.length;
+      queue.entries.splice(at, 0, ...added);
+      queue.hasNext = queue.current != null && queue.current + 1 < queue.entries.length;
+      emit("player://queue", queue);
+      return r(added.length);
+    }
+    case "queue_command": {
+      const c = args.command as QueueCommand;
+      if (c.type === "set_repeat") queue.repeat = c.mode;
+      if (c.type === "remove" && c.index !== queue.current) queue.entries.splice(c.index, 1);
+      if (c.type === "clear_upcoming") queue.entries = queue.current != null ? [queue.entries[queue.current]!] : [];
+      if (c.type === "clear_upcoming") queue.current = queue.entries.length ? 0 : null;
+      const target = c.type === "next" ? (queue.current ?? -1) + 1 : c.type === "previous" ? (queue.current ?? 1) - 1 : c.type === "jump" ? c.index : null;
+      if (target != null && queue.entries[target]) {
+        queue.current = target;
+        await mockCall("player_open", { location: queue.entries[target]!.location, resume: true, fromQueue: true });
+      }
+      queue.hasNext = queue.current != null && queue.current + 1 < queue.entries.length;
+      queue.hasPrevious = (queue.current ?? 0) > 0;
+      emit("player://queue", queue);
+      return r(queue);
     }
     case "set_watched":
       lib.setWatched(Number(args.id), Boolean(args.watched));

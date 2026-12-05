@@ -81,6 +81,25 @@ try {
   await invoke("player_command", { command: { type: "stop" } });
   await sleep(1500);
   results.history = (await invoke("playback_history", { limit: 3 })).ok;
+  // Queue: playing an episode queues the rest of the show; the 5-second
+  // clip ends and the next episode starts by itself.
+  const eps = (await invoke("list_items", { query: { kinds: ["episode"], sort: "number" } })).ok;
+  results.queueStart = (await invoke("play_item", { id: eps[0].id, resume: false })).ok;
+  await sleep(1000);
+  results.queueAtStart = (await invoke("queue_state", {})).ok;
+  await sleep(7000);
+  results.afterEof = (await invoke("player_state", {})).ok?.location;
+  results.queueAfterEof = (await invoke("queue_state", {})).ok;
+  await go("#/player");
+  await exec(`document.querySelector('button[aria-label="Queue"]').click(); arguments[0]()`);
+  await sleep(500);
+  results.queueMenuText = await exec(`const d=document.querySelector('[aria-label="Play queue"]'); arguments[0](d ? d.innerText : "")`);
+  await shot("queue");
+  await invoke("queue_command", { command: { type: "previous" } });
+  await sleep(1500);
+  results.afterPrevious = (await invoke("player_state", {})).ok?.location;
+  await invoke("player_command", { command: { type: "stop" } });
+  await sleep(1500);
   await go("#/");
   results.homeText = await text();
   await shot("home");
@@ -102,4 +121,8 @@ if (!/Not matched with an online source yet/.test(results.movieText ?? "")) fail
 if (!results.player || results.player.idle || !results.player.position) fail("Play button did not start playback");
 if (!results.history?.[0]?.itemId) fail("history entry not linked to the library item");
 if (!/Continue watching/.test(results.homeText ?? "")) fail("home page lacks Continue watching");
+if (results.queueAtStart?.entries?.length !== 2 || results.queueAtStart.current !== 0) fail("playing an episode did not queue the show");
+if (!/S01E02/.test(results.afterEof ?? "") || results.queueAfterEof?.current !== 1) fail("queue did not advance when the episode ended");
+if (!/The Holiday[\s\S]*The Driver/.test(results.queueMenuText ?? "")) fail("queue menu did not list the episodes");
+if (!/S01E01/.test(results.afterPrevious ?? "")) fail("previous did not go back in the queue");
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

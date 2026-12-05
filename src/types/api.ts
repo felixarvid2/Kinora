@@ -383,3 +383,32 @@ export type MetadataEvent =
   | { type: "progress"; libraryId: number; done: number; total: number; current: string }
   | { type: "finished"; libraryId: number; report: MatchReport }
   | { type: "failed"; libraryId: number; message: string };
+
+export type RepeatMode = "off" | "all" | "one";
+
+export interface QueueEntry {
+  itemId: number | null;
+  location: string;
+  title: string;
+  subtitle: string | null;
+  kind: string | null;
+  durationMs: number | null;
+}
+
+export interface QueueView {
+  entries: QueueEntry[];
+  current: number | null;
+  repeat: RepeatMode;
+  hasNext: boolean;
+  hasPrevious: boolean;
+}
+
+export type QueueCommand =
+  | { type: "next" }
+  | { type: "previous" }
+  | { type: "jump"; index: number }
+  | { type: "remove"; index: number }
+  | { type: "move"; from: number; to: number }
+  | { type: "clear_upcoming" }
+  | { type: "shuffle" }
+  | { type: "set_repeat"; mode: RepeatMode };

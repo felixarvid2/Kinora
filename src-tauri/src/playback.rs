@@ -11,7 +11,8 @@ use kinora_core::AppSettings;
 use kinora_core::settings::VideoSurfaceMode;
 use kinora_db::{Database, PositionUpdate};
 use kinora_playback::{
-    EndReason, LoadOptions, PlaybackSnapshot, Player, PlayerConfig, PlayerEvent, VideoSurface,
+    EndReason, LoadOptions, PlaybackSnapshot, Player, PlayerConfig, PlayerEvent, Queue, QueueEntry,
+    RepeatMode, VideoSurface,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -22,6 +23,7 @@ use crate::{AppState, CommandError, CommandResult};
 pub const STATE_EVENT: &str = "player://state";
 pub const ENDED_EVENT: &str = "player://ended";
 pub const ERROR_EVENT: &str = "player://error";
+pub const QUEUE_EVENT: &str = "player://queue";
 
 /// How often the resume point is written while playing.
 const SAVE_INTERVAL: Duration = Duration::from_secs(10);
@@ -38,6 +40,38 @@ struct Session {
 struct Inner {
     player: Option<Player>,
     session: Option<Session>,
+    queue: Queue,
+}
+
+/// The queue as the frontend sees it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueView {
+    pub entries: Vec<QueueEntry>,
+    pub current: Option<usize>,
+    pub repeat: RepeatMode,
+    pub has_next: bool,
+    pub has_previous: bool,
+}
+
+impl From<&Queue> for QueueView {
+    fn from(q: &Queue) -> Self {
+        Self {
+            entries: q.entries().to_vec(),
+            current: q.current_index(),
+            repeat: q.repeat(),
+            has_next: q.has_next(),
+            has_previous: q.has_previous(),
+        }
+    }
+}
+
+/// Which way to move in the queue.
+#[derive(Debug, Clone, Copy)]
+pub enum Step {
+    Next,
+    Previous,
+    To(usize),
 }
 
 /// Result of opening a location.
@@ -97,12 +131,69 @@ impl PlaybackService {
         drop(old);
     }
 
+    /// The queue right now.
+    pub fn queue(&self) -> QueueView {
+        QueueView::from(&self.lock().queue)
+    }
+
+    /// Change the queue without changing what plays, and tell the frontend.
+    pub fn edit_queue<T>(&self, app: &AppHandle, f: impl FnOnce(&mut Queue) -> T) -> T {
+        let (result, view) = {
+            let mut inner = self.lock();
+            let result = f(&mut inner.queue);
+            (result, QueueView::from(&inner.queue))
+        };
+        let _ = app.emit(QUEUE_EVENT, &view);
+        result
+    }
+
+    /// Replace the queue and play from `start`.
+    pub async fn play_queue(
+        &self,
+        app: &AppHandle,
+        entries: Vec<QueueEntry>,
+        start: usize,
+        resume: bool,
+    ) -> CommandResult<OpenResult> {
+        let entry = self
+            .edit_queue(app, |q| q.replace(entries, start).cloned())
+            .ok_or_else(|| CommandError::Invalid("nothing to play".into()))?;
+        self.open_inner(app, entry.location, resume, true).await
+    }
+
+    /// Play the next or previous entry, or a given one.
+    pub async fn step(&self, app: &AppHandle, step: Step) -> CommandResult<Option<OpenResult>> {
+        let entry = self.edit_queue(app, |q| {
+            match step {
+                Step::Next => q.skip_forward(),
+                Step::Previous => q.skip_back(),
+                Step::To(i) => q.jump(i),
+            }
+            .cloned()
+        });
+        match entry {
+            Some(e) => Ok(Some(self.open_inner(app, e.location, true, true).await?)),
+            None => Ok(None),
+        }
+    }
+
     /// Open `location`, resuming from the stored position when `resume`.
+    /// Opening something that is not in the queue replaces the queue.
     pub async fn open(
         &self,
         app: &AppHandle,
         location: String,
         resume: bool,
+    ) -> CommandResult<OpenResult> {
+        self.open_inner(app, location, resume, false).await
+    }
+
+    async fn open_inner(
+        &self,
+        app: &AppHandle,
+        location: String,
+        resume: bool,
+        from_queue: bool,
     ) -> CommandResult<OpenResult> {
         let state = app.state::<AppState>();
         let settings = state.settings.read().await.clone();
@@ -141,6 +232,15 @@ impl PlaybackService {
             player
                 .load(&location, options)
                 .map_err(|e| CommandError::Playback(e.to_string()))?;
+            if from_queue {
+                // Same file, canonical spelling, so later lookups match.
+                if let Some(i) = inner.queue.current_index() {
+                    inner.queue.set_location(i, &location);
+                }
+            } else {
+                inner.queue.sync_to(&location);
+            }
+            let _ = app.emit(QUEUE_EVENT, QueueView::from(&inner.queue));
             dead
         };
         drop(dead);
@@ -277,6 +377,29 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     &app, &location, reason, position, duration, session, snapshot,
                 )
                 .await;
+                // Only a file that played to its end moves the queue on; a
+                // stop, an error or a replaced file does not.
+                if reason == EndReason::Eof {
+                    let service = app.state::<PlaybackService>();
+                    let next = service.edit_queue(&app, |q| {
+                        if q.current().is_some_and(|e| e.location == location) {
+                            q.advance_after_end().cloned()
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(entry) = next
+                        && let Err(e) = service
+                            .open_inner(&app, entry.location.clone(), true, true)
+                            .await
+                    {
+                        tracing::warn!(location = %entry.location, error = %e, "could not play the next queue entry");
+                        let _ = app.emit(
+                            ERROR_EVENT,
+                            serde_json::json!({ "location": entry.location, "message": e.to_string() }),
+                        );
+                    }
+                }
             });
         }
         PlayerEvent::Shutdown => {

@@ -58,6 +58,8 @@ export function usePlayerShortcuts() {
       e.preventDefault();
       if (action === "screenshot") void takeScreenshot();
       else if (action === "fullscreen") void toggleFullscreen();
+      else if (action === "next") void usePlayer.getState().queueCommand({ type: "next" });
+      else if (action === "previous") void usePlayer.getState().previous();
       else void usePlayer.getState().send(action);
     };
     window.addEventListener("keydown", onKey);

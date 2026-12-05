@@ -12,11 +12,13 @@ mod config;
 mod error;
 mod events;
 mod player;
+mod queue;
 mod state;
 
 pub use config::{PlayerConfig, SubtitleStyle, VideoSurface};
 pub use error::{PlaybackError, PlaybackResult};
 pub use player::{LoadOptions, Player, VideoAdjustments};
+pub use queue::{Queue, QueueEntry, RepeatMode};
 pub use state::{AudioDevice, Chapter, EndReason, PlaybackSnapshot, PlayerEvent, Track, TrackKind};
 
 /// The libmpv client API version this process loaded, as `(major, minor)`.

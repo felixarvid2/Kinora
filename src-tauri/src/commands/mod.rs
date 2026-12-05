@@ -6,6 +6,7 @@ mod browse;
 mod library;
 mod metadata;
 mod playback;
+mod queue;
 mod settings;
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
@@ -23,7 +24,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         browse::list_items,
         browse::item_detail,
         browse::home_rows,
-        browse::play_item,
         browse::set_watched,
         browse::set_favorite,
         browse::edit_item,
@@ -37,6 +37,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         metadata::search_metadata,
         metadata::apply_match,
         metadata::refresh_item_metadata,
+        queue::play_item,
+        queue::play_items,
+        queue::queue_state,
+        queue::queue_add,
+        queue::queue_command,
         playback::player_open,
         playback::player_state,
         playback::player_command,

@@ -23,6 +23,8 @@ import type {
   PlaybackPosition,
   PlaybackSnapshot,
   PlayerCommand,
+  QueueCommand,
+  QueueView,
 } from "@/types/api";
 import { mockCall, mockListen } from "./mock";
 
@@ -60,6 +62,7 @@ export const PLAYER_ERROR_EVENT = "player://error";
 export const SCAN_EVENT = "library://scan";
 export const LIBRARY_CHANGED_EVENT = "library://changed";
 export const METADATA_EVENT = "library://metadata";
+export const QUEUE_EVENT = "player://queue";
 
 export const backend = {
   appInfo: () => call<AppInfo>("app_info"),
@@ -80,6 +83,10 @@ export const backend = {
   itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),
   homeRows: () => call<HomeRows>("home_rows"),
   playItem: (id: number, resume = true) => call<OpenResult>("play_item", { id, resume }),
+  playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
+  queueState: () => call<QueueView>("queue_state"),
+  queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),
+  queue: (command: QueueCommand) => call<QueueView>("queue_command", { command }),
   setWatched: (id: number, watched: boolean) => call<void>("set_watched", { id, watched }),
   setFavorite: (id: number, favorite: boolean) => call<void>("set_favorite", { id, favorite }),
   editItem: (id: number, edit: ItemEdit) => call<ItemDetail>("edit_item", { id, edit }),

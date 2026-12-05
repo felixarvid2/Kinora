@@ -1,0 +1,168 @@
+//! The play queue: play an item with what follows it, add to the queue,
+//! move through it.
+
+use kinora_db::{Database, QueueRow};
+use kinora_playback::{QueueEntry, RepeatMode};
+use serde::Deserialize;
+use tauri::{AppHandle, State};
+
+use crate::playback::{OpenResult, PlaybackService, QueueView, Step};
+use crate::{AppState, CommandError, CommandResult};
+
+fn entry(row: QueueRow) -> QueueEntry {
+    QueueEntry {
+        subtitle: row.subtitle(),
+        item_id: Some(row.item_id),
+        location: row.path,
+        title: row.title,
+        kind: Some(row.kind),
+        duration_ms: row.runtime_ms,
+    }
+}
+
+/// Entries for `ids`: a playable item adds itself, a show, season, album
+/// or artist everything in it.
+async fn entries_for(db: &Database, ids: &[i64]) -> CommandResult<Vec<QueueEntry>> {
+    let mut out = Vec::new();
+    for &id in ids {
+        let (rows, _) = db.queue_for_item(id).await?;
+        let own: Vec<QueueRow> = rows.iter().filter(|r| r.item_id == id).cloned().collect();
+        out.extend(
+            if own.is_empty() { rows } else { own }
+                .into_iter()
+                .map(entry),
+        );
+    }
+    Ok(out)
+}
+
+/// Play a library item and queue what follows it: the rest of the show
+/// for an episode, the album for a track, every episode of a season or
+/// show, every track of an album or artist.
+#[tauri::command]
+pub async fn play_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    id: i64,
+    resume: Option<bool>,
+) -> CommandResult<OpenResult> {
+    let (rows, start) = state.db.queue_for_item(id).await?;
+    if rows.is_empty() {
+        return Err(CommandError::NotFound(format!(
+            "item {id} has no file that can be played"
+        )));
+    }
+    let entries = rows.into_iter().map(entry).collect();
+    playback
+        .play_queue(&app, entries, start, resume.unwrap_or(true))
+        .await
+}
+
+/// Play these items, in this order (a playlist, a selection).
+#[tauri::command]
+pub async fn play_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    ids: Vec<i64>,
+    start: Option<usize>,
+) -> CommandResult<OpenResult> {
+    let entries = entries_for(&state.db, &ids).await?;
+    playback
+        .play_queue(&app, entries, start.unwrap_or(0), true)
+        .await
+}
+
+#[tauri::command]
+pub fn queue_state(playback: State<'_, PlaybackService>) -> QueueView {
+    playback.queue()
+}
+
+/// Add items after the current entry (`next`) or at the end.
+#[tauri::command]
+pub async fn queue_add(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    ids: Vec<i64>,
+    next: bool,
+) -> CommandResult<usize> {
+    let entries = entries_for(&state.db, &ids).await?;
+    let n = entries.len();
+    if n == 0 {
+        return Err(CommandError::NotFound("nothing playable to add".into()));
+    }
+    playback.edit_queue(&app, |q| {
+        if next {
+            q.insert_next(entries)
+        } else {
+            q.append(entries)
+        }
+    });
+    Ok(n)
+}
+
+/// Every way of changing the queue, as one tagged command.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum QueueCommand {
+    Next,
+    Previous,
+    Jump {
+        index: usize,
+    },
+    Remove {
+        index: usize,
+    },
+    Move {
+        from: usize,
+        to: usize,
+    },
+    /// Remove everything except the entry that is playing.
+    ClearUpcoming,
+    Shuffle,
+    SetRepeat {
+        mode: RepeatMode,
+    },
+}
+
+#[tauri::command]
+pub async fn queue_command(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    command: QueueCommand,
+) -> CommandResult<QueueView> {
+    match command {
+        QueueCommand::Next => drop(playback.step(&app, Step::Next).await?),
+        QueueCommand::Previous => drop(playback.step(&app, Step::Previous).await?),
+        QueueCommand::Jump { index } => drop(playback.step(&app, Step::To(index)).await?),
+        QueueCommand::Remove { index } => {
+            if !playback.edit_queue(&app, |q| q.remove(index)) {
+                return Err(CommandError::Invalid(
+                    "that entry is playing or does not exist".into(),
+                ));
+            }
+        }
+        QueueCommand::Move { from, to } => {
+            playback.edit_queue(&app, |q| q.move_entry(from, to));
+        }
+        QueueCommand::ClearUpcoming => playback.edit_queue(&app, |q| {
+            let current = q.current().cloned();
+            q.replace(current.into_iter().collect(), 0);
+        }),
+        QueueCommand::Shuffle => {
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1);
+            playback.edit_queue(&app, |q| q.shuffle_upcoming(seed));
+        }
+        QueueCommand::SetRepeat { mode } => playback.edit_queue(&app, |q| q.set_repeat(mode)),
+    }
+    Ok(playback.queue())
+}

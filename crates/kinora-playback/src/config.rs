@@ -41,6 +41,60 @@ pub struct PlayerConfig {
     pub audio_output: Option<String>,
 }
 
+/// Audio outputs to try, in order, ending with `null` so a machine without
+/// a working sound server still plays video (silently) instead of failing.
+///
+/// mpv's own fallback list includes SDL audio. In a session without
+/// PipeWire, PulseAudio or ALSA devices, SDL initialises GLX on a second X
+/// connection; when that connection fails, GTK's X I/O error handler ends
+/// the whole app with exit(1). Found by the real-app E2E test, where the
+/// second file played after a stop took Kinora down.
+pub fn default_audio_outputs() -> Option<&'static str> {
+    if cfg!(target_os = "linux") {
+        Some("pipewire,pulse,alsa,null")
+    } else if cfg!(target_os = "macos") {
+        Some("coreaudio,avfoundation,null")
+    } else if cfg!(windows) {
+        Some("wasapi,null")
+    } else {
+        None
+    }
+}
+
+/// Video outputs to try: mpv's own order without SDL. Names a build lacks
+/// are skipped with a warning.
+pub fn default_video_outputs() -> Option<&'static str> {
+    cfg!(target_os = "linux").then_some("gpu,gpu-next,vdpau,wlshm,xv,dmabuf-wayland,vaapi,x11,null")
+}
+
+/// The GPU context for the session we run in, so mpv never auto-probes.
+///
+/// Auto-probing tries the DRM context when no hardware renderer is found
+/// (virtual machines, remote desktops). Its teardown in mpv 0.37 calls
+/// `close(0)` dozens of times; once fd 0 is free, a later X11 connection
+/// lands on it and gets closed underneath mpv, and GTK's X I/O error
+/// handler then ends Kinora with exit(1). Naming the context also lets the
+/// GPU output use a software renderer instead of falling back to SDL.
+/// Found by the real-app E2E test (second file after a stop).
+pub fn gpu_context_for(
+    surface: &VideoSurface,
+    wayland_display: Option<&str>,
+    x_display: Option<&str>,
+) -> Option<&'static str> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let set = |v: Option<&str>| v.is_some_and(|v| !v.is_empty());
+    match surface {
+        VideoSurface::Headless => None,
+        // A window id is an X11 window.
+        VideoSurface::Embedded(_) => Some("x11egl"),
+        VideoSurface::OwnWindow if set(wayland_display) => Some("wayland"),
+        VideoSurface::OwnWindow if set(x_display) => Some("x11egl"),
+        VideoSurface::OwnWindow => None,
+    }
+}
+
 impl PlayerConfig {
     /// Build a configuration from user settings.
     pub fn from_settings(
@@ -66,7 +120,7 @@ impl PlayerConfig {
                 border_color: s.border_color.clone(),
             },
             screenshot_dir,
-            audio_output: None,
+            audio_output: default_audio_outputs().map(String::from),
         }
     }
 
@@ -127,6 +181,16 @@ impl PlayerConfig {
         if let Some(ao) = &self.audio_output {
             o.push(("ao", ao.clone()));
         }
+        if !matches!(self.surface, VideoSurface::Headless)
+            && let Some(vo) = default_video_outputs()
+        {
+            o.push(("vo", vo.into()));
+        }
+        let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+        let x11 = std::env::var("DISPLAY").ok();
+        if let Some(ctx) = gpu_context_for(&self.surface, wayland.as_deref(), x11.as_deref()) {
+            o.push(("gpu-context", ctx.into()));
+        }
         match self.surface {
             VideoSurface::OwnWindow => {
                 o.extend([
@@ -178,6 +242,40 @@ mod tests {
         assert_eq!(value(&o, "sid"), Some("no"));
         assert_eq!(value(&o, "wid"), Some("42"));
         assert_eq!(value(&o, "osc"), Some("no"));
+    }
+
+    #[test]
+    fn sdl_audio_is_never_tried() {
+        let o = PlayerConfig::from_settings(
+            &AppSettings::default(),
+            VideoSurface::OwnWindow,
+            "/tmp".into(),
+        )
+        .mpv_options();
+        if let Some(ao) = value(&o, "ao") {
+            assert!(!ao.contains("sdl"), "{ao}");
+            assert!(ao.ends_with("null"), "{ao}");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn gpu_context_follows_the_session() {
+        let own = VideoSurface::OwnWindow;
+        assert_eq!(
+            gpu_context_for(&own, Some("wayland-0"), Some(":0")),
+            Some("wayland")
+        );
+        assert_eq!(gpu_context_for(&own, Some(""), Some(":0")), Some("x11egl"));
+        assert_eq!(gpu_context_for(&own, None, None), None);
+        assert_eq!(
+            gpu_context_for(&VideoSurface::Embedded(7), Some("wayland-0"), None),
+            Some("x11egl")
+        );
+        assert_eq!(
+            gpu_context_for(&VideoSurface::Headless, None, Some(":0")),
+            None
+        );
     }
 
     #[test]

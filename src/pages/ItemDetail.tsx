@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
-import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert } from "lucide-react";
+import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, ListEnd, ListPlus, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert } from "lucide-react";
 import { Artwork, MediaGrid } from "@/components/Media";
 import { Dialog } from "@/components/Dialog";
 import { Button, EmptyState, IconButton, Section, TextInput } from "@/components/ui";
@@ -12,7 +12,7 @@ import { formatTime, languageName } from "@/lib/format";
 import { useScans } from "@/stores/scans";
 import { toast } from "@/stores/toasts";
 import { usePlayItem } from "@/hooks/usePlayItem";
-import { usePlayer } from "@/stores/player";
+import { isActive, usePlayer } from "@/stores/player";
 
 export function ItemDetailPage() {
   const id = Number(useParams().id);
@@ -24,6 +24,7 @@ export function ItemDetailPage() {
   const [refreshing, setRefreshing] = useState(false);
   const revision = useScans((s) => s.revision);
   const location = usePlayer((p) => p.snapshot?.location);
+  const playing = usePlayer((p) => isActive(p.snapshot));
   const play = usePlayItem();
   const navigate = useNavigate();
 
@@ -145,6 +146,12 @@ export function ItemDetailPage() {
                 active={item.favorite}
                 onClick={() => void mutate(() => backend.setFavorite(item.id, !item.favorite))}
               />
+              {playing && item.kind !== "show" && (
+                <>
+                  <IconButton icon={ListPlus} label="Play next" onClick={() => void usePlayer.getState().enqueue([item.id], true)} />
+                  <IconButton icon={ListEnd} label="Add to queue" onClick={() => void usePlayer.getState().enqueue([item.id], false)} />
+                </>
+              )}
               <IconButton icon={Pencil} label="Edit details" onClick={() => setEditing(true)} />
               {MATCHABLE.includes(item.kind) && (
                 <>
