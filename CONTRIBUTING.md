@@ -29,8 +29,9 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) first. In short:
 | --- | --- |
 | SQL, schema, read models | `crates/kinora-db` (new migration file; never edit an applied one) |
 | Probing, identification, thumbnails | `crates/kinora-media` |
-| Scanning, watching | `crates/kinora-library` |
-| Talking to mpv | `crates/kinora-playback` |
+| Scanning, watching, local artwork | `crates/kinora-library` |
+| Online metadata, providers, artwork downloads | `crates/kinora-metadata` |
+| Talking to mpv, the play queue | `crates/kinora-playback` |
 | Settings, paths, shared types | `crates/kinora-core` |
 | Exposing something to the UI | a command in `src-tauri/src/commands/` (keep it thin), the matching type in `src/types/api.ts`, a wrapper in `src/services/backend.ts` **and** a mock implementation in `src/services/mock.ts` |
 | UI | `src/pages`, `src/components`, `src/stores`; pure helpers in `src/lib` with tests |
@@ -72,8 +73,9 @@ npm run build              # production frontend build
 ```
 
 - **Rust integration tests generate their media with ffmpeg** (`testsrc2` and `sine`), so no binary fixtures are committed. Use the same pattern for new tests.
+- **Metadata tests never touch the network.** `crates/kinora-metadata/tests/matching.rs` runs a local HTTP server that imitates each provider; point the clients at it and set the rate-limit intervals to zero. The test against the real APIs is `#[ignore]` and runs only with `cargo test -p kinora-metadata -- --ignored`.
 - **Database tests** use `Database::open_in_memory()`. Tests about locking or concurrency must use a temporary file database, because an in-memory pool has a single connection.
-- **Real-app end-to-end test:** see [e2e/README.md](e2e/README.md). Run it for changes that touch IPC, scanning, playback start or the asset protocol.
+- **Real-app end-to-end test:** see [e2e/README.md](e2e/README.md). Run it for changes that touch IPC, scanning, metadata, playback start, the queue or the asset protocol.
 - **UI changes:** check them in the browser with the mock backend, in both themes, and attach screenshots to the PR.
 
 ## Commits and pull requests

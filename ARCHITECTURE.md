@@ -18,8 +18,9 @@ Kinora is built from separate subsystems that talk through narrow interfaces. It
 ┌───────────────────────────────────────▼──────────────────────────────────────────┐
 │ src-tauri  (package `kinora`, the only crate that knows about Tauri)            │
 │   commands/*   thin adapters: validate input, call a crate, map errors          │
-│   PlaybackService   owns the Player, saves resume points and history            │
+│   PlaybackService   owns the Player and the queue, saves resume points/history  │
 │   LibraryService    runs scans in the background, owns the folder watcher       │
+│   MetadataService   matches items online after scans (kinora-metadata)          │
 │   AppState          paths, database, current settings                           │
 └──────┬───────────────────┬────────────────────┬────────────────────┬────────────┘
        │                   │                    │                    │
@@ -35,9 +36,10 @@ Kinora is built from separate subsystems that talk through narrow interfaces. It
                    └────────────────┘
 ```
 
+`kinora-metadata` sits beside `kinora-library`: it reads match targets from `kinora-db`, talks to TMDB, TVmaze, MusicBrainz and the Cover Art Archive over HTTPS, and writes metadata and artwork back.
+
 Planned crates, documented in [ROADMAP.md](ROADMAP.md):
 
-- `kinora-metadata`: provider trait, TMDB/TVmaze/MusicBrainz clients, rate limiting, caching
 - `kinora-network`: SMB/WebDAV/DLNA sources
 - `kinora-server`: HTTP API, auth, transcoding sessions
 - `kinora-plugins`: WASM host with a permission system
@@ -52,6 +54,7 @@ This crate holds what every other crate needs and has no I/O beyond the filesyst
 - **`AppSettings`** holds the typed settings, split into sections (`interface`, `playback`, `library`, `metadata`, `subtitles`). It validates values and serialises each section independently, so a corrupt section falls back to defaults without losing the others.
 - **`MediaKind` / `LibraryKind`** decide which file extensions each library type accepts.
 - **`logging`** sends logs to stderr and to a daily rolling file in `logs/`.
+- **`m3u`** parses and writes extended M3U/M3U8 playlists (relative paths, `file://` URLs, URLs, `#EXTINF`).
 
 ### `kinora-db`
 
@@ -63,6 +66,10 @@ This crate is the only one that writes SQL. It wraps a `sqlx::SqlitePool` behind
 | `libraries.rs` | Libraries and their folders |
 | `media.rs` | Files, streams and subtitles found by scans. Places files in the item hierarchy and prunes empty items. Watched and favourite state, artwork |
 | `browse.rs` | Read models for the UI: `ItemSummary` lists with filters, sorting and FTS search, `ItemDetail`, next up, manual edits |
+| `metadata.rs` | Match targets and status, applying provider metadata (respecting `locked_fields`), the provider response cache, selected artwork |
+| `queue.rs` | What gets queued when an item is played: the rest of a show, an album, an artist's albums, in play order |
+| `lists.rs` | Collections and playlists. Smart ones store an `ItemQuery` and are evaluated when read |
+| `search.rs` | Search across libraries, ranked with FTS5 `bm25` (title above original title above overview) |
 | `playback.rs` | Resume points and watch history |
 | `backup.rs` | `VACUUM INTO` backups and verification |
 
@@ -93,11 +100,22 @@ This crate turns folders into database rows.
   2. Compare every file with its database row by path, size and mtime.
   3. Probe new or changed files with up to 4 concurrent ffprobe processes.
   4. Upsert them, place newly found files in the item hierarchy, mark vanished files as missing (restoring them if they reappear), and prune empty items.
-  5. Optionally extract thumbnails.
+  5. Copy artwork stored next to the media (`artwork.rs`: `poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`, `<file>-poster.jpg`, `seasonNN-poster.jpg`, …) into `cache/artwork/local`, again only when the file changed. A folder holding several movies, and a library root, are never treated as one item's folder.
+  6. Optionally extract thumbnails for videos that still have none.
 
   If a folder cannot be reached at all (an unplugged drive), its files are marked missing instead of deleted. Watch state survives a drive being offline.
 - **Scans report progress** through a callback (`ScanEvent::Started/Progress/Finished`) and can be cancelled with an `AtomicBool`.
 - **`LibraryWatcher`** wraps `notify-debouncer-full`. After 5 s of quiet it reports which libraries changed, and the app rescans them. Only local paths are watched; network shares will get periodic rescans instead (phase 5).
+
+### `kinora-metadata`
+
+This crate finds online metadata for library items. It never runs unless "online lookups" is on in Settings → Metadata.
+
+- **`Http`** is one `reqwest` client with a per-provider rate limiter (TMDB 60 ms, TVmaze 550 ms, MusicBrainz 1.1 s, other image hosts such as the Cover Art Archive 250 ms between requests), shared by every run so that two libraries matching at once still respect the limits. Responses are cached in `metadata_cache` (7 days for searches, 14 for details); empty results are not cached, so an item added to a provider later is found on the next run. API keys are redacted from logs.
+- **Providers**: `tmdb.rs` (movies and TV; a v3 key in the query or a v4 token as a bearer header), `tvmaze.rs` (TV without a key, including episode titles), `musicbrainz.rs` (release groups, with covers from the Cover Art Archive).
+- **`normalize.rs`** scores candidates by title similarity (whole-word prefix matches count, so "Heat" does not match "Heathers") and year distance; only a candidate above the threshold is applied automatically.
+- **`Matcher`** matches a library's pending items, applies details to an item and its children (seasons and episodes get their own titles, overviews and artwork), and offers `search` / `apply_candidate` (fix match, stored as `manual` so automatic runs leave it alone) and `refresh_item`.
+- **`artwork.rs`** downloads images into `cache/artwork`, skipping an image whose URL has not changed. Local and user-chosen artwork is never replaced.
 
 ### `kinora-playback`
 
@@ -108,7 +126,9 @@ This crate wraps libmpv through the `libmpv2` crate.
   - The event thread reads events with the raw C API (`mpv_wait_event`), because the safe wrapper turns `END_FILE` errors into a bare `Err` and loses the reason.
   - It observes the properties the UI needs and keeps a `PlaybackSnapshot`, which it sends as `PlayerEvent::State` at most every 100 ms. It also sends `FileLoaded`, `Ended {reason, position, duration, error}` and `Shutdown`.
   - Commands are methods (`load`, `seek_to`, `set_audio_track`, `cycle_ab_loop`, `screenshot`, …) that validate their input before calling mpv.
+- **`Queue`** is pure bookkeeping (entries, current index, repeat mode): advance after end of file, skip, jump, play next, append, remove, move and shuffle the upcoming entries. Kinora loads one file at a time and advances itself instead of handing mpv a playlist, so resume points and history stay per entry.
 - **mpv needs `LC_NUMERIC=C`.** The Tauri layer sets it before the player is created.
+- **`gpu-context` is set explicitly** (`wayland` or `x11egl`, from the session). Letting mpv probe it made it try DRM and close file descriptor 0 several times on teardown, which closed the app's X11 connection and ended the process. See [TD-2](TECHNICAL_DECISIONS.md#td-2-playback-engine-libmpv-through-libmpv2).
 
 ### `src-tauri`
 
@@ -123,8 +143,10 @@ This is the desktop app. It contains no business logic.
   5. saves the position every 10 s
 
   When playback ends, it marks the entry completed (on EOF, or past the watched threshold) and either clears or saves the resume point. A `Player` is never dropped while the service lock is held, because its event thread may be waiting on that lock.
+- **The queue** lives in `PlaybackService`. Playing an episode, a track or a playlist replaces it; when mpv reports end of file (and only then) the next entry is opened. Changes are sent as `player://queue`.
+- **`MetadataService`** runs one matching run per library at a time, after each successful scan when online lookups are on, and on request. It emits `library://metadata` (progress, finished, failed).
 - **`LibraryService`** runs one scan per library at a time. A request for a library that is already scanning is queued and runs once afterwards. Scans emit `library://scan`, and changes emit `library://changed`.
-- **`commands/`** contains about 30 `#[tauri::command]` functions. Errors are serialised as `{kind, message}`, where `kind` is `not_found`, `invalid`, `playback` or `internal`.
+- **`commands/`** contains about 60 `#[tauri::command]` functions. Errors are serialised as `{kind, message}`, where `kind` is `not_found`, `invalid`, `playback` or `internal`.
 
 ## Frontend
 
@@ -132,17 +154,19 @@ This is the desktop app. It contains no business logic.
 src/
   App.tsx              hash router (the app is served from a custom protocol, no server fallback)
   layouts/AppLayout    sidebar + page + now-playing bar; connects stores to backend events
-  pages/               Home, Library (movies/tv/music), ItemDetail, Player, Network, Settings, Planned
+  pages/               Home, Library (movies/tv/music), ItemDetail, Search, Collections, Playlists,
+                       Player, Network, Settings, Planned (downloads, plugins)
   components/          ui.tsx (buttons, inputs, empty states), Media (artwork, cards, grids, rows),
-                       PlayerControls, SeekBar, Popover, Dialog, Toasts, Sidebar, NowPlayingBar
-  stores/              zustand: player, settings, libraries, scans, toasts
+                       Lists (rules editor, add-to menu), PlayerControls (incl. the queue menu),
+                       SeekBar, Popover, Dialog, Toasts, Sidebar (with the search box), NowPlayingBar
+  stores/              zustand: player (incl. queue), settings, libraries, scans, metadata, toasts
   services/backend.ts  typed wrappers over invoke(); falls back to services/mock.ts outside Tauri
   lib/                 pure helpers (formatting, shortcuts, item presentation), unit-tested
   types/api.ts         TypeScript mirrors of the Rust command types
 ```
 
-- **State flows one way.** The Rust side is the source of truth. Stores fetch with commands and update from events (`player://state`, `player://ended`, `player://error`, `library://scan`, `library://changed`). Views reload when the scan store's `revision` changes or when playback starts or stops.
-- **The mock backend** (`services/mock.ts` and `mockLibrary.ts`) implements the same commands in memory, with a simulated player and an invented sample catalogue. It powers `npm run dev` in a plain browser, the Vitest tests, and the screenshot checks.
+- **State flows one way.** The Rust side is the source of truth. Stores fetch with commands and update from events (`player://state`, `player://ended`, `player://error`, `player://queue`, `library://scan`, `library://changed`, `library://metadata`). Views reload when the scan store's `revision` changes or when playback starts or stops.
+- **The mock backend** (`services/mock.ts`, `mockLibrary.ts` and `mockLists.ts`) implements the same commands in memory, with a simulated player and an invented sample catalogue. It powers `npm run dev` in a plain browser, the Vitest tests, and the screenshot checks.
 - **Visual identity** comes from CSS variables (`--k-*`) mapped into Tailwind 4 with `@theme inline`. The default is a dark theme, with a light variant. The accent is a warm orange→coral gradient. Items without artwork get a generated title card whose colour is derived from the title, so a library without metadata still looks deliberate.
 
 ## Threads and async
@@ -158,8 +182,9 @@ mpv's own threads (decoding, rendering, audio output) are managed by libmpv.
 
 ## Security model (today)
 
-- The webview's CSP allows only the app's own origin, `asset:`, Tauri IPC and `data:`/`blob:` images.
+- The webview's CSP allows only the app's own origin, `asset:`, Tauri IPC and `data:`/`blob:` images, plus images from the metadata providers' image hosts (`image.tmdb.org`, `static.tvmaze.com`, `coverartarchive.org`, `*.archive.org`), which the fix-match dialog shows as thumbnails. Posters used in the library are downloaded and served from the data folder.
 - The asset protocol can read only the Kinora data folder, which is where thumbnails and artwork live. It cannot read your media folders.
 - Capabilities grant only the core API, window fullscreen control and the open/save dialogs.
+- Outgoing requests go only to the metadata providers, only when online lookups are on, and with an identifying User-Agent.
 - No network listener exists yet. The media server (phase 6) will listen on localhost only by default, and will require authentication before it can be exposed to the network.
 - The TMDB API key is currently stored in the settings table. It is planned to move to the OS keychain together with network-share credentials (phase 5).

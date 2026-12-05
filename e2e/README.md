@@ -2,9 +2,25 @@
 
 `library.mjs` drives the real Kinora binary (real libmpv, ffprobe, SQLite and
 WebKitGTK webview) through [tauri-driver](https://v2.tauri.app/develop/tests/webdriver/).
-It creates two libraries over IPC, waits for the scans, then checks through the
-UI that the grids, thumbnails, season page, Play button, history and the home
-page work. Linux only (tauri-driver has no macOS support).
+It creates two libraries over IPC, waits for the scans and the metadata run,
+then checks through the UI that these work:
+
+- grids, thumbnails and a local `poster.jpg` next to a movie
+- the TV show matched live against TVmaze (title, year, episode titles, poster);
+  this part needs network access to api.tvmaze.com
+- the fix-match dialog listing TVmaze results, and the match hint on an
+  unmatched movie
+- the Play button, history, and the queue: an episode queues the show, the
+  next episode starts by itself when the first ends, and previous goes back
+- a collection created through the UI and filled from the "Add to" menu, a
+  smart collection, a playlist with a show, a movie and a loose file,
+  reordering, M3U export and re-import, a smart playlist, and playing a
+  playlist through the queue
+- global search from the sidebar box
+- the home page
+
+Linux only (tauri-driver has no macOS support). Screenshots of each step are
+written to the fixture folder.
 
 ```bash
 sudo apt install webkit2gtk-driver xvfb ffmpeg
@@ -16,5 +32,6 @@ KINORA_DATA_DIR="$E/data" xvfb-run -a tauri-driver &
 node e2e/library.mjs "$E"             # exits non-zero and prints FAIL: lines on failure
 ```
 
-Folder pickers are native dialogs WebDriver cannot reach, which is why
-libraries are created with `invoke` rather than by clicking.
+Folder pickers and file dialogs are native dialogs WebDriver cannot reach,
+which is why libraries are created, and M3U files exported and imported, with
+`invoke` rather than by clicking.

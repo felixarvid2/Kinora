@@ -4,9 +4,10 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 
 - **Playback** uses [libmpv](https://mpv.io), so Kinora decodes everything mpv can, with hardware acceleration.
 - **The library** is stored in a single SQLite file on your machine. It works offline, and you can back it up with one click.
-- **The app** is built with [Tauri 2](https://v2.tauri.app): a Rust core with a React interface. A media server, metadata providers and sandboxed plugins are planned (see [ROADMAP.md](ROADMAP.md)).
+- **Metadata** comes from TMDB (with your own API key), TVmaze and MusicBrainz, and artwork you keep next to your files is used first.
+- **The app** is built with [Tauri 2](https://v2.tauri.app): a Rust core with a React interface. A media server and sandboxed plugins are planned (see [ROADMAP.md](ROADMAP.md)).
 
-> **Status: early development (roadmap phases 1–3 of 8).** The playback and local-library features below are implemented and tested. Everything else is planned, and screens for planned features say so. Nothing here claims to work unless a test or a manual run in the real app showed it working.
+> **Status: early development (roadmap phases 1–3 done, phase 4 mostly done, of 8).** The features below are implemented and tested. Everything else is planned, and screens for planned features say so. Nothing here claims to work unless a test or a run of the real app showed it working.
 
 ## What works today
 
@@ -25,14 +26,19 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 | Identification | Movie title and year, show / season / episode (including multi-episode files), music from tags or the folder layout | `kinora-media` tests |
 | Browsing | Grids, sorting, filters (unwatched, favourites, 4K), full-text search, show → season → episode and artist → album → track pages | Browser checks with the mock backend; real app through WebDriver |
 | Item state | Watched/unwatched (also for whole shows and seasons), favourites, manual metadata edits that lock the edited fields | DB tests |
-| Artwork | Thumbnails extracted from video; a generated title card when there is no image | Real app (thumbnails load over `asset://`) |
+| Artwork | `poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`, `<file>-poster.jpg`, `seasonNN-poster.jpg` and artist images next to the media (preferred over downloads); downloaded posters and backdrops; thumbnails extracted from video; a generated title card when there is no image | `kinora-library` unit tests; real app (a local `poster.jpg` is shown) |
+| Online metadata | Matching after each scan (titles, years, overviews, genres, ratings, episode titles, credits from TMDB, artwork) with a confidence threshold; "Fix match" search; "Refresh metadata"; fields you edited are never overwritten; responses cached in SQLite; per-provider rate limits | `kinora-metadata` tests against a local mock of each API; TVmaze verified live in the real app; an opt-in live test (`cargo test -- --ignored`) |
+| Queue | Playing an episode queues the rest of the show, a track the rest of the album; play next, add to queue, reorder, remove, shuffle, repeat one/all; auto-advance when a file ends | `kinora-playback` unit tests; real app (auto-advance after end of file) |
+| Collections | Hand-picked collections and smart collections defined by rules (kind, genre, years, unwatched, favourites, 4K) | DB tests; real app (created through the UI) |
+| Playlists | Standard playlists mixing library items with loose files and URLs, smart playlists, reordering, M3U/M3U8 import (library paths map back to items) and export | DB tests, M3U unit tests; real app (export → import round trip, playing a playlist fills the queue) |
+| Search | One search box (`/` or Ctrl+K) across every library, grouped by kind, title matches first | DB test; real app |
 | Data | Database backup and verification, settings stored per section | DB tests |
 
 ### Known limitations
 
 - **The video shows in a separate mpv window** on every platform, which is the default. Embedding video inside the Kinora window is experimental, Windows-only, and has not been tested on real hardware. The plan is in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#td-3-video-surface).
-- **No online metadata yet.** Items are named from their file names and tags. TMDB, TVmaze and MusicBrainz arrive in phase 4.
-- **No queue or playlist playback yet.** Playing a track plays that track only. Album and playlist queues are part of phase 4.
+- **Movies need a TMDB API key** (free, entered under Settings → Metadata). Without one, movies keep the names from their files; TV uses TVmaze and music uses MusicBrainz, which need no key. TMDB matching has been tested against a mock of its API, not yet with a real key in the app.
+- **Not yet done in phase 4:** choosing artwork from several candidates, people pages, browsing by genre, provider collections (film series), choosing between versions of an item, merging and splitting items, and NFO files. See [ROADMAP.md](ROADMAP.md).
 - **Only built and tested on Linux so far.** The Windows build has been cross-compiled, not run. macOS has not been built.
 
 ## Installing dependencies
@@ -52,7 +58,7 @@ Tooling: Rust **1.94** or newer and Node.js **20** or newer.
 ## Running from source
 
 ```bash
-git clone https://github.com/felixarvid2/kinora && cd kinora
+git clone https://github.com/felixarvid2/Kinora kinora && cd kinora
 npm install
 npm run tauri dev        # starts Vite and the app with hot reload
 ```
@@ -82,7 +88,7 @@ Open a file directly with `kinora /path/to/file.mkv`.
 The data folder comes from the OS conventions (`~/.local/share/kinora` on Linux, `~/Library/Application Support/app.Kinora.Kinora` on macOS, `%APPDATA%\Kinora\Kinora\data` on Windows). It holds:
 
 - `library.db`: the SQLite database (libraries, items, watch state, settings)
-- `cache/`: thumbnails and artwork. It can be deleted; it is regenerated.
+- `cache/`: thumbnails, downloaded artwork and copies of local artwork. It can be deleted; it is regenerated on the next scan and metadata refresh.
 - `logs/`: daily rolling log files
 - `screenshots/`, `backups/`, `plugins/`
 
@@ -101,4 +107,4 @@ Your media files are never modified.
 
 Kinora is licensed under **GPL-3.0-or-later**. Distribution builds of libmpv and FFmpeg are usually GPL, so the combined application has to be GPL as well. See [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#td-8-licensing) for the details and for the LGPL route.
 
-Metadata and artwork providers (planned) have their own terms. For example, TMDB requires the notice *"This product uses the TMDB API but is not endorsed or certified by TMDB."*, which is shown under Settings → About.
+Metadata and artwork providers have their own terms. TMDB requires the notice *"This product uses the TMDB API but is not endorsed or certified by TMDB."*; it is shown under Settings → About together with credits for TVmaze (CC BY-SA), MusicBrainz (CC0) and the Cover Art Archive. Kinora keeps to each provider's rate limits and identifies itself with a User-Agent.

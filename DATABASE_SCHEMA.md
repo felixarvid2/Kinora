@@ -19,7 +19,7 @@ libraries ─┬─< library_folders ─< media_files ─┬─< media_streams
            │                                   ├─< external_subtitles
            │                                   └─< media_item_files >─┐
            └─< media_items (parent_id tree) ────────────────────────────┘
-                   ├─< external_ids         ├─< artwork
+                   ├─< external_ids, item_aliases  ├─< artwork
                    ├─< item_genres >─ genres ├─< credits >─ people
                    ├─< collection_items >─ collections
                    ├─< playlist_entries >─ playlists
@@ -60,13 +60,15 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | Table | Purpose |
 | --- | --- |
 | `media_items` | Everything that can be browsed: `movie`, `show`, `season`, `episode`, `artist`, `album`, `track`, `video`. Hierarchies use `parent_id` (episode → season → show; track → album → artist), and a delete cascades down the tree. Numbers (`season_number`, `episode_number`, `episode_number_end`, `track_number`, `disc_number`) give the natural order. `sort_title` strips leading articles ("The", "A", "An") so that *The Cartographer* sorts under C. |
-| `media_items.match_status` | `unmatched` (named from the file only), `matched` (from a provider), `manual` (edited by the user) or `failed`. |
+| `media_items.match_status` | `unmatched` (named from the file only), `matched` (from a provider), `manual` (the user picked the match with "Fix match"; automatic runs leave it alone) or `failed`. |
+| `media_items.match_attempted_at` | When matching last ran for the item (migration 0002), so an item that found no match is not looked up again on every scan. "Match unmatched items" in Settings and "Refresh metadata" still retry. |
+| `item_aliases` | Names an item was known by before a provider or the user renamed it (migration 0002). Scans compare new files with these too, so a show renamed by TVmaze keeps collecting its episodes instead of growing a duplicate. |
 | `media_items.locked_fields` | A JSON array of the fields the user edited, e.g. `["title","year"]`. Metadata refreshes must skip these fields, so a manual correction is never overwritten. |
 | `media_item_files` | Many-to-many link between items and files (see above). Playback picks the present file with the highest resolution. |
 | `external_ids` | Provider ids (`tmdb`, `tvmaze`, `imdb`, `musicbrainz`, …), one per provider per item, indexed for reverse lookup. |
 | `genres`, `item_genres` | Case-insensitive unique genre names. Music genres currently come from file tags. |
-| `people`, `credits` | Cast and crew. `credits.role` is `actor`, `director`, `writer`, `producer`, `composer`, `creator` or `artist`, and `position` gives the billing order. Filled by metadata providers (phase 4). |
-| `artwork` | Candidate images per item and kind (`poster`, `backdrop`, `thumb`, `logo`, `banner`, `cover`). `source` is the provider name, `local` or `generated`. `is_selected` marks the image in use; a partial unique index allows at most one selected image per item and kind. `local_path` is relative to the **data folder** (e.g. `cache/thumbnails/42.jpg`), so the data folder can be moved. The comment in the migration says "artwork cache directory"; the data folder is what the code uses. |
+| `people`, `credits` | Cast and crew. `credits.role` is `actor`, `director`, `writer`, `producer`, `composer`, `creator` or `artist`, and `position` gives the billing order. Filled from TMDB credits; shown on item pages. |
+| `artwork` | Candidate images per item and kind (`poster`, `backdrop`, `thumb`, `logo`, `banner`, `cover`). `source` is the provider name, `local` (an image next to the media, copied into `cache/artwork/local`; `remote_url` then holds `file://<path>#<mtime>-<size>` so it is copied again only when it changes), `user` or `generated`. Downloads never replace `local` or `user` images. `is_selected` marks the image in use; a partial unique index allows at most one selected image per item and kind. `local_path` is relative to the **data folder** (e.g. `cache/thumbnails/42.jpg`), so the data folder can be moved. The comment in the migration says "artwork cache directory"; the data folder is what the code uses. |
 
 ### Per-user state
 
@@ -76,21 +78,21 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | `playback_positions` | Resume points, keyed by `(user_id, location)`, where location is a canonical path or URL, **not** an item. Files opened directly, without a library, can therefore resume too. `file_id` links the point to a library file when there is one. The selected audio and subtitle tracks and the delays are stored and restored on resume. |
 | `watch_history` | One row per playback session: start and end, final position, duration, `completed`, and the `file_id`/`item_id` when known. When a library file finishes past the watched threshold, its items are marked watched. |
 
-### Organisation (phase 4)
+### Organisation
 
 | Table | Purpose |
 | --- | --- |
-| `collections`, `collection_items` | `manual` lists, `smart` collections (a saved `filter_json` evaluated at read time) and `provider` collections (e.g. TMDB movie collections). |
-| `playlists`, `playlist_entries` | Ordered per-user playlists. An entry references a library item **or** a bare location (a stream URL, a file outside the library); a `CHECK` constraint requires at least one of the two. |
+| `collections`, `collection_items` | `manual` lists and `smart` collections. A smart collection stores the same `ItemQuery` the library grids use as `filter_json` and is evaluated when read, so it follows the library without bookkeeping. `provider` collections (e.g. TMDB film series) are allowed by the schema but not created yet. |
+| `playlists`, `playlist_entries` | Ordered per-user playlists. An entry references a library item **or** a bare location (a stream URL, a file outside the library); a `CHECK` constraint requires at least one of the two. Adding a show or album adds its episodes or tracks in play order. Smart playlists keep their rules in `rules_json`, are evaluated when read (at most 1,000 entries) and have no stored entries. M3U import turns paths inside a library into item entries. |
 
 ### Infrastructure
 
 | Table | Purpose |
 | --- | --- |
-| `metadata_cache` | Raw provider responses keyed by `(provider, request_key)` with an expiry. Rescans and refreshes do not hit rate-limited APIs again, and fetched data stays usable offline. |
+| `metadata_cache` | Raw provider responses keyed by `(provider, request_key)` with an expiry (7 days for searches, 14 for details). Rescans do not hit rate-limited APIs again, and fetched data stays usable offline. Empty search results are not cached. "Refresh metadata" bypasses the cache. The request key never contains an API key. |
 | `network_sources` | Saved SMB, NFS, HTTP, FTP, WebDAV and DLNA locations. **No secrets**: `credential_ref` names an entry in the OS keychain. |
 | `plugins` | Installed plugins: manifest, version, enabled flag and the JSON array of permissions the user granted. The plugin host links only the granted capabilities. |
-| `media_items_fts` | An FTS5 external-content index over `title`, `original_title` and `overview`, with the `unicode61 remove_diacritics 2` tokenizer. Triggers keep it in sync on insert, delete and update. Searches use prefix queries, so "nor lig" finds "Northern Lights". |
+| `media_items_fts` | An FTS5 external-content index over `title`, `original_title` and `overview`, with the `unicode61 remove_diacritics 2` tokenizer. Triggers keep it in sync on insert, delete and update. Searches use prefix queries, so "nor lig" finds "Northern Lights". Global search ranks with `bm25` and weights title 10, original title 6, overview 1. |
 
 ## How the UI reads data
 
@@ -104,7 +106,8 @@ Filters (library, kinds, parent, unwatched, favourites, genre, year range, minim
 
 ## Migrations
 
-- New schema changes go into new files: `migrations/0002_*.sql`, and so on. **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`.
+- New schema changes go into new files (`0003_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

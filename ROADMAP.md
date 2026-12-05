@@ -13,7 +13,7 @@ Status key:
 | 1. Foundation | ✅ |
 | 2. Playback | ✅ (embedded video surface is experimental) |
 | 3. Local library | ✅ (remaining items listed below) |
-| 4. Metadata and organisation | ⬜ |
+| 4. Metadata and organisation | 🟡 (remaining items listed below) |
 | 5. Network sources | ⬜ (direct URL playback already works) |
 | 6. Media server | ⬜ |
 | 7. Plugins | ⬜ |
@@ -59,24 +59,33 @@ Status key:
 
 Remaining items, scheduled into phase 4 because they depend on its queue and metadata work:
 
-- [ ] Queue playback: play an album, a season or a playlist in order (mpv playlist with per-entry history)
+- [x] Queue playback: play an album, a season or a playlist in order. Implemented as Kinora's own queue (`kinora-playback::Queue`) that loads the next file when mpv reports end of file, so history and resume points stay per entry.
 - [ ] Choosing between versions when an item has several files (playback currently picks the highest resolution)
-- [ ] Local artwork and NFO files next to media (`poster.jpg`, `folder.jpg`, `movie.nfo`)
-- [ ] Manual "fix match" (merge or split items, move an episode to another show)
+- [x] Local artwork next to media (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`, `<file>-poster.jpg`, `seasonNN-poster.jpg`, artist images)
+- [ ] NFO files (`movie.nfo`, `tvshow.nfo`)
+- [x] Manual "fix match": search a provider and pick the right result
+- [ ] Merging and splitting items, moving an episode to another show
 
-## Phase 4: Metadata and organisation ⬜
+## Phase 4: Metadata and organisation 🟡
 
 Goal: libraries look complete without manual work, and stay correct when the user corrects them.
 
-- [ ] `kinora-metadata` crate with a `MetadataProvider` trait (`search`, `details`), a per-provider rate limiter, and a response cache in `metadata_cache`
-- [ ] **TMDB** for movies and TV (user-supplied API key; attribution shown); **TVmaze** as the TV fallback (no key, 20 calls per 10 s); **MusicBrainz** (1 request/s, proper User-Agent) and the **Cover Art Archive** for music
-- [ ] Background matching after scans; match confidence; `match_status`; respect `locked_fields`
-- [ ] Artwork download into `cache/artwork`, with the artwork picker on the item page
-- [ ] Credits and people pages; genre browsing
-- [ ] Collections (manual, smart filters, provider collections) and playlists (standard and smart)
-- [ ] The queue and the other phase 3 remainders above
-- [ ] Global search across libraries
-- **Acceptance:** with a TMDB key, a folder of correctly named movies matches at least 95 % automatically in a test fixture. With the network off, nothing errors and nothing blocks. Edited fields survive a full refresh (automated test).
+- [x] `kinora-metadata` crate: TMDB, TVmaze and MusicBrainz clients behind one `Matcher`, a per-provider rate limiter shared by every run, and a response cache in `metadata_cache` (empty results are not cached)
+- [x] **TMDB** for movies and TV (user-supplied v3 key or v4 token; attribution in Settings → About); **TVmaze** for TV without a key; **MusicBrainz** (1 request/s, identifying User-Agent) and the **Cover Art Archive** for albums
+- [x] Background matching after each scan, with progress and cancellation; a confidence threshold (title similarity and year); `match_status` (`unmatched`, `matched`, `manual`, `failed`); a manual match is never replaced by an automatic run; `locked_fields` are respected
+- [x] "Fix match" search and "Refresh metadata" on item pages
+- [x] Artwork download into `cache/artwork` (skipped when the image has not changed); local artwork next to the media wins
+- [ ] Artwork picker on the item page (choosing among several candidates)
+- [x] Credits from TMDB on item pages
+- [ ] People pages; genre browsing
+- [x] Collections: hand-picked and smart (rules: kind, genre, years, unwatched, favourites, 4K, order, limit)
+- [ ] Provider collections (film series from TMDB)
+- [x] Playlists: standard (library items, loose files and URLs) and smart; reordering; M3U/M3U8 import and export
+- [x] The play queue: play next, add to queue, reorder, remove, shuffle, repeat, auto-advance
+- [x] Global search across libraries (`/` or Ctrl+K)
+- [ ] The other phase 3 remainders above (versions, NFO, merge/split)
+- **Tests so far:** `kinora-metadata` tests against a local HTTP mock of each provider (match, artwork, cache hits, offline and no-match, v3 key and v4 token, manual match kept on refresh); an opt-in test against the live APIs; DB tests for lists, queue order and search; the real-app WebDriver test checks a live TVmaze match, fix match, the queue, collections, playlists with an M3U round trip, local artwork and search.
+- **Acceptance:** with a TMDB key, a folder of correctly named movies matches at least 95 % automatically in a test fixture (**not yet measured** with a real key). With the network off, nothing errors and nothing blocks (covered by the offline test). Edited fields survive a full refresh (covered by `locked_fields_survive_metadata`).
 
 ## Phase 5: Network sources ⬜
 

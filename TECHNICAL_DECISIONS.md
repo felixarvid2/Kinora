@@ -35,6 +35,8 @@ Implementation notes:
 - mpv requires `LC_NUMERIC=C` before `mpv_create`, or option parsing breaks in locales that use a decimal comma. The app sets it.
 - Resume uses the `start` option, set per file and cleared after `FILE_LOADED`, so later files do not inherit it.
 - In mpv's own window, `q`/`Q`/close are rebound to `stop`, so closing the video window stops playback without destroying the player.
+- **`gpu-context` and the output lists are set explicitly.** With mpv's auto-probing, playing a second file in the real app ended the process with exit code 1. gdb, strace and mpv's log showed the chain: mpv probed the DRM context, whose teardown called `close(0)` several times; a later X11 connection had been given descriptor 0 and was closed underneath GTK, whose X I/O error handler then called `exit(1)`. Kinora now sets `gpu-context` from the session (`wayland` when `WAYLAND_DISPLAY` is set, otherwise `x11egl`), gives `vo` a list without DRM/SDL fallbacks (`gpu,gpu-next,vdpau,wlshm,xv,dmabuf-wayland,vaapi,x11,null`) and `ao` a per-OS list without SDL (`pipewire,pulse,alsa,null` on Linux). The real-app test plays several files in a row to guard against a regression.
+- **The queue is Kinora's, not mpv's playlist.** Kinora loads one file at a time and opens the next entry only when mpv reports end of file (`EndReason::Eof`), never after a stop or an error. Each entry then gets its own resume handling and history row, items can be added from anywhere, and the queue survives mpv being recreated.
 - `ytdl=no`: Kinora does not shell out to yt-dlp. URL support is limited to what FFmpeg and mpv open natively (HTTP, HLS, DASH, …).
 
 ## TD-3 Video surface
@@ -106,26 +108,26 @@ Alternatives considered:
 
 Tests in `kinora-media/src/identify.rs` cover the common layouts.
 
-## TD-7 Metadata providers (planned, phase 4)
+## TD-7 Metadata providers
 
-Research summary. Terms must be re-checked when the code is written.
+Research summary, checked again when the code was written (December 2026).
 
 | Provider | Use | Access | Limits and terms |
 | --- | --- | --- | --- |
-| **TMDB** | Movies and TV: details, images, credits | Free API key for non-commercial use; **each user supplies their own key** (Settings → Metadata) | Attribution required: the notice *"This product uses the TMDB API but is not endorsed or certified by TMDB."* plus their logo, less prominent than Kinora's own branding. The notice is already in Settings → About. Respect HTTP 429 and `Retry-After`. |
-| **TVmaze** | TV fallback when no TMDB key is set | No key | About 20 calls per 10 seconds per IP. Data is licensed CC BY-SA, so attribution is shown and cached data keeps the licence. |
-| **MusicBrainz** | Artists, albums, recordings | No key | **1 request per second** on average, and a meaningful `User-Agent` with an app name, version and contact URL is mandatory. Core data is CC0. |
-| **Cover Art Archive** | Album covers keyed by MusicBrainz release id | No key | Images are owned by their copyright holders; used for personal libraries only. |
+| **TMDB** | Movies and TV: details, images, credits | Free API key for non-commercial use; **each user supplies their own key** (Settings → Metadata). Both a v3 key (sent as `api_key`) and a v4 read token (sent as `Authorization: Bearer`) work. | Attribution required: the notice *"This product uses the TMDB API but is not endorsed or certified by TMDB."* plus their logo, less prominent than Kinora's own branding. The notice is in Settings → About; **the logo is not added yet**. HTTP 429 and `Retry-After` are respected. |
+| **TVmaze** | TV, without a key (and the only TV source until a TMDB key is set) | No key | About 20 calls per 10 seconds per IP; Kinora waits 550 ms between calls. Data is licensed CC BY-SA, so attribution is shown and cached data keeps the licence. |
+| **MusicBrainz** | Albums (release groups) and artists | No key | **1 request per second** (Kinora waits 1.1 s), and a meaningful `User-Agent` with the app name, version and project URL (sent on every request). Core data is CC0. |
+| **Cover Art Archive** | Album covers keyed by MusicBrainz release group | No key | Images belong to their copyright holders; used for personal libraries only. No stated limit; Kinora waits 250 ms between downloads. |
 
-Design:
+How it is built (`kinora-metadata`):
 
-- A `MetadataProvider` trait with `search` and `details` methods.
-- A per-provider token-bucket rate limiter.
-- Responses cached in `metadata_cache` with an expiry.
-- Lookups run in the background after a scan.
-- `locked_fields` keeps manual edits.
-- Every provider can be switched off.
-- `online_lookup = false` keeps Kinora fully offline.
+- One HTTP client with a rate limiter per provider, shared across every matching run and the fix-match dialog, so concurrent runs cannot exceed a provider's limit.
+- Responses are cached in `metadata_cache` (7 days for searches, 14 for details). **Empty results are not cached**: otherwise a show added to a provider today would stay "not found" for a week. A manual refresh bypasses the cache.
+- Matching runs in the background after each scan, only for items that are not matched yet (and, once they failed, only on request). A candidate is applied automatically only above a similarity threshold that combines title similarity (whole-word prefixes count) and year distance; everything else is left for "Fix match".
+- A match the user picked is stored as `manual` and never replaced by an automatic run; fields the user edited (`locked_fields`) are never overwritten; a changed title keeps the old name as an alias so scans keep finding the item.
+- Artwork is downloaded only when its URL changed; images next to the media (`local`) and user choices are never replaced.
+- With the network off, a run stops at the first connection error and leaves the remaining items for next time; nothing blocks the UI.
+- Every provider can be switched off, and `online_lookup = false` keeps Kinora fully offline.
 
 ## TD-8 Licensing
 
@@ -185,3 +187,7 @@ Network shares do not deliver reliable change notifications. They will get perio
 - **Accounts.** Passwords are hashed with Argon2id. Sessions use opaque random tokens stored server-side. The `users` table already exists, and every per-user table is keyed by user from day one.
 - **Transcoding.** `ffmpeg` produces HLS segments on demand when the client cannot direct-play. Direct play and direct stream come first.
 - **No public exposure by default**, no relay service, no telemetry.
+
+## TD-15 Local artwork names
+
+Kinora reads the file names that Kodi, Plex and Jellyfin already use, so an existing, curated library looks right on the first scan: `poster`/`folder`/`cover`/`movie` and `fanart`/`backdrop`/`background` in a movie's own folder, `<file>-poster` and `<file>-fanart` next to any movie, `<file>-thumb` for episodes, `poster`/`folder` in a season folder or `seasonNN-poster` (`season-specials-poster`) in the show folder, `poster`/`folder`/`show` and `fanart` in the show folder, `cover`/`folder`/`front` for albums (also above `CD1`/`Disc 2` folders) and `artist`/`folder` for artists. A folder that holds several movies is a category folder and its `folder.jpg` is ignored, and a library root is never treated as one item's folder. Images are copied into the cache rather than served from the media folder, so the webview's asset scope stays limited to the data folder. NFO files are not read yet.
