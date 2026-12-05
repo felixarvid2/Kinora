@@ -2459,6 +2459,7 @@ dependencies = [
  "kinora-db",
  "kinora-library",
  "kinora-metadata",
+ "kinora-network",
  "kinora-playback",
  "libc",
  "raw-window-handle",

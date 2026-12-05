@@ -249,6 +249,71 @@ try {
   results.moved = moved ? moved.ancestors.map((a) => a.title).join(" > ") + ` #${moved.episodeNumber}` : "failed";
   await invoke("move_episode", { id: ep2.id, showId: lightsId, season: 1, episode: 2 });
   results.movedBackSeasons = (await invoke("list_items", { query: { parentId: lightsId } })).ok.map((s) => `${s.kind}:${s.seasonNumber}`);
+
+  // Network locations (only when a test SMB server is configured, see
+  // scripts/samba-test-server.sh): add one through the dialog, browse it,
+  // play a file through the streaming proxy and resume it by its smb://
+  // address, then remove it again.
+  if (process.env.KINORA_TEST_SMB) {
+    const smb = process.env.KINORA_TEST_SMB.replace(/\/+$/, "");
+    const user = process.env.KINORA_TEST_SMB_USER ?? "";
+    const pass = process.env.KINORA_TEST_SMB_PASSWORD ?? "";
+    results.smbWrongPassword = (await invoke("test_network_source", { uri: smb, username: user, password: "wrong-" + pass })).err?.message;
+    await go("#/network");
+    await exec(`[...document.querySelectorAll("main button")].find(b=>b.innerText.includes("Add location")).click(); arguments[0]()`);
+    await sleep(400);
+    const fill = (label, value) => exec(`const i=document.querySelector('dialog[open] input[aria-label="'+arguments[0]+'"]'); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set; set.call(i,arguments[1]); i.dispatchEvent(new Event("input",{bubbles:true})); arguments[2]()`, [label, value]);
+    await fill("Address", smb);
+    await fill("Name", "Test NAS");
+    await fill("User name", user);
+    await fill("Password", pass);
+    await exec(`[...document.querySelectorAll("dialog[open] button")].find(b=>b.innerText.includes("Test connection")).click(); arguments[0]()`);
+    for (let i = 0; i < 20 && !/Connected|refused|cannot/.test(results.smbTestText ?? ""); i++) {
+      await sleep(300);
+      results.smbTestText = await exec(`const s=document.querySelector('dialog[open] [role="status"]'); arguments[0](s ? s.innerText : "")`);
+    }
+    await shot("network-add");
+    await exec(`[...document.querySelectorAll("dialog[open] button")].find(b=>b.innerText.trim()==="Save").click(); arguments[0]()`);
+    await sleep(2000);
+    results.smbRoute = await exec(`arguments[0](location.hash)`);
+    results.smbTopText = await text();
+    const clickEntry = (name) => exec(`const b=[...document.querySelectorAll('main [aria-label="Folder contents"] button')].find(b=>b.innerText.startsWith(arguments[0])); if (b) b.click(); arguments[1](!!b)`, [name]);
+    await clickEntry("Movies");
+    await sleep(1200);
+    await clickEntry("Harbour Lights (2019)");
+    await sleep(1200);
+    results.smbFolderText = await text();
+    await shot("network-browse");
+    await clickEntry("Harbour Lights (2019).mkv");
+    for (let i = 0; i < 30; i++) {
+      results.smbPlayer = (await invoke("player_state", {})).ok;
+      if (results.smbPlayer?.duration && results.smbPlayer.position > 0.3) break;
+      await sleep(300);
+    }
+    results.smbRouteAfterPlay = await exec(`arguments[0](location.hash)`);
+    const smbLocation = results.smbPlayer?.location;
+    await invoke("player_command", { command: { type: "seek_to", seconds: results.smbPlayer.duration * 0.4 } });
+    await sleep(1500);
+    await invoke("player_command", { command: { type: "stop" } });
+    await sleep(1500);
+    results.smbHistory = (await invoke("playback_history", { limit: 1 })).ok?.[0];
+    results.smbResume = (await invoke("player_open", { location: smbLocation })).ok;
+    await sleep(1500);
+    results.smbResumedAt = (await invoke("player_state", {})).ok?.position;
+    await invoke("player_command", { command: { type: "stop" } });
+    // The password is in the keychain, not in Kinora's files or logs.
+    const fs = await import("node:fs");
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+    results.smbPasswordInFiles = walk(`${E}/data`).filter((f) => fs.readFileSync(f).includes(Buffer.from(pass)));
+    const { execFileSync } = await import("node:child_process");
+    const secrets = () => { try { return execFileSync("secret-tool", ["search", "--all", "service", "Kinora"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { return `error: ${e.stderr || e.message}`; } };
+    results.smbKeychainBefore = /secret = /.test(secrets());
+    const sources = (await invoke("network_sources", {})).ok;
+    results.smbSources = sources;
+    await invoke("remove_network_source", { id: sources[0].id });
+    results.smbKeychainAfter = /secret = /.test(secrets());
+    results.smbSourcesAfter = (await invoke("network_sources", {})).ok?.length;
+  }
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -301,4 +366,16 @@ if (!results.firstCast || !results.personText?.includes(results.firstCast) || !/
 if (!/#\/tv\?genre=Comedy/.test(results.genreRoute ?? "") || !/Northern Lights/.test(results.genreText ?? "")) fail("genre link did not filter the TV grid");
 if (JSON.stringify(results.versionHeights) !== "[720,360]" || results.preferredFirst !== 360) fail("versions were not listed or the choice was not kept");
 if (results.playedVersion !== 360) fail("Play did not use the chosen version");
+if (process.env.KINORA_TEST_SMB) {
+  if (!/refused the user name or password/.test(results.smbWrongPassword ?? "")) fail("a wrong SMB password was not reported as such");
+  if (!/^Connected\. The folder has \d+ entr/.test(results.smbTestText ?? "")) fail("Test connection in the dialog did not connect");
+  if (!/^#\/network\/\d+$/.test(results.smbRoute ?? "") || !/Test NAS[\s\S]*Movies/.test(results.smbTopText ?? "")) fail("saving the location did not open its folder listing");
+  if (!/Harbour Lights \(2019\)\.mkv/.test(results.smbFolderText ?? "") || !/Play folder/.test(results.smbFolderText ?? "")) fail("browsing into the share did not list the movie");
+  if (results.smbRouteAfterPlay !== "#/player" || !/^smb:\/\/.+\/Movies\/Harbour Lights \(2019\)\/Harbour Lights \(2019\)\.mkv$/.test(results.smbPlayer?.location ?? "") || !(results.smbPlayer?.position > 0)) fail("a file on the share did not play under its smb:// address");
+  if (results.smbHistory?.location !== results.smbPlayer?.location) fail("history did not record the smb:// address");
+  if (!(results.smbResume?.start > 0) || !(results.smbResumedAt > 0.3 * (results.smbPlayer?.duration ?? 0))) fail("reopening the smb:// address did not resume");
+  if (results.smbPasswordInFiles?.length !== 0) fail(`the SMB password was written to ${results.smbPasswordInFiles}`);
+  if (results.smbKeychainBefore !== true || results.smbKeychainAfter !== false) fail("the password was not kept in, or not removed from, the keychain");
+  if (results.smbSources?.[0]?.credentialRef !== undefined || results.smbSourcesAfter !== 0) fail("network sources leaked the keychain reference or were not removed");
+}
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

@@ -24,6 +24,8 @@ import type {
   LibraryKind,
   MatchOutcome,
   NamedRef,
+  NetworkListing,
+  NetworkSource,
   OpenResult,
   PlaybackPosition,
   PlaybackSnapshot,
@@ -96,6 +98,7 @@ export const backend = {
   playVersion: (id: number, fileId: number, resume = true) => call<OpenResult>("play_version", { id, fileId, resume }),
   setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
+  playLocations: (locations: string[], start = 0) => call<OpenResult>("play_locations", { locations, start }),
   queueState: () => call<QueueView>("queue_state"),
   queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),
   queue: (command: QueueCommand) => call<QueueView>("queue_command", { command }),
@@ -147,6 +150,15 @@ export const backend = {
   playPlaylist: (id: number, start = 0) => call<OpenResult>("play_playlist", { id, start }),
   exportPlaylist: (id: number, path: string) => call<number>("export_playlist", { id, path }),
   importPlaylist: (path: string) => call<PlaylistSummary>("import_playlist", { path }),
+
+  networkSources: () => call<NetworkSource[]>("network_sources"),
+  testNetworkSource: (uri: string, username: string | null, password: string | null) =>
+    call<number>("test_network_source", { uri, username, password }),
+  addNetworkSource: (name: string, uri: string, username: string | null, password: string | null) =>
+    call<NetworkSource>("add_network_source", { name, uri, username, password }),
+  renameNetworkSource: (id: number, name: string) => call<void>("rename_network_source", { id, name }),
+  removeNetworkSource: (id: number) => call<void>("remove_network_source", { id }),
+  browseNetwork: (id: number, path = "") => call<NetworkListing>("browse_network", { id, path }),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),

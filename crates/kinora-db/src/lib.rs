@@ -12,6 +12,7 @@ mod lists;
 mod media;
 mod metadata;
 mod models;
+mod network;
 mod organise;
 mod people;
 mod playback;
@@ -40,6 +41,7 @@ pub use metadata::{
     CreditInput, ItemMetadata, MatchTarget, NumberedChild, ProviderCollection, SelectedArtwork,
 };
 pub use models::*;
+pub use network::NetworkSource;
 pub use people::{PersonCredit, PersonDetail};
 pub use playback::PositionUpdate;
 pub use queue::QueueRow;

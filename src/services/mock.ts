@@ -5,6 +5,7 @@
 import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
+import { networkCommand, resetNetwork } from "./mockNetwork";
 
 type Handler = (payload: unknown) => void;
 const listeners = new Map<string, Set<Handler>>();
@@ -317,6 +318,15 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
     }
+    case "play_locations": {
+      const locations = (args.locations as string[]).filter(Boolean);
+      if (!locations.length) throw { kind: "invalid", message: "nothing to play" };
+      const entries = locations.map((location) => ({ itemId: null, location, title: location.split("/").pop() ?? location, subtitle: null, kind: null, durationMs: null }));
+      const start = Math.min(Number(args.start ?? 0), entries.length - 1);
+      queue = { entries, current: start, repeat: "off", hasNext: start + 1 < entries.length, hasPrevious: start > 0 };
+      emit("player://queue", queue);
+      return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
+    }
     case "play_version":
       return mockCall<T>("play_item", { id: args.id, resume: args.resume });
     case "set_preferred_file":
@@ -421,7 +431,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "playable_extensions":
       return r(["mkv", "mp4", "avi", "mov", "webm", "mp3", "flac"]);
     default: {
-      const v = listCommand(command_, args);
+      let v = listCommand(command_, args);
+      if (v === undefined) v = networkCommand(command_, args);
       if (v !== undefined) return r(v);
       throw { kind: "internal", message: `mock backend has no command ${command_}` };
     }
@@ -438,6 +449,7 @@ export function resetMock() {
   db.nextId = 1;
   lib.reset();
   resetLists();
+  resetNetwork();
   if (ticker) clearInterval(ticker);
   ticker = null;
 }

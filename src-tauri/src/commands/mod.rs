@@ -6,6 +6,7 @@ mod browse;
 mod library;
 mod lists;
 mod metadata;
+mod network;
 mod playback;
 mod queue;
 mod settings;
@@ -68,9 +69,16 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         lists::play_playlist,
         lists::export_playlist,
         lists::import_playlist,
+        network::network_sources,
+        network::test_network_source,
+        network::add_network_source,
+        network::rename_network_source,
+        network::remove_network_source,
+        network::browse_network,
         queue::play_item,
         queue::play_version,
         queue::play_items,
+        queue::play_locations,
         queue::queue_state,
         queue::queue_add,
         queue::queue_command,

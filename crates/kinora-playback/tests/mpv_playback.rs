@@ -292,6 +292,31 @@ fn resumes_from_start_position_and_restores_tracks() {
 }
 
 #[test]
+fn a_stream_url_plays_under_the_location_it_stands_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    let location = "smb://nas.local/media/Fixture Film.mkv";
+    p.load(
+        location,
+        LoadOptions {
+            paused: true,
+            stream_url: Some(clip.to_str().unwrap().to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    match wait_event(&rx, "file loaded", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    }) {
+        PlayerEvent::FileLoaded { location: l } => assert_eq!(l, location),
+        _ => unreachable!(),
+    }
+    let s = wait_state(&rx, "duration", |s| s.duration.is_some());
+    assert_eq!(s.location.as_deref(), Some(location));
+}
+
+#[test]
 fn reports_unplayable_files() {
     let dir = tempfile::tempdir().unwrap();
     let bogus = dir.path().join("broken.mkv");

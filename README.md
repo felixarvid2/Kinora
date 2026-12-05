@@ -35,6 +35,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 | People and genres | Person pages with every credit; genre chips and a genre filter on library pages | DB test; real app (TVmaze cast) |
 | Versions | An item with several files lists each version; choose one to play by default, or play a single version once | DB test; real app (360p chosen over 720p, Play uses it) |
 | Organising | Merge duplicates (movies, shows with their seasons and episodes, albums, artists) keeping files, watch state, list entries and the old name as an alias; split a wrongly grouped version into its own item; move an episode to another show, season or number. Corrections hold across rescans | DB tests; real app (split, rescan, merge back through the UI; move an episode) |
+| Network shares | Saved SMB 2/3 locations (NAS, Windows or Samba shares) browsed and played without mounting them; "Test connection" before saving; passwords in the system keychain, never in the database; playback through a token-protected stream proxy on 127.0.0.1 with seeking, resume and history under the file's `smb://` address; play a whole folder in order | `kinora-network` tests against a local Samba server and the Linux Secret Service (gnome-keyring); real app (add through the dialog, browse, play, resume, remove; the password is checked to be absent from the data folder) |
 | Search | One search box (`/` or Ctrl+K) across every library, grouped by kind, title matches first | DB test; real app |
 | Data | Database backup and verification, settings stored per section | DB tests |
 
@@ -43,6 +44,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 - **The video shows in a separate mpv window** on every platform, which is the default. Embedding video inside the Kinora window is experimental, Windows-only, and has not been tested on real hardware. The plan is in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#td-3-video-surface).
 - **Movies need a TMDB API key** (free, entered under Settings → Metadata). Without one, movies keep the names from their files; TV uses TVmaze and music uses MusicBrainz, which need no key. TMDB matching has been tested against a mock of its API, not yet with a real key in the app.
 - **Phase 4 is functionally complete**, except that TMDB matching has not yet been measured against the 95 % goal with a real key. See [ROADMAP.md](ROADMAP.md).
+- **Network shares** have been tested against Samba 4 on Linux only, not yet against a Windows or NAS share. The macOS Keychain and the Windows Credential Manager are used through the same `keyring` crate but have not been tested. Libraries on network shares are not available yet; shares can be browsed and played.
 - **Only built and tested on Linux so far.** The Windows build has been cross-compiled, not run. macOS has not been built.
 
 ## Installing dependencies

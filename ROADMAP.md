@@ -91,11 +91,13 @@ Goal: libraries look complete without manual work, and stay correct when the use
 ## Phase 5: Network sources ⬜
 
 - [x] Direct URL playback (http/https/HLS/DASH via mpv). Already available.
-- [ ] Saved network locations (`network_sources`), with credentials in the OS keychain
-- [ ] SMB2/3 browsing and playback (native client and a local streaming proxy, [TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)), libraries on SMB shares with periodic rescans
+- [x] Saved network locations (`network_sources`), with credentials in the OS keychain
+- [x] SMB2/3 browsing and playback (native client and a local streaming proxy, [TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)), with resume and history by `smb://` address
+- [ ] Libraries on SMB shares with periodic rescans
 - [ ] WebDAV and DLNA/UPnP browsing
 - [ ] Offline handling: network libraries show their last known state while unreachable
-- **Acceptance:** tested against a Samba container and a Windows share in CI or a documented manual test. Credentials never appear in the database or logs.
+- **Tests so far:** `kinora-network` against a local Samba 4 server (`scripts/samba-test-server.sh`: listing, ranged reads, wrong password, the proxy refusing a forged token) and the Linux Secret Service; the real-app test adds a location through the dialog, browses, plays, resumes by `smb://` address, checks that the password is in the keychain and nowhere in the data folder, and removes it.
+- **Acceptance:** tested against a Samba container and a Windows share in CI or a documented manual test (**Samba done, Windows share not yet**). Credentials never appear in the database or logs.
 
 ## Phase 6: Media server ⬜
 

@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
-import { Globe, Link2, Play, Server } from "lucide-react";
-import { Button, Card, PageHeader, PhaseNotice, Section, TextInput } from "@/components/ui";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { ChevronRight, File, Folder, FolderOpen, Globe, KeyRound, Link2, ListVideo, Play, Plus, Server, Trash2 } from "lucide-react";
+import { Button, Card, EmptyState, IconButton, PageHeader, Section, TextInput } from "@/components/ui";
+import { Dialog } from "@/components/Dialog";
 import { backend } from "@/services/backend";
 import { usePlayer } from "@/stores/player";
+import { toast } from "@/stores/toasts";
 import { relativeTime } from "@/lib/format";
-import type { HistoryEntry } from "@/types/api";
+import { formatBytes } from "@/lib/items";
+import type { HistoryEntry, NetworkListing, NetworkSource } from "@/types/api";
 
 const PROTOCOLS = ["http://", "https://", "rtsp://", "rtmp://", "ftp://", "smb://", "udp://"];
 
@@ -13,29 +16,108 @@ export function isStreamUrl(value: string): boolean {
   return /^[a-z][a-z0-9+.-]+:\/\/./i.test(value.trim());
 }
 
+/** A friendly default name for an smb:// address: its last folder, or the share. */
+export function nameForAddress(uri: string): string {
+  const m = /^(?:smb:\/\/|\\\\)([^/\\]+)[/\\]+(.+?)[/\\]*$/i.exec(uri.trim());
+  if (!m) return "";
+  const parts = m[2]!.split(/[/\\]+/).filter(Boolean);
+  return parts.length > 1 ? parts[parts.length - 1]! : `${parts[0]} on ${m[1]}`;
+}
+
 export function NetworkPage() {
   const [url, setUrl] = useState("");
   const [recent, setRecent] = useState<HistoryEntry[]>([]);
+  const [sources, setSources] = useState<NetworkSource[] | null>(null);
+  const [adding, setAdding] = useState(false);
   const open = usePlayer((p) => p.open);
   const navigate = useNavigate();
 
+  const loadSources = useCallback(() => {
+    void backend
+      .networkSources()
+      .then(setSources)
+      .catch((e: Error) => {
+        setSources([]);
+        toast.error(e.message);
+      });
+  }, []);
+
   useEffect(() => {
+    loadSources();
     void backend
       .playbackHistory(200)
       .then((h) => {
         const seen = new Set<string>();
-        setRecent(h.filter((e) => isStreamUrl(e.location) && !seen.has(e.location) && seen.add(e.location)).slice(0, 10));
+        setRecent(
+          h.filter((e) => isStreamUrl(e.location) && !e.location.toLowerCase().startsWith("smb://") && !seen.has(e.location) && seen.add(e.location)).slice(0, 10),
+        );
       })
       .catch(() => undefined);
-  }, []);
+  }, [loadSources]);
 
   const play = async (location: string) => {
     if (await open(location)) navigate("/player");
   };
 
+  const remove = async (s: NetworkSource) => {
+    if (!window.confirm(`Remove the network location “${s.name}”? Its saved password is deleted from the system keychain. Nothing on the server is touched.`)) return;
+    try {
+      await backend.removeNetworkSource(s.id);
+      toast.success(`Removed ${s.name}`);
+      loadSources();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
   return (
     <>
-      <PageHeader title="Network" subtitle="Stream from a URL without downloading the whole file first." />
+      <PageHeader title="Network" subtitle="Browse shared folders on your network and stream from URLs." />
+
+      <Section
+        title="Network locations"
+        action={
+          <Button icon={Plus} onClick={() => setAdding(true)}>
+            Add location
+          </Button>
+        }
+      >
+        {sources && sources.length === 0 ? (
+          <EmptyState
+            icon={Server}
+            title="No network locations yet"
+            action={
+              <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>
+                Add an SMB share
+              </Button>
+            }
+          >
+            Add a shared folder from a NAS or another computer (SMB 2/3). Kinora connects to it directly, without mounting it,
+            and keeps the password in your system keychain.
+          </EmptyState>
+        ) : (
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Network locations">
+            {(sources ?? []).map((s) => (
+              <li key={s.id} className="group flex items-center gap-3 rounded-2xl border border-line bg-surface p-4 hover:border-accent/60">
+                <Link to={`/network/${s.id}`} className="flex min-w-0 flex-1 items-center gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <Server size={18} aria-hidden />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold">{s.name}</span>
+                    <span className="block truncate text-xs text-muted">{s.uri}</span>
+                    <span className="mt-0.5 flex items-center gap-1 text-xs text-faint">
+                      <KeyRound size={11} aria-hidden /> {s.username ? s.username : "Guest"}
+                    </span>
+                  </span>
+                </Link>
+                <IconButton icon={Trash2} label={`Remove ${s.name}`} onClick={() => void remove(s)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
       <Section title="Open a stream">
         <Card>
           <form
@@ -53,7 +135,6 @@ export function NetworkPage() {
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://example.com/stream.m3u8"
                 className="h-11 w-full pl-9"
-                autoFocus
               />
             </div>
             <Button type="submit" variant="primary" icon={Play} className="h-11" disabled={!isStreamUrl(url)}>
@@ -62,8 +143,8 @@ export function NetworkPage() {
           </form>
           <p className="mt-3 text-xs leading-relaxed text-muted">
             Plays HTTP(S) files, HLS (.m3u8) and MPEG-DASH (.mpd) streams, RTSP/RTMP cameras and FTP through mpv and FFmpeg.
-            Supported prefixes: {PROTOCOLS.join(" ")}. SMB URLs need an FFmpeg built with libsmbclient; native SMB browsing
-            comes in phase 5.
+            Supported prefixes: {PROTOCOLS.join(" ")}. An smb:// address inside a saved network location plays through Kinora's
+            own SMB client.
           </p>
         </Card>
       </Section>
@@ -84,12 +165,230 @@ export function NetworkPage() {
         </Section>
       )}
 
-      <Section title="Network shares">
-        <PhaseNotice icon={Server} title="Browse SMB, NFS and NAS shares" phase={5}>
-          Saved network locations, share browsing and network libraries are built on the <code>network_sources</code> table
-          and a <code>MediaSource</code> interface, so remote folders can be scanned like local ones.
-        </PhaseNotice>
-      </Section>
+      <AddLocationDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        onAdded={(s) => {
+          setAdding(false);
+          loadSources();
+          navigate(`/network/${s.id}`);
+        }}
+      />
+    </>
+  );
+}
+
+function Labelled({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="text-sm font-medium">{label}</span>
+      {hint && <span className="ml-2 text-xs text-faint">{hint}</span>}
+      <div className="mt-1.5">{children}</div>
+    </label>
+  );
+}
+
+function AddLocationDialog({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (s: NetworkSource) => void }) {
+  const [uri, setUri] = useState("");
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState<"test" | "save" | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setUri("");
+      setName("");
+      setUsername("");
+      setPassword("");
+      setResult(null);
+    }
+  }, [open]);
+
+  const valid = /^(smb:\/\/|\\\\)[^/\\]+[/\\]+[^/\\]+/i.test(uri.trim());
+  const shownName = name.trim() || nameForAddress(uri);
+
+  const test = async () => {
+    setBusy("test");
+    setResult(null);
+    try {
+      const n = await backend.testNetworkSource(uri.trim(), username.trim() || null, password || null);
+      setResult({ ok: true, text: `Connected. The folder has ${n} ${n === 1 ? "entry" : "entries"}.` });
+    } catch (e) {
+      setResult({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!valid || !shownName) return;
+    setBusy("save");
+    setResult(null);
+    try {
+      const s = await backend.addNetworkSource(shownName, uri.trim(), username.trim() || null, password || null);
+      toast.success(`Added ${s.name}`);
+      onAdded(s);
+    } catch (err) {
+      setResult({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      title="Add a network location"
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={() => void test()} disabled={!valid || busy !== null}>
+            {busy === "test" ? "Connecting…" : "Test connection"}
+          </Button>
+          <Button variant="primary" onClick={() => void save()} disabled={!valid || !shownName || busy !== null}>
+            {busy === "save" ? "Saving…" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <form className="space-y-4" onSubmit={save}>
+        <Labelled label="Address" hint="smb://server/share/folder">
+          <TextInput aria-label="Address" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="smb://nas.local/media" className="w-full" autoFocus />
+        </Labelled>
+        <Labelled label="Name">
+          <TextInput aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder={nameForAddress(uri) || "Living room NAS"} className="w-full" />
+        </Labelled>
+        <div className="grid grid-cols-2 gap-3">
+          <Labelled label="User name" hint="empty for guest">
+            <TextInput aria-label="User name" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" className="w-full" />
+          </Labelled>
+          <Labelled label="Password">
+            <TextInput aria-label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" className="w-full" />
+          </Labelled>
+        </div>
+        <button type="submit" hidden />
+        <p className="text-xs leading-relaxed text-muted">
+          The connection is checked before the location is saved. The password goes to your system keychain, never into
+          Kinora's database.
+        </p>
+        {result && (
+          <p role="status" className={result.ok ? "text-sm text-accent" : "text-sm text-red-400"}>
+            {result.text}
+          </p>
+        )}
+      </form>
+    </Dialog>
+  );
+}
+
+export function NetworkBrowserPage() {
+  const { id } = useParams();
+  const [params, setParams] = useSearchParams();
+  const path = params.get("path") ?? "";
+  const [listing, setListing] = useState<NetworkListing | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let live = true;
+    setError(null);
+    backend
+      .browseNetwork(Number(id), path)
+      .then((l) => live && setListing(l))
+      .catch((e: Error) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
+  }, [id, path]);
+
+  const go = (p: string) => setParams(p ? { path: p } : {});
+  const playable = listing?.entries.filter((e) => e.playable) ?? [];
+
+  const playFrom = async (location: string) => {
+    const i = Math.max(0, playable.findIndex((e) => e.location === location));
+    try {
+      await backend.playLocations(playable.map((e) => e.location), i);
+      navigate("/player");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  const crumbs = path ? path.split("/") : [];
+  const title = listing?.source.name ?? "Network location";
+
+  return (
+    <>
+      <PageHeader
+        title={title}
+        subtitle={listing?.location}
+        actions={
+          playable.length > 0 && (
+            <Button variant="primary" icon={ListVideo} onClick={() => void playFrom(playable[0]!.location)}>
+              Play folder ({playable.length})
+            </Button>
+          )
+        }
+      />
+      <nav aria-label="Folder path" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+        <Link to="/network" className="text-muted hover:text-fg">
+          Network
+        </Link>
+        <ChevronRight size={14} className="text-faint" aria-hidden />
+        <button type="button" onClick={() => go("")} className={crumbs.length ? "text-muted hover:text-fg" : "font-medium"}>
+          {title}
+        </button>
+        {crumbs.map((c, i) => (
+          <span key={i} className="flex items-center gap-1">
+            <ChevronRight size={14} className="text-faint" aria-hidden />
+            <button type="button" onClick={() => go(crumbs.slice(0, i + 1).join("/"))} className={i === crumbs.length - 1 ? "font-medium" : "text-muted hover:text-fg"}>
+              {c}
+            </button>
+          </span>
+        ))}
+      </nav>
+
+      {error ? (
+        <EmptyState icon={Server} title="This folder cannot be opened" action={<Button onClick={() => go(path)}>Try again</Button>}>
+          {error}
+        </EmptyState>
+      ) : !listing ? (
+        <p className="text-sm text-muted">Connecting…</p>
+      ) : listing.entries.length === 0 ? (
+        <EmptyState icon={FolderOpen} title="This folder is empty" />
+      ) : (
+        <ul aria-label="Folder contents" className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+          {listing.entries.map((e) => {
+            const Icon = e.isDir ? Folder : e.playable ? Play : File;
+            const inner = (
+              <>
+                <Icon size={16} className={e.isDir || e.playable ? "shrink-0 text-accent" : "shrink-0 text-faint"} aria-hidden />
+                <span className="min-w-0 flex-1 truncate text-sm">{e.name}</span>
+                {!e.isDir && <span className="shrink-0 text-xs text-muted">{formatBytes(e.size)}</span>}
+                {e.modified && <span className="hidden w-28 shrink-0 text-right text-xs text-faint sm:block">{relativeTime(e.modified)}</span>}
+              </>
+            );
+            return (
+              <li key={e.name}>
+                {e.isDir || e.playable ? (
+                  <button
+                    type="button"
+                    onClick={() => (e.isDir ? go(path ? `${path}/${e.name}` : e.name) : void playFrom(e.location))}
+                    className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-surface-2"
+                  >
+                    {inner}
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-4 px-5 py-3 opacity-60">{inner}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </>
   );
 }

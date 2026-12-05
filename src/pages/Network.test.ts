@@ -1,0 +1,32 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { isStreamUrl, nameForAddress } from "./Network";
+import { mockCall, resetMock } from "@/services/mock";
+
+describe("network addresses", () => {
+  it("recognises stream URLs", () => {
+    expect(isStreamUrl("https://example.com/a.m3u8")).toBe(true);
+    expect(isStreamUrl("smb://nas/media")).toBe(true);
+    expect(isStreamUrl("/home/me/film.mkv")).toBe(false);
+  });
+
+  it("suggests a name from the address", () => {
+    expect(nameForAddress("smb://nas.local/media")).toBe("media on nas.local");
+    expect(nameForAddress("smb://nas.local/media/Movies/")).toBe("Movies");
+    expect(nameForAddress("\\\\server\\share\\TV")).toBe("TV");
+    expect(nameForAddress("nas.local/media")).toBe("");
+  });
+});
+
+describe("mock network backend", () => {
+  beforeEach(() => resetMock());
+
+  it("checks credentials, saves, browses and removes", async () => {
+    await expect(mockCall("test_network_source", { uri: "smb://nas.local/media", username: "demo", password: "nope" })).rejects.toMatchObject({ kind: "invalid" });
+    const s = await mockCall<{ id: number }>("add_network_source", { name: "NAS", uri: "smb://nas.local/media", username: "demo", password: "preview" });
+    const l = await mockCall<{ entries: { name: string; location: string; playable: boolean }[] }>("browse_network", { id: s.id, path: "TV/Signal Fires" });
+    expect(l.entries.map((e) => e.playable)).toEqual([true, true]);
+    expect(l.entries[0]!.location).toBe("smb://nas.local/media/TV/Signal Fires/Signal Fires S01E01.mkv");
+    await mockCall("remove_network_source", { id: s.id });
+    expect(await mockCall("network_sources")).toEqual([]);
+  });
+});

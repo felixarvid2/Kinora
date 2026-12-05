@@ -188,6 +188,35 @@ export interface PlaybackPosition {
   updatedAt: number;
 }
 
+/** A saved network location. The password is in the system keychain. */
+export interface NetworkSource {
+  id: number;
+  name: string;
+  kind: "smb" | "nfs" | "http" | "ftp" | "webdav" | "dlna";
+  uri: string;
+  username: string | null;
+  createdAt: number;
+}
+
+export interface NetworkEntry {
+  name: string;
+  isDir: boolean;
+  size: number;
+  /** Seconds since the Unix epoch. */
+  modified: number | null;
+  /** smb:// address; play it with playerOpen. */
+  location: string;
+  playable: boolean;
+}
+
+export interface NetworkListing {
+  source: NetworkSource;
+  /** Path below the location's folder, "" at the top. */
+  path: string;
+  location: string;
+  entries: NetworkEntry[];
+}
+
 export interface HistoryEntry {
   id: number;
   location: string;

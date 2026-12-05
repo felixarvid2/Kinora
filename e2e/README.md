@@ -17,6 +17,15 @@ then checks through the UI that these work:
   reordering, M3U export and re-import, a smart playlist, and playing a
   playlist through the queue
 - global search from the sidebar box
+- network locations, when `KINORA_TEST_SMB` (and `KINORA_TEST_SMB_USER`,
+  `KINORA_TEST_SMB_PASSWORD`) point at a test share such as the one
+  `scripts/samba-test-server.sh` starts: a wrong password is reported, the
+  dialog tests and saves a location, the share is browsed, a file plays
+  through the stream proxy and resumes by its `smb://` address, the password
+  is in the keychain and nowhere in the data folder, and removing the
+  location deletes the keychain entry. Run the driver and the test inside a
+  D-Bus session with an unlocked keyring, for example
+  `dbus-run-session -- bash -c 'echo -n pw | gnome-keyring-daemon --unlock --components=secrets; …'`
 - the home page
 
 Linux only (tauri-driver has no macOS support). Screenshots of each step are

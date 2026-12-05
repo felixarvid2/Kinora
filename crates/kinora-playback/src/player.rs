@@ -31,6 +31,10 @@ pub struct LoadOptions {
     pub audio_delay: f64,
     /// Subtitle files to add to this file.
     pub external_subtitles: Vec<String>,
+    /// What mpv actually opens, when it differs from the location (a
+    /// network file served by the local proxy). Events and snapshots keep
+    /// reporting the location, so resume points and history use it.
+    pub stream_url: Option<String>,
 }
 
 /// Picture adjustments and simple video filters.
@@ -161,11 +165,15 @@ impl Player {
             .map_or("none".to_string(), |s| format!("{s:.3}"));
         self.set("start", start.as_str())?;
         self.set("pause", options.paused)?;
+        let target = options
+            .stream_url
+            .clone()
+            .unwrap_or_else(|| location.to_string());
         lock(&self.shared.queue).push_back(Pending {
             location: location.to_string(),
             options,
         });
-        if let Err(e) = self.command("loadfile", &[location, "replace"]) {
+        if let Err(e) = self.command("loadfile", &[&target, "replace"]) {
             lock(&self.shared.queue).pop_back();
             return Err(e);
         }

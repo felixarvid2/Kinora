@@ -114,6 +114,23 @@ pub async fn play_items(
         .await
 }
 
+/// Play files or URLs in this order (a folder on a network share).
+#[tauri::command]
+pub async fn play_locations(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    locations: Vec<String>,
+    start: Option<usize>,
+) -> CommandResult<OpenResult> {
+    let entries = locations
+        .iter()
+        .map(|l| QueueEntry::for_location(l))
+        .collect();
+    playback
+        .play_queue(&app, entries, start.unwrap_or(0), true)
+        .await
+}
+
 #[tauri::command]
 pub fn queue_state(playback: State<'_, PlaybackService>) -> QueueView {
     playback.queue()

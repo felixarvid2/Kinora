@@ -1,0 +1,96 @@
+// Network locations for the in-memory mock backend. The preview knows one
+// pretend server, nas.local, whose share "media" accepts user "demo" with
+// password "preview" (or guests); every other server is unreachable.
+
+import type { NetworkEntry, NetworkListing, NetworkSource } from "@/types/api";
+
+const TREE: Record<string, [string, number][]> = {
+  "": [["Movies", -1], ["TV", -1], ["Readme.txt", 1_200]],
+  Movies: [["Harbour Lights (2019)", -1], ["Paper Satellites (2021).mkv", 734_003_200]],
+  "Movies/Harbour Lights (2019)": [["Harbour Lights (2019).mkv", 1_468_006_400], ["poster.jpg", 220_000]],
+  TV: [["Signal Fires", -1]],
+  "TV/Signal Fires": [["Signal Fires S01E01.mkv", 402_653_184], ["Signal Fires S01E02.mkv", 398_458_880]],
+};
+const PLAYABLE = /\.(mkv|mp4|avi|mov|webm|mp3|flac|m4a)$/i;
+
+let sources: NetworkSource[] = [];
+let nextId = 1;
+
+const invalid = (message: string) => ({ kind: "invalid", message });
+
+function parse(uri: string): { server: string; share: string; path: string } {
+  const m = /^smb:\/\/([^/@]+)\/([^/]+)\/?(.*)$/i.exec(uri.trim());
+  if (!m) throw invalid(`invalid address: ${uri}: expected smb://server/share`);
+  return { server: m[1]!.toLowerCase(), share: m[2]!, path: m[3]!.replace(/\/+$/, "") };
+}
+
+function check(uri: string, username: unknown, password: unknown): string {
+  const { server, share, path } = parse(uri);
+  if (server !== "nas.local") throw invalid(`the server cannot be reached: ${server}`);
+  if (share !== "media") throw { kind: "not_found", message: `not found: share ${share}` };
+  if (username && (username !== "demo" || password !== "preview")) throw invalid("the server refused the user name or password");
+  if (!(path in TREE)) throw { kind: "not_found", message: `not found: ${path}` };
+  return path;
+}
+
+function listing(source: NetworkSource, sub: string): NetworkListing {
+  const base = parse(source.uri).path;
+  const full = [base, sub].filter(Boolean).join("/");
+  const rows = TREE[full];
+  if (!rows) throw { kind: "not_found", message: `not found: ${full}` };
+  const here = `${source.uri.replace(/\/+$/, "")}${sub ? `/${sub}` : ""}`;
+  const entries: NetworkEntry[] = rows.map(([name, size]) => ({
+    name,
+    isDir: size < 0,
+    size: Math.max(size, 0),
+    modified: 1_700_000_000,
+    location: `${here}/${name}`,
+    playable: size >= 0 && PLAYABLE.test(name),
+  }));
+  return { source, path: sub, location: here, entries };
+}
+
+export function networkCommand(command: string, a: Record<string, unknown>): unknown {
+  switch (command) {
+    case "network_sources":
+      return [...sources].sort((x, y) => x.name.localeCompare(y.name));
+    case "test_network_source":
+      return TREE[check(String(a.uri ?? ""), a.username, a.password)]!.length;
+    case "add_network_source": {
+      const name = String(a.name ?? "").trim();
+      if (!name) throw invalid("a network location needs a name");
+      check(String(a.uri ?? ""), a.username, a.password);
+      const s: NetworkSource = {
+        id: nextId++,
+        name,
+        kind: "smb",
+        uri: String(a.uri).trim().replace(/\/+$/, ""),
+        username: (a.username as string) || null,
+        createdAt: Math.floor(Date.now() / 1000),
+      };
+      sources.push(s);
+      return s;
+    }
+    case "rename_network_source": {
+      const s = sources.find((x) => x.id === Number(a.id));
+      if (!s) throw { kind: "not_found", message: "network source not found" };
+      s.name = String(a.name ?? "").trim() || s.name;
+      return null;
+    }
+    case "remove_network_source":
+      sources = sources.filter((x) => x.id !== Number(a.id));
+      return null;
+    case "browse_network": {
+      const s = sources.find((x) => x.id === Number(a.id));
+      if (!s) throw { kind: "not_found", message: "network source not found" };
+      return listing(s, String(a.path ?? "").replace(/^\/+|\/+$/g, ""));
+    }
+    default:
+      return undefined;
+  }
+}
+
+export function resetNetwork() {
+  sources = [];
+  nextId = 1;
+}

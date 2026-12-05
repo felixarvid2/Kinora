@@ -198,6 +198,10 @@ impl PlaybackService {
         let state = app.state::<AppState>();
         let settings = state.settings.read().await.clone();
         let location = canonical_location(&location)?;
+        let (location, stream_url) = app
+            .state::<crate::network::NetworkService>()
+            .resolve(&state.db, &location)
+            .await?;
 
         let saved = state.db.get_position(&location).await?;
         let mut options = LoadOptions::default();
@@ -219,6 +223,7 @@ impl PlaybackService {
             options.subtitle_delay = p.subtitle_delay_ms as f64 / 1000.0;
             options.audio_delay = p.audio_delay_ms as f64 / 1000.0;
         }
+        options.stream_url = stream_url;
         let start = options.start.unwrap_or(0.0);
 
         let dead = {

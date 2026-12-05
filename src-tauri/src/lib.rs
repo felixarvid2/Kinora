@@ -5,6 +5,7 @@ mod commands;
 mod error;
 mod library;
 mod metadata;
+mod network;
 mod playback;
 mod state;
 
@@ -37,8 +38,10 @@ pub fn run() {
             app.asset_protocol_scope()
                 .allow_directory(paths.root(), true)?;
             let metadata = metadata::MetadataService::new(&state)?;
+            let network = tauri::async_runtime::block_on(network::NetworkService::start())?;
             app.manage(state);
             app.manage(metadata);
+            app.manage(network);
             app.manage(playback::PlaybackService::new());
             app.manage(library::LibraryService::default());
             start_library(app.handle().clone());

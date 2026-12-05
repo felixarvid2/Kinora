@@ -99,6 +99,16 @@ impl SmbLocation {
                 || other.path == self.path
                 || other.path.starts_with(&format!("{}/", self.path)))
     }
+
+    /// The path of `other` below this location (`""` for the location
+    /// itself), or `None` when it is not inside it.
+    pub fn relative(&self, other: &SmbLocation) -> Option<String> {
+        if !self.contains(other) {
+            return None;
+        }
+        let rest = other.path.strip_prefix(&self.path).unwrap_or(&other.path);
+        Some(rest.trim_start_matches('/').to_string())
+    }
 }
 
 #[cfg(test)]
@@ -122,6 +132,16 @@ mod tests {
         let j = p.join("Movies/Heat (1995)/Heat.mkv").unwrap();
         assert_eq!(j.path, "Movies/Heat (1995)/Heat.mkv");
         assert!(p.contains(&j) && !j.contains(&p));
+        assert_eq!(
+            p.relative(&j).as_deref(),
+            Some("Movies/Heat (1995)/Heat.mkv")
+        );
+        let movies = p.join("Movies").unwrap();
+        assert_eq!(movies.relative(&j).as_deref(), Some("Heat (1995)/Heat.mkv"));
+        assert_eq!(movies.relative(&movies).as_deref(), Some(""));
+        assert_eq!(j.relative(&p), None);
+        let other = SmbLocation::parse("smb://127.0.0.1:4455/media/Moviesextra/x.mkv").unwrap();
+        assert_eq!(movies.relative(&other), None);
     }
 
     #[test]
