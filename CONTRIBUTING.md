@@ -8,7 +8,7 @@ Thanks for helping. This guide covers setting up, the layout of the code, and th
 2. Then run:
 
    ```bash
-   cd media-center
+   git clone https://github.com/felixarvid2/kinora && cd kinora
    npm install
    npm run tauri dev
    ```

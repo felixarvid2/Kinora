@@ -52,7 +52,7 @@ Tooling: Rust **1.94** or newer and Node.js **20** or newer.
 ## Running from source
 
 ```bash
-cd media-center
+git clone https://github.com/felixarvid2/kinora && cd kinora
 npm install
 npm run tauri dev        # starts Vite and the app with hot reload
 ```
