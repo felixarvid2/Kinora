@@ -92,7 +92,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 
 - [x] Direct URL playback (http/https/HLS/DASH via mpv). Already available.
 - [ ] Saved network locations (`network_sources`), with credentials in the OS keychain
-- [ ] SMB2/3 browsing and playback (decision between OS mounts and a native client, [TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources-planned-phase-5)), libraries on SMB shares with periodic rescans
+- [ ] SMB2/3 browsing and playback (native client and a local streaming proxy, [TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)), libraries on SMB shares with periodic rescans
 - [ ] WebDAV and DLNA/UPnP browsing
 - [ ] Offline handling: network libraries show their last known state while unreachable
 - **Acceptance:** tested against a Samba container and a Windows share in CI or a documented manual test. Credentials never appear in the database or logs.

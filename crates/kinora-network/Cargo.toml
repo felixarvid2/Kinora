@@ -1,0 +1,19 @@
+[package]
+name = "kinora-network"
+description = "Network sources for Kinora: SMB shares through a pure-Rust client, credentials in the OS keychain, and a local streaming proxy for the player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+smb2 = "0.43.4"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+getrandom = "0.3"
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util", "process"] }

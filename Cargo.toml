@@ -7,6 +7,7 @@ members = [
     "crates/kinora-library",
     "crates/kinora-metadata",
     "crates/kinora-playback",
+    "crates/kinora-network",
     "src-tauri",
 ]
 
@@ -14,7 +15,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/felixarvid2/eget-repo"
+repository = "https://github.com/felixarvid2/Kinora"
 rust-version = "1.94"
 
 [workspace.dependencies]
@@ -24,6 +25,7 @@ kinora-media = { path = "crates/kinora-media" }
 kinora-library = { path = "crates/kinora-library" }
 kinora-metadata = { path = "crates/kinora-metadata" }
 kinora-playback = { path = "crates/kinora-playback" }
+kinora-network = { path = "crates/kinora-network" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

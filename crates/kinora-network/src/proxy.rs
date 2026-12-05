@@ -1,0 +1,320 @@
+//! A small HTTP/1.1 server on `127.0.0.1` that serves files from network
+//! sources to the player (mpv) and to ffprobe, with range requests so
+//! seeking works. It binds to the loopback interface only, and every URL
+//! carries a random token created at start-up, so other users and programs
+//! on the machine cannot read shares through it. Each response closes its
+//! connection; players open a new one for each seek.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use crate::{NetworkError, SmbPool};
+
+/// Bytes read from the share per step while streaming a response.
+const CHUNK: u64 = 1 << 20;
+/// The largest request head accepted.
+const MAX_HEAD: usize = 16 * 1024;
+
+/// `n` random bytes as hex, from the operating system's generator.
+pub fn random_hex(n: usize) -> String {
+    let mut buf = vec![0u8; n];
+    getrandom::fill(&mut buf).expect("the operating system's random generator works");
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub struct StreamProxy {
+    addr: SocketAddr,
+    token: String,
+}
+
+impl StreamProxy {
+    /// Bind to a free port on 127.0.0.1 and serve until the runtime stops.
+    pub async fn start(pool: Arc<SmbPool>) -> std::io::Result<Arc<Self>> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let proxy = Arc::new(Self {
+            addr: listener.local_addr()?,
+            token: random_hex(16),
+        });
+        let token = proxy.token.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, peer)) = listener.accept().await else {
+                    continue;
+                };
+                if !peer.ip().is_loopback() {
+                    continue;
+                }
+                let pool = pool.clone();
+                let token = token.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = serve(sock, &pool, &token).await {
+                        tracing::debug!(error = %e, "stream proxy request ended");
+                    }
+                });
+            }
+        });
+        tracing::info!(
+            port = proxy.addr.port(),
+            "network stream proxy listening on 127.0.0.1"
+        );
+        Ok(proxy)
+    }
+
+    /// The URL the player opens for `relative` below source `source_id`.
+    pub fn url(&self, source_id: i64, relative: &str) -> String {
+        let path: Vec<String> = relative
+            .split('/')
+            .filter(|p| !p.is_empty())
+            .map(percent_encode)
+            .collect();
+        format!(
+            "http://{}/{}/{source_id}/{}",
+            self.addr,
+            self.token,
+            path.join("/")
+        )
+    }
+
+    /// Whether `url` is one of this proxy's URLs.
+    pub fn owns(&self, url: &str) -> bool {
+        url.starts_with(&format!("http://{}/{}/", self.addr, self.token))
+    }
+
+    pub fn port(&self) -> u16 {
+        self.addr.port()
+    }
+}
+
+fn percent_encode(segment: &str) -> String {
+    let mut out = String::new();
+    for b in segment.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A parsed `Range: bytes=…` header for a file of `size` bytes:
+/// `Ok(Some((start, end_inclusive)))`, `Ok(None)` for the whole file, or
+/// `Err(())` when the range cannot be satisfied.
+pub(crate) fn parse_range(header: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
+        return Ok(None);
+    };
+    // Only the first range of a multi-range request is served.
+    let first = spec.split(',').next().unwrap_or("").trim();
+    let (a, b) = first.split_once('-').ok_or(())?;
+    let range = match (a.trim(), b.trim()) {
+        ("", "") => return Err(()),
+        ("", n) => {
+            let n: u64 = n.parse().map_err(|_| ())?;
+            if n == 0 {
+                return Err(());
+            }
+            (size.saturating_sub(n), size.saturating_sub(1))
+        }
+        (s, "") => (s.parse().map_err(|_| ())?, size.saturating_sub(1)),
+        (s, e) => {
+            let s: u64 = s.parse().map_err(|_| ())?;
+            let e: u64 = e.parse().map_err(|_| ())?;
+            (s, e.min(size.saturating_sub(1)))
+        }
+    };
+    if size == 0 || range.0 >= size || range.0 > range.1 {
+        return Err(());
+    }
+    Ok(Some(range))
+}
+
+fn content_type(path: &str) -> &'static str {
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "mkv" | "mk3d" => "video/x-matroska",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "mov" => "video/quicktime",
+        "ts" | "m2ts" => "video/mp2t",
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "ogg" | "opus" => "audio/ogg",
+        "srt" => "application/x-subrip",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn respond_status(sock: &mut TcpStream, status: &str) -> std::io::Result<()> {
+    sock.write_all(
+        format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .await
+}
+
+async fn serve(mut sock: TcpStream, pool: &SmbPool, token: &str) -> std::io::Result<()> {
+    let mut head = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = sock.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        head.extend_from_slice(&buf[..n]);
+        if head.len() > MAX_HEAD {
+            return respond_status(&mut sock, "431 Request Header Fields Too Large").await;
+        }
+    }
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let mut lines = text.split("\r\n");
+    let mut request = lines.next().unwrap_or("").split(' ');
+    let (method, target) = (request.next().unwrap_or(""), request.next().unwrap_or(""));
+    let range_header = lines
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("range"))
+        .map(|(_, v)| v.trim().to_string());
+    if method != "GET" && method != "HEAD" {
+        return respond_status(&mut sock, "405 Method Not Allowed").await;
+    }
+    // /<token>/<source>/<path…>
+    let path = target.split('?').next().unwrap_or("");
+    let mut parts = path.trim_start_matches('/').splitn(3, '/');
+    let (Some(t), Some(source), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
+        return respond_status(&mut sock, "404 Not Found").await;
+    };
+    let token_ok = t.len() == token.len()
+        && t.bytes()
+            .zip(token.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0;
+    let (Ok(source), Some(relative)) = (source.parse::<i64>(), percent_decode(rest)) else {
+        return respond_status(&mut sock, "404 Not Found").await;
+    };
+    if !token_ok {
+        return respond_status(&mut sock, "404 Not Found").await;
+    }
+    let reader = match pool.reader(source, &relative).await {
+        Ok(r) => r,
+        Err(NetworkError::NotFound(_) | NetworkError::InvalidAddress(_)) => {
+            return respond_status(&mut sock, "404 Not Found").await;
+        }
+        Err(NetworkError::AccessDenied(_) | NetworkError::AuthFailed) => {
+            return respond_status(&mut sock, "403 Forbidden").await;
+        }
+        Err(e) => {
+            tracing::warn!(source, error = %e, "stream proxy could not open a file");
+            return respond_status(&mut sock, "502 Bad Gateway").await;
+        }
+    };
+    let size = reader.info().size;
+    let (status, start, end) = match parse_range(range_header.as_deref(), size) {
+        Ok(Some((s, e))) => ("206 Partial Content", s, e),
+        Ok(None) => ("200 OK", 0, size.saturating_sub(1)),
+        Err(()) => {
+            sock.write_all(
+                format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let length = if size == 0 { 0 } else { end - start + 1 };
+    let mut headers = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        content_type(&relative)
+    );
+    if status.starts_with("206") {
+        headers.push_str(&format!("Content-Range: bytes {start}-{end}/{size}\r\n"));
+    }
+    headers.push_str("\r\n");
+    sock.write_all(headers.as_bytes()).await?;
+    if method == "HEAD" || length == 0 {
+        let _ = reader.close().await;
+        return Ok(());
+    }
+    // Read the next chunk while the current one is written.
+    let reader = Arc::new(reader);
+    let mut pos = start;
+    let read = |pos: u64| {
+        let reader = reader.clone();
+        let n = CHUNK.min(end + 1 - pos);
+        tokio::spawn(async move { reader.read_at(pos, n).await })
+    };
+    let mut pending = Some(read(pos));
+    while let Some(task) = pending.take() {
+        let data = match task.await {
+            Ok(Ok(d)) if !d.is_empty() => d,
+            Ok(Err(e)) => {
+                tracing::debug!(error = %e, "stream proxy read failed");
+                break;
+            }
+            _ => break,
+        };
+        pos += data.len() as u64;
+        if pos <= end {
+            pending = Some(read(pos));
+        }
+        if sock.write_all(&data).await.is_err() {
+            break;
+        }
+    }
+    if let Ok(reader) = Arc::try_unwrap(reader) {
+        let _ = reader.close().await;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranges() {
+        assert_eq!(parse_range(None, 100), Ok(None));
+        assert_eq!(parse_range(Some("bytes=0-"), 100), Ok(Some((0, 99))));
+        assert_eq!(parse_range(Some("bytes=10-19"), 100), Ok(Some((10, 19))));
+        assert_eq!(parse_range(Some("bytes=90-200"), 100), Ok(Some((90, 99))));
+        assert_eq!(parse_range(Some("bytes=-10"), 100), Ok(Some((90, 99))));
+        assert_eq!(parse_range(Some("bytes=5-9, 20-30"), 100), Ok(Some((5, 9))));
+        assert_eq!(parse_range(Some("bytes=100-"), 100), Err(()));
+        assert_eq!(parse_range(Some("bytes=20-10"), 100), Err(()));
+        assert_eq!(parse_range(Some("bytes=x-"), 100), Err(()));
+        assert_eq!(parse_range(Some("items=0-1"), 100), Ok(None));
+    }
+
+    #[test]
+    fn paths_round_trip() {
+        let s = "Harbour Lights (2019)/Hä #1 ?.mkv";
+        let encoded: Vec<String> = s.split('/').map(percent_encode).collect();
+        assert_eq!(percent_decode(&encoded.join("/")).unwrap(), s);
+        assert!(percent_decode("%zz").is_none());
+    }
+}

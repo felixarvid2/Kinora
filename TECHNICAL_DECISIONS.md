@@ -163,15 +163,13 @@ Settings → Playback offers all three. The setting applies to the next file, an
 
 Network shares do not deliver reliable change notifications. They will get periodic rescans instead (phase 5).
 
-## TD-12 Network sources (planned, phase 5)
+## TD-12 Network sources
 
-- **Streams** (HTTP/HLS/DASH) already play through mpv.
-- **SMB:** two candidates.
-  1. Rely on OS mounts (`smb://` in GVfs/KIO, mapped drives, Finder mounts). Zero code, but paths change between machines.
-  2. A Rust SMB2/3 client (pure-Rust `smb` crate family) to browse and stream without mounting. Streaming to mpv would go through a local `127.0.0.1` range-request proxy, because mpv's own SMB support depends on how mpv was built.
-
-  The choice will be made after testing both against Samba and Windows shares.
-- **Credentials** go to the OS keychain (`keyring` crate). The `network_sources.credential_ref` column only names the entry; passwords are never stored in SQLite.
+- **Streams** (HTTP/HLS/DASH) play through mpv directly.
+- **SMB: a native client, not OS mounts.** OS mounts (GVfs/KIO, mapped drives, Finder) need no code, but their paths differ between machines and between users, and a library stored with one machine's mount path breaks on the next. Kinora talks SMB2/3 itself with the pure-Rust [`smb2`](https://crates.io/crates/smb2) crate (MIT/Apache-2.0, no C dependencies, so it builds the same on all three platforms). The crate `kinora-network` wraps it: `SmbLocation` parses `smb://host[:port]/share/path` and `\\host\share\path` (user names, passwords, `.` and `..` in addresses are refused), and `SmbPool` keeps one session per saved source and reconnects once when a session drops.
+- **Playback goes through a local proxy.** mpv's own SMB support depends on how mpv was built, and ffprobe has none on most systems. `StreamProxy` is a minimal HTTP/1.1 server bound to `127.0.0.1` on a random port. It answers `GET`/`HEAD` with range support (`206`, `416`), reads the share in 1 MiB steps with one step read ahead, and closes each connection after its response. Every URL carries a 128-bit random token made at start-up and compared in constant time; connections from non-loopback peers are dropped. So other programs and users on the machine cannot read shares through it, and nothing is reachable from the network.
+- **Credentials** go to the OS keychain with the `keyring` crate (macOS Keychain, Windows Credential Manager, the Secret Service on Linux). `network_sources.credential_ref` only names the entry (`network-source-<random>`); passwords are never stored in SQLite and `SmbSource`'s `Debug` output hides them.
+- **Tested** against Samba 4 started by `scripts/samba-test-server.sh` (port 4455, a throwaway user): listing, ranged reads, a wrong password reported as an authentication failure, and the proxy serving ranges to ffprobe while refusing a forged token (`crates/kinora-network/tests/samba.rs`, run when `KINORA_TEST_SMB` is set). **Not yet tested:** a Windows share, and the desktop keychains themselves (only the in-memory store is covered by tests).
 - **DLNA/UPnP** browsing and **WebDAV** come after SMB.
 
 ## TD-13 Plugins (planned, phase 7)
