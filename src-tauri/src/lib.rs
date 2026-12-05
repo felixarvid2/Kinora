@@ -3,6 +3,7 @@
 
 mod commands;
 mod error;
+mod library;
 mod playback;
 mod state;
 
@@ -31,8 +32,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let state = tauri::async_runtime::block_on(AppState::initialise(paths.clone()))?;
+            // Artwork and thumbnails are served from the data directory only.
+            app.asset_protocol_scope()
+                .allow_directory(paths.root(), true)?;
             app.manage(state);
             app.manage(playback::PlaybackService::new());
+            app.manage(library::LibraryService::default());
+            start_library(app.handle().clone());
             open_from_command_line(app.handle().clone());
             Ok(())
         })
@@ -65,6 +71,25 @@ fn open_from_command_line(app: tauri::AppHandle) {
             Ok(r) => tracing::info!(location = %r.location, "opened from the command line"),
             Err(e) => {
                 tracing::error!(%location, error = %e, "could not open file from the command line")
+            }
+        }
+    });
+}
+
+/// Start folder watching and, if enabled, scan every library.
+fn start_library(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let service = app.state::<library::LibraryService>();
+        if let Err(e) = service.refresh_watcher(&app).await {
+            tracing::warn!(error = %e, "folder watching unavailable");
+        }
+        let state = app.state::<AppState>();
+        if state.settings.read().await.library.scan_on_startup {
+            match state.db.list_libraries().await {
+                Ok(libs) => libs.iter().for_each(|l| {
+                    service.start_scan(&app, l.id);
+                }),
+                Err(e) => tracing::warn!(error = %e, "could not list libraries"),
             }
         }
     });

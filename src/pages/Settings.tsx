@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { NavLink, useParams } from "react-router";
 import clsx from "clsx";
-import { FolderPlus, HardDrive, Plus, Trash2, X } from "lucide-react";
+import { FolderPlus, HardDrive, Plus, RefreshCw, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { backend, pickFolder } from "@/services/backend";
 import { toast } from "@/stores/toasts";
 import { SHORTCUTS, keyLabel } from "@/lib/shortcuts";
-import type { AppInfo, AppSettings, LibraryKind } from "@/types/api";
+import type { AppInfo, AppSettings, LibraryKind, ScanReport } from "@/types/api";
+import { summarise, useScans, type ScanProgress } from "@/stores/scans";
+import { relativeTime } from "@/lib/format";
 
 const TABS = [
   { id: "interface", label: "Interface" },
@@ -230,6 +232,7 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
 
 function LibrariesTab() {
   const { libraries, create, remove, addFolder, removeFolder } = useLibraries();
+  const { running, lastReport, scan, cancel } = useScans();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<LibraryKind>("movies");
   const add = async () => {
@@ -261,6 +264,11 @@ function LibrariesTab() {
                 <div className="font-semibold">{lib.name}</div>
                 <div className="text-xs text-muted">{LIBRARY_KINDS.find((k) => k.value === lib.kind)?.label}</div>
               </div>
+              {running[lib.id] ? (
+                <Button icon={Square} onClick={() => void cancel(lib.id)}>Stop scan</Button>
+              ) : (
+                <Button icon={RefreshCw} disabled={!lib.folders.length} onClick={() => void scan(lib.id)}>Scan now</Button>
+              )}
               <Button icon={FolderPlus} onClick={async () => { const f = await pickFolder(); if (f) await addFolder(lib.id, f); }}>Add folder</Button>
               <Button
                 variant="danger"
@@ -272,6 +280,7 @@ function LibrariesTab() {
                 Remove
               </Button>
             </div>
+            <ScanStatus progress={running[lib.id]} report={lastReport[lib.id]} lastScanned={lib.folders.map((f) => f.lastScannedAt ?? 0).reduce((a, b) => Math.max(a, b), 0)} />
             {lib.folders.length === 0 ? (
               <p className="text-sm text-muted">No folders yet.</p>
             ) : (
@@ -291,6 +300,33 @@ function LibrariesTab() {
       )}
     </>
   );
+}
+
+function ScanStatus({ progress, report, lastScanned }: { progress?: ScanProgress; report?: ScanReport; lastScanned: number }) {
+  if (progress) {
+    const pct = progress.total ? (progress.done / progress.total) * 100 : 0;
+    return (
+      <div className="mb-3" role="status">
+        <div className="mb-1.5 flex justify-between text-xs text-muted">
+          <span className="truncate">{progress.total ? `Reading ${progress.current.split(/[\\/]/).pop()}` : "Looking for files…"}</span>
+          {progress.total > 0 && <span className="shrink-0 tabular-nums">{progress.done} / {progress.total}</span>}
+        </div>
+        <div className="h-1 overflow-hidden rounded-full bg-surface-3">
+          <div className={progress.total ? "accent-gradient h-full transition-[width]" : "accent-gradient h-full w-1/3 animate-pulse"} style={progress.total ? { width: `${pct}%` } : undefined} />
+        </div>
+      </div>
+    );
+  }
+  if (report) {
+    return (
+      <p className="mb-3 text-xs text-muted" role="status">
+        Last scan: {summarise(report)} · {(report.durationMs / 1000).toFixed(1)} s
+        {report.errors.length > 0 && <span title={report.errors.map(([p, e]) => `${p}: ${e}`).join("\n")} className="ml-1 text-danger underline decoration-dotted">details</span>}
+      </p>
+    );
+  }
+  if (lastScanned) return <p className="mb-3 text-xs text-muted">Last scanned {relativeTime(lastScanned)}</p>;
+  return null;
 }
 
 function MetadataTab({ s }: { s: AppSettings }) {

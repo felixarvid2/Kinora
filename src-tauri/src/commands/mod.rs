@@ -2,6 +2,7 @@
 //! validates input, calls into a `kinora-*` crate and maps errors.
 
 mod app;
+mod browse;
 mod library;
 mod playback;
 mod settings;
@@ -18,6 +19,17 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         library::delete_library,
         library::add_library_folder,
         library::remove_library_folder,
+        browse::list_items,
+        browse::item_detail,
+        browse::home_rows,
+        browse::play_item,
+        browse::set_watched,
+        browse::set_favorite,
+        browse::edit_item,
+        browse::genres,
+        browse::scan_library,
+        browse::cancel_scan,
+        browse::running_scans,
         playback::player_open,
         playback::player_state,
         playback::player_command,

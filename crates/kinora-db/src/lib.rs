@@ -5,8 +5,10 @@
 //! migrations in `migrations/`, applied automatically on open.
 
 mod backup;
+mod browse;
 mod error;
 mod libraries;
+mod media;
 mod models;
 mod playback;
 mod settings;
@@ -19,7 +21,12 @@ use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
 };
 
+pub use browse::{
+    Credit, ExternalId, FileDetail, FileRow, ItemDetail, ItemEdit, ItemQuery, ItemRef, ItemSort,
+    ItemSummary,
+};
 pub use error::{DbError, DbResult};
+pub use media::{FileRecord, ItemPlacement, KnownFile, StreamRecord, SubtitleRecord, sort_title};
 pub use models::*;
 pub use playback::PositionUpdate;
 
@@ -68,6 +75,14 @@ impl Database {
         MIGRATOR.run(&pool).await?;
         tracing::debug!("database migrations applied");
         Ok(Self { pool })
+    }
+
+    /// Begin a transaction that will write. `BEGIN IMMEDIATE` takes the write
+    /// lock up front, so concurrent writers wait (up to the busy timeout)
+    /// instead of failing with "database is locked" when a deferred read
+    /// transaction tries to upgrade after another connection has written.
+    pub(crate) async fn write_tx(&self) -> DbResult<sqlx::Transaction<'static, sqlx::Sqlite>> {
+        Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
     }
 
     /// The underlying pool, for crates that need queries this crate does not offer.

@@ -206,3 +206,143 @@ export interface CommandError {
   kind: "not_found" | "invalid" | "playback" | "internal";
   message: string;
 }
+
+// ---- Library browsing ----
+
+export type ItemKind = "movie" | "show" | "season" | "episode" | "artist" | "album" | "track" | "video";
+export type ItemSort = "title" | "added" | "year" | "rating" | "number" | "last_played";
+
+export interface ItemSummary {
+  id: number;
+  libraryId: number;
+  kind: ItemKind;
+  title: string;
+  year: number | null;
+  parentId: number | null;
+  parentTitle: string | null;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  episodeNumberEnd: number | null;
+  trackNumber: number | null;
+  discNumber: number | null;
+  runtimeMs: number | null;
+  rating: number | null;
+  overview: string | null;
+  /** Relative to the data directory. */
+  poster: string | null;
+  backdrop: string | null;
+  addedAt: number;
+  watched: boolean;
+  favorite: boolean;
+  playCount: number;
+  positionMs: number | null;
+  childCount: number;
+  unwatchedCount: number;
+  height: number | null;
+  missing: boolean;
+}
+
+export interface ItemQuery {
+  libraryId?: number;
+  kinds?: ItemKind[];
+  parentId?: number;
+  sort?: ItemSort;
+  descending?: boolean;
+  unwatchedOnly?: boolean;
+  favoritesOnly?: boolean;
+  genre?: string;
+  minYear?: number;
+  maxYear?: number;
+  minHeight?: number;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface StreamRecord {
+  streamIndex: number;
+  kind: string;
+  codec: string | null;
+  profile: string | null;
+  language: string | null;
+  title: string | null;
+  width: number | null;
+  height: number | null;
+  frameRate: number | null;
+  hdr: string | null;
+  channels: number | null;
+  channelLayout: string | null;
+  sampleRate: number | null;
+  bitDepth: number | null;
+  isDefault: boolean;
+  isForced: boolean;
+}
+
+export interface FileDetail {
+  id: number;
+  path: string;
+  sizeBytes: number;
+  container: string | null;
+  durationMs: number | null;
+  bitrate: number | null;
+  width: number | null;
+  height: number | null;
+  missing: boolean;
+  streams: StreamRecord[];
+  subtitles: { path: string; format: string; language: string | null; isForced: boolean }[];
+}
+
+export interface ItemDetail extends ItemSummary {
+  originalTitle: string | null;
+  tagline: string | null;
+  releaseDate: string | null;
+  contentRating: string | null;
+  matchStatus: "unmatched" | "matched" | "manual" | "failed";
+  lockedFields: string[];
+  genres: string[];
+  credits: { name: string; role: string; character: string | null; photoPath: string | null }[];
+  externalIds: { provider: string; externalId: string }[];
+  ancestors: { id: number; kind: ItemKind; title: string }[];
+  files: FileDetail[];
+}
+
+export interface ItemEdit {
+  title?: string;
+  originalTitle?: string;
+  year?: number;
+  overview?: string;
+  tagline?: string;
+  rating?: number;
+  contentRating?: string;
+  genres?: string[];
+}
+
+export interface HomeRows {
+  continueWatching: ItemSummary[];
+  nextUp: ItemSummary[];
+  recentlyAddedMovies: ItemSummary[];
+  recentlyAddedShows: ItemSummary[];
+  recentlyAdded: ItemSummary[];
+  recentlyWatched: ItemSummary[];
+  favorites: ItemSummary[];
+}
+
+export interface ScanReport {
+  libraryId: number;
+  added: number;
+  updated: number;
+  unchanged: number;
+  missing: number;
+  restored: number;
+  thumbnails: number;
+  removedItems: number;
+  errors: [string, string][];
+  cancelled: boolean;
+  durationMs: number;
+}
+
+export type ScanEvent =
+  | { type: "started"; libraryId: number }
+  | { type: "progress"; libraryId: number; done: number; total: number; current: string }
+  | { type: "finished"; report: ScanReport }
+  | { type: "failed"; libraryId: number; message: string };

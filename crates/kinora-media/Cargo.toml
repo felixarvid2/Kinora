@@ -1,0 +1,19 @@
+[package]
+name = "kinora-media"
+description = "Media probing, identification and thumbnails for Kinora (via FFmpeg executables)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kinora-core.workspace = true
+hunch = "2"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

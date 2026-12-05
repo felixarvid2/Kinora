@@ -1,0 +1,426 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import clsx from "clsx";
+import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, Lock, Pencil, Play, RotateCcw, Star, TriangleAlert } from "lucide-react";
+import { Artwork, MediaGrid } from "@/components/Media";
+import { Dialog } from "@/components/Dialog";
+import { Button, EmptyState, IconButton, Section, TextInput } from "@/components/ui";
+import { artUrl, backend } from "@/services/backend";
+import type { FileDetail, ItemDetail, ItemEdit, ItemSummary } from "@/types/api";
+import { episodeCode, formatBitrate, formatBytes, formatRuntime, hueOf, isPlayable, progressOf, resolutionLabel } from "@/lib/items";
+import { formatTime, languageName } from "@/lib/format";
+import { useScans } from "@/stores/scans";
+import { toast } from "@/stores/toasts";
+import { usePlayItem } from "@/hooks/usePlayItem";
+import { usePlayer } from "@/stores/player";
+
+export function ItemDetailPage() {
+  const id = Number(useParams().id);
+  const [item, setItem] = useState<ItemDetail | null>(null);
+  const [children, setChildren] = useState<ItemSummary[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const revision = useScans((s) => s.revision);
+  const location = usePlayer((p) => p.snapshot?.location);
+  const play = usePlayItem();
+  const navigate = useNavigate();
+
+  const load = useCallback(async () => {
+    try {
+      const d = await backend.itemDetail(id);
+      setItem(d);
+      setError(null);
+      setChildren(
+        ["show", "season", "artist", "album"].includes(d.kind)
+          ? await backend.listItems({ parentId: id, sort: d.kind === "artist" ? "year" : "number", limit: 2000 })
+          : [],
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [id]);
+
+  // Reload after scans and when playback starts or stops (watched state and resume points change).
+  useEffect(() => {
+    void load();
+  }, [load, revision, location]);
+
+  if (error) return <EmptyState icon={TriangleAlert} title="Item not available">{error}</EmptyState>;
+  if (!item) return <div className="h-80 animate-pulse rounded-3xl bg-surface-2" aria-busy />;
+
+  const mutate = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  /** Shows and seasons play their first unwatched episode. */
+  const playNext = async () => {
+    const episodes = await collectEpisodes(item);
+    const next = episodes.find((e) => !e.watched) ?? episodes[0];
+    if (next) await play(next);
+    else toast.info("No episodes to play");
+  };
+
+  const playable = isPlayable(item.kind);
+  const container = !playable;
+  const progress = progressOf(item);
+  const backdrop = artUrl(item.backdrop);
+  const hue = hueOf(item.parentTitle ?? item.title);
+  const file = item.files.find((f) => !f.missing) ?? item.files[0];
+  const video = file?.streams.find((s) => s.kind === "video");
+  const meta = [
+    item.kind === "episode" && episodeCode(item),
+    item.year,
+    formatRuntime(item.runtimeMs, item.kind),
+    item.contentRating,
+    resolutionLabel(video?.height ?? item.height),
+    video?.hdr,
+  ].filter(Boolean);
+  const music = ["artist", "album", "track"].includes(item.kind);
+  const watchedLabel = `Mark ${container ? "all " : ""}${music ? "played" : "watched"}`;
+
+  return (
+    <article className="animate-fade-up">
+      <div className="relative -mx-10 -mt-9 mb-10 overflow-hidden px-10 pt-9 pb-10">
+        <div
+          aria-hidden
+          className="absolute inset-0 -z-10"
+          style={
+            backdrop
+              ? { backgroundImage: `linear-gradient(to bottom, transparent, var(--k-bg)), url("${backdrop}")`, backgroundSize: "cover", backgroundPosition: "center 25%", opacity: 0.35 }
+              : { background: `radial-gradient(80% 120% at 0% 0%, hsl(${hue} 60% 45% / 0.28), transparent 70%)` }
+          }
+        />
+        <Breadcrumbs item={item} />
+        <div className="flex gap-8">
+          <Artwork item={item} className={clsx("shrink-0 shadow-card ring-1 ring-line", item.kind === "episode" ? "w-80" : "w-56")} />
+          <div className="flex min-w-0 flex-1 flex-col justify-end">
+            {item.kind === "episode" && item.parentTitle && <div className="mb-1 text-sm font-medium text-accent">{item.parentTitle}</div>}
+            <h1 className="font-display text-4xl font-semibold tracking-tight text-balance">{item.title}</h1>
+            {item.originalTitle && item.originalTitle !== item.title && <div className="mt-1 text-sm text-muted">{item.originalTitle}</div>}
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+              {meta.map((m, i) => (
+                <span key={i} className={clsx(typeof m === "string" && /^(4K|HDR|Dolby|1080p|720p|HLG)/.test(m) && "rounded border border-line px-1.5 text-xs font-semibold text-fg")}>{m}</span>
+              ))}
+              {item.rating != null && (
+                <span className="inline-flex items-center gap-1">
+                  <Star size={13} fill="currentColor" className="text-accent" />
+                  {item.rating.toFixed(1)}
+                </span>
+              )}
+              {item.missing && <span className="inline-flex items-center gap-1 text-danger"><TriangleAlert size={13} /> File missing</span>}
+            </div>
+            {item.genres.length > 0 && <div className="mt-3 text-sm text-muted">{item.genres.join(" · ")}</div>}
+            {item.tagline && <p className="mt-4 text-base text-fg/80 italic">{item.tagline}</p>}
+            {item.overview && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-fg/85">{item.overview}</p>}
+
+            <div className="mt-6 flex flex-wrap items-center gap-2">
+              {playable ? (
+                progress != null && !item.watched ? (
+                  <>
+                    <Button variant="primary" icon={Play} onClick={() => void play(item, true)}>Resume from {formatTime((item.positionMs ?? 0) / 1000)}</Button>
+                    <Button icon={RotateCcw} onClick={() => void play(item, false)}>Play from start</Button>
+                  </>
+                ) : (
+                  <Button variant="primary" icon={Play} disabled={item.missing} onClick={() => void play(item, false)}>Play</Button>
+                )
+              ) : (item.kind === "show" || item.kind === "season") && item.childCount > 0 ? (
+                <Button variant="primary" icon={Play} onClick={() => void playNext()}>{item.unwatchedCount > 0 ? "Play next episode" : "Play from the beginning"}</Button>
+              ) : null}
+              <Button
+                icon={item.watched ? CircleCheck : Circle}
+                onClick={() => void mutate(() => backend.setWatched(item.id, !item.watched))}
+              >
+                {item.watched ? (music ? "Played" : "Watched") : watchedLabel}
+              </Button>
+              <IconButton
+                icon={Heart}
+                label={item.favorite ? "Remove from favourites" : "Add to favourites"}
+                active={item.favorite}
+                onClick={() => void mutate(() => backend.setFavorite(item.id, !item.favorite))}
+              />
+              <IconButton icon={Pencil} label="Edit details" onClick={() => setEditing(true)} />
+            </div>
+            {progress != null && !item.watched && (
+              <div className="mt-4 h-1 w-72 overflow-hidden rounded-full bg-surface-3">
+                <div className="accent-gradient h-full" style={{ width: `${progress * 100}%` }} />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {item.kind === "season" && <EpisodeList episodes={children} onPlay={(e) => void play(e)} onToggle={(e) => void mutate(() => backend.setWatched(e.id, !e.watched))} />}
+      {item.kind === "album" && <TrackList tracks={children} onPlay={(t) => void play(t, false)} />}
+      {item.kind === "show" && (
+        <Section title="Seasons">
+          {children.length ? <MediaGrid items={children} /> : <p className="text-sm text-muted">No seasons.</p>}
+        </Section>
+      )}
+      {item.kind === "artist" && (
+        <Section title="Albums">
+          {children.length ? <MediaGrid items={children} /> : <p className="text-sm text-muted">No albums.</p>}
+        </Section>
+      )}
+
+      {item.credits.length > 0 && (
+        <Section title="Cast & crew">
+          <div className="flex flex-wrap gap-3">
+            {item.credits.slice(0, 24).map((c, i) => (
+              <div key={i} className="w-40 rounded-xl border border-line bg-surface px-3 py-2">
+                <div className="truncate text-sm font-medium">{c.name}</div>
+                <div className="truncate text-xs text-muted">{c.character ?? c.role}</div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {item.files.length > 0 && (
+        <Section title={item.files.length > 1 ? "Files" : "File"}>
+          <div className="flex flex-col gap-3">
+            {item.files.map((f) => (
+              <FileCard key={f.id} file={f} onPlay={() => void usePlayer.getState().open(f.path, true).then((ok) => ok && navigate("/player"))} />
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {item.externalIds.length > 0 && (
+        <p className="text-xs text-faint">
+          {item.externalIds.map((x) => `${x.provider}: ${x.externalId}`).join(" · ")}
+        </p>
+      )}
+
+      <EditDialog item={item} open={editing} onClose={() => setEditing(false)} onSaved={(d) => { setItem(d); setEditing(false); toast.success("Details saved"); }} />
+    </article>
+  );
+}
+
+async function collectEpisodes(item: ItemSummary): Promise<ItemSummary[]> {
+  if (item.kind === "season") return backend.listItems({ parentId: item.id, sort: "number", limit: 2000 });
+  const seasons = await backend.listItems({ parentId: item.id, sort: "number", limit: 500 });
+  const lists = await Promise.all(seasons.map((s) => backend.listItems({ parentId: s.id, sort: "number", limit: 2000 })));
+  // Specials (season 0) go last.
+  return lists.flat().sort((a, b) => ((a.seasonNumber || 1000) - (b.seasonNumber || 1000)) || ((a.episodeNumber ?? 0) - (b.episodeNumber ?? 0)));
+}
+
+function Breadcrumbs({ item }: { item: ItemDetail }) {
+  const root = item.kind === "movie" || item.kind === "video" ? { to: "/movies", label: "Movies" }
+    : ["show", "season", "episode"].includes(item.kind) ? { to: "/tv", label: "TV Shows" }
+    : { to: "/music", label: "Music" };
+  return (
+    <nav aria-label="Breadcrumbs" className="mb-6 flex items-center gap-1.5 text-xs text-muted">
+      <Link to={root.to} className="hover:text-fg">{root.label}</Link>
+      {item.ancestors.map((a) => (
+        <span key={a.id} className="flex items-center gap-1.5">
+          <ChevronRight size={12} />
+          <Link to={`/item/${a.id}`} className="hover:text-fg">{a.title}</Link>
+        </span>
+      ))}
+    </nav>
+  );
+}
+
+function EpisodeList({ episodes, onPlay, onToggle }: { episodes: ItemSummary[]; onPlay: (e: ItemSummary) => void; onToggle: (e: ItemSummary) => void }) {
+  return (
+    <Section title="Episodes">
+      <ol className="flex flex-col gap-2">
+        {episodes.map((e) => {
+          const progress = progressOf(e);
+          return (
+            <li key={e.id} className="group flex items-center gap-5 rounded-2xl border border-transparent p-2 pr-4 transition-colors hover:border-line hover:bg-surface">
+              <button type="button" onClick={() => onPlay(e)} aria-label={`Play ${e.title}`} className="relative w-52 shrink-0">
+                <Artwork item={e} shape="wide">
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+                    <Play size={22} fill="currentColor" className="text-white" />
+                  </span>
+                  {progress != null && !e.watched && (
+                    <span className="absolute inset-x-2 bottom-2 h-1 overflow-hidden rounded-full bg-black/50">
+                      <span className="accent-gradient block h-full" style={{ width: `${progress * 100}%` }} />
+                    </span>
+                  )}
+                </Artwork>
+              </button>
+              <Link to={`/item/${e.id}`} className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-muted">{episodeCode(e)}{e.runtimeMs ? ` · ${formatRuntime(e.runtimeMs)}` : ""}</div>
+                <div className="mt-0.5 truncate font-medium">{e.title}</div>
+                {e.overview && <p className="mt-1 line-clamp-2 text-sm text-muted">{e.overview}</p>}
+              </Link>
+              <IconButton
+                icon={e.watched ? CircleCheck : Circle}
+                label={e.watched ? "Mark unwatched" : "Mark watched"}
+                active={e.watched}
+                onClick={() => onToggle(e)}
+              />
+            </li>
+          );
+        })}
+      </ol>
+    </Section>
+  );
+}
+
+function TrackList({ tracks, onPlay }: { tracks: ItemSummary[]; onPlay: (t: ItemSummary) => void }) {
+  const multiDisc = new Set(tracks.map((t) => t.discNumber ?? 1)).size > 1;
+  return (
+    <Section title="Tracks">
+      <table className="w-full text-sm">
+        <tbody>
+          {tracks.map((t) => (
+            <tr key={t.id} className="group cursor-pointer border-b border-line last:border-0 hover:bg-surface" onDoubleClick={() => onPlay(t)}>
+              <td className="w-12 py-2.5 pl-3 text-muted tabular-nums">
+                <span className="group-hover:hidden">{multiDisc ? `${t.discNumber ?? 1}-` : ""}{t.trackNumber ?? "–"}</span>
+                <button type="button" aria-label={`Play ${t.title}`} onClick={() => onPlay(t)} className="hidden text-accent group-hover:inline">
+                  <Play size={14} fill="currentColor" />
+                </button>
+              </td>
+              <td className="py-2.5 font-medium">{t.title}</td>
+              <td className="py-2.5 text-muted">{t.parentTitle}</td>
+              <td className="py-2.5 pr-3 text-right text-muted tabular-nums">{formatRuntime(t.runtimeMs, "track")}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Section>
+  );
+}
+
+function FileCard({ file, onPlay }: { file: FileDetail; onPlay: () => void }) {
+  const describe = (s: FileDetail["streams"][number]) => {
+    const parts: (string | null | undefined)[] = [s.codec?.toUpperCase(), s.profile];
+    if (s.kind === "video") parts.push(s.width && s.height ? `${s.width}×${s.height}` : null, s.frameRate ? `${+s.frameRate.toFixed(3)} fps` : null, s.bitDepth ? `${s.bitDepth}-bit` : null, s.hdr);
+    if (s.kind === "audio") parts.push(s.channelLayout ?? (s.channels ? `${s.channels} ch` : null), s.sampleRate ? `${s.sampleRate / 1000} kHz` : null);
+    return parts.filter(Boolean).join(" · ");
+  };
+  return (
+    <div className={clsx("rounded-2xl border bg-surface p-4", file.missing ? "border-danger/40" : "border-line")}>
+      <div className="flex items-center gap-3">
+        <FileVideo size={18} className="shrink-0 text-faint" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-xs" title={file.path}>{file.path}</div>
+          <div className="mt-0.5 text-xs text-muted">
+            {[file.container, formatBytes(file.sizeBytes), formatBitrate(file.bitrate), file.durationMs ? formatTime(file.durationMs / 1000) : null].filter(Boolean).join(" · ")}
+            {file.missing && <span className="ml-2 text-danger">Missing — reconnect the drive or rescan</span>}
+          </div>
+        </div>
+        {!file.missing && <IconButton icon={Play} label="Play this file" onClick={onPlay} />}
+      </div>
+      {file.streams.length > 0 && (
+        <table className="mt-3 w-full text-xs">
+          <tbody>
+            {file.streams.map((s) => (
+              <tr key={s.streamIndex} className="border-t border-line">
+                <td className="w-20 py-1.5 font-medium text-muted capitalize">{s.kind}</td>
+                <td className="py-1.5">{describe(s)}</td>
+                <td className="py-1.5 text-muted">{[s.language && languageName(s.language), s.title].filter(Boolean).join(" · ")}</td>
+                <td className="py-1.5 text-right text-faint">{[s.isDefault && "default", s.isForced && "forced"].filter(Boolean).join(", ")}</td>
+              </tr>
+            ))}
+            {file.subtitles.map((s) => (
+              <tr key={s.path} className="border-t border-line">
+                <td className="py-1.5 font-medium text-muted">External</td>
+                <td className="py-1.5">{s.format.toUpperCase()}</td>
+                <td className="py-1.5 text-muted">{s.language ? languageName(s.language) : "Unknown language"}</td>
+                <td className="py-1.5 text-right text-faint">{s.isForced ? "forced" : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function EditDialog({ item, open, onClose, onSaved }: { item: ItemDetail; open: boolean; onClose: () => void; onSaved: (d: ItemDetail) => void }) {
+  const [form, setForm] = useState({ title: "", originalTitle: "", year: "", tagline: "", overview: "", rating: "", genres: "" });
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (open)
+      setForm({
+        title: item.title,
+        originalTitle: item.originalTitle ?? "",
+        year: item.year ? String(item.year) : "",
+        tagline: item.tagline ?? "",
+        overview: item.overview ?? "",
+        rating: item.rating != null ? String(item.rating) : "",
+        genres: item.genres.join(", "),
+      });
+  }, [open, item]);
+
+  const save = async () => {
+    const edit: ItemEdit = {};
+    if (form.title.trim() && form.title !== item.title) edit.title = form.title.trim();
+    if (form.originalTitle !== (item.originalTitle ?? "")) edit.originalTitle = form.originalTitle;
+    if (form.year !== (item.year ? String(item.year) : "")) {
+      const y = Number(form.year);
+      if (!Number.isInteger(y) || y < 1870 || y > 2200) return toast.error("Year must be a number such as 1999");
+      edit.year = y;
+    }
+    if (form.tagline !== (item.tagline ?? "")) edit.tagline = form.tagline;
+    if (form.overview !== (item.overview ?? "")) edit.overview = form.overview;
+    if (form.rating !== (item.rating != null ? String(item.rating) : "")) {
+      const r = Number(form.rating);
+      if (Number.isNaN(r) || r < 0 || r > 10) return toast.error("Rating must be between 0 and 10");
+      edit.rating = r;
+    }
+    const genres = form.genres.split(",").map((g) => g.trim()).filter(Boolean);
+    if (genres.join(",") !== item.genres.join(",")) edit.genres = genres;
+    if (!Object.keys(edit).length) return onClose();
+    setSaving(true);
+    try {
+      onSaved(await backend.editItem(item.id, edit));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const field = (key: keyof typeof form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <label className="mb-4 block">
+      <span className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted">
+        {label}
+        {item.lockedFields.includes(key === "originalTitle" ? "original_title" : key) && <Lock size={11} aria-label="locked" />}
+      </span>
+      <TextInput className="w-full" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} {...props} />
+    </label>
+  );
+
+  return (
+    <Dialog
+      open={open}
+      title="Edit details"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={saving} onClick={() => void save()}>Save</Button>
+        </>
+      }
+    >
+      {field("title", "Title")}
+      {field("originalTitle", "Original title")}
+      <div className="grid grid-cols-2 gap-4">
+        {field("year", "Year", { inputMode: "numeric" })}
+        {field("rating", "Rating (0–10)", { inputMode: "decimal" })}
+      </div>
+      {field("tagline", "Tagline")}
+      <label className="mb-4 block">
+        <span className="mb-1.5 block text-xs font-medium text-muted">Overview</span>
+        <textarea
+          rows={5}
+          value={form.overview}
+          onChange={(e) => setForm({ ...form, overview: e.target.value })}
+          className="w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-fg outline-none focus:border-accent"
+        />
+      </label>
+      {field("genres", "Genres (comma separated)")}
+      <p className="text-xs text-muted">Edited fields are locked so that metadata refreshes never overwrite them.</p>
+    </Dialog>
+  );
+}

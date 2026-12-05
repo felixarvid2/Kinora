@@ -4,7 +4,10 @@ import { Clock, FolderPlus, FolderOpen, Globe, History, Play, Sparkles } from "l
 import { Button, EmptyState, PageHeader, Section } from "@/components/ui";
 import { backend } from "@/services/backend";
 import { displayName, formatTime, relativeTime } from "@/lib/format";
-import type { HistoryEntry, PlaybackPosition } from "@/types/api";
+import type { HistoryEntry, HomeRows, PlaybackPosition } from "@/types/api";
+import { MediaRow } from "@/components/Media";
+import { useScans } from "@/stores/scans";
+import { usePlayItem } from "@/hooks/usePlayItem";
 import { usePlayer } from "@/stores/player";
 import { useLibraries } from "@/stores/libraries";
 import { openFileDialog } from "@/hooks/usePlayerShortcuts";
@@ -17,6 +20,9 @@ function greeting(): string {
 export function HomePage() {
   const [resume, setResume] = useState<PlaybackPosition[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [rows, setRows] = useState<HomeRows | null>(null);
+  const revision = useScans((s) => s.revision);
+  const playItem = usePlayItem();
   const location = usePlayer((p) => p.snapshot?.location);
   const libraries = useLibraries((l) => l.libraries);
   const navigate = useNavigate();
@@ -25,7 +31,12 @@ export function HomePage() {
     // Reload whenever playback starts or stops.
     void backend.continueWatching(12).then(setResume).catch(() => undefined);
     void backend.playbackHistory(12).then(setHistory).catch(() => undefined);
-  }, [location]);
+    void backend.homeRows().then(setRows).catch(() => undefined);
+  }, [location, revision]);
+
+  // Library files show up in the library rows; this row is for loose files and streams.
+  const looseResume = resume.filter((p) => p.fileId == null);
+  const hasLibraryResume = !!rows?.continueWatching.length;
 
   const open = async (loc: string, resumeIt = true) => {
     if (await usePlayer.getState().open(loc, resumeIt)) navigate("/player");
@@ -46,10 +57,22 @@ export function HomePage() {
         }
       />
 
-      <Section title="Continue watching">
-        {resume.length ? (
+      {hasLibraryResume && (
+        <Section title="Continue watching">
+          <MediaRow items={rows!.continueWatching} shape="wide" onPlay={(i) => void playItem(i)} />
+        </Section>
+      )}
+      {!!rows?.nextUp.length && (
+        <Section title="Next up">
+          <MediaRow items={rows.nextUp} shape="wide" onPlay={(i) => void playItem(i)} />
+        </Section>
+      )}
+
+      {(looseResume.length > 0 || !hasLibraryResume) && (
+      <Section title={hasLibraryResume ? "Other files in progress" : "Continue watching"}>
+        {looseResume.length ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
-            {resume.map((p) => {
+            {looseResume.map((p) => {
               const pct = p.durationMs ? Math.min(100, (p.positionMs / p.durationMs) * 100) : 0;
               return (
                 <button
@@ -79,6 +102,23 @@ export function HomePage() {
           </EmptyState>
         )}
       </Section>
+      )}
+
+      {!!rows?.recentlyAddedMovies.length && (
+        <Section title="Recently added movies" action={<Button variant="ghost" onClick={() => navigate("/movies")}>See all</Button>}>
+          <MediaRow items={rows.recentlyAddedMovies} onPlay={(i) => void playItem(i)} />
+        </Section>
+      )}
+      {!!rows?.recentlyAddedShows.length && (
+        <Section title="Recently added shows" action={<Button variant="ghost" onClick={() => navigate("/tv")}>See all</Button>}>
+          <MediaRow items={rows.recentlyAddedShows} />
+        </Section>
+      )}
+      {!!rows?.favorites.length && (
+        <Section title="Favourites">
+          <MediaRow items={rows.favorites} />
+        </Section>
+      )}
 
       {!libraries.length && (
         <Section title="Your library">

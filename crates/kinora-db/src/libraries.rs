@@ -119,15 +119,14 @@ impl Database {
         Ok(folder)
     }
 
-    pub async fn remove_library_folder(&self, folder_id: i64) -> DbResult<()> {
-        let done = sqlx::query("DELETE FROM library_folders WHERE id = ?")
+    /// Remove a folder from its library. Its files go with it (by cascade);
+    /// returns the library id so the caller can prune items left empty.
+    pub async fn remove_library_folder(&self, folder_id: i64) -> DbResult<i64> {
+        sqlx::query_scalar("DELETE FROM library_folders WHERE id = ? RETURNING library_id")
             .bind(folder_id)
-            .execute(&self.pool)
-            .await?;
-        if done.rows_affected() == 0 {
-            return Err(DbError::not_found("folder", folder_id));
-        }
-        Ok(())
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or_else(|| DbError::not_found("folder", folder_id))
     }
 
     pub async fn mark_folder_scanned(&self, folder_id: i64) -> DbResult<()> {

@@ -26,20 +26,37 @@
       "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**", "$APPLOCALDATA/**", "$DATA/kinora/**", "$DATA/Kinora/**"]
+        "scope": []
       }
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage", "nsis", "msi", "dmg"],
+    "targets": [
+      "deb",
+      "appimage",
+      "nsis",
+      "msi",
+      "dmg"
+    ],
     "category": "Video",
     "shortDescription": "A local-first media center",
     "longDescription": "Kinora plays almost any media file with libmpv and organises your movies, shows and music into a visual library.",
     "license": "GPL-3.0-or-later",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
     "linux": {
-      "deb": { "depends": ["libmpv2", "ffmpeg"] }
+      "deb": {
+        "depends": [
+          "libmpv2",
+          "ffmpeg"
+        ]
+      }
     }
   }
 }

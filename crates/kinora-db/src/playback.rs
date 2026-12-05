@@ -102,7 +102,7 @@ impl Database {
         completed: bool,
         title: Option<&str>,
     ) -> DbResult<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.write_tx().await?;
         let ts = now();
         sqlx::query(
             "UPDATE watch_history SET ended_at = ?1, position_ms = ?2, duration_ms = ?3, completed = ?4,

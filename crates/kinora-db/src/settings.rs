@@ -27,7 +27,7 @@ impl Database {
     /// Validate and store all settings in one transaction.
     pub async fn save_settings(&self, settings: &AppSettings) -> DbResult<()> {
         settings.validate()?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.write_tx().await?;
         let ts = now();
         for section in AppSettings::SECTIONS {
             let value = settings.section_json(section).expect("known section");

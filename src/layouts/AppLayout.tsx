@@ -7,21 +7,26 @@ import { usePlayer } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
+import { useScans } from "@/stores/scans";
+import { initArt } from "@/services/backend";
 
 export function AppLayout() {
   usePlayerShortcuts();
   useEffect(() => {
-    let disconnect: (() => void) | undefined;
+    const disconnects: (() => void)[] = [];
     let cancelled = false;
+    const keep = (off: () => void) => (cancelled ? off() : disconnects.push(off));
+    void initArt().catch(() => undefined);
     void useSettings.getState().load();
     void useLibraries.getState().refresh();
-    void usePlayer
+    void usePlayer.getState().connect().then(keep);
+    void useScans
       .getState()
       .connect()
-      .then((off) => (cancelled ? off() : (disconnect = off)));
+      .then(keep);
     return () => {
       cancelled = true;
-      disconnect?.();
+      disconnects.forEach((off) => off());
     };
   }, []);
 

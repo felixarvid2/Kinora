@@ -8,6 +8,8 @@ interface PlayerStore {
   /** Start listening to backend player events. Returns a cleanup function. */
   connect: () => Promise<() => void>;
   open: (location: string, resume?: boolean) => Promise<boolean>;
+  /** Play a library item (its best file). */
+  playItem: (id: number, resume?: boolean) => Promise<boolean>;
   send: (command: PlayerCommand) => Promise<void>;
 }
 
@@ -30,6 +32,17 @@ export const usePlayer = create<PlayerStore>((set) => ({
   open: async (location, resume = true) => {
     try {
       const result = await backend.playerOpen(location, resume);
+      if (result.start > 1) toast.info(`Resuming at ${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}`);
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return false;
+    }
+  },
+
+  playItem: async (id, resume = true) => {
+    try {
+      const result = await backend.playItem(id, resume);
       if (result.start > 1) toast.info(`Resuming at ${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}`);
       return true;
     } catch (e) {

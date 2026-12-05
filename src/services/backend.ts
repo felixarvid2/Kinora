@@ -2,13 +2,18 @@
 // app can also run in a plain browser against the in-memory mock (for UI
 // development and tests) without code changes elsewhere.
 
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppInfo,
   AppSettings,
   CommandError,
   HistoryEntry,
+  HomeRows,
+  ItemDetail,
+  ItemEdit,
+  ItemQuery,
+  ItemSummary,
   Library,
   LibraryFolder,
   LibraryKind,
@@ -50,6 +55,8 @@ export async function on<T>(event: string, handler: (payload: T) => void): Promi
 export const PLAYER_STATE_EVENT = "player://state";
 export const PLAYER_ENDED_EVENT = "player://ended";
 export const PLAYER_ERROR_EVENT = "player://error";
+export const SCAN_EVENT = "library://scan";
+export const LIBRARY_CHANGED_EVENT = "library://changed";
 
 export const backend = {
   appInfo: () => call<AppInfo>("app_info"),
@@ -65,6 +72,18 @@ export const backend = {
   addLibraryFolder: (libraryId: number, path: string) =>
     call<LibraryFolder>("add_library_folder", { libraryId, path }),
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
+
+  listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
+  itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),
+  homeRows: () => call<HomeRows>("home_rows"),
+  playItem: (id: number, resume = true) => call<OpenResult>("play_item", { id, resume }),
+  setWatched: (id: number, watched: boolean) => call<void>("set_watched", { id, watched }),
+  setFavorite: (id: number, favorite: boolean) => call<void>("set_favorite", { id, favorite }),
+  editItem: (id: number, edit: ItemEdit) => call<ItemDetail>("edit_item", { id, edit }),
+  genres: (libraryId?: number) => call<string[]>("genres", { libraryId }),
+  scanLibrary: (id: number) => call<boolean>("scan_library", { id }),
+  cancelScan: (id: number) => call<boolean>("cancel_scan", { id }),
+  runningScans: () => call<number[]>("running_scans"),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),
@@ -108,4 +127,20 @@ export async function pickFolder(): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ directory: true, multiple: false });
   return typeof picked === "string" ? picked : null;
+}
+
+let dataDir: string | null = null;
+
+/** URL for an image stored in the data directory (relative path). */
+export function artUrl(relative: string | null | undefined): string | null {
+  if (!relative) return null;
+  if (!inTauri()) return relative.startsWith("data:") || relative.startsWith("http") ? relative : null;
+  if (!dataDir) return null;
+  const sep = dataDir.includes("\\") ? "\\" : "/";
+  return convertFileSrc(`${dataDir}${sep}${relative.replaceAll("/", sep)}`);
+}
+
+/** Load the data directory once at start-up so `artUrl` can build paths. */
+export async function initArt(): Promise<void> {
+  dataDir = (await backend.appInfo()).dataDir;
 }

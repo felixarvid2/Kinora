@@ -2,7 +2,8 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { AppSettings, HistoryEntry, Library, PlaybackPosition, PlaybackSnapshot, PlayerCommand } from "@/types/api";
+import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PlaybackSnapshot, PlayerCommand } from "@/types/api";
+import * as lib from "./mockLibrary";
 
 type Handler = (payload: unknown) => void;
 const listeners = new Map<string, Set<Handler>>();
@@ -224,18 +225,27 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(lib);
     }
     case "rename_library": {
-      const lib = db.libraries.find((l) => l.id === args.id);
-      if (lib) lib.name = String(args.name);
+      const library = db.libraries.find((l) => l.id === args.id);
+      if (library) library.name = String(args.name);
       return r(null);
     }
     case "delete_library":
       db.libraries = db.libraries.filter((l) => l.id !== args.id);
+      lib.removeLibrary(Number(args.id));
       return r(null);
     case "add_library_folder": {
-      const lib = db.libraries.find((l) => l.id === args.libraryId);
-      if (!lib) throw { kind: "not_found", message: "library not found" };
-      const folder = { id: db.nextId++, libraryId: lib.id, path: String(args.path), lastScannedAt: null };
-      lib.folders.push(folder);
+      const library = db.libraries.find((l) => l.id === args.libraryId);
+      if (!library) throw { kind: "not_found", message: "library not found" };
+      const folder = { id: db.nextId++, libraryId: library.id, path: String(args.path), lastScannedAt: now() };
+      library.folders.push(folder);
+      if (library.folders.length === 1) {
+        emit("library://scan", { type: "started", libraryId: library.id });
+        lib.populate(library.id, library.kind);
+        setTimeout(() => {
+          emit("library://scan", { type: "finished", report: { libraryId: library.id, added: 12, updated: 0, unchanged: 0, missing: 0, restored: 0, thumbnails: 0, removedItems: 0, errors: [], cancelled: false, durationMs: 800 } });
+          emit("library://changed", library.id);
+        }, 600);
+      }
       return r(folder);
     }
     case "remove_library_folder":
@@ -262,6 +272,37 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       publish();
       return r({ location, start });
     }
+    case "list_items":
+      return r(lib.listItems(args.query as ItemQuery));
+    case "item_detail":
+      return r(lib.detail(Number(args.id)));
+    case "home_rows":
+      return r(lib.homeRows());
+    case "play_item": {
+      const d = lib.detail(Number(args.id));
+      const path = d.files[0]?.path;
+      if (!path) throw { kind: "not_found", message: "nothing to play" };
+      return mockCall<T>("player_open", { location: path, resume: args.resume });
+    }
+    case "set_watched":
+      lib.setWatched(Number(args.id), Boolean(args.watched));
+      return r(null);
+    case "set_favorite":
+      lib.setFavorite(Number(args.id), Boolean(args.favorite));
+      return r(null);
+    case "edit_item":
+      lib.edit(Number(args.id), args.edit as { title?: string });
+      return r(lib.detail(Number(args.id)));
+    case "genres":
+      return r(["Drama", "Mystery"]);
+    case "scan_library":
+      emit("library://scan", { type: "started", libraryId: args.id });
+      setTimeout(() => emit("library://scan", { type: "finished", report: { libraryId: args.id, added: 0, updated: 0, unchanged: 8, missing: 0, restored: 0, thumbnails: 0, removedItems: 0, errors: [], cancelled: false, durationMs: 300 } }), 400);
+      return r(true);
+    case "cancel_scan":
+      return r(false);
+    case "running_scans":
+      return r([]);
     case "player_state":
       return r(db.snapshot);
     case "player_command":
@@ -288,6 +329,7 @@ export function resetMock() {
   db.positions = [];
   db.snapshot = null;
   db.nextId = 1;
+  lib.reset();
   if (ticker) clearInterval(ticker);
   ticker = null;
 }

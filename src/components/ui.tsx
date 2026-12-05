@@ -223,3 +223,44 @@ export function PhaseNotice({
     </EmptyState>
   );
 }
+
+/** A pill that toggles a filter on and off. */
+export function Chip({ active, onClick, children, icon: Icon }: { active: boolean; onClick: () => void; children: ReactNode; icon?: LucideIcon }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={clsx(
+        "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors duration-150",
+        active ? "border-accent/60 bg-accent-soft text-accent" : "border-line text-muted hover:border-fg/20 hover:text-fg",
+      )}
+    >
+      {Icon && <Icon size={13} aria-hidden />}
+      {children}
+    </button>
+  );
+}
+
+/** A segmented control for a small set of mutually exclusive views. */
+export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg bg-surface-2 p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={clsx(
+            "h-8 rounded-md px-3 text-sm font-medium transition-colors duration-150",
+            value === o.value ? "bg-surface-3 text-fg shadow-sm" : "text-muted hover:text-fg",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
