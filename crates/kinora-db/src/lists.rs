@@ -242,7 +242,7 @@ impl Database {
     }
 
     /// Library items for `ids`, in that order (unknown ids are skipped).
-    async fn items_in_order(&self, ids: &[i64]) -> DbResult<Vec<ItemSummary>> {
+    pub(crate) async fn items_in_order(&self, ids: &[i64]) -> DbResult<Vec<ItemSummary>> {
         if ids.is_empty() {
             return Ok(vec![]);
         }

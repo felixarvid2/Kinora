@@ -14,6 +14,7 @@ mod metadata;
 mod models;
 mod playback;
 mod queue;
+mod search;
 mod settings;
 
 use std::path::Path;

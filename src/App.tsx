@@ -6,6 +6,7 @@ import { NetworkPage } from "@/pages/Network";
 import { SettingsPage } from "@/pages/Settings";
 import { LibraryPage } from "@/pages/Library";
 import { ItemDetailPage } from "@/pages/ItemDetail";
+import { SearchPage } from "@/pages/Search";
 import { DownloadsPage, PluginsPage } from "@/pages/Planned";
 import { CollectionDetailPage, CollectionsPage } from "@/pages/Collections";
 import { PlaylistDetailPage, PlaylistsPage } from "@/pages/Playlists";
@@ -21,6 +22,7 @@ export const routes = [
       { path: "tv", element: <LibraryPage section="tv" /> },
       { path: "music", element: <LibraryPage section="music" /> },
       { path: "item/:id", element: <ItemDetailPage /> },
+      { path: "search", element: <SearchPage /> },
       { path: "collections", element: <CollectionsPage /> },
       { path: "collections/:id", element: <CollectionDetailPage /> },
       { path: "playlists", element: <PlaylistsPage /> },

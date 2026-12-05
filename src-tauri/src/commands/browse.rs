@@ -12,6 +12,19 @@ pub async fn list_items(
     Ok(state.db.list_items(&query).await?)
 }
 
+/// Search every library: titles, original titles and descriptions.
+#[tauri::command]
+pub async fn search(
+    state: State<'_, AppState>,
+    text: String,
+    per_kind: Option<i64>,
+) -> CommandResult<Vec<ItemSummary>> {
+    Ok(state
+        .db
+        .search(&text, per_kind.unwrap_or(24).clamp(1, 200))
+        .await?)
+}
+
 #[tauri::command]
 pub async fn item_detail(state: State<'_, AppState>, id: i64) -> CommandResult<ItemDetail> {
     Ok(state.db.item_detail(id).await?)

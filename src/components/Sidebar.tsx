@@ -9,11 +9,13 @@ import {
   type LucideIcon,
   Music,
   Puzzle,
+  Search,
   Settings,
   Tv,
   CirclePlay,
 } from "lucide-react";
-import { NavLink } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router";
 import { isActive, usePlayer } from "@/stores/player";
 
 interface NavItem {
@@ -72,6 +74,60 @@ function Group({ title, items }: { title?: string; items: NavItem[] }) {
   );
 }
 
+/** Search box: results update as you type; `/` or Ctrl+K focuses it. */
+function SearchBox() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const onSearchPage = location.pathname === "/search";
+  const [text, setText] = useState(onSearchPage ? (params.get("q") ?? "") : "");
+  const ref = useRef<HTMLInputElement>(null);
+  // Leaving the results page clears the box; arriving from a link fills it.
+  useEffect(() => {
+    if (!onSearchPage) setText("");
+    else setText(params.get("q") ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onSearchPage]);
+  useEffect(() => {
+    if (!text.trim()) return;
+    const t = setTimeout(() => navigate(`/search?q=${encodeURIComponent(text.trim())}`, { replace: onSearchPage }), 250);
+    return () => clearTimeout(t);
+  }, [text, navigate, onSearchPage]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName));
+      if ((e.key === "/" && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
+        e.preventDefault();
+        ref.current?.focus();
+        ref.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  return (
+    <label className="relative mx-1 block">
+      <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
+      <input
+        ref={ref}
+        type="search"
+        aria-label="Search all libraries"
+        placeholder="Search"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setText("");
+            ref.current?.blur();
+          }
+        }}
+        className="h-9 w-full rounded-lg border border-line bg-surface-2/70 pr-3 pl-9 text-sm text-fg outline-none placeholder:text-faint focus:border-accent"
+      />
+      {!text && <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line px-1.5 text-[10px] text-faint">/</kbd>}
+    </label>
+  );
+}
+
 export function Sidebar() {
   const playing = isActive(usePlayer((s) => s.snapshot));
   return (
@@ -80,6 +136,7 @@ export function Sidebar() {
         <img src="/kinora.svg" alt="" className="size-8" />
         <span className="font-display text-xl font-semibold tracking-tight">Kinora</span>
       </div>
+      <SearchBox />
       <Group items={MAIN} />
       <Group title="Organise" items={ORGANISE} />
       <Group title="Sources" items={SOURCES} />

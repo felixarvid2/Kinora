@@ -280,6 +280,13 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     }
     case "list_items":
       return r(lib.listItems(args.query as ItemQuery));
+    case "search": {
+      const words = String(args.text ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+      if (!words.length) return r([]);
+      const hit = (t: string | null) => !!t && words.every((w) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w)));
+      const kinds = ["movie", "video", "show", "episode", "artist", "album", "track"];
+      return r([...lib.items.filter((i) => kinds.includes(i.kind) && hit(i.title)), ...lib.items.filter((i) => kinds.includes(i.kind) && !hit(i.title) && hit(i.overview))]);
+    }
     case "item_detail":
       return r(lib.detail(Number(args.id)));
     case "home_rows":

@@ -85,6 +85,7 @@ export const backend = {
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
   listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
+  search: (text: string, perKind?: number) => call<ItemSummary[]>("search", { text, perKind }),
   itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),
   homeRows: () => call<HomeRows>("home_rows"),
   playItem: (id: number, resume = true) => call<OpenResult>("play_item", { id, resume }),

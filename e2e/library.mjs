@@ -151,6 +151,13 @@ try {
   await go("#/playlists");
   results.playlistsText = await text();
   await shot("playlists");
+  // Global search from the sidebar box: results update as you type.
+  await exec(`const i=document.querySelector('input[aria-label="Search all libraries"]'); i.focus(); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set; set.call(i,"lights"); i.dispatchEvent(new Event("input",{bubbles:true})); arguments[0]()`);
+  await sleep(1500);
+  results.searchRoute = await exec(`arguments[0](location.hash)`);
+  results.searchText = await text();
+  await shot("search");
+  results.searchApi = (await invoke("search", { text: "holiday" })).ok?.map((i) => `${i.kind}:${i.title}`);
   await go("#/");
   results.homeText = await text();
   await shot("home");
@@ -188,4 +195,6 @@ if (JSON.stringify(results.smartPlaylist) !== JSON.stringify(["The Holiday", "Th
 if (!/Evening[\s\S]*The Holiday/.test(results.playlistText ?? "")) fail("playlist page did not list entries");
 if (results.playlistQueue?.length !== 4 || !/Paper\.Satellites/.test(results.playlistPlaying ?? "")) fail("playing a playlist did not queue it in order");
 if (!/Evening/.test(results.playlistsText ?? "") || !/Episodes/.test(results.playlistsText ?? "")) fail("playlists page did not list the playlists");
+if (!/#\/search\?q=lights/.test(results.searchRoute ?? "") || !/Movies[\s\S]*Harbour Lights/.test(results.searchText ?? "") || !/TV shows[\s\S]*Northern Lights/.test(results.searchText ?? "")) fail("global search did not find movies and shows");
+if (JSON.stringify(results.searchApi) !== JSON.stringify(["episode:The Holiday"])) fail("search did not find the episode by title");
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));
