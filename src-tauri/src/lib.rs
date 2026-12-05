@@ -22,7 +22,9 @@ pub fn run() {
         }
     };
     // Keep the guard alive for the whole run so buffered log lines are flushed.
-    let _log_guard = logging::init(&paths.logs()).map_err(|e| eprintln!("logging disabled: {e}")).ok();
+    let _log_guard = logging::init(&paths.logs())
+        .map_err(|e| eprintln!("logging disabled: {e}"))
+        .ok();
     tracing::info!(version = kinora_core::APP_VERSION, data = %paths.root().display(), "starting Kinora");
 
     let result = tauri::Builder::default()
@@ -31,6 +33,7 @@ pub fn run() {
             let state = tauri::async_runtime::block_on(AppState::initialise(paths.clone()))?;
             app.manage(state);
             app.manage(playback::PlaybackService::new());
+            open_from_command_line(app.handle().clone());
             Ok(())
         })
         .invoke_handler(commands::handler())
@@ -38,10 +41,10 @@ pub fn run() {
 
     match result {
         Ok(app) => app.run(|handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Some(state) = handle.try_state::<AppState>() {
-                    tauri::async_runtime::block_on(state.shutdown());
-                }
+            if let tauri::RunEvent::Exit = event
+                && let Some(state) = handle.try_state::<AppState>()
+            {
+                tauri::async_runtime::block_on(state.shutdown());
             }
         }),
         Err(e) => {
@@ -49,4 +52,20 @@ pub fn run() {
             std::process::exit(1);
         }
     }
+}
+
+/// Play a file or URL given on the command line ("Open with Kinora").
+fn open_from_command_line(app: tauri::AppHandle) {
+    let Some(location) = std::env::args().skip(1).find(|a| !a.starts_with('-')) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let service = app.state::<playback::PlaybackService>();
+        match service.open(&app, location.clone(), true).await {
+            Ok(r) => tracing::info!(location = %r.location, "opened from the command line"),
+            Err(e) => {
+                tracing::error!(%location, error = %e, "could not open file from the command line")
+            }
+        }
+    });
 }

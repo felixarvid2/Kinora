@@ -10,12 +10,20 @@ pub async fn list_libraries(state: State<'_, AppState>) -> CommandResult<Vec<Lib
 }
 
 #[tauri::command]
-pub async fn create_library(state: State<'_, AppState>, name: String, kind: LibraryKind) -> CommandResult<Library> {
+pub async fn create_library(
+    state: State<'_, AppState>,
+    name: String,
+    kind: LibraryKind,
+) -> CommandResult<Library> {
     Ok(state.db.create_library(&name, kind).await?)
 }
 
 #[tauri::command]
-pub async fn rename_library(state: State<'_, AppState>, id: i64, name: String) -> CommandResult<()> {
+pub async fn rename_library(
+    state: State<'_, AppState>,
+    id: i64,
+    name: String,
+) -> CommandResult<()> {
     Ok(state.db.rename_library(id, &name).await?)
 }
 
@@ -25,7 +33,11 @@ pub async fn delete_library(state: State<'_, AppState>, id: i64) -> CommandResul
 }
 
 #[tauri::command]
-pub async fn add_library_folder(state: State<'_, AppState>, library_id: i64, path: String) -> CommandResult<LibraryFolder> {
+pub async fn add_library_folder(
+    state: State<'_, AppState>,
+    library_id: i64,
+    path: String,
+) -> CommandResult<LibraryFolder> {
     let p = std::path::Path::new(&path);
     if !p.is_absolute() || !p.is_dir() {
         return Err(CommandError::Invalid(format!("{path} is not a folder")));
@@ -34,6 +46,9 @@ pub async fn add_library_folder(state: State<'_, AppState>, library_id: i64, pat
 }
 
 #[tauri::command]
-pub async fn remove_library_folder(state: State<'_, AppState>, folder_id: i64) -> CommandResult<()> {
+pub async fn remove_library_folder(
+    state: State<'_, AppState>,
+    folder_id: i64,
+) -> CommandResult<()> {
     Ok(state.db.remove_library_folder(folder_id).await?)
 }

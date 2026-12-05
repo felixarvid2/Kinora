@@ -1,0 +1,111 @@
+// Typed access to the Rust backend. Every call goes through `call`, so the
+// app can also run in a plain browser against the in-memory mock (for UI
+// development and tests) without code changes elsewhere.
+
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AppInfo,
+  AppSettings,
+  CommandError,
+  HistoryEntry,
+  Library,
+  LibraryFolder,
+  LibraryKind,
+  OpenResult,
+  PlaybackPosition,
+  PlaybackSnapshot,
+  PlayerCommand,
+} from "@/types/api";
+import { mockCall, mockListen } from "./mock";
+
+export const inTauri = (): boolean => isTauri();
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return inTauri() ? await invoke<T>(command, args) : await mockCall<T>(command, args);
+  } catch (e) {
+    throw toError(e);
+  }
+}
+
+/** Normalise whatever a command threw into an `Error` with a readable message. */
+export function toError(e: unknown): Error {
+  if (e instanceof Error) return e;
+  if (typeof e === "object" && e !== null && "message" in e) {
+    const ce = e as CommandError;
+    const err = new Error(ce.message);
+    err.name = ce.kind ?? "error";
+    return err;
+  }
+  return new Error(String(e));
+}
+
+/** Subscribe to a backend event; returns an unsubscribe function. */
+export async function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  if (inTauri()) return listen<T>(event, (e) => handler(e.payload));
+  return mockListen(event, handler as (p: unknown) => void);
+}
+
+export const PLAYER_STATE_EVENT = "player://state";
+export const PLAYER_ENDED_EVENT = "player://ended";
+export const PLAYER_ERROR_EVENT = "player://error";
+
+export const backend = {
+  appInfo: () => call<AppInfo>("app_info"),
+  backupDatabase: (destination?: string) => call<string>("backup_database", { destination }),
+
+  getSettings: () => call<AppSettings>("get_settings"),
+  saveSettings: (settings: AppSettings) => call<AppSettings>("save_settings", { settings }),
+
+  listLibraries: () => call<Library[]>("list_libraries"),
+  createLibrary: (name: string, kind: LibraryKind) => call<Library>("create_library", { name, kind }),
+  renameLibrary: (id: number, name: string) => call<void>("rename_library", { id, name }),
+  deleteLibrary: (id: number) => call<void>("delete_library", { id }),
+  addLibraryFolder: (libraryId: number, path: string) =>
+    call<LibraryFolder>("add_library_folder", { libraryId, path }),
+  removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
+
+  playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
+  playerState: () => call<PlaybackSnapshot | null>("player_state"),
+  player: (command: PlayerCommand) => call<void>("player_command", { command }),
+  playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
+  playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
+  continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
+  playableExtensions: () => call<string[]>("playable_extensions"),
+};
+
+/** Ask the user for a media file. Returns null when cancelled. */
+export async function pickMediaFile(): Promise<string | null> {
+  if (!inTauri()) return window.prompt("Path or URL to open") || null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const extensions = await backend.playableExtensions();
+  const picked = await open({
+    multiple: false,
+    directory: false,
+    filters: [
+      { name: "Media", extensions },
+      { name: "All files", extensions: ["*"] },
+    ],
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Ask the user for a subtitle file. */
+export async function pickSubtitleFile(): Promise<string | null> {
+  if (!inTauri()) return window.prompt("Subtitle file path") || null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({
+    multiple: false,
+    filters: [{ name: "Subtitles", extensions: ["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"] }],
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Ask the user for a folder. */
+export async function pickFolder(): Promise<string | null> {
+  if (!inTauri()) return window.prompt("Folder path") || null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ directory: true, multiple: false });
+  return typeof picked === "string" ? picked : null;
+}

@@ -15,14 +15,16 @@ pub enum MediaKind {
 }
 
 const VIDEO: &[&str] = &[
-    "mp4", "m4v", "mkv", "avi", "mov", "webm", "flv", "mpg", "mpeg", "mpe", "m2v", "ts", "m2ts", "mts",
-    "wmv", "asf", "ogv", "3gp", "3g2", "vob", "divx", "rm", "rmvb", "f4v", "mxf", "y4m",
+    "mp4", "m4v", "mkv", "avi", "mov", "webm", "flv", "mpg", "mpeg", "mpe", "m2v", "ts", "m2ts",
+    "mts", "wmv", "asf", "ogv", "3gp", "3g2", "vob", "divx", "rm", "rmvb", "f4v", "mxf", "y4m",
 ];
 const AUDIO: &[&str] = &[
-    "mp3", "flac", "wav", "aac", "m4a", "ogg", "oga", "opus", "wma", "alac", "aiff", "aif", "ape", "wv", "mka",
-    "ac3", "dts", "mpc", "tta", "dsf", "dff",
+    "mp3", "flac", "wav", "aac", "m4a", "ogg", "oga", "opus", "wma", "alac", "aiff", "aif", "ape",
+    "wv", "mka", "ac3", "dts", "mpc", "tta", "dsf", "dff",
 ];
-const SUBTITLE: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "idx", "sup", "smi", "sbv", "ttml"];
+const SUBTITLE: &[&str] = &[
+    "srt", "ass", "ssa", "vtt", "sub", "idx", "sup", "smi", "sbv", "ttml",
+];
 const IMAGE: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "tbn"];
 
 impl MediaKind {
@@ -72,7 +74,14 @@ pub enum LibraryKind {
 }
 
 impl LibraryKind {
-    pub const ALL: [Self; 6] = [Self::Movies, Self::Tv, Self::Anime, Self::Music, Self::HomeVideos, Self::Other];
+    pub const ALL: [Self; 6] = [
+        Self::Movies,
+        Self::Tv,
+        Self::Anime,
+        Self::Music,
+        Self::HomeVideos,
+        Self::Other,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -104,9 +113,18 @@ mod tests {
 
     #[test]
     fn classifies_extensions_case_insensitively() {
-        assert_eq!(MediaKind::from_path(Path::new("/a/Movie.MKV")), Some(MediaKind::Video));
-        assert_eq!(MediaKind::from_path(Path::new("song.flac")), Some(MediaKind::Audio));
-        assert_eq!(MediaKind::from_path(Path::new("film.en.srt")), Some(MediaKind::Subtitle));
+        assert_eq!(
+            MediaKind::from_path(Path::new("/a/Movie.MKV")),
+            Some(MediaKind::Video)
+        );
+        assert_eq!(
+            MediaKind::from_path(Path::new("song.flac")),
+            Some(MediaKind::Audio)
+        );
+        assert_eq!(
+            MediaKind::from_path(Path::new("film.en.srt")),
+            Some(MediaKind::Subtitle)
+        );
         assert_eq!(MediaKind::from_path(Path::new("readme.txt")), None);
         assert_eq!(MediaKind::from_path(Path::new("noext")), None);
     }

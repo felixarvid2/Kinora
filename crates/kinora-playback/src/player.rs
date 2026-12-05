@@ -6,11 +6,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use kinora_core::settings::HwDecode;
-use libmpv2::events::{Event, PropertyData};
 use libmpv2::{Format, Mpv, SetData};
 
 use crate::error::describe;
-use crate::state::{EndReason, PlaybackSnapshot, PlayerEvent, parse_audio_devices, parse_chapters, parse_tracks};
+use crate::events::{self, RawEvent, Value};
+use crate::state::{
+    EndReason, PlaybackSnapshot, PlayerEvent, parse_audio_devices, parse_chapters, parse_tracks,
+};
 use crate::{PlaybackError, PlaybackResult, PlayerConfig, VideoSurface};
 
 /// How often state updates are sent while only the position changes.
@@ -71,7 +73,10 @@ pub struct Player {
 impl Player {
     /// Create a player. `sink` receives every [`PlayerEvent`] on the
     /// player's event thread; it must not block for long.
-    pub fn new(config: PlayerConfig, sink: impl Fn(PlayerEvent) + Send + 'static) -> PlaybackResult<Self> {
+    pub fn new(
+        config: PlayerConfig,
+        sink: impl Fn(PlayerEvent) + Send + 'static,
+    ) -> PlaybackResult<Self> {
         let options = config.mpv_options();
         let mpv = Mpv::with_initializer(|init| {
             for (name, value) in &options {
@@ -93,7 +98,8 @@ impl Player {
         }
 
         for (name, format) in OBSERVED {
-            mpv.observe_property(name, *format, 0).map_err(|e| PlaybackError::Init(describe(&e)))?;
+            mpv.observe_property(name, *format, 0)
+                .map_err(|e| PlaybackError::Init(describe(&e)))?;
         }
 
         let mpv = Arc::new(mpv);
@@ -120,7 +126,13 @@ impl Player {
             .map_err(|e| PlaybackError::Init(e.to_string()))?;
 
         tracing::info!(surface = ?config.surface, hwdec = config.hwdec.as_mpv(), "mpv player created");
-        Ok(Self { mpv, shared, surface: config.surface, screenshot_dir: config.screenshot_dir, thread: Some(thread) })
+        Ok(Self {
+            mpv,
+            shared,
+            surface: config.surface,
+            screenshot_dir: config.screenshot_dir,
+            thread: Some(thread),
+        })
     }
 
     pub fn surface(&self) -> VideoSurface {
@@ -143,10 +155,16 @@ impl Player {
             return Err(PlaybackError::Invalid("empty location".into()));
         }
         self.ensure_alive()?;
-        let start = options.start.filter(|s| *s > 0.0).map_or("none".to_string(), |s| format!("{s:.3}"));
+        let start = options
+            .start
+            .filter(|s| *s > 0.0)
+            .map_or("none".to_string(), |s| format!("{s:.3}"));
         self.set("start", start.as_str())?;
         self.set("pause", options.paused)?;
-        lock(&self.shared.queue).push_back(Pending { location: location.to_string(), options });
+        lock(&self.shared.queue).push_back(Pending {
+            location: location.to_string(),
+            options,
+        });
         if let Err(e) = self.command("loadfile", &[location, "replace"]) {
             lock(&self.shared.queue).pop_back();
             return Err(e);
@@ -198,7 +216,9 @@ impl Player {
 
     pub fn set_speed(&self, speed: f64) -> PlaybackResult<()> {
         if !(0.1..=8.0).contains(&speed) {
-            return Err(PlaybackError::Invalid("speed must be between 0.1 and 8".into()));
+            return Err(PlaybackError::Invalid(
+                "speed must be between 0.1 and 8".into(),
+            ));
         }
         self.set("speed", speed)
     }
@@ -254,20 +274,32 @@ impl Player {
             .map(|d| d.as_millis())
             .unwrap_or_default();
         let path = self.screenshot_dir.join(format!("kinora-{stamp}.png"));
-        let path_str = path.to_str().ok_or_else(|| PlaybackError::Invalid("screenshot path is not UTF-8".into()))?;
-        self.command("screenshot-to-file", &[path_str, if with_subtitles { "subtitles" } else { "video" }])?;
+        let path_str = path
+            .to_str()
+            .ok_or_else(|| PlaybackError::Invalid("screenshot path is not UTF-8".into()))?;
+        self.command(
+            "screenshot-to-file",
+            &[path_str, if with_subtitles { "subtitles" } else { "video" }],
+        )?;
         Ok(path)
     }
 
     /// Aspect ratio override such as `16:9`, `4:3`, `2.35:1`, or `no` for the file's own.
     pub fn set_aspect(&self, aspect: &str) -> PlaybackResult<()> {
         let valid = aspect == "no"
-            || aspect.split_once(':').is_some_and(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok())
+            || aspect
+                .split_once(':')
+                .is_some_and(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok())
             || aspect.parse::<f64>().is_ok_and(|v| v > 0.0);
         if !valid {
-            return Err(PlaybackError::Invalid(format!("{aspect} is not an aspect ratio")));
+            return Err(PlaybackError::Invalid(format!(
+                "{aspect} is not an aspect ratio"
+            )));
         }
-        self.set("video-aspect-override", if aspect == "no" { "-1" } else { aspect })
+        self.set(
+            "video-aspect-override",
+            if aspect == "no" { "-1" } else { aspect },
+        )
     }
 
     pub fn set_audio_device(&self, name: &str) -> PlaybackResult<()> {
@@ -290,7 +322,9 @@ impl Player {
 
     pub fn set_video_adjustments(&self, a: &VideoAdjustments) -> PlaybackResult<()> {
         if ![0, 90, 180, 270].contains(&a.rotate) {
-            return Err(PlaybackError::Invalid("rotation must be 0, 90, 180 or 270".into()));
+            return Err(PlaybackError::Invalid(
+                "rotation must be 0, 90, 180 or 270".into(),
+            ));
         }
         for (name, value) in [
             ("brightness", a.brightness),
@@ -303,28 +337,48 @@ impl Player {
         }
         self.set("deinterlace", a.deinterlace)?;
         self.set("video-rotate", a.rotate)?;
-        let vf = if a.flip_horizontal { "lavfi=[hflip]" } else { "" };
+        let vf = if a.flip_horizontal {
+            "lavfi=[hflip]"
+        } else {
+            ""
+        };
         self.set("vf", vf)
     }
 
     fn ensure_alive(&self) -> PlaybackResult<()> {
-        if self.is_alive() { Ok(()) } else { Err(PlaybackError::ShutDown) }
+        if self.is_alive() {
+            Ok(())
+        } else {
+            Err(PlaybackError::ShutDown)
+        }
     }
 
     fn command(&self, name: &str, args: &[&str]) -> PlaybackResult<()> {
         self.ensure_alive()?;
-        self.mpv.command(name, args).map_err(|e| PlaybackError::Command {
-            command: std::iter::once(name).chain(args.iter().copied()).collect::<Vec<_>>().join(" "),
-            message: describe(&e),
-        })
+        self.mpv
+            .command(name, args)
+            .map_err(|e| PlaybackError::Command {
+                command: std::iter::once(name)
+                    .chain(args.iter().copied())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                message: describe(&e),
+            })
     }
 
-    fn set<T: SetData + std::fmt::Debug + Clone>(&self, name: &str, value: T) -> PlaybackResult<()> {
+    fn set<T: SetData + std::fmt::Debug + Clone>(
+        &self,
+        name: &str,
+        value: T,
+    ) -> PlaybackResult<()> {
         self.ensure_alive()?;
         let shown = format!("{value:?}");
         self.mpv
             .set_property(name, value)
-            .map_err(|e| PlaybackError::Command { command: format!("set {name} {shown}"), message: describe(&e) })
+            .map_err(|e| PlaybackError::Command {
+                command: format!("set {name} {shown}"),
+                message: describe(&e),
+            })
     }
 }
 
@@ -384,15 +438,17 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
     let mut last_emit = Instant::now() - STATE_INTERVAL;
 
     while !shared.stop.load(Ordering::Acquire) {
-        match mpv.wait_event(0.05) {
-            None => {}
-            Some(Ok(Event::PropertyChange { name, change, .. })) => {
+        match events::wait(mpv, 0.05) {
+            None | Some(RawEvent::Other) => {}
+            Some(RawEvent::Property { name, value }) => {
                 let mut s = lock(&shared.snapshot);
-                urgent |= apply_property(&mut s, name, &change);
+                urgent |= apply_property(&mut s, name, value);
                 dirty = true;
             }
-            Some(Ok(Event::StartFile)) => {
-                current = lock(&shared.queue).pop_front().map(|p| (p.location, p.options));
+            Some(RawEvent::StartFile) => {
+                current = lock(&shared.queue)
+                    .pop_front()
+                    .map(|p| (p.location, p.options));
                 let mut s = lock(&shared.snapshot);
                 s.location = current.as_ref().map(|(l, _)| l.clone());
                 s.position = 0.0;
@@ -400,37 +456,43 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                 dirty = true;
                 urgent = true;
             }
-            Some(Ok(Event::FileLoaded)) => {
+            Some(RawEvent::FileLoaded) => {
                 if let Some((location, options)) = &current {
                     apply_load_options(mpv, options);
-                    sink(PlayerEvent::FileLoaded { location: location.clone() });
+                    sink(PlayerEvent::FileLoaded {
+                        location: location.clone(),
+                    });
                 }
                 // `start` applies to this file only.
                 let _ = mpv.set_property("start", "none");
             }
-            Some(Ok(Event::EndFile(reason))) => {
-                end_file(shared, sink, current.take(), EndReason::from_mpv(reason), None);
+            Some(RawEvent::EndFile { reason, error }) => {
+                let reason = EndReason::from_mpv(reason);
+                // mpv documents the error code for reason == ERROR only; any
+                // other code (e.g. a missing sound card) is not fatal.
+                let message = (error < 0).then(|| events::error_text(error));
+                let message = match (reason, message) {
+                    (EndReason::Error, m) => Some(m.unwrap_or_else(|| "playback failed".into())),
+                    (_, Some(m)) => {
+                        tracing::debug!(error = %m, "non-fatal error reported at end of file");
+                        None
+                    }
+                    (_, None) => None,
+                };
+                if let Some(m) = &message {
+                    tracing::warn!(error = %m, "file could not be played");
+                }
+                end_file(shared, sink, current.take(), reason, message);
                 dirty = true;
                 urgent = true;
             }
-            // libmpv2 reports a failed file as an error instead of an EndFile
-            // event; this player issues no async requests, so an error event
-            // always means the current file could not be played.
-            Some(Err(e)) => {
-                let message = describe(&e);
-                tracing::warn!(error = %message, "playback error");
-                end_file(shared, sink, current.take(), EndReason::Error, Some(message));
-                dirty = true;
-                urgent = true;
-            }
-            Some(Ok(Event::Shutdown)) => {
+            Some(RawEvent::Shutdown) => {
                 shared.alive.store(false, Ordering::Release);
                 end_file(shared, sink, current.take(), EndReason::Quit, None);
                 sink(PlayerEvent::Shutdown);
                 tracing::info!("mpv core shut down");
                 return;
             }
-            Some(Ok(_)) => {}
         }
         if dirty && (urgent || last_emit.elapsed() >= STATE_INTERVAL) {
             sink(PlayerEvent::State(lock(&shared.snapshot).clone()));
@@ -457,7 +519,13 @@ fn end_file(
         s.chapters.clear();
         out
     };
-    sink(PlayerEvent::Ended { location, reason, position, duration, error });
+    sink(PlayerEvent::Ended {
+        location,
+        reason,
+        position,
+        duration,
+        error,
+    });
 }
 
 fn apply_load_options(mpv: &Mpv, o: &LoadOptions) {
@@ -484,8 +552,15 @@ fn apply_load_options(mpv: &Mpv, o: &LoadOptions) {
 /// mpv reports the aspect override as a decimal (`-1.000000` when unset);
 /// show the familiar ratio names where possible.
 fn aspect_label(raw: &str) -> String {
-    const KNOWN: [(&str, f64); 7] =
-        [("16:9", 16.0 / 9.0), ("4:3", 4.0 / 3.0), ("21:9", 21.0 / 9.0), ("2.35:1", 2.35), ("2.39:1", 2.39), ("1.85:1", 1.85), ("1:1", 1.0)];
+    const KNOWN: [(&str, f64); 7] = [
+        ("16:9", 16.0 / 9.0),
+        ("4:3", 4.0 / 3.0),
+        ("21:9", 21.0 / 9.0),
+        ("2.35:1", 2.35),
+        ("2.39:1", 2.39),
+        ("1.85:1", 1.85),
+        ("1:1", 1.0),
+    ];
     match raw.parse::<f64>() {
         Ok(v) if v > 0.0 => KNOWN
             .iter()
@@ -498,18 +573,18 @@ fn aspect_label(raw: &str) -> String {
 }
 
 /// Update the snapshot; returns true for changes the UI should see at once.
-fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: &PropertyData<'_>) -> bool {
-    let flag = || matches!(change, PropertyData::Flag(true));
+fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: Value<'_>) -> bool {
+    let flag = || matches!(change, Value::Flag(true));
     let double = || match change {
-        PropertyData::Double(v) => Some(*v),
+        Value::Double(v) => Some(v),
         _ => None,
     };
     let int = || match change {
-        PropertyData::Int64(v) => Some(*v),
+        Value::Int(v) => Some(v),
         _ => None,
     };
     let text = || match change {
-        PropertyData::Str(v) | PropertyData::OsdStr(v) => Some(*v),
+        Value::Str(v) => Some(v),
         _ => None,
     };
     let track_id = || text().and_then(|v| v.parse::<i64>().ok());
@@ -548,13 +623,19 @@ fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: &PropertyData<'_
         "ab-loop-b" => s.ab_loop_b = loop_point(),
         "fullscreen" => s.fullscreen = flag(),
         "ontop" => s.on_top = flag(),
-        "hwdec-current" => s.hwdec = text().filter(|v| !v.is_empty() && *v != "no").map(String::from),
+        "hwdec-current" => {
+            s.hwdec = text()
+                .filter(|v| !v.is_empty() && *v != "no")
+                .map(String::from)
+        }
         "video-codec" => s.video_codec = text().map(String::from),
         "video-params/w" => s.width = int(),
         "video-params/h" => s.height = int(),
         "video-aspect-override" => s.aspect_override = aspect_label(text().unwrap_or("no")),
         "audio-device" => s.audio_device = text().unwrap_or("auto").to_string(),
-        "audio-device-list" => s.audio_devices = text().map(parse_audio_devices).unwrap_or_default(),
+        "audio-device-list" => {
+            s.audio_devices = text().map(parse_audio_devices).unwrap_or_default()
+        }
         "media-title" => s.media_title = text().map(String::from),
         _ => return false,
     }

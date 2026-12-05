@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use kinora_core::AppSettings;
 use kinora_core::settings::VideoSurfaceMode;
 use kinora_db::{Database, PositionUpdate};
-use kinora_playback::{EndReason, LoadOptions, PlaybackSnapshot, Player, PlayerConfig, PlayerEvent, VideoSurface};
+use kinora_playback::{
+    EndReason, LoadOptions, PlaybackSnapshot, Player, PlayerConfig, PlayerEvent, VideoSurface,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -53,7 +55,9 @@ pub struct PlaybackService {
 
 impl PlaybackService {
     pub fn new() -> Self {
-        Self { inner: Arc::new(Mutex::new(Inner::default())) }
+        Self {
+            inner: Arc::new(Mutex::new(Inner::default())),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -61,11 +65,16 @@ impl PlaybackService {
     }
 
     /// Run `f` with the live player, if there is one.
-    pub fn with_player<T>(&self, f: impl FnOnce(&Player) -> kinora_playback::PlaybackResult<T>) -> CommandResult<T> {
+    pub fn with_player<T>(
+        &self,
+        f: impl FnOnce(&Player) -> kinora_playback::PlaybackResult<T>,
+    ) -> CommandResult<T> {
         let inner = self.lock();
-        let player = inner.player.as_ref().filter(|p| p.is_alive()).ok_or_else(|| {
-            CommandError::Playback("nothing is playing".into())
-        })?;
+        let player = inner
+            .player
+            .as_ref()
+            .filter(|p| p.is_alive())
+            .ok_or_else(|| CommandError::Playback("nothing is playing".into()))?;
         f(player).map_err(|e| CommandError::Playback(e.to_string()))
     }
 
@@ -77,7 +86,11 @@ impl PlaybackService {
     pub fn settings_changed(&self) {
         let old = {
             let mut inner = self.lock();
-            if inner.player.as_ref().is_some_and(|p| p.snapshot().idle) { inner.player.take() } else { None }
+            if inner.player.as_ref().is_some_and(|p| p.snapshot().idle) {
+                inner.player.take()
+            } else {
+                None
+            }
         };
         // Dropped outside the lock: dropping joins the event thread, which may
         // be waiting for that lock.
@@ -85,7 +98,12 @@ impl PlaybackService {
     }
 
     /// Open `location`, resuming from the stored position when `resume`.
-    pub async fn open(&self, app: &AppHandle, location: String, resume: bool) -> CommandResult<OpenResult> {
+    pub async fn open(
+        &self,
+        app: &AppHandle,
+        location: String,
+        resume: bool,
+    ) -> CommandResult<OpenResult> {
         let state = app.state::<AppState>();
         let settings = state.settings.read().await.clone();
         let location = canonical_location(&location)?;
@@ -94,9 +112,14 @@ impl PlaybackService {
         let mut options = LoadOptions::default();
         if let Some(p) = saved.as_ref().filter(|_| resume) {
             let position = p.position_ms as f64 / 1000.0;
-            let percent = p.duration_ms.filter(|d| *d > 0).map(|d| p.position_ms as f64 * 100.0 / d as f64);
+            let percent = p
+                .duration_ms
+                .filter(|d| *d > 0)
+                .map(|d| p.position_ms as f64 * 100.0 / d as f64);
             let pb = &settings.playback;
-            let resumable = percent.is_none_or(|pc| pc >= pb.resume_threshold_percent && pc < pb.watched_threshold_percent);
+            let resumable = percent.is_none_or(|pc| {
+                pc >= pb.resume_threshold_percent && pc < pb.watched_threshold_percent
+            });
             if resumable && position > 0.0 {
                 options.start = Some(position);
             }
@@ -111,10 +134,13 @@ impl PlaybackService {
             let mut inner = self.lock();
             let dead = inner.player.take_if(|p| !p.is_alive());
             if inner.player.is_none() {
-                inner.player = Some(self.create_player(app, &settings, &state.paths.screenshots())?);
+                inner.player =
+                    Some(self.create_player(app, &settings, &state.paths.screenshots())?);
             }
             let player = inner.player.as_ref().expect("player was just created");
-            player.load(&location, options).map_err(|e| CommandError::Playback(e.to_string()))?;
+            player
+                .load(&location, options)
+                .map_err(|e| CommandError::Playback(e.to_string()))?;
             dead
         };
         drop(dead);
@@ -122,12 +148,19 @@ impl PlaybackService {
         Ok(OpenResult { location, start })
     }
 
-    fn create_player(&self, app: &AppHandle, settings: &AppSettings, shots: &std::path::Path) -> CommandResult<Player> {
+    fn create_player(
+        &self,
+        app: &AppHandle,
+        settings: &AppSettings,
+        shots: &std::path::Path,
+    ) -> CommandResult<Player> {
         ensure_c_numeric_locale();
         let surface = match settings.playback.video_surface {
             VideoSurfaceMode::Window => VideoSurface::OwnWindow,
             VideoSurfaceMode::Embedded => embedded_surface(app).unwrap_or_else(|| {
-                tracing::warn!("embedded video is not available on this platform; using a player window");
+                tracing::warn!(
+                    "embedded video is not available on this platform; using a player window"
+                );
                 VideoSurface::OwnWindow
             }),
         };
@@ -161,7 +194,10 @@ fn canonical_location(location: &str) -> CommandResult<String> {
 /// True for `scheme://...` locations (http, https, rtsp, smb, ...).
 pub fn is_url(location: &str) -> bool {
     location.split_once("://").is_some_and(|(scheme, _)| {
-        scheme.len() > 1 && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        scheme.len() > 1
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
     })
 }
 
@@ -179,13 +215,11 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     _ => false,
                 }
             };
-            if due {
-                if let Some(location) = snapshot.location.clone() {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        save_position(&app, &location, &snapshot).await;
-                    });
-                }
+            if due && let Some(location) = snapshot.location.clone() {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    save_position(&app, &location, &snapshot).await;
+                });
             }
         }
         PlayerEvent::FileLoaded { location } => {
@@ -206,11 +240,20 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                         None
                     }
                 };
-                inner.lock().unwrap_or_else(|e| e.into_inner()).session =
-                    Some(Session { location, history_id, last_saved: Instant::now() });
+                inner.lock().unwrap_or_else(|e| e.into_inner()).session = Some(Session {
+                    location,
+                    history_id,
+                    last_saved: Instant::now(),
+                });
             });
         }
-        PlayerEvent::Ended { location, reason, position, duration, error } => {
+        PlayerEvent::Ended {
+            location,
+            reason,
+            position,
+            duration,
+            error,
+        } => {
             let session = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 let snapshot = guard.player.as_ref().map(Player::snapshot);
@@ -219,7 +262,10 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             };
             let (session, snapshot) = session;
             if let Some(message) = &error {
-                let _ = app.emit(ERROR_EVENT, serde_json::json!({ "location": location, "message": message }));
+                let _ = app.emit(
+                    ERROR_EVENT,
+                    serde_json::json!({ "location": location, "message": message }),
+                );
             }
             let _ = app.emit(
                 ENDED_EVENT,
@@ -227,7 +273,10 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             );
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                finish(&app, &location, reason, position, duration, session, snapshot).await;
+                finish(
+                    &app, &location, reason, position, duration, session, snapshot,
+                )
+                .await;
             });
         }
         PlayerEvent::Shutdown => {
@@ -246,10 +295,16 @@ async fn finish(
     snapshot: Option<PlaybackSnapshot>,
 ) {
     let state = app.state::<AppState>();
-    let watched_pct = state.settings.read().await.playback.watched_threshold_percent;
+    let watched_pct = state
+        .settings
+        .read()
+        .await
+        .playback
+        .watched_threshold_percent;
     let completed = reason == EndReason::Eof
         || duration.is_some_and(|d| d > 0.0 && position * 100.0 / d >= watched_pct);
     let db: &Database = &state.db;
+    let snapshot_title = snapshot.as_ref().and_then(|s| s.media_title.clone());
     let result = if completed {
         db.clear_position(location).await
     } else if reason != EndReason::Error && position > 0.0 {
@@ -265,7 +320,17 @@ async fn finish(
     }
     if let Some(id) = session.and_then(|s| s.history_id) {
         let ms = (position * 1000.0) as i64;
-        if let Err(e) = db.finish_history(id, ms, duration.map(|d| (d * 1000.0) as i64), completed).await {
+        let title = snapshot_title.as_deref();
+        if let Err(e) = db
+            .finish_history(
+                id,
+                ms,
+                duration.map(|d| (d * 1000.0) as i64),
+                completed,
+                title,
+            )
+            .await
+        {
             tracing::warn!(error = %e, "could not finish history entry");
         }
     }
@@ -278,7 +343,11 @@ async fn save_position(app: &AppHandle, location: &str, snapshot: &PlaybackSnaps
     }
 }
 
-async fn save_position_with(db: &Database, location: &str, s: &PlaybackSnapshot) -> kinora_db::DbResult<()> {
+async fn save_position_with(
+    db: &Database,
+    location: &str,
+    s: &PlaybackSnapshot,
+) -> kinora_db::DbResult<()> {
     db.save_position(&PositionUpdate {
         location,
         file_id: None,
@@ -336,8 +405,14 @@ mod tests {
         let f = dir.path().join("a.mkv");
         std::fs::write(&f, b"x").unwrap();
         let rel = format!("{}/./a.mkv", dir.path().display());
-        assert_eq!(canonical_location(&rel).unwrap(), std::fs::canonicalize(&f).unwrap().display().to_string());
-        assert_eq!(canonical_location(" https://x/y.m3u8 ").unwrap(), "https://x/y.m3u8");
+        assert_eq!(
+            canonical_location(&rel).unwrap(),
+            std::fs::canonicalize(&f).unwrap().display().to_string()
+        );
+        assert_eq!(
+            canonical_location(" https://x/y.m3u8 ").unwrap(),
+            "https://x/y.m3u8"
+        );
         assert!(canonical_location("").is_err());
         assert!(canonical_location(&dir.path().display().to_string()).is_err());
     }

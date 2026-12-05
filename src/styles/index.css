@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+/* Kinora design tokens. Components use the Tailwind colours below
+   (bg-surface, text-muted, ...), which resolve to these variables, so the
+   light theme only redefines the variables. */
+:root {
+  --k-bg: #0b0d12;
+  --k-surface: #12151d;
+  --k-surface-2: #1a1e29;
+  --k-surface-3: #242938;
+  --k-border: rgb(255 255 255 / 0.07);
+  --k-text: #eceef4;
+  --k-muted: #8d93a5;
+  --k-faint: #5d6375;
+  --k-accent: #ff8a4c;
+  --k-accent-2: #ff5e62;
+  --k-accent-soft: rgb(255 138 76 / 0.14);
+  --k-danger: #ff5d73;
+  --k-success: #4fd1a1;
+  --k-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.7);
+  color-scheme: dark;
+}
+
+:root.light {
+  --k-bg: #f4f2ee;
+  --k-surface: #ffffff;
+  --k-surface-2: #f0ede7;
+  --k-surface-3: #e5e1d8;
+  --k-border: rgb(20 20 30 / 0.09);
+  --k-text: #17181d;
+  --k-muted: #5f6473;
+  --k-faint: #9a9eaa;
+  --k-accent: #e8622a;
+  --k-accent-2: #e23d4a;
+  --k-accent-soft: rgb(232 98 42 / 0.12);
+  --k-shadow: 0 18px 40px -22px rgb(40 30 20 / 0.35);
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--k-bg);
+  --color-surface: var(--k-surface);
+  --color-surface-2: var(--k-surface-2);
+  --color-surface-3: var(--k-surface-3);
+  --color-line: var(--k-border);
+  --color-fg: var(--k-text);
+  --color-muted: var(--k-muted);
+  --color-faint: var(--k-faint);
+  --color-accent: var(--k-accent);
+  --color-accent-2: var(--k-accent-2);
+  --color-accent-soft: var(--k-accent-soft);
+  --color-danger: var(--k-danger);
+  --color-success: var(--k-success);
+  --shadow-card: var(--k-shadow);
+  --font-sans: "Inter Variable", "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, "Cantarell", "Ubuntu", sans-serif;
+  --font-display: "Segoe UI Variable Display", "Inter Display", "SF Pro Display", system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--k-bg);
+    color: var(--k-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+  input,
+  textarea,
+  select {
+    user-select: text;
+  }
+  ::selection {
+    background: var(--k-accent-soft);
+  }
+  :focus-visible {
+    outline: 2px solid var(--k-accent);
+    outline-offset: 2px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--k-surface-3) transparent;
+  }
+}
+
+@layer components {
+  .accent-gradient {
+    background-image: linear-gradient(135deg, var(--k-accent), var(--k-accent-2));
+  }
+  .text-gradient {
+    background-image: linear-gradient(135deg, var(--k-accent), var(--k-accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+
+@keyframes k-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-fade-up {
+  animation: k-fade-up 0.28s ease-out both;
+}

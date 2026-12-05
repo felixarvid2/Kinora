@@ -33,13 +33,16 @@ impl Database {
 
     /// All libraries in display order, each with its folders.
     pub async fn list_libraries(&self) -> DbResult<Vec<Library>> {
-        let rows = sqlx::query("SELECT id, name, kind, position, created_at FROM libraries ORDER BY position, id")
-            .fetch_all(&self.pool)
-            .await?;
-        let folders: Vec<LibraryFolder> =
-            sqlx::query_as("SELECT id, library_id, path, last_scanned_at FROM library_folders ORDER BY path")
-                .fetch_all(&self.pool)
-                .await?;
+        let rows = sqlx::query(
+            "SELECT id, name, kind, position, created_at FROM libraries ORDER BY position, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let folders: Vec<LibraryFolder> = sqlx::query_as(
+            "SELECT id, library_id, path, last_scanned_at FROM library_folders ORDER BY path",
+        )
+        .fetch_all(&self.pool)
+        .await?;
         rows.into_iter()
             .map(|row| {
                 let id: i64 = row.get("id");
@@ -51,7 +54,11 @@ impl Database {
                         .ok_or_else(|| DbError::Invalid(format!("unknown library kind {kind}")))?,
                     position: row.get("position"),
                     created_at: row.get("created_at"),
-                    folders: folders.iter().filter(|f| f.library_id == id).cloned().collect(),
+                    folders: folders
+                        .iter()
+                        .filter(|f| f.library_id == id)
+                        .cloned()
+                        .collect(),
                 })
             })
             .collect()
@@ -77,7 +84,10 @@ impl Database {
     /// Delete a library and, through cascades, everything indexed in it.
     /// Files on disk are never touched.
     pub async fn delete_library(&self, id: i64) -> DbResult<()> {
-        let done = sqlx::query("DELETE FROM libraries WHERE id = ?").bind(id).execute(&self.pool).await?;
+        let done = sqlx::query("DELETE FROM libraries WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         if done.rows_affected() == 0 {
             return Err(DbError::not_found("library", id));
         }
@@ -101,14 +111,19 @@ impl Database {
             sqlx::Error::Database(d) if d.is_unique_violation() => {
                 DbError::Invalid(format!("{path} is already part of this library"))
             }
-            sqlx::Error::Database(d) if d.is_foreign_key_violation() => DbError::not_found("library", library_id),
+            sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
+                DbError::not_found("library", library_id)
+            }
             e => e.into(),
         })?;
         Ok(folder)
     }
 
     pub async fn remove_library_folder(&self, folder_id: i64) -> DbResult<()> {
-        let done = sqlx::query("DELETE FROM library_folders WHERE id = ?").bind(folder_id).execute(&self.pool).await?;
+        let done = sqlx::query("DELETE FROM library_folders WHERE id = ?")
+            .bind(folder_id)
+            .execute(&self.pool)
+            .await?;
         if done.rows_affected() == 0 {
             return Err(DbError::not_found("folder", folder_id));
         }
@@ -132,14 +147,28 @@ mod tests {
     #[tokio::test]
     async fn library_crud() {
         let db = Database::open_in_memory().await.unwrap();
-        let movies = db.create_library("Movies", LibraryKind::Movies).await.unwrap();
+        let movies = db
+            .create_library("Movies", LibraryKind::Movies)
+            .await
+            .unwrap();
         let tv = db.create_library("  TV  ", LibraryKind::Tv).await.unwrap();
         assert_eq!(tv.name, "TV");
         assert_eq!((movies.position, tv.position), (0, 1));
 
-        let folder = db.add_library_folder(movies.id, "/media/movies").await.unwrap();
-        assert!(db.add_library_folder(movies.id, "/media/movies").await.is_err(), "duplicate folder");
-        assert!(matches!(db.add_library_folder(999, "/x").await, Err(DbError::NotFound { .. })));
+        let folder = db
+            .add_library_folder(movies.id, "/media/movies")
+            .await
+            .unwrap();
+        assert!(
+            db.add_library_folder(movies.id, "/media/movies")
+                .await
+                .is_err(),
+            "duplicate folder"
+        );
+        assert!(matches!(
+            db.add_library_folder(999, "/x").await,
+            Err(DbError::NotFound { .. })
+        ));
 
         let libs = db.list_libraries().await.unwrap();
         assert_eq!(libs[0].folders, vec![folder.clone()]);

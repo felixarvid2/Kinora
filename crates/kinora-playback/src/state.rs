@@ -108,6 +108,9 @@ impl EndReason {
 }
 
 /// Events reported by the engine.
+// `State` is much larger than the other variants; events are sent at most ~10
+// times per second, so boxing it would buy nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PlayerEvent {
@@ -116,7 +119,13 @@ pub enum PlayerEvent {
     /// A file finished loading and is about to play.
     FileLoaded { location: String },
     /// Playback of `location` ended at `position` seconds.
-    Ended { location: String, reason: EndReason, position: f64, duration: Option<f64>, error: Option<String> },
+    Ended {
+        location: String,
+        reason: EndReason,
+        position: f64,
+        duration: Option<f64>,
+        error: Option<String>,
+    },
     /// The mpv core shut down (for example, its window was closed with `quit`).
     Shutdown,
 }
@@ -184,7 +193,10 @@ pub(crate) fn parse_chapters(json: &str) -> Vec<Chapter> {
     serde_json::from_str::<Vec<Raw>>(json)
         .unwrap_or_default()
         .into_iter()
-        .map(|c| Chapter { title: c.title, time: c.time })
+        .map(|c| Chapter {
+            title: c.title,
+            time: c.time,
+        })
         .collect()
 }
 
@@ -198,7 +210,10 @@ pub(crate) fn parse_audio_devices(json: &str) -> Vec<AudioDevice> {
     serde_json::from_str::<Vec<Raw>>(json)
         .unwrap_or_default()
         .into_iter()
-        .map(|d| AudioDevice { name: d.name, description: d.description })
+        .map(|d| AudioDevice {
+            name: d.name,
+            description: d.description,
+        })
         .collect()
 }
 
@@ -230,7 +245,10 @@ mod tests {
 
     #[test]
     fn parses_chapters_and_devices() {
-        assert_eq!(parse_chapters(r#"[{"title":"Intro","time":0.0},{"time":60.5}]"#)[1].time, 60.5);
+        assert_eq!(
+            parse_chapters(r#"[{"title":"Intro","time":0.0},{"time":60.5}]"#)[1].time,
+            60.5
+        );
         let d = parse_audio_devices(r#"[{"name":"auto","description":"Autoselect device"}]"#);
         assert_eq!(d[0].description, "Autoselect device");
     }

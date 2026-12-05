@@ -1,0 +1,293 @@
+// In-memory stand-in for the Rust backend, used when the UI runs in a normal
+// browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
+// behaviour to exercise every screen; it never touches real files.
+
+import type { AppSettings, HistoryEntry, Library, PlaybackPosition, PlaybackSnapshot, PlayerCommand } from "@/types/api";
+
+type Handler = (payload: unknown) => void;
+const listeners = new Map<string, Set<Handler>>();
+
+function emit(event: string, payload: unknown) {
+  listeners.get(event)?.forEach((h) => h(payload));
+}
+
+export function mockListen(event: string, handler: Handler): Promise<() => void> {
+  if (!listeners.has(event)) listeners.set(event, new Set());
+  listeners.get(event)!.add(handler);
+  return Promise.resolve(() => listeners.get(event)?.delete(handler));
+}
+
+export const defaultSettings = (): AppSettings => ({
+  interface: {
+    theme: "dark",
+    home_sections: [
+      "continue_watching",
+      "recently_added_movies",
+      "recently_added_shows",
+      "recently_added",
+      "recently_watched",
+      "favorites",
+    ],
+    poster_size: "medium",
+    reduce_motion: false,
+  },
+  playback: {
+    hardware_decoding: "auto-safe",
+    video_surface: "window",
+    default_volume: 100,
+    default_speed: 1,
+    resume_threshold_percent: 2,
+    watched_threshold_percent: 90,
+    audio_languages: [],
+    seek_step_seconds: 10,
+    audio_device: "auto",
+  },
+  library: { watch_folders: true, scan_on_startup: false, generate_thumbnails: true },
+  metadata: { online_lookup: true, language: "en-US", tmdb_api_key: null, enabled_providers: ["tmdb", "tvmaze", "musicbrainz"] },
+  subtitles: { languages: [], auto_select: true, font_scale: 1, font: "sans-serif", color: "#FFFFFF", border_color: "#000000" },
+});
+
+const idleSnapshot = (): PlaybackSnapshot => ({
+  location: null,
+  mediaTitle: null,
+  idle: true,
+  paused: false,
+  buffering: false,
+  cacheSeconds: null,
+  position: 0,
+  duration: null,
+  volume: 100,
+  muted: false,
+  speed: 1,
+  tracks: [],
+  audioTrack: null,
+  subtitleTrack: null,
+  videoTrack: null,
+  subtitleDelay: 0,
+  audioDelay: 0,
+  chapters: [],
+  chapter: null,
+  abLoopA: null,
+  abLoopB: null,
+  fullscreen: false,
+  onTop: false,
+  hwdec: null,
+  videoCodec: null,
+  width: null,
+  height: null,
+  aspectOverride: "no",
+  audioDevice: "auto",
+  audioDevices: [{ name: "auto", description: "Autoselect device" }],
+  hasVideo: false,
+});
+
+const now = () => Math.floor(Date.now() / 1000);
+
+const db = {
+  settings: defaultSettings(),
+  libraries: [] as Library[],
+  nextId: 1,
+  history: [] as HistoryEntry[],
+  positions: [] as PlaybackPosition[],
+  snapshot: null as PlaybackSnapshot | null,
+};
+
+let ticker: ReturnType<typeof setInterval> | null = null;
+
+function publish() {
+  if (db.snapshot) emit("player://state", { ...db.snapshot });
+}
+
+function openMock(location: string): PlaybackSnapshot {
+  const name = location.split(/[\\/]/).pop() ?? location;
+  const isAudio = /\.(mp3|flac|wav|aac|m4a|ogg|opus)$/i.test(name);
+  return {
+    ...idleSnapshot(),
+    location,
+    mediaTitle: name.replace(/\.[^.]+$/, ""),
+    idle: false,
+    duration: isAudio ? 214 : 5832,
+    hasVideo: !isAudio,
+    width: isAudio ? null : 1920,
+    height: isAudio ? null : 1080,
+    videoCodec: isAudio ? null : "HEVC",
+    hwdec: isAudio ? null : "vaapi",
+    videoTrack: isAudio ? null : 1,
+    audioTrack: 1,
+    subtitleTrack: isAudio ? null : 1,
+    tracks: isAudio
+      ? [{ id: 1, kind: "audio", title: null, language: null, codec: "flac", default: true, forced: false, external: false, selected: true, channels: 2, width: null, height: null }]
+      : [
+          { id: 1, kind: "video", title: null, language: null, codec: "hevc", default: true, forced: false, external: false, selected: true, channels: null, width: 1920, height: 1080 },
+          { id: 1, kind: "audio", title: "Surround 5.1", language: "eng", codec: "eac3", default: true, forced: false, external: false, selected: true, channels: 6, width: null, height: null },
+          { id: 2, kind: "audio", title: "Commentary", language: "eng", codec: "aac", default: false, forced: false, external: false, selected: false, channels: 2, width: null, height: null },
+          { id: 1, kind: "subtitle", title: null, language: "eng", codec: "subrip", default: true, forced: false, external: false, selected: true, channels: null, width: null, height: null },
+          { id: 2, kind: "subtitle", title: "SDH", language: "swe", codec: "ass", default: false, forced: false, external: false, selected: false, channels: null, width: null, height: null },
+        ],
+    chapters: isAudio ? [] : [
+      { title: "Opening", time: 0 },
+      { title: "The Harbour", time: 1260 },
+      { title: "Nightfall", time: 3120 },
+      { title: "Credits", time: 5580 },
+    ],
+    chapter: isAudio ? null : 0,
+  };
+}
+
+function command(c: PlayerCommand) {
+  const s = db.snapshot;
+  if (!s || s.idle) throw { kind: "playback", message: "nothing is playing" };
+  switch (c.type) {
+    case "play": s.paused = false; break;
+    case "pause": s.paused = true; break;
+    case "toggle_pause": s.paused = !s.paused; break;
+    case "stop": stopMock("stopped"); return;
+    case "seek_to": s.position = Math.max(0, Math.min(c.seconds, s.duration ?? 0)); break;
+    case "seek_by": s.position = Math.max(0, Math.min(s.position + c.seconds, s.duration ?? 0)); break;
+    case "frame_step": s.position += 1 / 24; s.paused = true; break;
+    case "frame_back_step": s.position = Math.max(0, s.position - 1 / 24); s.paused = true; break;
+    case "set_volume": s.volume = Math.max(0, Math.min(150, c.volume)); break;
+    case "set_muted": s.muted = c.muted; break;
+    case "set_speed": s.speed = c.speed; break;
+    case "set_audio_track": s.audioTrack = c.id; break;
+    case "set_subtitle_track": s.subtitleTrack = c.id; break;
+    case "add_subtitle": {
+      const id = Math.max(0, ...s.tracks.filter((t) => t.kind === "subtitle").map((t) => t.id)) + 1;
+      s.tracks = [...s.tracks, { id, kind: "subtitle", title: c.path.split(/[\\/]/).pop() ?? c.path, language: null, codec: "subrip", default: false, forced: false, external: true, selected: true, channels: null, width: null, height: null }];
+      s.subtitleTrack = id;
+      break;
+    }
+    case "set_subtitle_delay": s.subtitleDelay = c.seconds; break;
+    case "set_audio_delay": s.audioDelay = c.seconds; break;
+    case "set_chapter": s.chapter = c.index; s.position = s.chapters[c.index]?.time ?? s.position; break;
+    case "step_chapter": {
+      const i = Math.max(0, Math.min((s.chapter ?? 0) + c.delta, s.chapters.length - 1));
+      s.chapter = i; s.position = s.chapters[i]?.time ?? s.position; break;
+    }
+    case "cycle_ab_loop":
+      if (s.abLoopA === null) s.abLoopA = s.position;
+      else if (s.abLoopB === null) s.abLoopB = s.position;
+      else { s.abLoopA = null; s.abLoopB = null; }
+      break;
+    case "clear_ab_loop": s.abLoopA = null; s.abLoopB = null; break;
+    case "set_aspect": s.aspectOverride = c.aspect; break;
+    case "set_audio_device": s.audioDevice = c.name; break;
+    case "set_fullscreen": s.fullscreen = c.fullscreen; break;
+    case "set_on_top": s.onTop = c.onTop; break;
+    case "set_hwdec": s.hwdec = c.hwdec === "no" ? null : "vaapi"; break;
+    case "set_video_adjustments": break;
+  }
+  publish();
+}
+
+function stopMock(reason: "stopped" | "eof") {
+  const s = db.snapshot;
+  if (!s?.location) return;
+  const entry = db.history[0];
+  if (entry && entry.endedAt === null) {
+    entry.endedAt = now();
+    entry.positionMs = Math.round(s.position * 1000);
+    entry.completed = reason === "eof";
+  }
+  db.positions = db.positions.filter((p) => p.location !== s.location);
+  if (reason === "stopped" && s.position > 0) {
+    db.positions.unshift({
+      location: s.location, fileId: null, positionMs: Math.round(s.position * 1000),
+      durationMs: s.duration ? Math.round(s.duration * 1000) : null, audioTrack: s.audioTrack,
+      subtitleTrack: s.subtitleTrack, subtitleDelayMs: 0, audioDelayMs: 0, updatedAt: now(),
+    });
+  }
+  emit("player://ended", { location: s.location, reason, position: s.position });
+  db.snapshot = idleSnapshot();
+  publish();
+}
+
+export async function mockCall<T>(command_: string, args: Record<string, unknown> = {}): Promise<T> {
+  const r = (v: unknown) => Promise.resolve(structuredClone(v) as T);
+  switch (command_) {
+    case "app_info":
+      return r({ name: "Kinora", version: "0.1.0", dataDir: "(browser preview)", schemaVersion: 1, os: "browser", arch: "wasm" });
+    case "backup_database":
+      return r("(browser preview)/backups/library.db");
+    case "get_settings":
+      return r(db.settings);
+    case "save_settings":
+      db.settings = structuredClone(args.settings as AppSettings);
+      return r(db.settings);
+    case "list_libraries":
+      return r(db.libraries);
+    case "create_library": {
+      const name = String(args.name ?? "").trim();
+      if (!name) throw { kind: "invalid", message: "invalid data: library name must not be empty" };
+      const lib: Library = { id: db.nextId++, name, kind: args.kind as Library["kind"], position: db.libraries.length, createdAt: now(), folders: [] };
+      db.libraries.push(lib);
+      return r(lib);
+    }
+    case "rename_library": {
+      const lib = db.libraries.find((l) => l.id === args.id);
+      if (lib) lib.name = String(args.name);
+      return r(null);
+    }
+    case "delete_library":
+      db.libraries = db.libraries.filter((l) => l.id !== args.id);
+      return r(null);
+    case "add_library_folder": {
+      const lib = db.libraries.find((l) => l.id === args.libraryId);
+      if (!lib) throw { kind: "not_found", message: "library not found" };
+      const folder = { id: db.nextId++, libraryId: lib.id, path: String(args.path), lastScannedAt: null };
+      lib.folders.push(folder);
+      return r(folder);
+    }
+    case "remove_library_folder":
+      db.libraries.forEach((l) => (l.folders = l.folders.filter((f) => f.id !== args.folderId)));
+      return r(null);
+    case "player_open": {
+      const location = String(args.location ?? "").trim();
+      if (!location) throw { kind: "invalid", message: "nothing to open" };
+      if (db.snapshot?.location) stopMock("stopped");
+      const saved = db.positions.find((p) => p.location === location);
+      db.snapshot = openMock(location);
+      const start = args.resume !== false && saved ? saved.positionMs / 1000 : 0;
+      db.snapshot.position = start;
+      db.history.unshift({ id: db.nextId++, location, title: db.snapshot.mediaTitle, fileId: null, itemId: null, startedAt: now(), endedAt: null, positionMs: null, durationMs: db.snapshot.duration ? db.snapshot.duration * 1000 : null, completed: false });
+      if (!ticker) {
+        ticker = setInterval(() => {
+          const s = db.snapshot;
+          if (!s || s.idle || s.paused) return;
+          s.position += 0.25 * s.speed;
+          if (s.duration && s.position >= s.duration) stopMock("eof");
+          else publish();
+        }, 250);
+      }
+      publish();
+      return r({ location, start });
+    }
+    case "player_state":
+      return r(db.snapshot);
+    case "player_command":
+      command(args.command as PlayerCommand);
+      return r(null);
+    case "player_screenshot":
+      return r("(browser preview)/screenshots/kinora.png");
+    case "playback_history":
+      return r(db.history.slice(0, Number(args.limit ?? 50)));
+    case "continue_watching":
+      return r(db.positions.slice(0, Number(args.limit ?? 20)));
+    case "playable_extensions":
+      return r(["mkv", "mp4", "avi", "mov", "webm", "mp3", "flac"]);
+    default:
+      throw { kind: "internal", message: `mock backend has no command ${command_}` };
+  }
+}
+
+/** Reset mock state between tests. */
+export function resetMock() {
+  db.settings = defaultSettings();
+  db.libraries = [];
+  db.history = [];
+  db.positions = [];
+  db.snapshot = null;
+  db.nextId = 1;
+  if (ticker) clearInterval(ticker);
+  ticker = null;
+}

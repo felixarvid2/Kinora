@@ -100,14 +100,19 @@ impl Database {
         position_ms: i64,
         duration_ms: Option<i64>,
         completed: bool,
+        title: Option<&str>,
     ) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
         let ts = now();
-        sqlx::query("UPDATE watch_history SET ended_at = ?, position_ms = ?, duration_ms = ?, completed = ? WHERE id = ?")
+        sqlx::query(
+            "UPDATE watch_history SET ended_at = ?1, position_ms = ?2, duration_ms = ?3, completed = ?4,
+                 title = COALESCE(?5, title) WHERE id = ?6",
+        )
             .bind(ts)
             .bind(position_ms)
             .bind(duration_ms)
             .bind(completed)
+            .bind(title)
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -161,7 +166,12 @@ mod tests {
         let db = Database::open_in_memory().await.unwrap();
         let loc = "/videos/a.mkv";
         assert!(db.get_position(loc).await.unwrap().is_none());
-        let mut u = PositionUpdate { location: loc, position_ms: 1000, duration_ms: Some(60_000), ..Default::default() };
+        let mut u = PositionUpdate {
+            location: loc,
+            position_ms: 1000,
+            duration_ms: Some(60_000),
+            ..Default::default()
+        };
         db.save_position(&u).await.unwrap();
         u.position_ms = 5000;
         u.subtitle_track = Some(2);
@@ -176,11 +186,20 @@ mod tests {
     #[tokio::test]
     async fn history_for_unindexed_file() {
         let db = Database::open_in_memory().await.unwrap();
-        let id = db.start_history("https://example.com/stream.m3u8", Some("Stream")).await.unwrap();
-        db.finish_history(id, 30_000, None, false).await.unwrap();
+        let id = db
+            .start_history("https://example.com/stream.m3u8", Some("Stream"))
+            .await
+            .unwrap();
+        db.finish_history(id, 30_000, None, false, Some("Live"))
+            .await
+            .unwrap();
         let h = db.recent_history(5).await.unwrap();
         assert_eq!(h.len(), 1);
-        assert_eq!(h[0].title.as_deref(), Some("Stream"));
+        assert_eq!(
+            h[0].title.as_deref(),
+            Some("Live"),
+            "final title replaces the initial one"
+        );
         assert_eq!(h[0].position_ms, Some(30_000));
         assert!(h[0].file_id.is_none());
     }

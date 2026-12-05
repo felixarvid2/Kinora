@@ -1,0 +1,37 @@
+import { createHashRouter, RouterProvider } from "react-router";
+import { AppLayout } from "@/layouts/AppLayout";
+import { HomePage } from "@/pages/Home";
+import { PlayerPage } from "@/pages/Player";
+import { NetworkPage } from "@/pages/Network";
+import { SettingsPage } from "@/pages/Settings";
+import { LibraryPage } from "@/pages/Library";
+import { CollectionsPage, DownloadsPage, PlaylistsPage, PluginsPage } from "@/pages/Planned";
+
+export const routes = [
+  {
+    path: "/",
+    element: <AppLayout />,
+    children: [
+      { index: true, element: <HomePage /> },
+      { path: "player", element: <PlayerPage /> },
+      { path: "movies", element: <LibraryPage section="movies" /> },
+      { path: "tv", element: <LibraryPage section="tv" /> },
+      { path: "music", element: <LibraryPage section="music" /> },
+      { path: "collections", element: <CollectionsPage /> },
+      { path: "playlists", element: <PlaylistsPage /> },
+      { path: "network", element: <NetworkPage /> },
+      { path: "downloads", element: <DownloadsPage /> },
+      { path: "plugins", element: <PluginsPage /> },
+      { path: "settings", element: <SettingsPage /> },
+      { path: "settings/:tab", element: <SettingsPage /> },
+    ],
+  },
+];
+
+// Hash routing: the app is served from a custom protocol with no server-side
+// fallback, so path routes would 404 on reload.
+const router = createHashRouter(routes);
+
+export function App() {
+  return <RouterProvider router={router} />;
+}

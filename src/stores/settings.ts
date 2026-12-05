@@ -1,0 +1,49 @@
+import { create } from "zustand";
+import type { AppSettings } from "@/types/api";
+import { backend } from "@/services/backend";
+import { toast } from "./toasts";
+
+interface SettingsStore {
+  settings: AppSettings | null;
+  load: () => Promise<void>;
+  /** Apply a change to a copy of the settings and save it. */
+  update: (change: (draft: AppSettings) => void) => Promise<boolean>;
+}
+
+export const useSettings = create<SettingsStore>((set, get) => ({
+  settings: null,
+  load: async () => {
+    try {
+      const settings = await backend.getSettings();
+      set({ settings });
+      applyInterface(settings);
+    } catch (e) {
+      toast.error(`Settings could not be loaded: ${(e as Error).message}`);
+    }
+  },
+  update: async (change) => {
+    const current = get().settings;
+    if (!current) return false;
+    const draft = structuredClone(current);
+    change(draft);
+    try {
+      const saved = await backend.saveSettings(draft);
+      set({ settings: saved });
+      applyInterface(saved);
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return false;
+    }
+  },
+}));
+
+/** Reflect interface settings on the document root. */
+export function applyInterface(settings: AppSettings) {
+  const root = document.documentElement;
+  const theme = settings.interface.theme;
+  const light = theme === "light" || (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)").matches);
+  root.classList.toggle("light", !!light);
+  root.classList.toggle("dark", !light);
+  root.classList.toggle("reduce-motion", settings.interface.reduce_motion);
+}

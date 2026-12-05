@@ -13,8 +13,15 @@ impl AppState {
     pub async fn initialise(paths: AppPaths) -> Result<Self, Box<dyn std::error::Error>> {
         let db = Database::open(&paths.database()).await?;
         let settings = db.load_settings().await?;
-        tracing::info!(schema = db.schema_version().await?, "library database ready");
-        Ok(Self { paths, db, settings: RwLock::new(settings) })
+        tracing::info!(
+            schema = db.schema_version().await?,
+            "library database ready"
+        );
+        Ok(Self {
+            paths,
+            db,
+            settings: RwLock::new(settings),
+        })
     }
 
     pub async fn shutdown(&self) {

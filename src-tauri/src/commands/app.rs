@@ -29,7 +29,10 @@ pub async fn app_info(state: State<'_, AppState>) -> CommandResult<AppInfo> {
 /// Back up the library database. Without a destination the backup goes to
 /// the backups folder with a timestamped name. Returns the written path.
 #[tauri::command]
-pub async fn backup_database(state: State<'_, AppState>, destination: Option<String>) -> CommandResult<String> {
+pub async fn backup_database(
+    state: State<'_, AppState>,
+    destination: Option<String>,
+) -> CommandResult<String> {
     let dest = match destination {
         Some(d) => std::path::PathBuf::from(d),
         None => {

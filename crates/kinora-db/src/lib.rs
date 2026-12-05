@@ -15,7 +15,9 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+};
 
 pub use error::{DbError, DbResult};
 pub use models::*;
@@ -42,7 +44,10 @@ impl Database {
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5));
-        let pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await?;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(8)
+            .connect_with(options)
+            .await?;
         Self::from_pool(pool).await
     }
 
@@ -72,9 +77,10 @@ impl Database {
 
     /// Latest applied schema version.
     pub async fn schema_version(&self) -> DbResult<i64> {
-        let v: Option<i64> = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1")
-            .fetch_one(&self.pool)
-            .await?;
+        let v: Option<i64> =
+            sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1")
+                .fetch_one(&self.pool)
+                .await?;
         Ok(v.unwrap_or(0))
     }
 
@@ -97,7 +103,10 @@ mod tests {
     async fn migrations_apply_on_fresh_database() {
         let db = Database::open_in_memory().await.unwrap();
         assert_eq!(db.schema_version().await.unwrap(), 1);
-        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(db.pool()).await.unwrap();
+        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
         assert_eq!(users, 1);
     }
 
@@ -113,16 +122,21 @@ mod tests {
     #[tokio::test]
     async fn full_text_search_is_available() {
         let db = Database::open_in_memory().await.unwrap();
-        let lib = db.create_library("Movies", kinora_core::LibraryKind::Movies).await.unwrap();
+        let lib = db
+            .create_library("Movies", kinora_core::LibraryKind::Movies)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO media_items (library_id, kind, title, sort_title, overview, added_at, updated_at) VALUES (?, 'movie', 'Amélie', 'amelie', 'A Parisian waitress', 0, 0)")
             .bind(lib.id)
             .execute(db.pool())
             .await
             .unwrap();
-        let hits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items_fts WHERE media_items_fts MATCH 'amelie'")
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
+        let hits: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM media_items_fts WHERE media_items_fts MATCH 'amelie'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
         assert_eq!(hits, 1, "diacritics are folded");
     }
 }

@@ -21,25 +21,38 @@ pub struct AppSettings {
 
 impl AppSettings {
     /// Names of the persisted sections, in a stable order.
-    pub const SECTIONS: [&'static str; 5] = ["interface", "playback", "library", "metadata", "subtitles"];
+    pub const SECTIONS: [&'static str; 5] =
+        ["interface", "playback", "library", "metadata", "subtitles"];
 
     /// Reject values the rest of the application cannot handle.
     pub fn validate(&self) -> Result<()> {
         let p = &self.playback;
         if !(0.1..=8.0).contains(&p.default_speed) {
-            return Err(Error::InvalidSettings("playback speed must be between 0.1 and 8.0".into()));
+            return Err(Error::InvalidSettings(
+                "playback speed must be between 0.1 and 8.0".into(),
+            ));
         }
         if p.default_volume > 150 {
-            return Err(Error::InvalidSettings("volume must be between 0 and 150".into()));
+            return Err(Error::InvalidSettings(
+                "volume must be between 0 and 150".into(),
+            ));
         }
-        if !(0.0..=100.0).contains(&p.resume_threshold_percent) || !(0.0..=100.0).contains(&p.watched_threshold_percent) {
-            return Err(Error::InvalidSettings("thresholds are percentages (0-100)".into()));
+        if !(0.0..=100.0).contains(&p.resume_threshold_percent)
+            || !(0.0..=100.0).contains(&p.watched_threshold_percent)
+        {
+            return Err(Error::InvalidSettings(
+                "thresholds are percentages (0-100)".into(),
+            ));
         }
         if p.resume_threshold_percent >= p.watched_threshold_percent {
-            return Err(Error::InvalidSettings("the resume threshold must be below the watched threshold".into()));
+            return Err(Error::InvalidSettings(
+                "the resume threshold must be below the watched threshold".into(),
+            ));
         }
         if self.subtitles.font_scale <= 0.0 {
-            return Err(Error::InvalidSettings("subtitle scale must be positive".into()));
+            return Err(Error::InvalidSettings(
+                "subtitle scale must be positive".into(),
+            ));
         }
         Ok(())
     }
@@ -201,7 +214,11 @@ pub struct LibrarySettings {
 
 impl Default for LibrarySettings {
     fn default() -> Self {
-        Self { watch_folders: true, scan_on_startup: false, generate_thumbnails: true }
+        Self {
+            watch_folders: true,
+            scan_on_startup: false,
+            generate_thumbnails: true,
+        }
     }
 }
 
@@ -269,7 +286,8 @@ mod tests {
         s.playback.default_volume = 80;
         let mut copy = AppSettings::default();
         for section in AppSettings::SECTIONS {
-            copy.apply_section(section, s.section_json(section).unwrap()).unwrap();
+            copy.apply_section(section, s.section_json(section).unwrap())
+                .unwrap();
         }
         assert_eq!(copy, s);
     }
@@ -277,7 +295,8 @@ mod tests {
     #[test]
     fn missing_fields_take_defaults() {
         let mut s = AppSettings::default();
-        s.apply_section("playback", serde_json::json!({ "default_volume": 50 })).unwrap();
+        s.apply_section("playback", serde_json::json!({ "default_volume": 50 }))
+            .unwrap();
         assert_eq!(s.playback.default_volume, 50);
         assert_eq!(s.playback.hardware_decoding, HwDecode::AutoSafe);
     }

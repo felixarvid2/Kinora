@@ -5,9 +5,10 @@ use crate::{Database, DbResult, now};
 impl Database {
     /// Load settings, falling back to defaults for anything not stored.
     pub async fn load_settings(&self) -> DbResult<AppSettings> {
-        let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM settings WHERE key LIKE 'app.%'")
-            .fetch_all(&self.pool)
-            .await?;
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT key, value FROM settings WHERE key LIKE 'app.%'")
+                .fetch_all(&self.pool)
+                .await?;
         let mut settings = AppSettings::default();
         for (key, value) in rows {
             let section = key.trim_start_matches("app.");
@@ -75,6 +76,9 @@ mod tests {
             .execute(db.pool())
             .await
             .unwrap();
-        assert_eq!(db.load_settings().await.unwrap().playback.default_volume, 100);
+        assert_eq!(
+            db.load_settings().await.unwrap().playback.default_volume,
+            100
+        );
     }
 }

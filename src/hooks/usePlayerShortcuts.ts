@@ -1,0 +1,66 @@
+import { useEffect } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { backend, inTauri, pickMediaFile } from "@/services/backend";
+import { findShortcut, keyOf } from "@/lib/shortcuts";
+import { isActive, usePlayer } from "@/stores/player";
+import { useSettings } from "@/stores/settings";
+import { toast } from "@/stores/toasts";
+
+/** Toggle fullscreen for wherever the video is shown. */
+export async function toggleFullscreen() {
+  const s = usePlayer.getState().snapshot;
+  const surface = useSettings.getState().settings?.playback.video_surface ?? "window";
+  if (surface === "window" && isActive(s) && s.hasVideo) {
+    await usePlayer.getState().send({ type: "set_fullscreen", fullscreen: !s.fullscreen });
+  } else if (inTauri()) {
+    const w = getCurrentWindow();
+    await w.setFullscreen(!(await w.isFullscreen()));
+  }
+}
+
+export async function takeScreenshot() {
+  try {
+    const path = await backend.playerScreenshot(true);
+    toast.success(`Screenshot saved to ${path}`);
+  } catch (e) {
+    toast.error((e as Error).message);
+  }
+}
+
+export async function openFileDialog() {
+  const path = await pickMediaFile();
+  if (path) await usePlayer.getState().open(path);
+}
+
+/** Global keyboard shortcuts. Ignored while typing in a text field. */
+export function usePlayerShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      const shortcut = findShortcut(keyOf(e));
+      if (!shortcut) return;
+      const s = usePlayer.getState().snapshot;
+      const settings = useSettings.getState().settings;
+      const action = shortcut.command({
+        seekStep: settings?.playback.seek_step_seconds ?? 10,
+        volume: s?.volume ?? 100,
+        muted: s?.muted ?? false,
+        speed: s?.speed ?? 1,
+        fullscreen: s?.fullscreen ?? false,
+      });
+      if (action === "open") {
+        e.preventDefault();
+        void openFileDialog();
+        return;
+      }
+      if (!isActive(s) || action === null) return;
+      e.preventDefault();
+      if (action === "screenshot") void takeScreenshot();
+      else if (action === "fullscreen") void toggleFullscreen();
+      else void usePlayer.getState().send(action);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}

@@ -27,7 +27,11 @@ pub fn player_state(playback: State<'_, PlaybackService>) -> Option<PlaybackSnap
 
 /// Every player control, as one tagged command so the IPC surface stays small.
 #[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum PlayerCommand {
     Play,
     Pause,
@@ -58,7 +62,10 @@ pub enum PlayerCommand {
 }
 
 #[tauri::command]
-pub fn player_command(playback: State<'_, PlaybackService>, command: PlayerCommand) -> CommandResult<()> {
+pub fn player_command(
+    playback: State<'_, PlaybackService>,
+    command: PlayerCommand,
+) -> CommandResult<()> {
     use PlayerCommand as C;
     playback.with_player(|p| match &command {
         C::Play => p.play(),
@@ -92,18 +99,35 @@ pub fn player_command(playback: State<'_, PlaybackService>, command: PlayerComma
 
 /// Save a screenshot; returns the file path.
 #[tauri::command]
-pub fn player_screenshot(playback: State<'_, PlaybackService>, with_subtitles: bool) -> CommandResult<String> {
-    playback.with_player(|p| p.screenshot(with_subtitles)).map(|p| p.display().to_string())
+pub fn player_screenshot(
+    playback: State<'_, PlaybackService>,
+    with_subtitles: bool,
+) -> CommandResult<String> {
+    playback
+        .with_player(|p| p.screenshot(with_subtitles))
+        .map(|p| p.display().to_string())
 }
 
 #[tauri::command]
-pub async fn playback_history(state: State<'_, AppState>, limit: Option<i64>) -> CommandResult<Vec<HistoryEntry>> {
-    Ok(state.db.recent_history(limit.unwrap_or(50).clamp(1, 500)).await?)
+pub async fn playback_history(
+    state: State<'_, AppState>,
+    limit: Option<i64>,
+) -> CommandResult<Vec<HistoryEntry>> {
+    Ok(state
+        .db
+        .recent_history(limit.unwrap_or(50).clamp(1, 500))
+        .await?)
 }
 
 #[tauri::command]
-pub async fn continue_watching(state: State<'_, AppState>, limit: Option<i64>) -> CommandResult<Vec<PlaybackPosition>> {
-    Ok(state.db.in_progress(limit.unwrap_or(20).clamp(1, 200)).await?)
+pub async fn continue_watching(
+    state: State<'_, AppState>,
+    limit: Option<i64>,
+) -> CommandResult<Vec<PlaybackPosition>> {
+    Ok(state
+        .db
+        .in_progress(limit.unwrap_or(20).clamp(1, 200))
+        .await?)
 }
 
 /// Extensions for the "Open file" dialog filter.
@@ -120,11 +144,19 @@ mod tests {
     fn commands_deserialise_from_frontend_json() {
         let c: PlayerCommand = serde_json::from_str(r#"{"type":"seek_by","seconds":-10}"#).unwrap();
         assert!(matches!(c, PlayerCommand::SeekBy { seconds } if seconds == -10.0));
-        let c: PlayerCommand = serde_json::from_str(r#"{"type":"set_subtitle_track","id":null}"#).unwrap();
+        let c: PlayerCommand =
+            serde_json::from_str(r#"{"type":"set_subtitle_track","id":null}"#).unwrap();
         assert!(matches!(c, PlayerCommand::SetSubtitleTrack { id: None }));
-        let c: PlayerCommand = serde_json::from_str(r#"{"type":"set_on_top","onTop":true}"#).unwrap();
+        let c: PlayerCommand =
+            serde_json::from_str(r#"{"type":"set_on_top","onTop":true}"#).unwrap();
         assert!(matches!(c, PlayerCommand::SetOnTop { on_top: true }));
-        let c: PlayerCommand = serde_json::from_str(r#"{"type":"set_hwdec","hwdec":"auto-safe"}"#).unwrap();
-        assert!(matches!(c, PlayerCommand::SetHwdec { hwdec: HwDecode::AutoSafe }));
+        let c: PlayerCommand =
+            serde_json::from_str(r#"{"type":"set_hwdec","hwdec":"auto-safe"}"#).unwrap();
+        assert!(matches!(
+            c,
+            PlayerCommand::SetHwdec {
+                hwdec: HwDecode::AutoSafe
+            }
+        ));
     }
 }

@@ -15,7 +15,7 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/felixarvid2/eget-repo"
-rust-version = "1.85"
+rust-version = "1.94"
 
 [workspace.dependencies]
 kinora-core = { path = "crates/kinora-core" }

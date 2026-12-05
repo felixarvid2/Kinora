@@ -43,7 +43,11 @@ pub struct PlayerConfig {
 
 impl PlayerConfig {
     /// Build a configuration from user settings.
-    pub fn from_settings(settings: &AppSettings, surface: VideoSurface, screenshot_dir: PathBuf) -> Self {
+    pub fn from_settings(
+        settings: &AppSettings,
+        surface: VideoSurface,
+        screenshot_dir: PathBuf,
+    ) -> Self {
         let p = &settings.playback;
         let s = &settings.subtitles;
         Self {
@@ -68,7 +72,11 @@ impl PlayerConfig {
 
     /// A configuration with no audio or video output, for tests.
     pub fn headless(screenshot_dir: PathBuf) -> Self {
-        let mut c = Self::from_settings(&AppSettings::default(), VideoSurface::Headless, screenshot_dir);
+        let mut c = Self::from_settings(
+            &AppSettings::default(),
+            VideoSurface::Headless,
+            screenshot_dir,
+        );
         c.audio_output = Some("null".into());
         c.hwdec = HwDecode::No;
         c
@@ -91,13 +99,19 @@ impl PlayerConfig {
             ("sub-font", self.subtitle_style.font.clone()),
             ("sub-color", self.subtitle_style.color.clone()),
             ("sub-border-color", self.subtitle_style.border_color.clone()),
-            ("screenshot-directory", self.screenshot_dir.display().to_string()),
+            (
+                "screenshot-directory",
+                self.screenshot_dir.display().to_string(),
+            ),
             ("screenshot-template", "kinora-%F-%wH.%wM.%wS".into()),
             ("screenshot-format", "png".into()),
             // Network streams: a sensible cache and reconnects for HTTP.
             ("cache", "auto".into()),
             ("demuxer-max-bytes", "150MiB".into()),
-            ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5".into()),
+            (
+                "stream-lavf-o",
+                "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5".into(),
+            ),
             ("ytdl", "no".into()),
             ("title", "${media-title} · Kinora".into()),
         ];
@@ -146,7 +160,9 @@ mod tests {
     use super::*;
 
     fn value<'a>(opts: &'a [(&'static str, String)], key: &str) -> Option<&'a str> {
-        opts.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str())
+        opts.iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.as_str())
     }
 
     #[test]
