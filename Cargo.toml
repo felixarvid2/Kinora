@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kinora-core",
+    "crates/kinora-db",
+    # "crates/kinora-media",
+    # "crates/kinora-library",
+    # "crates/kinora-metadata",
+    "crates/kinora-playback",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/felixarvid2/eget-repo"
+rust-version = "1.85"
+
+[workspace.dependencies]
+kinora-core = { path = "crates/kinora-core" }
+kinora-db = { path = "crates/kinora-db" }
+kinora-media = { path = "crates/kinora-media" }
+kinora-library = { path = "crates/kinora-library" }
+kinora-metadata = { path = "crates/kinora-metadata" }
+kinora-playback = { path = "crates/kinora-playback" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+directories = "6"
+time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate", "json", "time"] }
+walkdir = "2"
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

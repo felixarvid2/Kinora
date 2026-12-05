@@ -1,0 +1,187 @@
+use crate::{Database, DbResult, HistoryEntry, LOCAL_USER_ID, PlaybackPosition, now};
+
+const POSITION_COLUMNS: &str = "location, file_id, position_ms, duration_ms, audio_track, subtitle_track, \
+                                subtitle_delay_ms, audio_delay_ms, updated_at";
+
+/// Data written when playback stops or periodically during playback.
+#[derive(Debug, Clone, Default)]
+pub struct PositionUpdate<'a> {
+    pub location: &'a str,
+    pub file_id: Option<i64>,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub audio_track: Option<i64>,
+    pub subtitle_track: Option<i64>,
+    pub subtitle_delay_ms: i64,
+    pub audio_delay_ms: i64,
+}
+
+impl Database {
+    pub async fn save_position(&self, u: &PositionUpdate<'_>) -> DbResult<()> {
+        sqlx::query(
+            "INSERT INTO playback_positions (user_id, location, file_id, position_ms, duration_ms, audio_track,
+                 subtitle_track, subtitle_delay_ms, audio_delay_ms, updated_at)
+             VALUES (?1, ?2, COALESCE(?3, (SELECT id FROM media_files WHERE path = ?2)), ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(user_id, location) DO UPDATE SET
+                 file_id = excluded.file_id, position_ms = excluded.position_ms, duration_ms = excluded.duration_ms,
+                 audio_track = excluded.audio_track, subtitle_track = excluded.subtitle_track,
+                 subtitle_delay_ms = excluded.subtitle_delay_ms, audio_delay_ms = excluded.audio_delay_ms,
+                 updated_at = excluded.updated_at",
+        )
+        .bind(LOCAL_USER_ID)
+        .bind(u.location)
+        .bind(u.file_id)
+        .bind(u.position_ms.max(0))
+        .bind(u.duration_ms)
+        .bind(u.audio_track)
+        .bind(u.subtitle_track)
+        .bind(u.subtitle_delay_ms)
+        .bind(u.audio_delay_ms)
+        .bind(now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn get_position(&self, location: &str) -> DbResult<Option<PlaybackPosition>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {POSITION_COLUMNS} FROM playback_positions WHERE user_id = ? AND location = ?"
+        )))
+        .bind(LOCAL_USER_ID)
+        .bind(location)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Forget the resume point (after the file was watched to the end).
+    pub async fn clear_position(&self, location: &str) -> DbResult<()> {
+        sqlx::query("DELETE FROM playback_positions WHERE user_id = ? AND location = ?")
+            .bind(LOCAL_USER_ID)
+            .bind(location)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Partially watched locations, most recent first ("Continue watching").
+    pub async fn in_progress(&self, limit: i64) -> DbResult<Vec<PlaybackPosition>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {POSITION_COLUMNS} FROM playback_positions WHERE user_id = ? AND position_ms > 0
+             ORDER BY updated_at DESC LIMIT ?"
+        )))
+        .bind(LOCAL_USER_ID)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Record that playback of `location` started; returns the history id.
+    pub async fn start_history(&self, location: &str, title: Option<&str>) -> DbResult<i64> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO watch_history (user_id, location, title, file_id, item_id, started_at)
+             VALUES (?1, ?2, ?3, (SELECT id FROM media_files WHERE path = ?2),
+                     (SELECT item_id FROM media_item_files mif JOIN media_files f ON f.id = mif.file_id
+                      WHERE f.path = ?2 LIMIT 1), ?4)
+             RETURNING id",
+        )
+        .bind(LOCAL_USER_ID)
+        .bind(location)
+        .bind(title)
+        .bind(now())
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Close a history entry. When `completed`, library items played from this
+    /// file are marked watched and their play count increases.
+    pub async fn finish_history(
+        &self,
+        id: i64,
+        position_ms: i64,
+        duration_ms: Option<i64>,
+        completed: bool,
+    ) -> DbResult<()> {
+        let mut tx = self.pool.begin().await?;
+        let ts = now();
+        sqlx::query("UPDATE watch_history SET ended_at = ?, position_ms = ?, duration_ms = ?, completed = ? WHERE id = ?")
+            .bind(ts)
+            .bind(position_ms)
+            .bind(duration_ms)
+            .bind(completed)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if completed {
+            sqlx::query(
+                "INSERT INTO user_item_data (user_id, item_id, watched, play_count, last_played_at)
+                 SELECT h.user_id, mif.item_id, 1, 1, ?
+                 FROM watch_history h JOIN media_item_files mif ON mif.file_id = h.file_id WHERE h.id = ?
+                 ON CONFLICT(user_id, item_id) DO UPDATE SET
+                     watched = 1, play_count = play_count + 1, last_played_at = excluded.last_played_at",
+            )
+            .bind(ts)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            sqlx::query(
+                "INSERT INTO user_item_data (user_id, item_id, last_played_at)
+                 SELECT h.user_id, mif.item_id, ?
+                 FROM watch_history h JOIN media_item_files mif ON mif.file_id = h.file_id WHERE h.id = ?
+                 ON CONFLICT(user_id, item_id) DO UPDATE SET last_played_at = excluded.last_played_at",
+            )
+            .bind(ts)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Most recent playback sessions, newest first.
+    pub async fn recent_history(&self, limit: i64) -> DbResult<Vec<HistoryEntry>> {
+        Ok(sqlx::query_as(
+            "SELECT id, location, title, file_id, item_id, started_at, ended_at, position_ms, duration_ms, completed
+             FROM watch_history WHERE user_id = ? ORDER BY started_at DESC, id DESC LIMIT ?",
+        )
+        .bind(LOCAL_USER_ID)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn positions_upsert_and_clear() {
+        let db = Database::open_in_memory().await.unwrap();
+        let loc = "/videos/a.mkv";
+        assert!(db.get_position(loc).await.unwrap().is_none());
+        let mut u = PositionUpdate { location: loc, position_ms: 1000, duration_ms: Some(60_000), ..Default::default() };
+        db.save_position(&u).await.unwrap();
+        u.position_ms = 5000;
+        u.subtitle_track = Some(2);
+        db.save_position(&u).await.unwrap();
+        let p = db.get_position(loc).await.unwrap().unwrap();
+        assert_eq!((p.position_ms, p.subtitle_track), (5000, Some(2)));
+        assert_eq!(db.in_progress(10).await.unwrap().len(), 1);
+        db.clear_position(loc).await.unwrap();
+        assert!(db.get_position(loc).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn history_for_unindexed_file() {
+        let db = Database::open_in_memory().await.unwrap();
+        let id = db.start_history("https://example.com/stream.m3u8", Some("Stream")).await.unwrap();
+        db.finish_history(id, 30_000, None, false).await.unwrap();
+        let h = db.recent_history(5).await.unwrap();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].title.as_deref(), Some("Stream"));
+        assert_eq!(h[0].position_ms, Some(30_000));
+        assert!(h[0].file_id.is_none());
+    }
+}

@@ -1,0 +1,237 @@
+use serde::{Deserialize, Serialize};
+
+/// A point-in-time view of the player, sent to the UI.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackSnapshot {
+    /// What was loaded (path or URL); `None` when idle.
+    pub location: Option<String>,
+    pub media_title: Option<String>,
+    pub idle: bool,
+    pub paused: bool,
+    /// Waiting for network data.
+    pub buffering: bool,
+    pub cache_seconds: Option<f64>,
+    pub position: f64,
+    pub duration: Option<f64>,
+    pub volume: f64,
+    pub muted: bool,
+    pub speed: f64,
+    pub tracks: Vec<Track>,
+    pub audio_track: Option<i64>,
+    pub subtitle_track: Option<i64>,
+    pub video_track: Option<i64>,
+    pub subtitle_delay: f64,
+    pub audio_delay: f64,
+    pub chapters: Vec<Chapter>,
+    pub chapter: Option<i64>,
+    pub ab_loop_a: Option<f64>,
+    pub ab_loop_b: Option<f64>,
+    pub fullscreen: bool,
+    pub on_top: bool,
+    /// Hardware decoder in use, `None` for software decoding.
+    pub hwdec: Option<String>,
+    pub video_codec: Option<String>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub aspect_override: String,
+    pub audio_device: String,
+    pub audio_devices: Vec<AudioDevice>,
+    pub has_video: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Subtitle,
+}
+
+/// One entry of mpv's `track-list`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Track {
+    pub id: i64,
+    pub kind: TrackKind,
+    pub title: Option<String>,
+    pub language: Option<String>,
+    pub codec: Option<String>,
+    pub default: bool,
+    pub forced: bool,
+    pub external: bool,
+    pub selected: bool,
+    pub channels: Option<i64>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chapter {
+    pub title: Option<String>,
+    pub time: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDevice {
+    pub name: String,
+    pub description: String,
+}
+
+/// Why playback of a file ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    /// Reached the end of the file.
+    Eof,
+    /// Stopped by the user or replaced by another file.
+    Stopped,
+    /// Could not be played.
+    Error,
+    Quit,
+    Other,
+}
+
+impl EndReason {
+    pub(crate) fn from_mpv(reason: u32) -> Self {
+        use libmpv2_sys as sys;
+        match reason {
+            sys::mpv_end_file_reason_MPV_END_FILE_REASON_EOF => Self::Eof,
+            sys::mpv_end_file_reason_MPV_END_FILE_REASON_STOP => Self::Stopped,
+            sys::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR => Self::Error,
+            sys::mpv_end_file_reason_MPV_END_FILE_REASON_QUIT => Self::Quit,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Events reported by the engine.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PlayerEvent {
+    /// State changed; at most ~10 per second while playing.
+    State(PlaybackSnapshot),
+    /// A file finished loading and is about to play.
+    FileLoaded { location: String },
+    /// Playback of `location` ended at `position` seconds.
+    Ended { location: String, reason: EndReason, position: f64, duration: Option<f64>, error: Option<String> },
+    /// The mpv core shut down (for example, its window was closed with `quit`).
+    Shutdown,
+}
+
+// ---- parsing of mpv's JSON node properties ----
+
+#[derive(Deserialize)]
+struct RawTrack {
+    id: i64,
+    #[serde(rename = "type")]
+    kind: String,
+    title: Option<String>,
+    lang: Option<String>,
+    codec: Option<String>,
+    #[serde(default)]
+    default: bool,
+    #[serde(default)]
+    forced: bool,
+    #[serde(default)]
+    external: bool,
+    #[serde(default)]
+    selected: bool,
+    #[serde(rename = "demux-channel-count")]
+    channels: Option<i64>,
+    #[serde(rename = "demux-w")]
+    width: Option<i64>,
+    #[serde(rename = "demux-h")]
+    height: Option<i64>,
+}
+
+pub(crate) fn parse_tracks(json: &str) -> Vec<Track> {
+    let raw: Vec<RawTrack> = serde_json::from_str(json).unwrap_or_default();
+    raw.into_iter()
+        .filter_map(|t| {
+            let kind = match t.kind.as_str() {
+                "video" => TrackKind::Video,
+                "audio" => TrackKind::Audio,
+                "sub" => TrackKind::Subtitle,
+                _ => return None,
+            };
+            Some(Track {
+                id: t.id,
+                kind,
+                title: t.title,
+                language: t.lang,
+                codec: t.codec,
+                default: t.default,
+                forced: t.forced,
+                external: t.external,
+                selected: t.selected,
+                channels: t.channels,
+                width: t.width,
+                height: t.height,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn parse_chapters(json: &str) -> Vec<Chapter> {
+    #[derive(Deserialize)]
+    struct Raw {
+        title: Option<String>,
+        time: f64,
+    }
+    serde_json::from_str::<Vec<Raw>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| Chapter { title: c.title, time: c.time })
+        .collect()
+}
+
+pub(crate) fn parse_audio_devices(json: &str) -> Vec<AudioDevice> {
+    #[derive(Deserialize)]
+    struct Raw {
+        name: String,
+        #[serde(default)]
+        description: String,
+    }
+    serde_json::from_str::<Vec<Raw>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| AudioDevice { name: d.name, description: d.description })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_track_list() {
+        let json = r#"[
+            {"id":1,"type":"video","codec":"h264","demux-w":1920,"demux-h":1080,"selected":true,"default":true},
+            {"id":1,"type":"audio","lang":"swe","codec":"aac","demux-channel-count":6,"title":"Svenska"},
+            {"id":2,"type":"sub","lang":"eng","external":true,"forced":true}
+        ]"#;
+        let t = parse_tracks(json);
+        assert_eq!(t.len(), 3);
+        assert_eq!(t[0].kind, TrackKind::Video);
+        assert_eq!(t[0].width, Some(1920));
+        assert_eq!(t[1].channels, Some(6));
+        assert_eq!(t[1].title.as_deref(), Some("Svenska"));
+        assert!(t[2].external && t[2].forced);
+    }
+
+    #[test]
+    fn malformed_json_gives_empty_lists() {
+        assert!(parse_tracks("not json").is_empty());
+        assert!(parse_chapters("").is_empty());
+    }
+
+    #[test]
+    fn parses_chapters_and_devices() {
+        assert_eq!(parse_chapters(r#"[{"title":"Intro","time":0.0},{"time":60.5}]"#)[1].time, 60.5);
+        let d = parse_audio_devices(r#"[{"name":"auto","description":"Autoselect device"}]"#);
+        assert_eq!(d[0].description, "Autoselect device");
+    }
+}

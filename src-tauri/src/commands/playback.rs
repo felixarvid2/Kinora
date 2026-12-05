@@ -1,0 +1,130 @@
+use kinora_core::MediaKind;
+use kinora_core::settings::HwDecode;
+use kinora_db::{HistoryEntry, PlaybackPosition};
+use kinora_playback::{PlaybackSnapshot, VideoAdjustments};
+use serde::Deserialize;
+use tauri::{AppHandle, State};
+
+use crate::playback::{OpenResult, PlaybackService};
+use crate::{AppState, CommandResult};
+
+/// Open a file path or URL. Resumes from the stored position unless
+/// `resume` is false.
+#[tauri::command]
+pub async fn player_open(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    resume: Option<bool>,
+) -> CommandResult<OpenResult> {
+    playback.open(&app, location, resume.unwrap_or(true)).await
+}
+
+#[tauri::command]
+pub fn player_state(playback: State<'_, PlaybackService>) -> Option<PlaybackSnapshot> {
+    playback.snapshot()
+}
+
+/// Every player control, as one tagged command so the IPC surface stays small.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum PlayerCommand {
+    Play,
+    Pause,
+    TogglePause,
+    Stop,
+    SeekTo { seconds: f64 },
+    SeekBy { seconds: f64 },
+    FrameStep,
+    FrameBackStep,
+    SetVolume { volume: f64 },
+    SetMuted { muted: bool },
+    SetSpeed { speed: f64 },
+    SetAudioTrack { id: Option<i64> },
+    SetSubtitleTrack { id: Option<i64> },
+    AddSubtitle { path: String },
+    SetSubtitleDelay { seconds: f64 },
+    SetAudioDelay { seconds: f64 },
+    SetChapter { index: i64 },
+    StepChapter { delta: i64 },
+    CycleAbLoop,
+    ClearAbLoop,
+    SetAspect { aspect: String },
+    SetAudioDevice { name: String },
+    SetFullscreen { fullscreen: bool },
+    SetOnTop { on_top: bool },
+    SetHwdec { hwdec: HwDecode },
+    SetVideoAdjustments { adjustments: VideoAdjustments },
+}
+
+#[tauri::command]
+pub fn player_command(playback: State<'_, PlaybackService>, command: PlayerCommand) -> CommandResult<()> {
+    use PlayerCommand as C;
+    playback.with_player(|p| match &command {
+        C::Play => p.play(),
+        C::Pause => p.pause(),
+        C::TogglePause => p.toggle_pause(),
+        C::Stop => p.stop(),
+        C::SeekTo { seconds } => p.seek_to(*seconds),
+        C::SeekBy { seconds } => p.seek_by(*seconds),
+        C::FrameStep => p.frame_step(),
+        C::FrameBackStep => p.frame_back_step(),
+        C::SetVolume { volume } => p.set_volume(*volume),
+        C::SetMuted { muted } => p.set_muted(*muted),
+        C::SetSpeed { speed } => p.set_speed(*speed),
+        C::SetAudioTrack { id } => p.set_audio_track(*id),
+        C::SetSubtitleTrack { id } => p.set_subtitle_track(*id),
+        C::AddSubtitle { path } => p.add_subtitle(path),
+        C::SetSubtitleDelay { seconds } => p.set_subtitle_delay(*seconds),
+        C::SetAudioDelay { seconds } => p.set_audio_delay(*seconds),
+        C::SetChapter { index } => p.set_chapter(*index),
+        C::StepChapter { delta } => p.step_chapter(*delta),
+        C::CycleAbLoop => p.cycle_ab_loop(),
+        C::ClearAbLoop => p.clear_ab_loop(),
+        C::SetAspect { aspect } => p.set_aspect(aspect),
+        C::SetAudioDevice { name } => p.set_audio_device(name),
+        C::SetFullscreen { fullscreen } => p.set_fullscreen(*fullscreen),
+        C::SetOnTop { on_top } => p.set_on_top(*on_top),
+        C::SetHwdec { hwdec } => p.set_hwdec(*hwdec),
+        C::SetVideoAdjustments { adjustments } => p.set_video_adjustments(adjustments),
+    })
+}
+
+/// Save a screenshot; returns the file path.
+#[tauri::command]
+pub fn player_screenshot(playback: State<'_, PlaybackService>, with_subtitles: bool) -> CommandResult<String> {
+    playback.with_player(|p| p.screenshot(with_subtitles)).map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+pub async fn playback_history(state: State<'_, AppState>, limit: Option<i64>) -> CommandResult<Vec<HistoryEntry>> {
+    Ok(state.db.recent_history(limit.unwrap_or(50).clamp(1, 500)).await?)
+}
+
+#[tauri::command]
+pub async fn continue_watching(state: State<'_, AppState>, limit: Option<i64>) -> CommandResult<Vec<PlaybackPosition>> {
+    Ok(state.db.in_progress(limit.unwrap_or(20).clamp(1, 200)).await?)
+}
+
+/// Extensions for the "Open file" dialog filter.
+#[tauri::command]
+pub fn playable_extensions() -> Vec<&'static str> {
+    MediaKind::playable_extensions().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_deserialise_from_frontend_json() {
+        let c: PlayerCommand = serde_json::from_str(r#"{"type":"seek_by","seconds":-10}"#).unwrap();
+        assert!(matches!(c, PlayerCommand::SeekBy { seconds } if seconds == -10.0));
+        let c: PlayerCommand = serde_json::from_str(r#"{"type":"set_subtitle_track","id":null}"#).unwrap();
+        assert!(matches!(c, PlayerCommand::SetSubtitleTrack { id: None }));
+        let c: PlayerCommand = serde_json::from_str(r#"{"type":"set_on_top","onTop":true}"#).unwrap();
+        assert!(matches!(c, PlayerCommand::SetOnTop { on_top: true }));
+        let c: PlayerCommand = serde_json::from_str(r#"{"type":"set_hwdec","hwdec":"auto-safe"}"#).unwrap();
+        assert!(matches!(c, PlayerCommand::SetHwdec { hwdec: HwDecode::AutoSafe }));
+    }
+}

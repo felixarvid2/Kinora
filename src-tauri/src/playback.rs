@@ -1,0 +1,344 @@
+//! Connects the playback engine to the database and the UI.
+//!
+//! The engine only plays locations. This service adds what a media center
+//! needs around it: resume points, watch history, watched state, and
+//! forwarding player state to the frontend as Tauri events.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use kinora_core::AppSettings;
+use kinora_core::settings::VideoSurfaceMode;
+use kinora_db::{Database, PositionUpdate};
+use kinora_playback::{EndReason, LoadOptions, PlaybackSnapshot, Player, PlayerConfig, PlayerEvent, VideoSurface};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::{AppState, CommandError, CommandResult};
+
+/// Event names the frontend listens to.
+pub const STATE_EVENT: &str = "player://state";
+pub const ENDED_EVENT: &str = "player://ended";
+pub const ERROR_EVENT: &str = "player://error";
+
+/// How often the resume point is written while playing.
+const SAVE_INTERVAL: Duration = Duration::from_secs(10);
+
+/// What is being played, for history and resume points.
+#[derive(Debug, Clone)]
+struct Session {
+    location: String,
+    history_id: Option<i64>,
+    last_saved: Instant,
+}
+
+#[derive(Default)]
+struct Inner {
+    player: Option<Player>,
+    session: Option<Session>,
+}
+
+/// Result of opening a location.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenResult {
+    pub location: String,
+    /// Where playback starts, in seconds (non-zero when resuming).
+    pub start: f64,
+}
+
+pub struct PlaybackService {
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl PlaybackService {
+    pub fn new() -> Self {
+        Self { inner: Arc::new(Mutex::new(Inner::default())) }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Run `f` with the live player, if there is one.
+    pub fn with_player<T>(&self, f: impl FnOnce(&Player) -> kinora_playback::PlaybackResult<T>) -> CommandResult<T> {
+        let inner = self.lock();
+        let player = inner.player.as_ref().filter(|p| p.is_alive()).ok_or_else(|| {
+            CommandError::Playback("nothing is playing".into())
+        })?;
+        f(player).map_err(|e| CommandError::Playback(e.to_string()))
+    }
+
+    pub fn snapshot(&self) -> Option<PlaybackSnapshot> {
+        self.lock().player.as_ref().map(Player::snapshot)
+    }
+
+    /// Drop an idle player so the next file picks up new settings.
+    pub fn settings_changed(&self) {
+        let old = {
+            let mut inner = self.lock();
+            if inner.player.as_ref().is_some_and(|p| p.snapshot().idle) { inner.player.take() } else { None }
+        };
+        // Dropped outside the lock: dropping joins the event thread, which may
+        // be waiting for that lock.
+        drop(old);
+    }
+
+    /// Open `location`, resuming from the stored position when `resume`.
+    pub async fn open(&self, app: &AppHandle, location: String, resume: bool) -> CommandResult<OpenResult> {
+        let state = app.state::<AppState>();
+        let settings = state.settings.read().await.clone();
+        let location = canonical_location(&location)?;
+
+        let saved = state.db.get_position(&location).await?;
+        let mut options = LoadOptions::default();
+        if let Some(p) = saved.as_ref().filter(|_| resume) {
+            let position = p.position_ms as f64 / 1000.0;
+            let percent = p.duration_ms.filter(|d| *d > 0).map(|d| p.position_ms as f64 * 100.0 / d as f64);
+            let pb = &settings.playback;
+            let resumable = percent.is_none_or(|pc| pc >= pb.resume_threshold_percent && pc < pb.watched_threshold_percent);
+            if resumable && position > 0.0 {
+                options.start = Some(position);
+            }
+            options.audio_track = p.audio_track.map(Some);
+            options.subtitle_track = p.subtitle_track.map(|t| if t < 0 { None } else { Some(t) });
+            options.subtitle_delay = p.subtitle_delay_ms as f64 / 1000.0;
+            options.audio_delay = p.audio_delay_ms as f64 / 1000.0;
+        }
+        let start = options.start.unwrap_or(0.0);
+
+        let dead = {
+            let mut inner = self.lock();
+            let dead = inner.player.take_if(|p| !p.is_alive());
+            if inner.player.is_none() {
+                inner.player = Some(self.create_player(app, &settings, &state.paths.screenshots())?);
+            }
+            let player = inner.player.as_ref().expect("player was just created");
+            player.load(&location, options).map_err(|e| CommandError::Playback(e.to_string()))?;
+            dead
+        };
+        drop(dead);
+        tracing::info!(%location, start, "opening media");
+        Ok(OpenResult { location, start })
+    }
+
+    fn create_player(&self, app: &AppHandle, settings: &AppSettings, shots: &std::path::Path) -> CommandResult<Player> {
+        ensure_c_numeric_locale();
+        let surface = match settings.playback.video_surface {
+            VideoSurfaceMode::Window => VideoSurface::OwnWindow,
+            VideoSurfaceMode::Embedded => embedded_surface(app).unwrap_or_else(|| {
+                tracing::warn!("embedded video is not available on this platform; using a player window");
+                VideoSurface::OwnWindow
+            }),
+        };
+        let config = PlayerConfig::from_settings(settings, surface, shots.to_path_buf());
+        let app = app.clone();
+        let inner = Arc::clone(&self.inner);
+        Player::new(config, move |event| handle_event(&app, &inner, event))
+            .map_err(|e| CommandError::Playback(e.to_string()))
+    }
+}
+
+/// Paths are made absolute so the same file always has the same resume key;
+/// URLs are kept as they are.
+fn canonical_location(location: &str) -> CommandResult<String> {
+    let location = location.trim();
+    if location.is_empty() {
+        return Err(CommandError::Invalid("nothing to open".into()));
+    }
+    if is_url(location) {
+        return Ok(location.to_string());
+    }
+    let path = std::path::Path::new(location);
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|e| CommandError::Invalid(format!("cannot open {location}: {e}")))?;
+    if !canonical.is_file() {
+        return Err(CommandError::Invalid(format!("{location} is not a file")));
+    }
+    Ok(canonical.display().to_string())
+}
+
+/// True for `scheme://...` locations (http, https, rtsp, smb, ...).
+pub fn is_url(location: &str) -> bool {
+    location.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.len() > 1 && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) {
+    match event {
+        PlayerEvent::State(snapshot) => {
+            let _ = app.emit(STATE_EVENT, &snapshot);
+            let due = {
+                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                match guard.session.as_mut() {
+                    Some(s) if !snapshot.paused && s.last_saved.elapsed() >= SAVE_INTERVAL => {
+                        s.last_saved = Instant::now();
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if due {
+                if let Some(location) = snapshot.location.clone() {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        save_position(&app, &location, &snapshot).await;
+                    });
+                }
+            }
+        }
+        PlayerEvent::FileLoaded { location } => {
+            let title = inner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .player
+                .as_ref()
+                .and_then(|p| p.snapshot().media_title);
+            let app = app.clone();
+            let inner = Arc::clone(inner);
+            tauri::async_runtime::spawn(async move {
+                let db = app.state::<AppState>().db.clone();
+                let history_id = match db.start_history(&location, title.as_deref()).await {
+                    Ok(id) => Some(id),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "could not record history");
+                        None
+                    }
+                };
+                inner.lock().unwrap_or_else(|e| e.into_inner()).session =
+                    Some(Session { location, history_id, last_saved: Instant::now() });
+            });
+        }
+        PlayerEvent::Ended { location, reason, position, duration, error } => {
+            let session = {
+                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                let snapshot = guard.player.as_ref().map(Player::snapshot);
+                let session = guard.session.take().filter(|s| s.location == location);
+                (session, snapshot)
+            };
+            let (session, snapshot) = session;
+            if let Some(message) = &error {
+                let _ = app.emit(ERROR_EVENT, serde_json::json!({ "location": location, "message": message }));
+            }
+            let _ = app.emit(
+                ENDED_EVENT,
+                serde_json::json!({ "location": location, "reason": reason, "position": position }),
+            );
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                finish(&app, &location, reason, position, duration, session, snapshot).await;
+            });
+        }
+        PlayerEvent::Shutdown => {
+            tracing::info!("player shut down; a new one is created on the next open");
+        }
+    }
+}
+
+async fn finish(
+    app: &AppHandle,
+    location: &str,
+    reason: EndReason,
+    position: f64,
+    duration: Option<f64>,
+    session: Option<Session>,
+    snapshot: Option<PlaybackSnapshot>,
+) {
+    let state = app.state::<AppState>();
+    let watched_pct = state.settings.read().await.playback.watched_threshold_percent;
+    let completed = reason == EndReason::Eof
+        || duration.is_some_and(|d| d > 0.0 && position * 100.0 / d >= watched_pct);
+    let db: &Database = &state.db;
+    let result = if completed {
+        db.clear_position(location).await
+    } else if reason != EndReason::Error && position > 0.0 {
+        let mut snap = snapshot.unwrap_or_default();
+        snap.position = position;
+        snap.duration = duration;
+        save_position_with(db, location, &snap).await
+    } else {
+        Ok(())
+    };
+    if let Err(e) = result {
+        tracing::warn!(error = %e, "could not update resume point");
+    }
+    if let Some(id) = session.and_then(|s| s.history_id) {
+        let ms = (position * 1000.0) as i64;
+        if let Err(e) = db.finish_history(id, ms, duration.map(|d| (d * 1000.0) as i64), completed).await {
+            tracing::warn!(error = %e, "could not finish history entry");
+        }
+    }
+}
+
+async fn save_position(app: &AppHandle, location: &str, snapshot: &PlaybackSnapshot) {
+    let state = app.state::<AppState>();
+    if let Err(e) = save_position_with(&state.db, location, snapshot).await {
+        tracing::warn!(error = %e, "could not save resume point");
+    }
+}
+
+async fn save_position_with(db: &Database, location: &str, s: &PlaybackSnapshot) -> kinora_db::DbResult<()> {
+    db.save_position(&PositionUpdate {
+        location,
+        file_id: None,
+        position_ms: (s.position * 1000.0) as i64,
+        duration_ms: s.duration.map(|d| (d * 1000.0) as i64),
+        audio_track: s.audio_track,
+        // -1 records "subtitles off" so it is restored as off.
+        subtitle_track: Some(s.subtitle_track.unwrap_or(-1)),
+        subtitle_delay_ms: (s.subtitle_delay * 1000.0) as i64,
+        audio_delay_ms: (s.audio_delay * 1000.0) as i64,
+    })
+    .await
+}
+
+/// The native handle of the main window, when mpv can render into it.
+fn embedded_surface(app: &AppHandle) -> Option<VideoSurface> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let window = app.get_webview_window("main")?;
+    let handle = window.window_handle().ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(h) => Some(VideoSurface::Embedded(h.hwnd.get() as i64)),
+        // X11 embedding is covered by WebKitGTK's own window, and Wayland has
+        // no `wid` support; see ARCHITECTURE.md.
+        _ => None,
+    }
+}
+
+/// mpv requires the C numeric locale; GTK changes it to the user's locale at
+/// start-up, which would make mpv refuse to initialise.
+fn ensure_c_numeric_locale() {
+    #[cfg(unix)]
+    // SAFETY: called before mpv starts, from the thread creating the player.
+    unsafe {
+        libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognises_urls() {
+        assert!(is_url("https://example.com/a.mp4"));
+        assert!(is_url("rtsp://camera/stream"));
+        assert!(is_url("smb://nas/share/film.mkv"));
+        assert!(!is_url("/home/me/film.mkv"));
+        assert!(!is_url("C:\\Videos\\film.mkv"));
+        assert!(!is_url("://broken"));
+    }
+
+    #[test]
+    fn canonicalises_paths_and_keeps_urls() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.mkv");
+        std::fs::write(&f, b"x").unwrap();
+        let rel = format!("{}/./a.mkv", dir.path().display());
+        assert_eq!(canonical_location(&rel).unwrap(), std::fs::canonicalize(&f).unwrap().display().to_string());
+        assert_eq!(canonical_location(" https://x/y.m3u8 ").unwrap(), "https://x/y.m3u8");
+        assert!(canonical_location("").is_err());
+        assert!(canonical_location(&dir.path().display().to_string()).is_err());
+    }
+}

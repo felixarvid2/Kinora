@@ -1,0 +1,235 @@
+//! Plays real files through libmpv with no audio/video output.
+//! Requires libmpv and the `ffmpeg` executable (used to create fixtures).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use kinora_playback::{EndReason, LoadOptions, PlaybackSnapshot, Player, PlayerConfig, PlayerEvent, TrackKind};
+
+/// A 6 second clip with two audio tracks (English, Swedish), an embedded
+/// English subtitle track and two chapters, plus an external Swedish .srt.
+fn fixture(dir: &Path) -> (PathBuf, PathBuf) {
+    let srt = dir.join("subs.srt");
+    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:05,000\nHello\n").unwrap();
+    let meta = dir.join("chapters.txt");
+    std::fs::write(
+        &meta,
+        ";FFMETADATA1\ntitle=Fixture Film\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=3000\ntitle=Opening\n\
+         [CHAPTER]\nTIMEBASE=1/1000\nSTART=3000\nEND=6000\ntitle=Ending\n",
+    )
+    .unwrap();
+    let ext_srt = dir.join("clip.sv.srt");
+    std::fs::write(&ext_srt, "1\n00:00:01,000 --> 00:00:04,000\nHej\n").unwrap();
+    let out = dir.join("clip.mkv");
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=6"])
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=6"])
+        .args(["-f", "lavfi", "-i", "sine=frequency=660:duration=6"])
+        .arg("-i")
+        .arg(&srt)
+        .arg("-i")
+        .arg(&meta)
+        .args(["-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map_metadata", "4", "-map_chapters", "4"])
+        .args(["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-c:s", "srt"])
+        .args(["-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=swe", "-metadata:s:s:0", "language=eng"])
+        .arg(&out)
+        .status()
+        .expect("ffmpeg must be installed to run playback tests");
+    assert!(status.success(), "ffmpeg failed to build the fixture");
+    (out, ext_srt)
+}
+
+fn player(dir: &Path) -> (Player, Receiver<PlayerEvent>) {
+    let (tx, rx) = channel();
+    let p = Player::new(PlayerConfig::headless(dir.to_path_buf()), move |e| {
+        let _ = tx.send(e);
+    })
+    .expect("libmpv must be available");
+    (p, rx)
+}
+
+/// Wait until `pred` holds for the latest state, returning it.
+fn wait_state(rx: &Receiver<PlayerEvent>, what: &str, pred: impl Fn(&PlaybackSnapshot) -> bool) -> PlaybackSnapshot {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok(PlayerEvent::State(s)) = rx.recv_timeout(Duration::from_millis(200)) {
+            if pred(&s) {
+                return s;
+            }
+        }
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn wait_event(rx: &Receiver<PlayerEvent>, what: &str, pred: impl Fn(&PlayerEvent) -> bool) -> PlayerEvent {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok(e) = rx.recv_timeout(Duration::from_millis(200)) {
+            if pred(&e) {
+                return e;
+            }
+        }
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[test]
+fn plays_seeks_and_reports_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, ext_srt) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    let loc = clip.to_str().unwrap();
+
+    p.load(loc, LoadOptions { paused: true, ..Default::default() }).unwrap();
+    wait_event(&rx, "file loaded", |e| matches!(e, PlayerEvent::FileLoaded { .. }));
+    let s = wait_state(&rx, "tracks, duration and title", |s| {
+        s.duration.is_some()
+            && s.tracks.len() >= 4
+            && s.media_title.as_deref() == Some("Fixture Film")
+            && s.width.is_some()
+    });
+    assert!((s.duration.unwrap() - 6.0).abs() < 0.2, "duration {:?}", s.duration);
+    assert_eq!(s.media_title.as_deref(), Some("Fixture Film"));
+    assert!(s.has_video);
+    assert_eq!((s.width, s.height), (Some(320), Some(240)));
+    let audio: Vec<_> = s.tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
+    assert_eq!(audio.len(), 2);
+    assert_eq!(audio[1].language.as_deref(), Some("swe"));
+    assert_eq!(s.chapters.len(), 2);
+    assert_eq!(s.chapters[1].title.as_deref(), Some("Ending"));
+    assert!(s.paused);
+
+    // Seeking while paused.
+    p.seek_to(4.0).unwrap();
+    wait_state(&rx, "seek to 4s", |s| (s.position - 4.0).abs() < 0.2);
+    assert_eq!(p.snapshot().chapter, Some(1));
+
+    // Track selection and delays.
+    p.set_audio_track(Some(2)).unwrap();
+    wait_state(&rx, "audio track 2", |s| s.audio_track == Some(2));
+    p.set_subtitle_track(None).unwrap();
+    wait_state(&rx, "subtitles off", |s| s.subtitle_track.is_none());
+    p.add_subtitle(ext_srt.to_str().unwrap()).unwrap();
+    let s = wait_state(&rx, "external subtitle", |s| s.tracks.iter().any(|t| t.external) && s.subtitle_track.is_some());
+    assert!(s.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).count() >= 2);
+    p.set_subtitle_delay(0.5).unwrap();
+    p.set_audio_delay(-0.25).unwrap();
+    wait_state(&rx, "delays", |s| s.subtitle_delay == 0.5 && s.audio_delay == -0.25);
+
+    // Speed, volume, aspect, A-B loop.
+    p.set_speed(1.5).unwrap();
+    p.set_volume(40.0).unwrap();
+    p.set_muted(true).unwrap();
+    p.set_aspect("16:9").unwrap();
+    assert!(p.set_aspect("wide").is_err());
+    assert!(p.set_speed(50.0).is_err());
+    wait_state(&rx, "speed/volume/aspect", |s| s.speed == 1.5 && s.volume == 40.0 && s.muted && s.aspect_override == "16:9");
+    p.set_aspect("no").unwrap();
+    wait_state(&rx, "aspect reset", |s| s.aspect_override == "no");
+    p.cycle_ab_loop().unwrap();
+    wait_state(&rx, "A point", |s| s.ab_loop_a.is_some());
+    p.clear_ab_loop().unwrap();
+    wait_state(&rx, "loop cleared", |s| s.ab_loop_a.is_none());
+
+    // Frame stepping plays one frame and pauses again. (With `vo=null` mpv
+    // does not advance `time-pos` for a single frame, so only the
+    // unpause/pause cycle is checked here.)
+    p.frame_step().unwrap();
+    wait_state(&rx, "frame step runs", |s| !s.paused);
+    wait_state(&rx, "frame step pauses", |s| s.paused);
+
+    // Chapter navigation.
+    p.set_chapter(0).unwrap();
+    wait_state(&rx, "chapter 0", |s| s.position < 0.5);
+
+    // Play to the end.
+    p.set_speed(4.0).unwrap();
+    p.play().unwrap();
+    match wait_event(&rx, "end of file", |e| matches!(e, PlayerEvent::Ended { .. })) {
+        PlayerEvent::Ended { location, reason, position, .. } => {
+            assert_eq!(location, loc);
+            assert_eq!(reason, EndReason::Eof);
+            assert!(position > 5.0, "position at end {position}");
+        }
+        _ => unreachable!(),
+    }
+    wait_state(&rx, "idle", |s| s.idle && s.location.is_none());
+}
+
+#[test]
+fn resumes_from_start_position_and_restores_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    let opts = LoadOptions {
+        start: Some(3.5),
+        paused: true,
+        audio_track: Some(Some(2)),
+        subtitle_track: Some(None),
+        subtitle_delay: 1.25,
+        ..Default::default()
+    };
+    p.load(clip.to_str().unwrap(), opts).unwrap();
+    let s = wait_state(&rx, "resumed", |s| {
+        s.duration.is_some() && (s.position - 3.5).abs() < 0.2 && s.audio_track == Some(2) && s.subtitle_delay == 1.25
+    });
+    assert_eq!(s.subtitle_track, None);
+
+    // A stop reports where playback was.
+    p.stop().unwrap();
+    match wait_event(&rx, "stopped", |e| matches!(e, PlayerEvent::Ended { .. })) {
+        PlayerEvent::Ended { reason, position, .. } => {
+            assert_eq!(reason, EndReason::Stopped);
+            assert!((position - 3.5).abs() < 0.3);
+        }
+        _ => unreachable!(),
+    }
+
+    // The next file starts from the beginning: `start` is per file.
+    p.load(clip.to_str().unwrap(), LoadOptions { paused: true, ..Default::default() }).unwrap();
+    wait_event(&rx, "file loaded", |e| matches!(e, PlayerEvent::FileLoaded { .. }));
+    let s = wait_state(&rx, "start at 0", |s| s.duration.is_some());
+    assert!(s.position < 0.2, "position {}", s.position);
+}
+
+#[test]
+fn reports_unplayable_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let bogus = dir.path().join("broken.mkv");
+    std::fs::write(&bogus, b"this is not a video").unwrap();
+    let (p, rx) = player(dir.path());
+    p.load(bogus.to_str().unwrap(), LoadOptions::default()).unwrap();
+    match wait_event(&rx, "error", |e| matches!(e, PlayerEvent::Ended { .. })) {
+        PlayerEvent::Ended { reason, location, .. } => {
+            assert_eq!(reason, EndReason::Error);
+            assert!(location.ends_with("broken.mkv"));
+        }
+        _ => unreachable!(),
+    }
+    assert!(p.load("  ", LoadOptions::default()).is_err());
+    // The player still works afterwards.
+    assert!(p.is_alive());
+}
+
+#[test]
+fn plays_audio_only_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("song.flac");
+    let ok = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=2", "-metadata", "title=Test Tone"])
+        .arg(&song)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let (p, rx) = player(dir.path());
+    p.load(song.to_str().unwrap(), LoadOptions::default()).unwrap();
+    let s = wait_state(&rx, "audio loaded", |s| {
+        s.duration.is_some() && !s.tracks.is_empty() && s.media_title.as_deref() == Some("Test Tone")
+    });
+    assert!(!s.has_video);
+    wait_event(&rx, "end", |e| matches!(e, PlayerEvent::Ended { reason: EndReason::Eof, .. }));
+}

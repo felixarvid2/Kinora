@@ -1,0 +1,128 @@
+//! SQLite storage for Kinora.
+//!
+//! [`Database`] owns a connection pool and exposes typed operations grouped by
+//! area (settings, libraries, playback, ...). Schema changes are embedded
+//! migrations in `migrations/`, applied automatically on open.
+
+mod backup;
+mod error;
+mod libraries;
+mod models;
+mod playback;
+mod settings;
+
+use std::path::Path;
+use std::str::FromStr;
+use std::time::Duration;
+
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
+
+pub use error::{DbError, DbResult};
+pub use models::*;
+pub use playback::PositionUpdate;
+
+/// The local user that exists in every database.
+pub const LOCAL_USER_ID: i64 = 1;
+
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Handle to the library database. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct Database {
+    pool: SqlitePool,
+}
+
+impl Database {
+    /// Open (creating if needed) the database at `path` and apply migrations.
+    pub async fn open(path: &Path) -> DbResult<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
+        let pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await?;
+        Self::from_pool(pool).await
+    }
+
+    /// A private in-memory database, for tests.
+    pub async fn open_in_memory() -> DbResult<Self> {
+        let options = SqliteConnectOptions::from_str("sqlite::memory:")?.foreign_keys(true);
+        // One connection: every in-memory connection would be its own database.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(options)
+            .await?;
+        Self::from_pool(pool).await
+    }
+
+    async fn from_pool(pool: SqlitePool) -> DbResult<Self> {
+        MIGRATOR.run(&pool).await?;
+        tracing::debug!("database migrations applied");
+        Ok(Self { pool })
+    }
+
+    /// The underlying pool, for crates that need queries this crate does not offer.
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    /// Latest applied schema version.
+    pub async fn schema_version(&self) -> DbResult<i64> {
+        let v: Option<i64> = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(v.unwrap_or(0))
+    }
+
+    /// Close every connection, waiting for them to finish.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+/// Current time as Unix seconds.
+pub(crate) fn now() -> i64 {
+    time::OffsetDateTime::now_utc().unix_timestamp()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn migrations_apply_on_fresh_database() {
+        let db = Database::open_in_memory().await.unwrap();
+        assert_eq!(db.schema_version().await.unwrap(), 1);
+        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(db.pool()).await.unwrap();
+        assert_eq!(users, 1);
+    }
+
+    #[tokio::test]
+    async fn opens_file_database_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lib.db");
+        Database::open(&path).await.unwrap().close().await;
+        let db = Database::open(&path).await.unwrap();
+        assert_eq!(db.schema_version().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn full_text_search_is_available() {
+        let db = Database::open_in_memory().await.unwrap();
+        let lib = db.create_library("Movies", kinora_core::LibraryKind::Movies).await.unwrap();
+        sqlx::query("INSERT INTO media_items (library_id, kind, title, sort_title, overview, added_at, updated_at) VALUES (?, 'movie', 'Amélie', 'amelie', 'A Parisian waitress', 0, 0)")
+            .bind(lib.id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let hits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items_fts WHERE media_items_fts MATCH 'amelie'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(hits, 1, "diacritics are folded");
+    }
+}

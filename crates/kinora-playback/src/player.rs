@@ -1,0 +1,576 @@
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use kinora_core::settings::HwDecode;
+use libmpv2::events::{Event, PropertyData};
+use libmpv2::{Format, Mpv, SetData};
+
+use crate::error::describe;
+use crate::state::{EndReason, PlaybackSnapshot, PlayerEvent, parse_audio_devices, parse_chapters, parse_tracks};
+use crate::{PlaybackError, PlaybackResult, PlayerConfig, VideoSurface};
+
+/// How often state updates are sent while only the position changes.
+const STATE_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Per-file choices applied when a file is loaded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LoadOptions {
+    /// Start position in seconds.
+    pub start: Option<f64>,
+    pub paused: bool,
+    /// mpv track ids to select; `Some(None)` turns the track type off.
+    pub audio_track: Option<Option<i64>>,
+    pub subtitle_track: Option<Option<i64>>,
+    pub subtitle_delay: f64,
+    pub audio_delay: f64,
+    /// Subtitle files to add to this file.
+    pub external_subtitles: Vec<String>,
+}
+
+/// Picture adjustments and simple video filters.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoAdjustments {
+    /// -100..=100 each; 0 is neutral.
+    pub brightness: i64,
+    pub contrast: i64,
+    pub saturation: i64,
+    pub gamma: i64,
+    pub hue: i64,
+    pub deinterlace: bool,
+    /// Clockwise rotation in degrees: 0, 90, 180 or 270.
+    pub rotate: i64,
+    pub flip_horizontal: bool,
+}
+
+struct Pending {
+    location: String,
+    options: LoadOptions,
+}
+
+struct Shared {
+    stop: AtomicBool,
+    alive: AtomicBool,
+    snapshot: Mutex<PlaybackSnapshot>,
+    queue: Mutex<VecDeque<Pending>>,
+}
+
+/// A libmpv player instance. All methods are thread-safe.
+pub struct Player {
+    mpv: Arc<Mpv>,
+    shared: Arc<Shared>,
+    surface: VideoSurface,
+    screenshot_dir: PathBuf,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Player {
+    /// Create a player. `sink` receives every [`PlayerEvent`] on the
+    /// player's event thread; it must not block for long.
+    pub fn new(config: PlayerConfig, sink: impl Fn(PlayerEvent) + Send + 'static) -> PlaybackResult<Self> {
+        let options = config.mpv_options();
+        let mpv = Mpv::with_initializer(|init| {
+            for (name, value) in &options {
+                if let Err(e) = init.set_option(name, value.as_str()) {
+                    // An option a given mpv build lacks must not stop playback.
+                    tracing::warn!(option = name, %value, error = %describe(&e), "mpv ignored an option");
+                }
+            }
+            Ok(())
+        })
+        .map_err(|e| PlaybackError::Init(describe(&e)))?;
+
+        if config.surface == VideoSurface::OwnWindow {
+            // Closing mpv's window or pressing q must stop playback, not shut
+            // the player core down.
+            for key in ["q", "Q", "CLOSE_WIN"] {
+                let _ = mpv.command("keybind", &[key, "stop"]);
+            }
+        }
+
+        for (name, format) in OBSERVED {
+            mpv.observe_property(name, *format, 0).map_err(|e| PlaybackError::Init(describe(&e)))?;
+        }
+
+        let mpv = Arc::new(mpv);
+        let shared = Arc::new(Shared {
+            stop: AtomicBool::new(false),
+            alive: AtomicBool::new(true),
+            snapshot: Mutex::new(PlaybackSnapshot {
+                idle: true,
+                volume: config.volume as f64,
+                speed: config.speed,
+                aspect_override: "no".into(),
+                audio_device: config.audio_device.clone(),
+                ..Default::default()
+            }),
+            queue: Mutex::new(VecDeque::new()),
+        });
+        let thread = std::thread::Builder::new()
+            .name("mpv-events".into())
+            .spawn({
+                let mpv = Arc::clone(&mpv);
+                let shared = Arc::clone(&shared);
+                move || event_loop(&mpv, &shared, &sink)
+            })
+            .map_err(|e| PlaybackError::Init(e.to_string()))?;
+
+        tracing::info!(surface = ?config.surface, hwdec = config.hwdec.as_mpv(), "mpv player created");
+        Ok(Self { mpv, shared, surface: config.surface, screenshot_dir: config.screenshot_dir, thread: Some(thread) })
+    }
+
+    pub fn surface(&self) -> VideoSurface {
+        self.surface
+    }
+
+    /// False once the mpv core has shut down; create a new player then.
+    pub fn is_alive(&self) -> bool {
+        self.shared.alive.load(Ordering::Acquire)
+    }
+
+    /// The latest known state.
+    pub fn snapshot(&self) -> PlaybackSnapshot {
+        lock(&self.shared.snapshot).clone()
+    }
+
+    /// Replace whatever is playing with `location` (a path or URL).
+    pub fn load(&self, location: &str, options: LoadOptions) -> PlaybackResult<()> {
+        if location.trim().is_empty() {
+            return Err(PlaybackError::Invalid("empty location".into()));
+        }
+        self.ensure_alive()?;
+        let start = options.start.filter(|s| *s > 0.0).map_or("none".to_string(), |s| format!("{s:.3}"));
+        self.set("start", start.as_str())?;
+        self.set("pause", options.paused)?;
+        lock(&self.shared.queue).push_back(Pending { location: location.to_string(), options });
+        if let Err(e) = self.command("loadfile", &[location, "replace"]) {
+            lock(&self.shared.queue).pop_back();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn play(&self) -> PlaybackResult<()> {
+        self.set("pause", false)
+    }
+
+    pub fn pause(&self) -> PlaybackResult<()> {
+        self.set("pause", true)
+    }
+
+    pub fn toggle_pause(&self) -> PlaybackResult<()> {
+        self.command("cycle", &["pause"])
+    }
+
+    pub fn stop(&self) -> PlaybackResult<()> {
+        self.command("stop", &[])
+    }
+
+    /// Seek to an absolute position in seconds.
+    pub fn seek_to(&self, seconds: f64) -> PlaybackResult<()> {
+        self.command("seek", &[&format!("{:.3}", seconds.max(0.0)), "absolute"])
+    }
+
+    /// Seek relative to the current position.
+    pub fn seek_by(&self, seconds: f64) -> PlaybackResult<()> {
+        self.command("seek", &[&format!("{seconds:.3}"), "relative"])
+    }
+
+    pub fn frame_step(&self) -> PlaybackResult<()> {
+        self.command("frame-step", &[])
+    }
+
+    pub fn frame_back_step(&self) -> PlaybackResult<()> {
+        self.command("frame-back-step", &[])
+    }
+
+    pub fn set_volume(&self, volume: f64) -> PlaybackResult<()> {
+        self.set("volume", volume.clamp(0.0, 150.0))
+    }
+
+    pub fn set_muted(&self, muted: bool) -> PlaybackResult<()> {
+        self.set("mute", muted)
+    }
+
+    pub fn set_speed(&self, speed: f64) -> PlaybackResult<()> {
+        if !(0.1..=8.0).contains(&speed) {
+            return Err(PlaybackError::Invalid("speed must be between 0.1 and 8".into()));
+        }
+        self.set("speed", speed)
+    }
+
+    /// Select an audio track by mpv id, or `None` for no audio.
+    pub fn set_audio_track(&self, id: Option<i64>) -> PlaybackResult<()> {
+        self.set("aid", track_value(id).as_str())
+    }
+
+    /// Select a subtitle track by mpv id, or `None` to hide subtitles.
+    pub fn set_subtitle_track(&self, id: Option<i64>) -> PlaybackResult<()> {
+        self.set("sid", track_value(id).as_str())
+    }
+
+    /// Load an external subtitle file and select it.
+    pub fn add_subtitle(&self, path: &str) -> PlaybackResult<()> {
+        self.command("sub-add", &[path, "select"])
+    }
+
+    /// Subtitle delay in seconds (positive shows subtitles later).
+    pub fn set_subtitle_delay(&self, seconds: f64) -> PlaybackResult<()> {
+        self.set("sub-delay", seconds)
+    }
+
+    /// Audio delay in seconds (positive plays audio later).
+    pub fn set_audio_delay(&self, seconds: f64) -> PlaybackResult<()> {
+        self.set("audio-delay", seconds)
+    }
+
+    pub fn set_chapter(&self, index: i64) -> PlaybackResult<()> {
+        self.set("chapter", index)
+    }
+
+    /// Move `delta` chapters forward (or back when negative).
+    pub fn step_chapter(&self, delta: i64) -> PlaybackResult<()> {
+        self.command("add", &["chapter", &delta.to_string()])
+    }
+
+    /// Set the A point, then the B point, then clear the loop.
+    pub fn cycle_ab_loop(&self) -> PlaybackResult<()> {
+        self.command("ab-loop", &[])
+    }
+
+    pub fn clear_ab_loop(&self) -> PlaybackResult<()> {
+        self.set("ab-loop-a", "no")?;
+        self.set("ab-loop-b", "no")
+    }
+
+    /// Save a PNG of the current frame to the screenshot folder; returns its path.
+    pub fn screenshot(&self, with_subtitles: bool) -> PlaybackResult<PathBuf> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or_default();
+        let path = self.screenshot_dir.join(format!("kinora-{stamp}.png"));
+        let path_str = path.to_str().ok_or_else(|| PlaybackError::Invalid("screenshot path is not UTF-8".into()))?;
+        self.command("screenshot-to-file", &[path_str, if with_subtitles { "subtitles" } else { "video" }])?;
+        Ok(path)
+    }
+
+    /// Aspect ratio override such as `16:9`, `4:3`, `2.35:1`, or `no` for the file's own.
+    pub fn set_aspect(&self, aspect: &str) -> PlaybackResult<()> {
+        let valid = aspect == "no"
+            || aspect.split_once(':').is_some_and(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok())
+            || aspect.parse::<f64>().is_ok_and(|v| v > 0.0);
+        if !valid {
+            return Err(PlaybackError::Invalid(format!("{aspect} is not an aspect ratio")));
+        }
+        self.set("video-aspect-override", if aspect == "no" { "-1" } else { aspect })
+    }
+
+    pub fn set_audio_device(&self, name: &str) -> PlaybackResult<()> {
+        self.set("audio-device", name)
+    }
+
+    /// Fullscreen for mpv's own window (embedded surfaces follow the app window).
+    pub fn set_fullscreen(&self, fullscreen: bool) -> PlaybackResult<()> {
+        self.set("fullscreen", fullscreen)
+    }
+
+    /// Keep mpv's window above other windows (a simple picture-in-picture).
+    pub fn set_on_top(&self, on_top: bool) -> PlaybackResult<()> {
+        self.set("ontop", on_top)
+    }
+
+    pub fn set_hwdec(&self, hwdec: HwDecode) -> PlaybackResult<()> {
+        self.set("hwdec", hwdec.as_mpv())
+    }
+
+    pub fn set_video_adjustments(&self, a: &VideoAdjustments) -> PlaybackResult<()> {
+        if ![0, 90, 180, 270].contains(&a.rotate) {
+            return Err(PlaybackError::Invalid("rotation must be 0, 90, 180 or 270".into()));
+        }
+        for (name, value) in [
+            ("brightness", a.brightness),
+            ("contrast", a.contrast),
+            ("saturation", a.saturation),
+            ("gamma", a.gamma),
+            ("hue", a.hue),
+        ] {
+            self.set(name, value.clamp(-100, 100))?;
+        }
+        self.set("deinterlace", a.deinterlace)?;
+        self.set("video-rotate", a.rotate)?;
+        let vf = if a.flip_horizontal { "lavfi=[hflip]" } else { "" };
+        self.set("vf", vf)
+    }
+
+    fn ensure_alive(&self) -> PlaybackResult<()> {
+        if self.is_alive() { Ok(()) } else { Err(PlaybackError::ShutDown) }
+    }
+
+    fn command(&self, name: &str, args: &[&str]) -> PlaybackResult<()> {
+        self.ensure_alive()?;
+        self.mpv.command(name, args).map_err(|e| PlaybackError::Command {
+            command: std::iter::once(name).chain(args.iter().copied()).collect::<Vec<_>>().join(" "),
+            message: describe(&e),
+        })
+    }
+
+    fn set<T: SetData + std::fmt::Debug + Clone>(&self, name: &str, value: T) -> PlaybackResult<()> {
+        self.ensure_alive()?;
+        let shown = format!("{value:?}");
+        self.mpv
+            .set_property(name, value)
+            .map_err(|e| PlaybackError::Command { command: format!("set {name} {shown}"), message: describe(&e) })
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn track_value(id: Option<i64>) -> String {
+    id.map_or_else(|| "no".to_string(), |i| i.to_string())
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+const OBSERVED: &[(&str, Format)] = &[
+    ("pause", Format::Flag),
+    ("idle-active", Format::Flag),
+    ("paused-for-cache", Format::Flag),
+    ("demuxer-cache-duration", Format::Double),
+    ("time-pos", Format::Double),
+    ("duration", Format::Double),
+    ("volume", Format::Double),
+    ("mute", Format::Flag),
+    ("speed", Format::Double),
+    ("track-list", Format::String),
+    ("aid", Format::String),
+    ("sid", Format::String),
+    ("vid", Format::String),
+    ("sub-delay", Format::Double),
+    ("audio-delay", Format::Double),
+    ("chapter-list", Format::String),
+    ("chapter", Format::Int64),
+    ("ab-loop-a", Format::String),
+    ("ab-loop-b", Format::String),
+    ("fullscreen", Format::Flag),
+    ("ontop", Format::Flag),
+    ("hwdec-current", Format::String),
+    ("video-codec", Format::String),
+    ("video-params/w", Format::Int64),
+    ("video-params/h", Format::Int64),
+    ("video-aspect-override", Format::String),
+    ("audio-device", Format::String),
+    ("audio-device-list", Format::String),
+    ("media-title", Format::String),
+];
+
+fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
+    let mut current: Option<(String, LoadOptions)> = None;
+    let mut dirty = false;
+    let mut urgent = false;
+    let mut last_emit = Instant::now() - STATE_INTERVAL;
+
+    while !shared.stop.load(Ordering::Acquire) {
+        match mpv.wait_event(0.05) {
+            None => {}
+            Some(Ok(Event::PropertyChange { name, change, .. })) => {
+                let mut s = lock(&shared.snapshot);
+                urgent |= apply_property(&mut s, name, &change);
+                dirty = true;
+            }
+            Some(Ok(Event::StartFile)) => {
+                current = lock(&shared.queue).pop_front().map(|p| (p.location, p.options));
+                let mut s = lock(&shared.snapshot);
+                s.location = current.as_ref().map(|(l, _)| l.clone());
+                s.position = 0.0;
+                s.duration = None;
+                dirty = true;
+                urgent = true;
+            }
+            Some(Ok(Event::FileLoaded)) => {
+                if let Some((location, options)) = &current {
+                    apply_load_options(mpv, options);
+                    sink(PlayerEvent::FileLoaded { location: location.clone() });
+                }
+                // `start` applies to this file only.
+                let _ = mpv.set_property("start", "none");
+            }
+            Some(Ok(Event::EndFile(reason))) => {
+                end_file(shared, sink, current.take(), EndReason::from_mpv(reason), None);
+                dirty = true;
+                urgent = true;
+            }
+            // libmpv2 reports a failed file as an error instead of an EndFile
+            // event; this player issues no async requests, so an error event
+            // always means the current file could not be played.
+            Some(Err(e)) => {
+                let message = describe(&e);
+                tracing::warn!(error = %message, "playback error");
+                end_file(shared, sink, current.take(), EndReason::Error, Some(message));
+                dirty = true;
+                urgent = true;
+            }
+            Some(Ok(Event::Shutdown)) => {
+                shared.alive.store(false, Ordering::Release);
+                end_file(shared, sink, current.take(), EndReason::Quit, None);
+                sink(PlayerEvent::Shutdown);
+                tracing::info!("mpv core shut down");
+                return;
+            }
+            Some(Ok(_)) => {}
+        }
+        if dirty && (urgent || last_emit.elapsed() >= STATE_INTERVAL) {
+            sink(PlayerEvent::State(lock(&shared.snapshot).clone()));
+            dirty = false;
+            urgent = false;
+            last_emit = Instant::now();
+        }
+    }
+}
+
+fn end_file(
+    shared: &Shared,
+    sink: &dyn Fn(PlayerEvent),
+    current: Option<(String, LoadOptions)>,
+    reason: EndReason,
+    error: Option<String>,
+) {
+    let Some((location, _)) = current else { return };
+    let (position, duration) = {
+        let mut s = lock(&shared.snapshot);
+        let out = (s.position, s.duration);
+        s.location = None;
+        s.tracks.clear();
+        s.chapters.clear();
+        out
+    };
+    sink(PlayerEvent::Ended { location, reason, position, duration, error });
+}
+
+fn apply_load_options(mpv: &Mpv, o: &LoadOptions) {
+    let set = |name: &str, value: String| {
+        if let Err(e) = mpv.set_property(name, value.as_str()) {
+            tracing::warn!(property = name, %value, error = %describe(&e), "could not restore playback option");
+        }
+    };
+    for path in &o.external_subtitles {
+        if let Err(e) = mpv.command("sub-add", &[path, "auto"]) {
+            tracing::warn!(%path, error = %describe(&e), "could not add subtitle");
+        }
+    }
+    if let Some(aid) = o.audio_track {
+        set("aid", track_value(aid));
+    }
+    if let Some(sid) = o.subtitle_track {
+        set("sid", track_value(sid));
+    }
+    set("sub-delay", o.subtitle_delay.to_string());
+    set("audio-delay", o.audio_delay.to_string());
+}
+
+/// mpv reports the aspect override as a decimal (`-1.000000` when unset);
+/// show the familiar ratio names where possible.
+fn aspect_label(raw: &str) -> String {
+    const KNOWN: [(&str, f64); 7] =
+        [("16:9", 16.0 / 9.0), ("4:3", 4.0 / 3.0), ("21:9", 21.0 / 9.0), ("2.35:1", 2.35), ("2.39:1", 2.39), ("1.85:1", 1.85), ("1:1", 1.0)];
+    match raw.parse::<f64>() {
+        Ok(v) if v > 0.0 => KNOWN
+            .iter()
+            .find(|(_, r)| (r - v).abs() < 0.005)
+            .map_or_else(|| format!("{v:.3}"), |(name, _)| name.to_string()),
+        Ok(_) => "no".into(),
+        Err(_) if raw.contains(':') => raw.to_string(),
+        Err(_) => "no".into(),
+    }
+}
+
+/// Update the snapshot; returns true for changes the UI should see at once.
+fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: &PropertyData<'_>) -> bool {
+    let flag = || matches!(change, PropertyData::Flag(true));
+    let double = || match change {
+        PropertyData::Double(v) => Some(*v),
+        _ => None,
+    };
+    let int = || match change {
+        PropertyData::Int64(v) => Some(*v),
+        _ => None,
+    };
+    let text = || match change {
+        PropertyData::Str(v) | PropertyData::OsdStr(v) => Some(*v),
+        _ => None,
+    };
+    let track_id = || text().and_then(|v| v.parse::<i64>().ok());
+    let loop_point = || text().and_then(|v| v.parse::<f64>().ok());
+    match name {
+        "time-pos" => {
+            // Keep the last position when the file unloads, for resume points.
+            if let Some(v) = double() {
+                s.position = v;
+            }
+            return false;
+        }
+        "demuxer-cache-duration" => {
+            s.cache_seconds = double();
+            return false;
+        }
+        "pause" => s.paused = flag(),
+        "idle-active" => s.idle = flag(),
+        "paused-for-cache" => s.buffering = flag(),
+        "duration" => s.duration = double(),
+        "volume" => s.volume = double().unwrap_or(s.volume),
+        "mute" => s.muted = flag(),
+        "speed" => s.speed = double().unwrap_or(s.speed),
+        "track-list" => s.tracks = text().map(parse_tracks).unwrap_or_default(),
+        "aid" => s.audio_track = track_id(),
+        "sid" => s.subtitle_track = track_id(),
+        "vid" => {
+            s.video_track = track_id();
+            s.has_video = s.video_track.is_some();
+        }
+        "sub-delay" => s.subtitle_delay = double().unwrap_or(0.0),
+        "audio-delay" => s.audio_delay = double().unwrap_or(0.0),
+        "chapter-list" => s.chapters = text().map(parse_chapters).unwrap_or_default(),
+        "chapter" => s.chapter = int().filter(|c| *c >= 0),
+        "ab-loop-a" => s.ab_loop_a = loop_point(),
+        "ab-loop-b" => s.ab_loop_b = loop_point(),
+        "fullscreen" => s.fullscreen = flag(),
+        "ontop" => s.on_top = flag(),
+        "hwdec-current" => s.hwdec = text().filter(|v| !v.is_empty() && *v != "no").map(String::from),
+        "video-codec" => s.video_codec = text().map(String::from),
+        "video-params/w" => s.width = int(),
+        "video-params/h" => s.height = int(),
+        "video-aspect-override" => s.aspect_override = aspect_label(text().unwrap_or("no")),
+        "audio-device" => s.audio_device = text().unwrap_or("auto").to_string(),
+        "audio-device-list" => s.audio_devices = text().map(parse_audio_devices).unwrap_or_default(),
+        "media-title" => s.media_title = text().map(String::from),
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::aspect_label;
+
+    #[test]
+    fn aspect_labels() {
+        assert_eq!(aspect_label("-1.000000"), "no");
+        assert_eq!(aspect_label("1.777778"), "16:9");
+        assert_eq!(aspect_label("1.333333"), "4:3");
+        assert_eq!(aspect_label("1.600000"), "1.600");
+        assert_eq!(aspect_label("no"), "no");
+    }
+}
