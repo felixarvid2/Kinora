@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { ChevronRight, File, Folder, FolderOpen, Globe, KeyRound, Link2, ListVideo, Play, Plus, Server, Trash2 } from "lucide-react";
-import { Button, Card, EmptyState, IconButton, PageHeader, Section, TextInput } from "@/components/ui";
+import { ChevronRight, File, Folder, FolderOpen, Globe, KeyRound, LibraryBig, Link2, ListVideo, Play, Plus, Server, Trash2 } from "lucide-react";
+import { Button, Card, EmptyState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { backend } from "@/services/backend";
 import { usePlayer } from "@/stores/player";
 import { toast } from "@/stores/toasts";
 import { relativeTime } from "@/lib/format";
 import { formatBytes } from "@/lib/items";
-import type { HistoryEntry, NetworkListing, NetworkSource } from "@/types/api";
+import { useLibraries } from "@/stores/libraries";
+import { LIBRARY_KINDS } from "@/pages/Settings";
+import type { HistoryEntry, LibraryKind, NetworkListing, NetworkSource } from "@/types/api";
 
 const PROTOCOLS = ["http://", "https://", "rtsp://", "rtmp://", "ftp://", "smb://", "udp://"];
 
@@ -290,6 +292,7 @@ export function NetworkBrowserPage() {
   const path = params.get("path") ?? "";
   const [listing, setListing] = useState<NetworkListing | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -326,10 +329,17 @@ export function NetworkBrowserPage() {
         title={title}
         subtitle={listing?.location}
         actions={
-          playable.length > 0 && (
-            <Button variant="primary" icon={ListVideo} onClick={() => void playFrom(playable[0]!.location)}>
-              Play folder ({playable.length})
-            </Button>
+          listing && (
+            <>
+              <Button icon={LibraryBig} onClick={() => setAdding(true)}>
+                Add to library
+              </Button>
+              {playable.length > 0 && (
+                <Button variant="primary" icon={ListVideo} onClick={() => void playFrom(playable[0]!.location)}>
+                  Play folder ({playable.length})
+                </Button>
+              )}
+            </>
           )
         }
       />
@@ -389,6 +399,90 @@ export function NetworkBrowserPage() {
           })}
         </ul>
       )}
+      {listing && <AddToLibraryDialog open={adding} location={listing.location} folderName={crumbs[crumbs.length - 1] ?? listing.source.name} onClose={() => setAdding(false)} />}
     </>
+  );
+}
+
+const NEW = "new";
+
+function AddToLibraryDialog({ open, location, folderName, onClose }: { open: boolean; location: string; folderName: string; onClose: () => void }) {
+  const { libraries, refresh } = useLibraries();
+  const [target, setTarget] = useState<string>(NEW);
+  const [kind, setKind] = useState<LibraryKind>("movies");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!open) return;
+    void refresh();
+    setName("");
+    // A folder named like a library kind suggests it.
+    const guess = LIBRARY_KINDS.find((k) => k.label.toLowerCase().startsWith(folderName.toLowerCase().slice(0, 4)));
+    setKind(guess?.value ?? "movies");
+  }, [open, folderName, refresh]);
+
+  useEffect(() => {
+    if (open) setTarget(libraries[0] ? String(libraries[0].id) : NEW);
+  }, [open, libraries]);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      let id = Number(target);
+      if (target === NEW) {
+        const lib = await backend.createLibrary(name.trim() || folderName, kind);
+        id = lib.id;
+      }
+      await backend.addLibraryFolder(id, location);
+      await refresh();
+      toast.success(`Added ${location} to the library. Scanning…`);
+      onClose();
+      navigate("/settings/libraries");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      title="Add this folder to a library"
+      onClose={onClose}
+      footer={
+        <Button variant="primary" onClick={() => void save()} disabled={busy}>
+          {busy ? "Adding…" : "Add folder"}
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        <p className="truncate font-mono text-xs text-muted">{location}</p>
+        <Labelled label="Library">
+          <Select
+            label="Library"
+            value={target}
+            onChange={setTarget}
+            options={[...libraries.map((l) => ({ value: String(l.id), label: l.name })), { value: NEW, label: "New library…" }]}
+          />
+        </Labelled>
+        {target === NEW && (
+          <div className="grid grid-cols-2 gap-3">
+            <Labelled label="Name">
+              <TextInput aria-label="Library name" value={name} onChange={(e) => setName(e.target.value)} placeholder={folderName} className="w-full" />
+            </Labelled>
+            <Labelled label="Type">
+              <Select label="Library type" value={kind} onChange={setKind} options={LIBRARY_KINDS} />
+            </Labelled>
+          </div>
+        )}
+        <p className="text-xs leading-relaxed text-muted">
+          Network folders are rescanned on a schedule (Settings → Libraries). While the share is offline, its items stay in the
+          library, marked missing.
+        </p>
+      </div>
+    </Dialog>
   );
 }

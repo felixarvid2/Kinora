@@ -105,8 +105,9 @@ This crate turns folders into database rows.
   6. Optionally extract thumbnails for videos that still have none.
 
   If a folder cannot be reached at all (an unplugged drive), its files are marked missing instead of deleted. Watch state survives a drive being offline.
+- **Folders on network shares** (`smb://…`) are walked through `ScanOptions.remote`, a `RemoteFs` the app provides (`SmbFs` from `kinora-network`). ffprobe and ffmpeg read media through the stream proxy, and `remote.rs` copies NFO, image and subtitle files into a local mirror, so steps 5–6 and NFO reading work unchanged ([TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)). An offline share is handled like an unplugged drive.
 - **Scans report progress** through a callback (`ScanEvent::Started/Progress/Finished`) and can be cancelled with an `AtomicBool`.
-- **`LibraryWatcher`** wraps `notify-debouncer-full`. After 5 s of quiet it reports which libraries changed, and the app rescans them. Only local paths are watched; network shares will get periodic rescans instead (phase 5).
+- **`LibraryWatcher`** wraps `notify-debouncer-full`. After 5 s of quiet it reports which libraries changed, and the app rescans them. Only local paths are watched; libraries with folders on network shares are rescanned on a schedule instead.
 
 ### `kinora-metadata`
 

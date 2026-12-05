@@ -301,6 +301,46 @@ try {
     await sleep(1500);
     results.smbResumedAt = (await invoke("player_state", {})).ok?.position;
     await invoke("player_command", { command: { type: "stop" } });
+    // A library on the share: added from the folder listing, scanned
+    // through the stream proxy, NFO files and poster.jpg read from the
+    // mirror, and played from the library.
+    const waitScans = async () => {
+      for (let i = 0; i < 60; i++) {
+        const r = await invoke("running_scans", {});
+        if (r.ok && r.ok.length === 0 && i > 2) break;
+        await sleep(500);
+      }
+    };
+    const sourceId = results.smbRoute.split("/").pop();
+    await go(`#/network/${sourceId}?path=Movies`);
+    await exec(`[...document.querySelectorAll("main button")].find(b=>b.innerText.includes("Add to library")).click(); arguments[0]()`);
+    await sleep(500);
+    await exec(`const s=document.querySelector('dialog[open] select[aria-label="Library"]'); const set=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set; set.call(s,"new"); s.dispatchEvent(new Event("change",{bubbles:true})); arguments[0]()`);
+    await sleep(300);
+    await exec(`const i=document.querySelector('dialog[open] input[aria-label="Library name"]'); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set; set.call(i,"Share films"); i.dispatchEvent(new Event("input",{bubbles:true})); arguments[0]()`);
+    await shot("network-add-to-library");
+    await exec(`[...document.querySelectorAll("dialog[open] button")].find(b=>b.innerText.trim()==="Add folder").click(); arguments[0]()`);
+    await sleep(2000);
+    await waitScans();
+    const shareLib = (await invoke("list_libraries", {})).ok.find((l) => l.name === "Share films");
+    results.smbLibraryFolders = shareLib?.folders.map((f) => f.path);
+    const shareItems = (await invoke("list_items", { query: { libraryId: shareLib.id, kinds: ["movie"] } })).ok ?? [];
+    results.smbLibraryItems = shareItems.map((i) => `${i.title}|${i.missing}|${(i.poster ?? "").split("/").slice(0, 3).join("/")}`).sort();
+    const paperShare = shareItems.find((i) => /Paper/.test(i.title));
+    const paperDetailShare = paperShare && (await invoke("item_detail", { id: paperShare.id })).ok;
+    results.smbLibraryNfo = paperDetailShare?.overview;
+    results.smbLibraryFile = paperDetailShare?.files?.[0] && { path: paperDetailShare.files[0].path, durationMs: paperDetailShare.files[0].durationMs, height: paperDetailShare.files[0].height };
+    await go("#/settings/libraries");
+    results.smbSettingsText = await text();
+    await shot("network-library-settings");
+    await invoke("play_item", { id: paperShare.id, resume: false });
+    for (let i = 0; i < 30; i++) {
+      results.smbLibraryPlayer = (await invoke("player_state", {})).ok;
+      if (results.smbLibraryPlayer?.duration && results.smbLibraryPlayer.position > 0.3) break;
+      await sleep(300);
+    }
+    await invoke("player_command", { command: { type: "stop" } });
+    await sleep(800);
     // The password is in the keychain, not in Kinora's files or logs.
     const fs = await import("node:fs");
     const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
@@ -313,6 +353,11 @@ try {
     await invoke("remove_network_source", { id: sources[0].id });
     results.smbKeychainAfter = /secret = /.test(secrets());
     results.smbSourcesAfter = (await invoke("network_sources", {})).ok?.length;
+    // Without its location the share cannot be read: a rescan keeps the
+    // items (with their metadata) and marks them missing.
+    await invoke("scan_library", { id: shareLib.id });
+    await waitScans();
+    results.smbOffline = ((await invoke("list_items", { query: { libraryId: shareLib.id, kinds: ["movie"] } })).ok ?? []).map((i) => `${i.title}|${i.missing}|${!!i.overview || !!i.poster}`).sort();
   }
 } catch (e) {
   results.error = String(e);
@@ -377,5 +422,12 @@ if (process.env.KINORA_TEST_SMB) {
   if (results.smbPasswordInFiles?.length !== 0) fail(`the SMB password was written to ${results.smbPasswordInFiles}`);
   if (results.smbKeychainBefore !== true || results.smbKeychainAfter !== false) fail("the password was not kept in, or not removed from, the keychain");
   if (results.smbSources?.[0]?.credentialRef !== undefined || results.smbSourcesAfter !== 0) fail("network sources leaked the keychain reference or were not removed");
+  if (results.smbLibraryFolders?.join() !== `${process.env.KINORA_TEST_SMB.replace(/\/+$/, "")}/Movies`) fail("Add to library did not add the share folder");
+  if (results.smbLibraryItems?.length !== 2 || !results.smbLibraryItems.some((i) => /^Harbour Lights\|false\|cache\/artwork\/local$/.test(i)) || !results.smbLibraryItems.some((i) => /^Paper Satellites\|false/.test(i))) fail(`the share library did not list both movies with the local poster: ${results.smbLibraryItems}`);
+  if (results.smbLibraryNfo !== "Two amateur astronomers build a satellite out of paper & glue.") fail("the NFO file on the share was not applied");
+  if (!/^smb:\/\/.+\/Movies\/Paper\.Satellites/.test(results.smbLibraryFile?.path ?? "") || !(results.smbLibraryFile?.durationMs > 0) || !(results.smbLibraryFile?.height > 0)) fail("files on the share were not probed");
+  if (!/smb:\/\/.+\/Movies/.test(results.smbSettingsText ?? "")) fail("settings did not list the network folder");
+  if (!/^smb:\/\/.+Paper\.Satellites/.test(results.smbLibraryPlayer?.location ?? "") || !(results.smbLibraryPlayer?.position > 0)) fail("an item in the share library did not play");
+  if (results.smbOffline?.length !== 2 || !results.smbOffline.every((i) => /\|true\|true$/.test(i))) fail(`an unreachable share did not keep its items as missing: ${results.smbOffline}`);
 }
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

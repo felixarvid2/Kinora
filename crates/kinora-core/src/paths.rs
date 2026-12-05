@@ -54,6 +54,12 @@ impl AppPaths {
         self.root.join("cache").join("thumbnails")
     }
 
+    /// Local copies of the small files beside media on network shares
+    /// (NFO files, artwork, subtitles), one folder per library folder.
+    pub fn network_mirror(&self) -> PathBuf {
+        self.root.join("cache").join("network")
+    }
+
     /// Rolling log files.
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")

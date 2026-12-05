@@ -103,6 +103,21 @@ impl SmbPool {
             .map(|s| s.location.clone())
     }
 
+    /// The registered source that contains `location` (the one with the
+    /// longest path when several do), and the path below it.
+    pub fn resolve(&self, location: &SmbLocation) -> Option<(i64, String)> {
+        self.sources
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, s)| {
+                let rel = s.location.relative(location)?;
+                Some((s.location.path.len(), *id, rel))
+            })
+            .max_by_key(|(len, id, _)| (*len, -*id))
+            .map(|(_, id, rel)| (id, rel))
+    }
+
     fn slot(&self, id: i64) -> Result<(SmbSource, Arc<Mutex<Option<Session>>>)> {
         let source = self
             .sources

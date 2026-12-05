@@ -8,11 +8,13 @@
 //! ([`creds`]); the database only names the keychain entry.
 
 pub mod creds;
+pub mod fs;
 pub mod location;
 pub mod proxy;
 pub mod smb;
 
 pub use creds::{CredentialStore, KeyringStore, MemoryStore, new_reference};
+pub use fs::SmbFs;
 pub use location::SmbLocation;
 pub use proxy::StreamProxy;
 pub use smb::{Entry, SmbPool, SmbSource};

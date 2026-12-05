@@ -45,6 +45,7 @@ pub fn run() {
             app.manage(playback::PlaybackService::new());
             app.manage(library::LibraryService::default());
             start_library(app.handle().clone());
+            library::LibraryService::start_network_rescans(app.handle().clone());
             open_from_command_line(app.handle().clone());
             Ok(())
         })

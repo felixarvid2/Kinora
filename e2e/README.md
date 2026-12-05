@@ -22,8 +22,11 @@ then checks through the UI that these work:
   `scripts/samba-test-server.sh` starts: a wrong password is reported, the
   dialog tests and saves a location, the share is browsed, a file plays
   through the stream proxy and resumes by its `smb://` address, the password
-  is in the keychain and nowhere in the data folder, and removing the
-  location deletes the keychain entry. Run the driver and the test inside a
+  is in the keychain and nowhere in the data folder, a share folder added to
+  a new library is scanned (NFO plot, local poster, probed files) and plays,
+  and removing the location deletes the keychain entry and leaves the
+  library's items in place, marked missing. The share should hold the
+  fixture media (`cp -r "$E/media/." <share folder>`). Run the driver and the test inside a
   D-Bus session with an unlocked keyring, for example
   `dbus-run-session -- bash -c 'echo -n pw | gnome-keyring-daemon --unlock --components=secrets; …'`
 - the home page

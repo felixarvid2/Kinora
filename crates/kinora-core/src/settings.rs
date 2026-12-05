@@ -49,6 +49,12 @@ impl AppSettings {
                 "the resume threshold must be below the watched threshold".into(),
             ));
         }
+        let n = self.library.network_rescan_minutes;
+        if n != 0 && !(5..=1440).contains(&n) {
+            return Err(Error::InvalidSettings(
+                "network rescans run every 5 to 1440 minutes, or never (0)".into(),
+            ));
+        }
         if self.subtitles.font_scale <= 0.0 {
             return Err(Error::InvalidSettings(
                 "subtitle scale must be positive".into(),
@@ -210,6 +216,9 @@ pub struct LibrarySettings {
     pub scan_on_startup: bool,
     /// Generate thumbnails for videos without artwork.
     pub generate_thumbnails: bool,
+    /// Rescan libraries with folders on network shares this often
+    /// (minutes; 0 turns it off). Shares send no change notifications.
+    pub network_rescan_minutes: u32,
 }
 
 impl Default for LibrarySettings {
@@ -218,6 +227,7 @@ impl Default for LibrarySettings {
             watch_folders: true,
             scan_on_startup: false,
             generate_thumbnails: true,
+            network_rescan_minutes: 60,
         }
     }
 }
@@ -303,6 +313,11 @@ mod tests {
 
     #[test]
     fn rejects_bad_values() {
+        let mut n = AppSettings::default();
+        n.library.network_rescan_minutes = 2;
+        assert!(n.validate().is_err());
+        n.library.network_rescan_minutes = 0;
+        n.validate().unwrap();
         let mut s = AppSettings::default();
         s.playback.default_speed = 20.0;
         assert!(s.validate().is_err());

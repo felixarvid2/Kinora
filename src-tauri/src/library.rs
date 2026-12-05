@@ -9,6 +9,7 @@ use kinora_library::{LibraryWatcher, ScanEvent, ScanOptions, scan_library};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::metadata::MetadataService;
+use crate::network::NetworkService;
 use crate::{AppState, CommandError, CommandResult};
 
 pub const SCAN_EVENT: &str = "library://scan";
@@ -43,9 +44,18 @@ impl LibraryService {
         tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
             let generate_thumbnails = state.settings.read().await.library.generate_thumbnails;
+            let remote = match state.db.get_library(library_id).await {
+                Ok(l) => {
+                    app.state::<NetworkService>()
+                        .remote_for(&state.db, &l.folders)
+                        .await
+                }
+                Err(_) => None,
+            };
             let options = ScanOptions {
                 generate_thumbnails,
                 cancel,
+                remote,
             };
             let emitter = app.clone();
             let progress = move |event: ScanEvent| {
@@ -98,6 +108,48 @@ impl LibraryService {
         }
     }
 
+    /// Rescan libraries with folders on network shares every
+    /// `library.network_rescan_minutes`, counted from their last scan or
+    /// the last attempt (so an offline share is not retried every minute).
+    pub fn start_network_rescans(app: AppHandle) {
+        tauri::async_runtime::spawn(async move {
+            let mut attempted: HashMap<i64, i64> = HashMap::new();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                let state = app.state::<AppState>();
+                let minutes = state.settings.read().await.library.network_rescan_minutes;
+                if minutes == 0 {
+                    continue;
+                }
+                let Ok(libraries) = state.db.list_libraries().await else {
+                    continue;
+                };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() as i64);
+                let service = app.state::<LibraryService>();
+                let running = service.running_scans();
+                for lib in libraries {
+                    let remote: Vec<_> = lib
+                        .folders
+                        .iter()
+                        .filter(|f| kinora_core::remote::is_remote(&f.path))
+                        .collect();
+                    if remote.is_empty() || running.contains(&lib.id) {
+                        continue;
+                    }
+                    let scanned: Vec<Option<i64>> =
+                        remote.iter().map(|f| f.last_scanned_at).collect();
+                    if rescan_due(&scanned, attempted.get(&lib.id).copied(), now, minutes) {
+                        tracing::info!(library = %lib.name, "periodic rescan of a network library");
+                        attempted.insert(lib.id, now);
+                        service.start_scan(&app, lib.id);
+                    }
+                }
+            }
+        });
+    }
+
     pub fn running_scans(&self) -> Vec<i64> {
         self.scans
             .lock()
@@ -145,5 +197,50 @@ impl LibraryService {
             }
         });
         Ok(())
+    }
+}
+
+/// Whether a network library is due for its periodic rescan: `minutes`
+/// have passed since the oldest folder scan (a folder never scanned counts
+/// as due) and since the last attempt.
+pub(crate) fn rescan_due(
+    scanned: &[Option<i64>],
+    attempted: Option<i64>,
+    now: i64,
+    minutes: u32,
+) -> bool {
+    if minutes == 0 {
+        return false;
+    }
+    let oldest = scanned.iter().map(|s| s.unwrap_or(0)).min().unwrap_or(0);
+    let last = oldest.max(attempted.unwrap_or(0));
+    now - last >= i64::from(minutes) * 60
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rescan_due;
+
+    #[test]
+    fn network_rescans_wait_for_the_interval() {
+        let hour = 3600;
+        assert!(rescan_due(&[None], None, 10 * hour, 60), "never scanned");
+        assert!(!rescan_due(&[Some(9 * hour + 1)], None, 10 * hour, 60));
+        assert!(rescan_due(&[Some(9 * hour)], None, 10 * hour, 60));
+        // The oldest folder counts.
+        assert!(rescan_due(
+            &[Some(10 * hour), Some(8 * hour)],
+            None,
+            10 * hour,
+            60
+        ));
+        // An offline share is not retried until the interval passes again.
+        assert!(!rescan_due(
+            &[Some(hour)],
+            Some(10 * hour - 60),
+            10 * hour,
+            60
+        ));
+        assert!(!rescan_due(&[None], None, 10 * hour, 0), "turned off");
     }
 }

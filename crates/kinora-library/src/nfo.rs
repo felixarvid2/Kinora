@@ -213,8 +213,14 @@ fn signature(path: &Path) -> Option<String> {
 
 /// Find NFO files for a library and apply new or changed ones. Returns how
 /// many were applied.
-pub async fn apply_nfos(db: &Database, library_id: i64, roots: Vec<PathBuf>) -> DbResult<usize> {
-    let sources = db.artwork_sources(library_id).await?;
+pub async fn apply_nfos(
+    db: &Database,
+    library_id: i64,
+    roots: Vec<PathBuf>,
+    mirrors: &crate::remote::Mirrors,
+) -> DbResult<usize> {
+    let mut sources = db.artwork_sources(library_id).await?;
+    crate::remote::localise(&mut sources, mirrors);
     let found = tokio::task::spawn_blocking(move || {
         find_nfos(&sources, &roots)
             .into_iter()

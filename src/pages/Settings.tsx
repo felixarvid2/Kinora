@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { NavLink, useParams } from "react-router";
+import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
-import { FolderPlus, HardDrive, Plus, RefreshCw, Square, Trash2, X } from "lucide-react";
+import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
@@ -231,6 +231,32 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
   );
 }
 
+const RESCAN_OPTIONS = [
+  { value: "0", label: "Never" },
+  { value: "15", label: "Every 15 minutes" },
+  { value: "60", label: "Every hour" },
+  { value: "360", label: "Every 6 hours" },
+  { value: "1440", label: "Once a day" },
+];
+
+function ScanOptionsGroup() {
+  const lib = useSettings((x) => x.settings?.library);
+  const update = useSettings((x) => x.update);
+  if (!lib) return null;
+  const rescan = String(lib.network_rescan_minutes);
+  const options = RESCAN_OPTIONS.some((o) => o.value === rescan) ? RESCAN_OPTIONS : [...RESCAN_OPTIONS, { value: rescan, label: `Every ${rescan} minutes` }];
+  return (
+    <Group title="Scanning">
+      <Toggle label="Watch folders" description="Update libraries when files change on local disks." checked={lib.watch_folders} onChange={(v) => update((d) => void (d.library.watch_folders = v))} />
+      <Toggle label="Scan at start-up" description="Look for new and changed files in every library when Kinora starts." checked={lib.scan_on_startup} onChange={(v) => update((d) => void (d.library.scan_on_startup = v))} />
+      <Toggle label="Generate thumbnails" description="Take a still frame from videos that have no artwork." checked={lib.generate_thumbnails} onChange={(v) => update((d) => void (d.library.generate_thumbnails = v))} />
+      <Field label="Rescan network folders" description="Network shares do not report changes, so libraries with folders on them are rescanned on a schedule. While a share is offline its items stay, marked missing.">
+        <Select label="Rescan network folders" value={rescan} onChange={(v) => update((d) => void (d.library.network_rescan_minutes = Number(v)))} options={options} />
+      </Field>
+    </Group>
+  );
+}
+
 function LibrariesTab() {
   const { libraries, create, remove, addFolder, removeFolder } = useLibraries();
   const { running, lastReport, scan, cancel } = useScans();
@@ -247,6 +273,7 @@ function LibrariesTab() {
   };
   return (
     <>
+      <ScanOptionsGroup />
       <Card className="mb-6">
         <h2 className="mb-3 text-sm font-semibold">Add a library</h2>
         <div className="flex gap-3">
@@ -254,7 +281,10 @@ function LibrariesTab() {
           <Select label="Library type" value={kind} onChange={setKind} options={LIBRARY_KINDS} />
           <Button variant="primary" icon={Plus} onClick={() => void add()}>Add</Button>
         </div>
-        <p className="mt-2 text-xs text-muted">The type decides how files are identified and where metadata comes from.</p>
+        <p className="mt-2 text-xs text-muted">
+          The type decides how files are identified and where metadata comes from. Folders on network shares are added from the{" "}
+          <Link to="/network" className="underline decoration-dotted hover:text-fg">Network</Link> page.
+        </p>
       </Card>
       {libraries.length === 0 ? (
         <EmptyState icon={HardDrive} title="No libraries yet">Add a library and choose the folders it should contain.</EmptyState>
@@ -290,6 +320,7 @@ function LibrariesTab() {
               <ul className="flex flex-col gap-1">
                 {lib.folders.map((f) => (
                   <li key={f.id} className="flex items-center gap-3 rounded-lg bg-surface-2 px-3 py-2 text-sm">
+                    {/^[a-z][a-z0-9+.-]+:\/\//i.test(f.path) ? <Server size={14} className="shrink-0 text-accent" aria-label="Network folder" /> : <HardDrive size={14} className="shrink-0 text-faint" aria-hidden />}
                     <span className="flex-1 truncate font-mono text-xs">{f.path}</span>
                     <button type="button" aria-label={`Remove ${f.path}`} className="text-muted hover:text-danger" onClick={() => void removeFolder(f.id)}>
                       <X size={16} />

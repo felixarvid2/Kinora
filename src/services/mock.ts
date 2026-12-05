@@ -46,7 +46,7 @@ export const defaultSettings = (): AppSettings => ({
     seek_step_seconds: 10,
     audio_device: "auto",
   },
-  library: { watch_folders: true, scan_on_startup: false, generate_thumbnails: true },
+  library: { watch_folders: true, scan_on_startup: false, generate_thumbnails: true, network_rescan_minutes: 60 },
   metadata: { online_lookup: true, language: "en-US", tmdb_api_key: null, enabled_providers: ["tmdb", "tvmaze", "musicbrainz"] },
   subtitles: { languages: [], auto_select: true, font_scale: 1, font: "sans-serif", color: "#FFFFFF", border_color: "#000000" },
 });

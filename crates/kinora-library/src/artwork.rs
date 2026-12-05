@@ -249,8 +249,10 @@ pub async fn apply_local_artwork(
     paths: &AppPaths,
     library_id: i64,
     roots: Vec<PathBuf>,
+    mirrors: &crate::remote::Mirrors,
 ) -> DbResult<usize> {
-    let sources = db.artwork_sources(library_id).await?;
+    let mut sources = db.artwork_sources(library_id).await?;
+    crate::remote::localise(&mut sources, mirrors);
     let found = tokio::task::spawn_blocking(move || find_local_artwork(&sources, &roots))
         .await
         .unwrap_or_default();

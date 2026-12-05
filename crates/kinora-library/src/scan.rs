@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 
+use kinora_core::remote::{RemoteFs, is_remote};
 use kinora_core::{AppPaths, LibraryKind, MediaKind};
 use kinora_db::{
     Database, DbError, FileRecord, ItemPlacement, LibraryFolder, StreamRecord, SubtitleRecord,
@@ -30,6 +31,9 @@ pub struct ScanOptions {
     pub generate_thumbnails: bool,
     /// Set to stop the scan early (it stops between files).
     pub cancel: Arc<AtomicBool>,
+    /// Access to network shares, for folders given as URIs (`smb://…`).
+    /// Without it such folders count as unreachable.
+    pub remote: Option<Arc<dyn RemoteFs>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -81,10 +85,10 @@ pub enum ScanError {
     Db(#[from] DbError),
 }
 
-struct Found {
-    path: PathBuf,
-    size: i64,
-    mtime: i64,
+pub(crate) struct Found {
+    pub(crate) path: PathBuf,
+    pub(crate) size: i64,
+    pub(crate) mtime: i64,
 }
 
 /// Scan every folder of a library.
@@ -109,18 +113,40 @@ pub async fn scan_library(
             report.cancelled = true;
             break;
         }
-        scan_folder(db, library.kind, folder, options, &mut report, progress).await?;
+        scan_folder(
+            db,
+            paths,
+            library.kind,
+            folder,
+            options,
+            &mut report,
+            progress,
+        )
+        .await?;
     }
 
     if !report.cancelled {
+        // Folders on shares are read from their local mirrors.
+        let mirrors: crate::remote::Mirrors = library
+            .folders
+            .iter()
+            .filter(|f| is_remote(&f.path))
+            .map(|f| (f.path.clone(), mirror_dir(paths, f.id)))
+            .collect();
         let roots: Vec<PathBuf> = library
             .folders
             .iter()
-            .map(|f| PathBuf::from(&f.path))
+            .map(|f| {
+                if is_remote(&f.path) {
+                    mirror_dir(paths, f.id)
+                } else {
+                    PathBuf::from(&f.path)
+                }
+            })
             .collect();
-        report.nfo_files = crate::nfo::apply_nfos(db, library_id, roots.clone()).await?;
+        report.nfo_files = crate::nfo::apply_nfos(db, library_id, roots.clone(), &mirrors).await?;
         report.local_artwork =
-            crate::artwork::apply_local_artwork(db, paths, library_id, roots).await?;
+            crate::artwork::apply_local_artwork(db, paths, library_id, roots, &mirrors).await?;
     }
     if options.generate_thumbnails && !report.cancelled && library.kind != LibraryKind::Music {
         report.thumbnails = generate_thumbnails(db, paths, library_id, options).await?;
@@ -137,8 +163,15 @@ pub async fn scan_library(
     Ok(report)
 }
 
+/// Where the small files of a library folder on a share are mirrored.
+pub fn mirror_dir(paths: &AppPaths, folder_id: i64) -> PathBuf {
+    paths.network_mirror().join(folder_id.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn scan_folder(
     db: &Database,
+    paths: &AppPaths,
     kind: LibraryKind,
     folder: &LibraryFolder,
     options: &ScanOptions,
@@ -153,10 +186,26 @@ async fn scan_folder(
         .map(|f| (f.path.clone(), f))
         .collect();
 
-    let walk_root = root.clone();
-    let walked = tokio::task::spawn_blocking(move || walk(&walk_root, kind))
-        .await
-        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    let remote = is_remote(&folder.path);
+    let walked = if remote {
+        match &options.remote {
+            Some(fs) => {
+                crate::remote::walk(
+                    fs.as_ref(),
+                    &folder.path,
+                    kind,
+                    &mirror_dir(paths, folder.id),
+                )
+                .await
+            }
+            None => Err(std::io::Error::other("network folders cannot be read here")),
+        }
+    } else {
+        let walk_root = root.clone();
+        tokio::task::spawn_blocking(move || walk(&walk_root, kind))
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+    };
     let (media, subtitle_files) = match walked {
         Ok(v) => v,
         Err(e) => {
@@ -201,9 +250,17 @@ async fn scan_folder(
     let mut tasks = JoinSet::new();
     for (f, changed) in to_probe {
         let permit = Arc::clone(&semaphore);
+        let fs = options.remote.clone().filter(|_| remote);
         tasks.spawn(async move {
             let _permit = permit.acquire_owned().await;
-            let result = probe(&f.path).await;
+            let result = match fs {
+                // Files on shares are probed through the stream proxy.
+                Some(fs) => match fs.stream_url(&f.path.display().to_string()).await {
+                    Ok(url) => probe(Path::new(&url)).await,
+                    Err(e) => Err(kinora_media::ProbeError::Failed(e.to_string())),
+                },
+                None => probe(&f.path).await,
+            };
             (f, changed, result)
         });
     }
@@ -268,7 +325,7 @@ async fn scan_folder(
 }
 
 /// Subtitle files grouped by the directory they are in.
-type SubtitlesByDir = HashMap<PathBuf, Vec<PathBuf>>;
+pub(crate) type SubtitlesByDir = HashMap<PathBuf, Vec<PathBuf>>;
 
 /// Walk a folder; returns the media files a library of `kind` indexes and
 /// the subtitle files found next to them.
@@ -312,20 +369,24 @@ fn walk(root: &Path, kind: LibraryKind) -> std::io::Result<(Vec<Found>, Subtitle
 
 /// Hidden folders and NAS/OS housekeeping folders are skipped.
 fn ignored(entry: &walkdir::DirEntry) -> bool {
-    if entry.depth() == 0 {
-        return false;
-    }
-    let name = entry.file_name().to_string_lossy();
+    entry.depth() > 0
+        && ignored_name(
+            &entry.file_name().to_string_lossy(),
+            entry.file_type().is_dir(),
+        )
+}
+
+pub(crate) fn ignored_name(name: &str, is_dir: bool) -> bool {
     name.starts_with('.')
-        || (entry.file_type().is_dir()
+        || (is_dir
             && matches!(
-                name.as_ref(),
+                name,
                 "@eaDir" | "$RECYCLE.BIN" | "System Volume Information" | "#recycle" | "lost+found"
             ))
 }
 
 /// Release "sample" clips (`movie-sample.mkv`, `Sample/…`).
-fn is_sample(path: &Path) -> bool {
+pub(crate) fn is_sample(path: &Path) -> bool {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().to_lowercase())
@@ -464,7 +525,18 @@ async fn generate_thumbnails(
         };
         let relative = format!("cache/thumbnails/{item_id}.jpg");
         let dest = paths.root().join(&relative);
-        match thumbnail::extract(Path::new(&video), at, 640, &dest).await {
+        let input = match (&options.remote, is_remote(&video)) {
+            (Some(fs), true) => match fs.stream_url(&video).await {
+                Ok(url) => url,
+                Err(e) => {
+                    tracing::debug!(%video, error = %e, "no stream for a thumbnail");
+                    continue;
+                }
+            },
+            (None, true) => continue,
+            _ => video.clone(),
+        };
+        match thumbnail::extract(Path::new(&input), at, 640, &dest).await {
             Ok(()) => {
                 db.set_artwork(item_id, "thumb", "generated", &relative, None)
                     .await?;

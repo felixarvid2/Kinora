@@ -38,6 +38,8 @@ export interface AppSettings {
     watch_folders: boolean;
     scan_on_startup: boolean;
     generate_thumbnails: boolean;
+    /** Minutes between rescans of libraries on network shares; 0 = never. */
+    network_rescan_minutes: number;
   };
   metadata: {
     online_lookup: boolean;

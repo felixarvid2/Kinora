@@ -7,8 +7,9 @@
 
 pub mod artwork;
 pub mod nfo;
+pub mod remote;
 pub mod scan;
 pub mod watch;
 
-pub use scan::{ScanEvent, ScanOptions, ScanReport, scan_library};
+pub use scan::{ScanEvent, ScanOptions, ScanReport, mirror_dir, scan_library};
 pub use watch::LibraryWatcher;

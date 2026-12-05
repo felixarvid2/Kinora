@@ -8,6 +8,7 @@ pub mod logging;
 pub mod m3u;
 pub mod media_kind;
 pub mod paths;
+pub mod remote;
 pub mod settings;
 
 pub use error::{Error, Result};

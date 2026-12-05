@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use kinora_core::MediaKind;
-use kinora_db::{Database, NetworkSource};
+use kinora_core::remote::{RemoteFs, is_remote};
+use kinora_db::{Database, LibraryFolder, NetworkSource};
 use kinora_network::{
-    CredentialStore, Entry, KeyringStore, NetworkError, SmbLocation, SmbPool, SmbSource,
+    CredentialStore, Entry, KeyringStore, NetworkError, SmbFs, SmbLocation, SmbPool, SmbSource,
     StreamProxy, new_reference,
 };
 use serde::Serialize;
@@ -222,6 +223,75 @@ impl NetworkService {
         })
     }
 
+    /// The saved source that contains `target` (the deepest one when
+    /// several do) and the path below it.
+    async fn covering(
+        &self,
+        db: &Database,
+        target: &SmbLocation,
+    ) -> CommandResult<Option<(i64, String)>> {
+        Ok(db
+            .list_network_sources()
+            .await?
+            .into_iter()
+            .filter(|s| s.kind == "smb")
+            .filter_map(|s| {
+                let base = SmbLocation::parse(&s.uri).ok()?;
+                let relative = base.relative(target)?;
+                Some((base.path.len(), s.id, relative))
+            })
+            .max_by_key(|(len, id, _)| (*len, -*id))
+            .map(|(_, id, rel)| (id, rel)))
+    }
+
+    /// Check a share folder before it is added to a library: it must lie in
+    /// a saved location and be readable. Returns its canonical address.
+    pub async fn library_folder(&self, db: &Database, uri: &str) -> CommandResult<String> {
+        let target = SmbLocation::parse(uri)?;
+        let Some((id, relative)) = self.covering(db, &target).await? else {
+            return Err(CommandError::Invalid(format!(
+                "{} is not inside a saved network location; add the share on the Network page first",
+                target.uri()
+            )));
+        };
+        self.ensure(db, id).await?;
+        self.pool.list(id, &relative).await?;
+        Ok(target.uri())
+    }
+
+    /// Network access for scanning these folders, with the saved locations
+    /// they lie in connected. `None` when every folder is local.
+    pub async fn remote_for(
+        &self,
+        db: &Database,
+        folders: &[LibraryFolder],
+    ) -> Option<Arc<dyn RemoteFs>> {
+        let mut any = false;
+        for f in folders.iter().filter(|f| is_remote(&f.path)) {
+            any = true;
+            let covering = match SmbLocation::parse(&f.path) {
+                Ok(target) => self.covering(db, &target).await,
+                Err(e) => Err(e.into()),
+            };
+            match covering {
+                Ok(Some((id, _))) => {
+                    if let Err(e) = self.ensure(db, id).await {
+                        tracing::warn!(folder = %f.path, error = %e, "cannot connect a network library folder");
+                    }
+                }
+                Ok(None) => {
+                    tracing::warn!(folder = %f.path, "no saved network location covers this library folder")
+                }
+                Err(e) => {
+                    tracing::warn!(folder = %f.path, error = %e, "invalid network library folder")
+                }
+            }
+        }
+        any.then(|| {
+            Arc::new(SmbFs::new(self.pool.clone(), self.proxy.clone())) as Arc<dyn RemoteFs>
+        })
+    }
+
     /// For an `smb://` location inside a saved source: its canonical
     /// address and the proxy URL that serves it. Anything else is returned
     /// unchanged, without a stream URL (mpv opens it itself).
@@ -235,18 +305,7 @@ impl NetworkService {
             return Ok((location.to_string(), None));
         }
         let target = SmbLocation::parse(location)?;
-        let best = db
-            .list_network_sources()
-            .await?
-            .into_iter()
-            .filter(|s| s.kind == "smb")
-            .filter_map(|s| {
-                let base = SmbLocation::parse(&s.uri).ok()?;
-                let relative = base.relative(&target)?;
-                Some((base.path.len(), s.id, relative))
-            })
-            .max_by_key(|(len, ..)| *len);
-        let Some((_, id, relative)) = best else {
+        let Some((id, relative)) = self.covering(db, &target).await? else {
             tracing::info!(location = %target.uri(), "no saved network location covers this address; mpv will open it directly");
             return Ok((target.uri(), None));
         };

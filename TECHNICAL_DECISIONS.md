@@ -161,7 +161,7 @@ Settings → Playback offers all three. The setting applies to the next file, an
 
 `notify-debouncer-full` 0.8 uses inotify, FSEvents or ReadDirectoryChangesW. Events are debounced for 5 s and mapped to library ids, and each affected library gets one incremental rescan. A rescan request during a running scan is queued and runs once afterwards.
 
-Network shares do not deliver reliable change notifications. They will get periodic rescans instead (phase 5).
+Network shares do not deliver reliable change notifications, so folders on them are not watched. Libraries with such folders are rescanned every `library.network_rescan_minutes` (default 60, 0 turns it off), counted from the oldest folder scan or the last attempt, so an offline share is not retried every minute.
 
 ## TD-12 Network sources
 
@@ -171,6 +171,7 @@ Network shares do not deliver reliable change notifications. They will get perio
 - **Credentials** go to the OS keychain with the `keyring` crate (macOS Keychain, Windows Credential Manager, the Secret Service on Linux). `network_sources.credential_ref` only names the entry (`network-source-<random>`); passwords are never stored in SQLite and `SmbSource`'s `Debug` output hides them.
 - **Tested** against Samba 4 started by `scripts/samba-test-server.sh` (port 4455, a throwaway user): listing, ranged reads, a wrong password reported as an authentication failure, and the proxy serving ranges to ffprobe while refusing a forged token (`crates/kinora-network/tests/samba.rs`, run when `KINORA_TEST_SMB` is set). The Linux Secret Service is tested with gnome-keyring in a private D-Bus session (`crates/kinora-network/tests/keychain.rs`, run when `KINORA_TEST_KEYCHAIN` is set), and the real-app test checks that the password ends up there and nowhere in the data folder. **Not yet tested:** a Windows share, the macOS Keychain and the Windows Credential Manager.
 - **Resume keys.** History and resume points use the file's canonical `smb://host[:port]/share/path` address, not the proxy URL, whose port and token change on every start. `kinora-playback` takes the proxy URL as a separate `stream_url`, and its events keep reporting the address. An `smb://` address outside every saved location is passed to mpv unchanged (it plays only if mpv's FFmpeg has SMB support).
+- **Libraries on shares.** A library folder may be an `smb://` address inside a saved location. The scanner reads it through the `RemoteFs` trait (`kinora-core`), implemented by `SmbFs` in `kinora-network`: listings over SMB, ffprobe and ffmpeg (thumbnails) through the proxy. Media files stay on the share and are stored by address. NFO files (up to 4 MB), images and subtitles (up to 40 MB) beside them are copied to `cache/network/<folder id>/`, keeping their modification times, and copied again only when size or time change; files gone from the share leave the mirror. The NFO and artwork code then reads the mirror like a local folder, and mpv loads subtitles from it. When a share cannot be read (offline, wrong password, location removed), the scan marks its files missing and keeps items, metadata, watch state and the mirror, as for an unplugged disk.
 - **DLNA/UPnP** browsing and **WebDAV** come after SMB.
 
 ## TD-13 Plugins (planned, phase 7)
