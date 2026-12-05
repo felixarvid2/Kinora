@@ -1,0 +1,187 @@
+# Technical decisions
+
+Each decision records its context, the options that were considered, what was chosen and why, and what would make us revisit it. Decisions marked **(planned)** are about phases that have not started. They describe the current intent and will be confirmed or revised when the work begins.
+
+## TD-1 Application shell: Tauri 2
+
+**Context.** The app needs to run on Windows, macOS and Linux. Its core must also work without a UI, for the headless server. It needs a modern, customisable interface.
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Tauri 2** (Rust + system webview) | Small binaries; Rust core shared with the server; capability-based permissions; mature plugin set (dialog, updater, …) | The webview cannot draw native video directly (see TD-3); three different webviews to test (WebView2, WKWebView, WebKitGTK) |
+| Electron | Same Chromium everywhere | ~100 MB per install; Node.js core cannot be reused by a Rust server; no advantage for native video |
+| Qt (QML) with Rust bindings | Native video surfaces are easy (mpv has a QML example) | Rust bindings are less mature; LGPL/commercial licensing; slower UI iteration |
+| egui / iced (pure Rust) | One language, direct GPU access | Rich library UIs (grids, text layout, accessibility) are much more work |
+
+**Choice.** Tauri 2 (crate 2.13), with a React frontend. The deciding factor is the shared Rust core: `kinora-core`, `-db`, `-media`, `-library` and `-playback` do not depend on Tauri, so a server binary can link them unchanged.
+
+**Revisit if** embedding video in the webview window (TD-3) proves impossible on one platform and the separate window is unacceptable to users.
+
+## TD-2 Playback engine: libmpv through `libmpv2`
+
+**Context.** The spec forbids writing our own decoder. The engine must play nearly every format, support hardware decoding, subtitles (including ASS), chapters, multiple audio tracks and network streams, and be scriptable.
+
+| Option | Notes |
+| --- | --- |
+| **libmpv** | The full mpv player as a library: FFmpeg demuxing and decoding, libass subtitles, every hwdec API, a property/command/event interface, a render API for embedding. Used by many front-ends. |
+| libVLC | Comparable format support. The API is more callback-heavy, and embedding is also platform-specific. LGPL. |
+| GStreamer | Very flexible pipelines, but format coverage depends on which plugin sets are installed. Subtitle rendering and edge cases are weaker for a "play anything" goal. |
+| FFmpeg + our own renderer | This is in effect writing a player; ruled out by the spec. |
+
+**Choice.** libmpv, through the [`libmpv2`](https://crates.io/crates/libmpv2) crate (7.0) and `libmpv2-sys` (4.0). The wrapper handles options, properties and commands. Events are read through the raw C API (`mpv_wait_event` in `kinora-playback/src/events.rs`), because the safe `wait_event` converts an `END_FILE` with an error into a bare `Err` and loses the end reason. We need that reason to tell "finished" from "failed", and a real-app test showed that an audio-output warning was misreported as a failed file. Ubuntu 24.04 ships mpv 0.37 (client API 2.2). Kinora uses no API newer than that.
+
+Implementation notes:
+
+- mpv requires `LC_NUMERIC=C` before `mpv_create`, or option parsing breaks in locales that use a decimal comma. The app sets it.
+- Resume uses the `start` option, set per file and cleared after `FILE_LOADED`, so later files do not inherit it.
+- In mpv's own window, `q`/`Q`/close are rebound to `stop`, so closing the video window stops playback without destroying the player.
+- `ytdl=no`: Kinora does not shell out to yt-dlp. URL support is limited to what FFmpeg and mpv open natively (HTTP, HLS, DASH, …).
+
+## TD-3 Video surface
+
+**Context.** A Tauri window is a webview. libmpv can draw:
+
+- (a) into its **own native window**
+- (b) into an **existing native window** whose handle is passed as `wid`
+- (c) through the **render API** into an OpenGL or software target that the host composes
+
+The webview itself cannot host a native video surface. Options (b) and (c) mean putting a native surface behind or above the webview and keeping them in sync.
+
+| Platform | (a) own window | (b) `wid` child window | (c) render API |
+| --- | --- | --- | --- |
+| Windows | Works | mpv supports `wid` with an HWND. Kinora creates a child HWND (`embedded_surface` in `src-tauri/src/playback.rs`) | Possible with a GL context in a child window |
+| Linux X11 | Works | Supported for X11 window ids | GtkGLArea in a GtkOverlay under a transparent webview |
+| Linux Wayland | Works | **Not supported** by mpv on Wayland | Same as X11 (GLArea) |
+| macOS | Works | Limited | NSOpenGLView/CAOpenGLLayer below the WKWebView |
+
+**Choice.**
+
+- **Default: (a) on every platform** (`video_surface = "window"`). It always works, and it is what the real-app tests exercise.
+- **Experimental: (b) on Windows** (`video_surface = "embedded"`). It compiles (cross-checked for `x86_64-pc-windows-gnu`) but has not been run on Windows hardware, so the settings screen labels it experimental.
+- **Planned: (c)** as the long-term embedded path for Linux and macOS (phase 8). The render API is the only route that also works on Wayland.
+
+**Revisit** when Tauri exposes a supported way to compose native layers with the webview.
+
+## TD-4 FFmpeg as subprocesses
+
+**Context.** Library scans need stream information and thumbnails. The server will need transcoding.
+
+| Option | For | Against |
+| --- | --- | --- |
+| **`ffprobe` / `ffmpeg` executables** | No build-time FFmpeg dependency; a crash or hang in a broken file cannot take down the app (timeouts kill the process); licences stay at arm's length; JSON output is stable | Process start-up cost (~20–50 ms per file); FFmpeg must be installed or bundled |
+| `ffmpeg-next` / `rsmpeg` bindings | Faster per file | Must match the system FFmpeg version at build time; a decoder crash crashes Kinora; harder cross-compiling |
+
+**Choice.** Subprocesses via `tokio::process`, with a 60 s timeout per probe and 4 probes in parallel during scans. Incremental scans (by size and mtime) mean a file is probed once. Thumbnails use `ffmpeg -ss <t> -i file -vf thumbnail=50,scale=W:-2 -frames:v 1`, which picks a representative frame instead of a black one.
+
+## TD-5 Database: SQLite with sqlx
+
+**Context.** The app is local-first, has a single user today and a few users once the server exists. The database must be easy to back up and must be shareable with the headless server.
+
+**Choice.** SQLite via **sqlx 0.9**:
+
+- **No ORM.** We use runtime-checked queries. Compile-time `query!` macros would need a database at build time, which complicates contributor setup and CI. Dynamic SQL is wrapped in `sqlx::AssertSqlSafe` only where the parts are built in code, never from user input. User values are always bound.
+- **WAL mode, foreign keys and a 5 s busy timeout.** Write transactions use `BEGIN IMMEDIATE`; see ARCHITECTURE.md for the failure this prevents and the test that reproduces it.
+- **FTS5** (`unicode61 remove_diacritics 2`) for search, kept in sync with triggers. Searching for "amelie" finds "Amélie".
+- **Embedded migrations**, applied at start. Backups use `VACUUM INTO`, which produces a consistent copy while the app runs.
+- **Resume points are keyed by location** (a canonical path or URL), with an optional file id. Files that were never indexed can still resume.
+
+Alternatives considered:
+
+- **rusqlite:** synchronous; would need `spawn_blocking` everywhere.
+- **Diesel:** heavy macros, and its async support is separate.
+- **SeaORM:** an ORM layer we don't need.
+- **PostgreSQL:** wrong for a desktop app.
+
+## TD-6 Identifying files from names
+
+**Context.** Before metadata providers exist (and when offline), names are all we have. Release-style names (`Show.Name.S02E05.1080p.WEB.x264-GRP.mkv`) are messy.
+
+**Choice.** [`hunch`](https://crates.io/crates/hunch) 2.1 (MIT), a Rust port of guessit. Kinora adds:
+
+- **Folder context.** hunch receives the path relative to the library folder, not just the file name, so folders such as `Movie (2019)/` or `Show/Season 2/` contribute the title, year and season. If no show title is found, the top folder is used.
+- **Season default.** The season defaults to 1 for absolute-numbered episodes.
+- **Multi-episode files.** `S01E01E02` produces `episode_end`.
+- **Sample files are skipped.**
+- **Music.** Tags (artist, album artist, album, track, disc) come before the `Artist/Album/NN - Title` folder layout.
+
+Tests in `kinora-media/src/identify.rs` cover the common layouts.
+
+## TD-7 Metadata providers (planned, phase 4)
+
+Research summary. Terms must be re-checked when the code is written.
+
+| Provider | Use | Access | Limits and terms |
+| --- | --- | --- | --- |
+| **TMDB** | Movies and TV: details, images, credits | Free API key for non-commercial use; **each user supplies their own key** (Settings → Metadata) | Attribution required: the notice *"This product uses the TMDB API but is not endorsed or certified by TMDB."* plus their logo, less prominent than Kinora's own branding. The notice is already in Settings → About. Respect HTTP 429 and `Retry-After`. |
+| **TVmaze** | TV fallback when no TMDB key is set | No key | About 20 calls per 10 seconds per IP. Data is licensed CC BY-SA, so attribution is shown and cached data keeps the licence. |
+| **MusicBrainz** | Artists, albums, recordings | No key | **1 request per second** on average, and a meaningful `User-Agent` with an app name, version and contact URL is mandatory. Core data is CC0. |
+| **Cover Art Archive** | Album covers keyed by MusicBrainz release id | No key | Images are owned by their copyright holders; used for personal libraries only. |
+
+Design:
+
+- A `MetadataProvider` trait with `search` and `details` methods.
+- A per-provider token-bucket rate limiter.
+- Responses cached in `metadata_cache` with an expiry.
+- Lookups run in the background after a scan.
+- `locked_fields` keeps manual edits.
+- Every provider can be switched off.
+- `online_lookup = false` keeps Kinora fully offline.
+
+## TD-8 Licensing
+
+**Facts.**
+
+- **mpv** is GPL-2.0-or-later by default. It can be built LGPL-2.1-or-later with `-Dgpl=false`, which drops some GPL-only parts.
+- **FFmpeg** is LGPL-2.1-or-later unless built with `--enable-gpl` (needed, for example, for x264/x265). Most distributions build with GPL enabled.
+- **Tauri, React, sqlx, hunch, notify** and the other dependencies are MIT, Apache-2.0 or similarly permissive.
+
+**Choice.** Kinora is **GPL-3.0-or-later**. Dynamically linking a GPL libmpv makes the combined work GPL, and GPL-3.0 is compatible with GPL-2.0-or-later libraries and with Apache-2.0 dependencies. FFmpeg is only run as a separate program (TD-4), so it does not affect Kinora's licence. Bundles that ship FFmpeg binaries must still follow FFmpeg's licence terms, including providing source.
+
+**LGPL route** (if a permissive licence is ever needed): build mpv with `-Dgpl=false` against an LGPL FFmpeg build, and keep FFmpeg as a subprocess.
+
+## TD-9 Hardware decoding
+
+mpv's `hwdec=auto-safe` (the default) tries only the hardware decoders that the mpv developers consider reliable on each platform: D3D11VA and NVDEC on Windows, VideoToolbox on macOS, VA-API and NVDEC on Linux. It falls back to software decoding when they fail. `auto` tries everything, including methods that are known to be buggy, and `no` disables hardware decoding.
+
+Settings → Playback offers all three. The setting applies to the next file, and the active decoder appears in Now Playing → Picture (`hwdec-current`). We do not force a particular API: mpv's choice already accounts for driver quirks.
+
+## TD-10 Frontend stack
+
+- **React 19 + TypeScript (strict, `noUncheckedIndexedAccess`) + Vite 8.**
+- **Tailwind 4** with CSS-variable tokens, so themes are swapped by changing variables, not classes.
+- **zustand** for state: small and boilerplate-free.
+- **react-router** with a **hash router.** Tauri serves the UI from a custom protocol with no server-side fallback, so path routes would 404 on reload.
+- **lucide-react** icons.
+- **An in-browser mock backend** implementing every command. UI work and tests need neither Rust nor libmpv, and screenshots can be taken with Playwright in a plain browser.
+- **The real-app test** (`e2e/library.mjs`) uses tauri-driver and WebKitWebDriver on Linux, so the real webview, IPC, libmpv and SQLite are exercised together.
+
+## TD-11 Watching folders
+
+`notify-debouncer-full` 0.8 uses inotify, FSEvents or ReadDirectoryChangesW. Events are debounced for 5 s and mapped to library ids, and each affected library gets one incremental rescan. A rescan request during a running scan is queued and runs once afterwards.
+
+Network shares do not deliver reliable change notifications. They will get periodic rescans instead (phase 5).
+
+## TD-12 Network sources (planned, phase 5)
+
+- **Streams** (HTTP/HLS/DASH) already play through mpv.
+- **SMB:** two candidates.
+  1. Rely on OS mounts (`smb://` in GVfs/KIO, mapped drives, Finder mounts). Zero code, but paths change between machines.
+  2. A Rust SMB2/3 client (pure-Rust `smb` crate family) to browse and stream without mounting. Streaming to mpv would go through a local `127.0.0.1` range-request proxy, because mpv's own SMB support depends on how mpv was built.
+
+  The choice will be made after testing both against Samba and Windows shares.
+- **Credentials** go to the OS keychain (`keyring` crate). The `network_sources.credential_ref` column only names the entry; passwords are never stored in SQLite.
+- **DLNA/UPnP** browsing and **WebDAV** come after SMB.
+
+## TD-13 Plugins (planned, phase 7)
+
+- **Format.** Plugins are WebAssembly components (WASI preview 2, WIT interfaces) run in **wasmtime**. They are sandboxed by default and have no ambient filesystem or network access.
+- **Permissions** are declared in the manifest and granted by the user at install (`plugins.granted_permissions`). Examples: `network:api.example.com`, `library:read`, `metadata:provide`, `playback:control`. The host only links the imports a plugin was granted. Fuel or epoch limits stop runaway plugins.
+- **First extension points:** metadata providers, subtitle sources, and library item actions.
+
+## TD-14 Media server (planned, phase 6)
+
+- **Stack.** An `axum` HTTP API in a `kinora-server` binary that links the same crates and database, so the desktop app and the server can share one library.
+- **Network exposure.** By default it binds to `127.0.0.1` only. Listening on the LAN is an explicit setting, and **it is refused until an admin password exists**.
+- **Accounts.** Passwords are hashed with Argon2id. Sessions use opaque random tokens stored server-side. The `users` table already exists, and every per-user table is keyed by user from day one.
+- **Transcoding.** `ffmpeg` produces HLS segments on demand when the client cannot direct-play. Direct play and direct stream come first.
+- **No public exposure by default**, no relay service, no telemetry.

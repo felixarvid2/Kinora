@@ -1,0 +1,113 @@
+# Database schema
+
+Kinora keeps everything it knows in one SQLite file, `library.db`, in the data folder. The schema is created by `crates/kinora-db/migrations/0001_initial.sql`, which is embedded in the binary and applied at start-up. This document explains the design. The SQL file is the authoritative definition.
+
+## Conventions
+
+- **Timestamps** are Unix epoch seconds (`INTEGER`, UTC). **Durations** are milliseconds.
+- **Booleans** are `INTEGER` 0/1.
+- **JSON columns** (`settings.value`, `probe_json`, `locked_fields`, `filter_json`, `rules_json`, `manifest`, `granted_permissions`) carry `CHECK (json_valid(...))`.
+- **Enumerations** are `TEXT` with a `CHECK (... IN (...))` constraint, so invalid values are rejected by the database and not only by the application.
+- **Foreign keys** are enforced (`PRAGMA foreign_keys = ON` on every connection). Deleting a library cascades to its folders, files and items. Deleting a file unlinks it from history and resume points (`SET NULL`) instead of erasing them.
+- **Per-user data** is keyed by `user_id` from the start. A local user with `id = 1` is created by the migration, so adding accounts for the media server will not need a data migration.
+- **Paths** are stored canonicalised and absolute. The artwork columns are the exception: they store paths relative to the data folder (see below).
+
+## Entity overview
+
+```
+libraries ─┬─< library_folders ─< media_files ─┬─< media_streams
+           │                                   ├─< external_subtitles
+           │                                   └─< media_item_files >─┐
+           └─< media_items (parent_id tree) ────────────────────────────┘
+                   ├─< external_ids         ├─< artwork
+                   ├─< item_genres >─ genres ├─< credits >─ people
+                   ├─< collection_items >─ collections
+                   ├─< playlist_entries >─ playlists
+                   └─< user_item_data >─ users ─< playback_positions
+                                                ─< watch_history
+settings · metadata_cache · network_sources · plugins · media_items_fts
+```
+
+## Files and items are separate
+
+The central design choice is to keep **what is on disk** (`media_files`) apart from **what it is** (`media_items`):
+
+- A file can be renamed, moved, re-encoded or temporarily missing without losing the item's watch state, edits or artwork.
+- One movie can have several files (versions: 1080p and 4K), and one file can hold several episodes (`S01E01E02`). The many-to-many table `media_item_files` models both.
+- Rescans touch only `media_files`. A file is placed in the item tree only when it is first seen, so manual corrections are never undone by a scan.
+
+## Tables
+
+### Users and settings
+
+| Table | Purpose |
+| --- | --- |
+| `users` | Accounts. `password_hash` is NULL for the local user. `is_admin` will gate server administration. |
+| `settings` | Key/value pairs, each value a JSON document. Application settings use one key per section (`app.interface`, `app.playback`, `app.library`, `app.metadata`, `app.subtitles`), so a corrupt or outdated section falls back to its defaults without affecting the others. Plugins will store their settings under their own keys. |
+
+### Libraries and files
+
+| Table | Purpose |
+| --- | --- |
+| `libraries` | `kind` (`movies`, `tv`, `anime`, `music`, `home_videos`, `other`) decides which extensions are indexed and how files are identified. `position` orders the libraries in the UI. |
+| `library_folders` | Folders (absolute paths; later also URIs such as `smb://`) belonging to a library. `last_scanned_at` is shown in Settings. `UNIQUE (library_id, path)` |
+| `media_files` | One row per indexed file. `size_bytes` and `modified_at` drive incremental scans: a file is re-probed only when either changes. `width`/`height` of the main video stream are denormalised for resolution filters. `probe_json` keeps the full ffprobe result for later use without re-probing. `missing_since` is set when a scan no longer finds the file and cleared when it reappears. Missing files keep their items and watch state. |
+| `media_streams` | Video, audio, subtitle and attachment streams of a file, with codec, language, resolution, HDR format, channel layout and default/forced flags. Replaced as a whole when a file is re-probed. |
+| `external_subtitles` | Sidecar subtitle files found next to a media file, with the language and forced flag parsed from the file name. |
+
+### Items and metadata
+
+| Table | Purpose |
+| --- | --- |
+| `media_items` | Everything that can be browsed: `movie`, `show`, `season`, `episode`, `artist`, `album`, `track`, `video`. Hierarchies use `parent_id` (episode → season → show; track → album → artist), and a delete cascades down the tree. Numbers (`season_number`, `episode_number`, `episode_number_end`, `track_number`, `disc_number`) give the natural order. `sort_title` strips leading articles ("The", "A", "An") so that *The Cartographer* sorts under C. |
+| `media_items.match_status` | `unmatched` (named from the file only), `matched` (from a provider), `manual` (edited by the user) or `failed`. |
+| `media_items.locked_fields` | A JSON array of the fields the user edited, e.g. `["title","year"]`. Metadata refreshes must skip these fields, so a manual correction is never overwritten. |
+| `media_item_files` | Many-to-many link between items and files (see above). Playback picks the present file with the highest resolution. |
+| `external_ids` | Provider ids (`tmdb`, `tvmaze`, `imdb`, `musicbrainz`, …), one per provider per item, indexed for reverse lookup. |
+| `genres`, `item_genres` | Case-insensitive unique genre names. Music genres currently come from file tags. |
+| `people`, `credits` | Cast and crew. `credits.role` is `actor`, `director`, `writer`, `producer`, `composer`, `creator` or `artist`, and `position` gives the billing order. Filled by metadata providers (phase 4). |
+| `artwork` | Candidate images per item and kind (`poster`, `backdrop`, `thumb`, `logo`, `banner`, `cover`). `source` is the provider name, `local` or `generated`. `is_selected` marks the image in use; a partial unique index allows at most one selected image per item and kind. `local_path` is relative to the **data folder** (e.g. `cache/thumbnails/42.jpg`), so the data folder can be moved. The comment in the migration says "artwork cache directory"; the data folder is what the code uses. |
+
+### Per-user state
+
+| Table | Purpose |
+| --- | --- |
+| `user_item_data` | Watched flag, play count, last played time, favourite, watch later and user rating per user and item. Marking a show or season watched writes rows for the whole subtree with one recursive CTE. |
+| `playback_positions` | Resume points, keyed by `(user_id, location)`, where location is a canonical path or URL, **not** an item. Files opened directly, without a library, can therefore resume too. `file_id` links the point to a library file when there is one. The selected audio and subtitle tracks and the delays are stored and restored on resume. |
+| `watch_history` | One row per playback session: start and end, final position, duration, `completed`, and the `file_id`/`item_id` when known. When a library file finishes past the watched threshold, its items are marked watched. |
+
+### Organisation (phase 4)
+
+| Table | Purpose |
+| --- | --- |
+| `collections`, `collection_items` | `manual` lists, `smart` collections (a saved `filter_json` evaluated at read time) and `provider` collections (e.g. TMDB movie collections). |
+| `playlists`, `playlist_entries` | Ordered per-user playlists. An entry references a library item **or** a bare location (a stream URL, a file outside the library); a `CHECK` constraint requires at least one of the two. |
+
+### Infrastructure
+
+| Table | Purpose |
+| --- | --- |
+| `metadata_cache` | Raw provider responses keyed by `(provider, request_key)` with an expiry. Rescans and refreshes do not hit rate-limited APIs again, and fetched data stays usable offline. |
+| `network_sources` | Saved SMB, NFS, HTTP, FTP, WebDAV and DLNA locations. **No secrets**: `credential_ref` names an entry in the OS keychain. |
+| `plugins` | Installed plugins: manifest, version, enabled flag and the JSON array of permissions the user granted. The plugin host links only the granted capabilities. |
+| `media_items_fts` | An FTS5 external-content index over `title`, `original_title` and `overview`, with the `unicode61 remove_diacritics 2` tokenizer. Triggers keep it in sync on insert, delete and update. Searches use prefix queries, so "nor lig" finds "Northern Lights". |
+
+## How the UI reads data
+
+The UI does not query tables directly. `kinora-db/src/browse.rs` builds `ItemSummary` rows with one SELECT. It joins the per-user state and computes:
+
+- the poster (the item's own, else its parent's, else its show's)
+- the child count and the number of unwatched episodes or tracks below a show or season
+- the best available resolution, a missing flag and the resume position
+
+Filters (library, kinds, parent, unwatched, favourites, genre, year range, minimum height, search) are added with sqlx's `QueryBuilder`, and every value is bound.
+
+## Migrations
+
+- New schema changes go into new files: `migrations/0002_*.sql`, and so on. **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- `Database::schema_version()` reports the latest applied version (shown in Settings → About).
+- Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
+
+## Backups
+
+Settings → Data → **Back up library** writes a consistent copy with `VACUUM INTO`. This is safe while the app runs and gives a compact file. The copy is then opened read-only and checked with `PRAGMA integrity_check` and a schema-version read. The cache folder is not part of backups; it can be regenerated.

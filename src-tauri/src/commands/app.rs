@@ -44,6 +44,8 @@ pub async fn backup_database(
         }
     };
     state.db.backup_to(&dest).await?;
-    tracing::info!(path = %dest.display(), "database backed up");
+    // Re-open the copy read-only and check it before reporting success.
+    let schema = kinora_db::Database::verify_backup(&dest).await?;
+    tracing::info!(path = %dest.display(), schema, "database backed up and verified");
     Ok(dest.display().to_string())
 }
