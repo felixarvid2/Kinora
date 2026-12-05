@@ -109,6 +109,9 @@ try {
   const paper = (await invoke("list_items", { query: { kinds: ["movie"], search: "satellites" } })).ok[0];
   const paperDetail = (await invoke("item_detail", { id: paper.id })).ok;
   results.nfo = { title: paperDetail.title, overview: paperDetail.overview, tagline: paperDetail.tagline, genres: paperDetail.genres, credits: paperDetail.credits.map((c) => `${c.role}:${c.name}`), locked: paperDetail.lockedFields };
+  // Movie sets from the NFOs make a series, ordered by year.
+  const series = (await invoke("list_collections", {})).ok?.find((c) => c.kind === "provider");
+  results.series = series ? { name: series.name, provider: series.provider, items: (await invoke("collection", { id: series.id })).ok?.items.map((i) => i.title) } : null;
   await go(`#/item/${paper.id}`);
   results.nfoText = await text();
   await shot("nfo-movie");
@@ -152,6 +155,8 @@ try {
   // Collections: create one through the UI, add a movie from its page
   // through the "Add to" menu, and check the collection page lists it.
   await go("#/collections");
+  results.collectionsText = await text();
+  await shot("collections");
   await exec(`[...document.querySelectorAll("button")].find(b=>b.innerText.trim()==="New collection").click(); arguments[0]()`);
   await sleep(400);
   await exec(`const i=document.querySelector('dialog[open] input[aria-label="Name"]'); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set; set.call(i,"Harbour films"); i.dispatchEvent(new Event("input",{bubbles:true})); arguments[0]()`);
@@ -216,6 +221,8 @@ try {
 }
 if (results.error) fail(results.error);
 if (!/Harbour Lights/.test(results.moviesText ?? "")) fail("movie grid did not list Harbour Lights");
+if (!/Sky Stories[\s\S]*Series from NFO files/.test(results.collectionsText ?? "")) fail("collections page did not show the series");
+if (results.series?.name !== "Sky Stories" || results.series?.provider !== "nfo" || results.series?.items?.join("|") !== "Paper Satellites|Harbour Lights") fail("the movie set did not become a series ordered by year");
 if (!/Current/.test(results.artDialogText ?? "") || !/chosen by you|from TVmaze/.test(results.artDialogText ?? "") || !results.artTiles?.length || !results.artTiles.every(Boolean)) fail("artwork picker did not show TVmaze images");
 if (!results.artChoices?.candidates?.includes("tvmaze:poster") || !results.artChoices?.selected?.includes("poster:tvmaze")) fail("artwork choices are wrong");
 if (!/-user-/.test(results.artFromFile ?? "") || results.artAfterFile !== "user") fail("artwork from a file was not used");

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { FolderHeart, FolderPlus, ListPlus, Pencil, Play, Sparkles, Trash2, X } from "lucide-react";
+import { EyeOff, Film, FolderHeart, FolderPlus, ListPlus, Pencil, Play, Sparkles, Trash2, X } from "lucide-react";
 import { Button, EmptyState, IconButton, PageHeader } from "@/components/ui";
 import { MediaGrid } from "@/components/Media";
 import { ListDialog, Mosaic, describeRules } from "@/components/Lists";
@@ -11,6 +11,12 @@ import { toast } from "@/stores/toasts";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { usePlayer } from "@/stores/player";
 import { isPlayable } from "@/lib/items";
+
+/** "Series from TMDB" and the like, for provider collections. */
+export function seriesSource(c: CollectionSummary): string | null {
+  if (c.kind !== "provider") return null;
+  return c.provider === "nfo" ? "Series from NFO files" : `Series from ${c.provider === "tmdb" ? "TMDB" : (c.provider ?? "a provider")}`;
+}
 
 export function CollectionsPage() {
   const [list, setList] = useState<CollectionSummary[] | null>(null);
@@ -25,7 +31,7 @@ export function CollectionsPage() {
     <>
       <PageHeader
         title="Collections"
-        subtitle="Your own groupings, and smart collections that keep themselves up to date."
+        subtitle="Your own groupings, smart collections that keep themselves up to date, and film series found by metadata."
         actions={<Button variant="primary" icon={FolderPlus} onClick={() => setCreating(true)}>New collection</Button>}
       />
       {list && list.length === 0 && (
@@ -37,14 +43,16 @@ export function CollectionsPage() {
         <div className="grid gap-x-5 gap-y-7" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))" }}>
           {list.map((c) => (
             <Link key={c.id} to={`/collections/${c.id}`} className="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-              <Mosaic name={c.name} posters={c.posters} icon={c.kind === "smart" ? Sparkles : FolderHeart} />
+              <Mosaic name={c.name} posters={c.posters} icon={c.kind === "smart" ? Sparkles : c.kind === "provider" ? Film : FolderHeart} />
               <div className="mt-2.5 flex items-center gap-1.5 truncate text-sm font-medium">
                 {c.kind === "smart" && <Sparkles size={13} className="shrink-0 text-accent" aria-label="Smart collection" />}
+                {c.kind === "provider" && <Film size={13} className="shrink-0 text-accent" aria-label="Film series" />}
                 <span className="truncate">{c.name}</span>
               </div>
               <div className="truncate text-xs text-muted">
                 {c.itemCount} {c.itemCount === 1 ? "item" : "items"}
                 {c.kind === "smart" && ` · ${describeRules(c.filter)}`}
+                {c.kind === "provider" && ` · ${seriesSource(c)}`}
               </div>
             </Link>
           ))}
@@ -105,22 +113,35 @@ export function CollectionDetailPage() {
     <>
       <PageHeader
         title={c.name}
-        subtitle={[c.description, c.kind === "smart" ? `Smart: ${describeRules(c.filter)}` : null, `${c.itemCount} ${c.itemCount === 1 ? "item" : "items"}`].filter(Boolean).join(" · ")}
+        subtitle={[c.description, c.kind === "smart" ? `Smart: ${describeRules(c.filter)}` : null, seriesSource(c), `${c.itemCount} ${c.itemCount === 1 ? "item" : "items"}`].filter(Boolean).join(" · ")}
         actions={
           <>
             <Button variant="primary" icon={Play} disabled={!playable.length} onClick={() => void playAll()}>Play all</Button>
             <IconButton icon={ListPlus} label="Add all to queue" disabled={!playable.length} onClick={() => void usePlayer.getState().enqueue(playable.map((i) => i.id), false)} />
             <IconButton icon={Pencil} label="Edit collection" onClick={() => setEditing(true)} />
-            <IconButton
-              icon={Trash2}
-              label="Delete collection"
-              onClick={async () => {
-                if (!window.confirm(`Delete the collection “${c.name}”? The items stay in your library.`)) return;
-                await backend.deleteCollection(c.id);
-                toast.info(`Deleted ${c.name}`);
-                navigate("/collections");
-              }}
-            />
+            {c.kind === "provider" ? (
+              <IconButton
+                icon={EyeOff}
+                label="Hide series"
+                onClick={async () => {
+                  if (!window.confirm(`Hide the series “${c.name}”? It will not come back when metadata is refreshed. The items stay in your library.`)) return;
+                  await backend.deleteCollection(c.id);
+                  toast.info(`Hid ${c.name}`);
+                  navigate("/collections");
+                }}
+              />
+            ) : (
+              <IconButton
+                icon={Trash2}
+                label="Delete collection"
+                onClick={async () => {
+                  if (!window.confirm(`Delete the collection “${c.name}”? The items stay in your library.`)) return;
+                  await backend.deleteCollection(c.id);
+                  toast.info(`Deleted ${c.name}`);
+                  navigate("/collections");
+                }}
+              />
+            )}
           </>
         }
       />

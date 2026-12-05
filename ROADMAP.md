@@ -79,7 +79,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] Credits from TMDB on item pages
 - [x] People pages; genre browsing
 - [x] Collections: hand-picked and smart (rules: kind, genre, years, unwatched, favourites, 4K, order, limit)
-- [ ] Provider collections (film series from TMDB)
+- [x] Provider collections: film series from TMDB's `belongs_to_collection` and from NFO movie sets, ordered by year, shown once two items are in the library; renaming is kept, deleting hides the series for good
 - [x] Playlists: standard (library items, loose files and URLs) and smart; reordering; M3U/M3U8 import and export
 - [x] The play queue: play next, add to queue, reorder, remove, shuffle, repeat, auto-advance
 - [x] Global search across libraries (`/` or Ctrl+K)

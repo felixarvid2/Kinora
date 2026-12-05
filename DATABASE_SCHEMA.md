@@ -83,7 +83,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 
 | Table | Purpose |
 | --- | --- |
-| `collections`, `collection_items` | `manual` lists and `smart` collections. A smart collection stores the same `ItemQuery` the library grids use as `filter_json` and is evaluated when read, so it follows the library without bookkeeping. `provider` collections (e.g. TMDB film series) are allowed by the schema but not created yet. |
+| `collections`, `collection_items` | `manual` lists and `smart` collections. A smart collection stores the same `ItemQuery` the library grids use as `filter_json` and is evaluated when read, so it follows the library without bookkeeping. `provider` collections are film series: `provider` (`tmdb` or `nfo`) and `external_id` identify the series (unique together), items are added when metadata is applied and ordered by year (`position`). Deleting one sets `hidden = 1` instead, so a refresh does not create it again; the list shows a series once two of its items are in the library. |
 | `playlists`, `playlist_entries` | Ordered per-user playlists. An entry references a library item **or** a bare location (a stream URL, a file outside the library); a `CHECK` constraint requires at least one of the two. Adding a show or album adds its episodes or tracks in play order. Smart playlists keep their rules in `rules_json`, are evaluated when read (at most 1,000 entries) and have no stored entries. M3U import turns paths inside a library into item entries. |
 
 ### Infrastructure
@@ -108,8 +108,9 @@ Filters (library, kinds, parent, unwatched, favourites, genre, year range, minim
 
 ## Migrations
 
+- `0005_provider_collections.sql` adds `collections.provider`, `external_id` and `hidden`.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
-- New schema changes go into new files (`0005_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- New schema changes go into new files (`0006_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

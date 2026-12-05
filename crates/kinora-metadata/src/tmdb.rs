@@ -5,7 +5,7 @@
 //! token). Kinora must show "This product uses the TMDB API but is not
 //! endorsed or certified by TMDB." (Settings → About).
 
-use kinora_db::{CreditInput, ItemMetadata};
+use kinora_db::{CreditInput, ItemMetadata, ProviderCollection};
 use serde_json::Value;
 
 use crate::http::{DETAILS_TTL, Http, SEARCH_TTL, encode};
@@ -361,6 +361,13 @@ pub(crate) fn parse_movie(v: &Value, language: &str, img: &str) -> Details {
             ],
         ),
         external_ids: ids,
+        collection: v["belongs_to_collection"]["id"].as_i64().and_then(|id| {
+            Some(ProviderCollection {
+                provider: PROVIDER.into(),
+                external_id: id.to_string(),
+                name: non_empty(v["belongs_to_collection"]["name"].as_str())?,
+            })
+        }),
     };
     Details {
         provider: PROVIDER.into(),
@@ -418,6 +425,7 @@ pub(crate) fn parse_show(v: &Value, language: &str, img: &str) -> Details {
         genres: genres(v),
         credits,
         external_ids: ids,
+        collection: None,
     };
     let children = v["seasons"]
         .as_array()
@@ -510,5 +518,25 @@ mod tests {
         assert_eq!(images[0].language.as_deref(), Some("sv"));
         assert_eq!(images[2].kind, "backdrop");
         assert_eq!(images[2].language, None);
+    }
+
+    #[test]
+    fn movies_carry_their_collection() {
+        let v = serde_json::json!({
+            "id": 348, "title": "Alien", "release_date": "1979-05-25",
+            "belongs_to_collection": {"id": 8091, "name": "Alien Collection", "poster_path": "/p.jpg"}
+        });
+        let d = parse_movie(&v, "en-US", "https://image.tmdb.org/t/p");
+        let c = d.meta.collection.unwrap();
+        assert_eq!(
+            (c.provider.as_str(), c.external_id.as_str(), c.name.as_str()),
+            ("tmdb", "8091", "Alien Collection")
+        );
+        let none = parse_movie(
+            &serde_json::json!({"id": 1, "belongs_to_collection": null}),
+            "en-US",
+            "",
+        );
+        assert!(none.meta.collection.is_none());
     }
 }

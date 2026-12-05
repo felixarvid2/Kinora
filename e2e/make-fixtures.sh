@@ -22,6 +22,12 @@ cat > "$dir/media/Movies/Paper.Satellites.2016.1080p.BluRay.x264.nfo" <<'NFO'
   <tagline>Hand-folded orbit</tagline>
   <genre>Kitchen-sink Science</genre>
   <director>Ada Folder</director>
+  <set>Sky Stories</set>
 </movie>
+NFO
+# Both movies belong to one movie set (a series), one through movie.nfo in
+# its own folder (shared by its two versions).
+cat > "$dir/media/Movies/Harbour Lights (2019)/movie.nfo" <<'NFO'
+<movie><set><name>Sky Stories</name></set></movie>
 NFO
 mkdir -p "$dir/data"

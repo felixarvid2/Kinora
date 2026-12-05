@@ -31,7 +31,7 @@ function collectionItems(c: Coll): ItemSummary[] {
 function summarise(c: Coll): CollectionSummary {
   const items = collectionItems(c);
   return {
-    id: c.id, name: c.name, description: c.description, kind: c.filter ? "smart" : "manual", filter: c.filter,
+    id: c.id, name: c.name, description: c.description, kind: c.filter ? "smart" : "manual", provider: null, filter: c.filter,
     itemCount: items.length, posters: items.map((i) => i.poster).filter((p): p is string => !!p).slice(0, 4), updatedAt: c.updatedAt,
   };
 }

@@ -448,7 +448,9 @@ export interface CollectionSummary {
   id: number;
   name: string;
   description: string | null;
-  kind: "manual" | "smart";
+  kind: "manual" | "smart" | "provider";
+  /** Where a provider collection (a film series) came from: `tmdb` or `nfo`. */
+  provider: string | null;
   /** The filter of a smart collection. */
   filter: ItemQuery | null;
   itemCount: number;

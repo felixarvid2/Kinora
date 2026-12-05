@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use kinora_db::{ArtworkSource, CreditInput, Database, DbResult, ItemMetadata};
+use kinora_db::{ArtworkSource, CreditInput, Database, DbResult, ItemMetadata, ProviderCollection};
 use kinora_media::nfo::{self, Nfo, NfoKind};
 
 use crate::artwork::{is_disc_dir, is_season_dir, name_of};
@@ -79,6 +79,10 @@ pub fn find_nfos(sources: &[ArtworkSource], roots: &[PathBuf]) -> Vec<FoundNfo> 
         match s.kind.as_str() {
             "movie" | "video" => {
                 let mut names = vec![own];
+                // Versions named "Movie (2019) - 720p.mkv" share "Movie (2019).nfo".
+                if let Some((base, _)) = stem.rsplit_once(" - ") {
+                    names.push(format!("{}.nfo", base.trim_end()));
+                }
                 if !is_root(dir) && movies_per_dir.get(dir) == Some(&1) {
                     names.push("movie.nfo".into());
                 }
@@ -183,6 +187,16 @@ pub fn to_metadata(n: &Nfo, expect: NfoKind) -> Option<ItemMetadata> {
                 .cloned()
                 .collect()
         },
+        // A movie set becomes a collection named like it.
+        collection: n
+            .set
+            .as_ref()
+            .filter(|_| expect == NfoKind::Movie)
+            .map(|name| ProviderCollection {
+                provider: "nfo".into(),
+                external_id: name.to_lowercase(),
+                name: name.clone(),
+            }),
     })
 }
 
@@ -333,5 +347,37 @@ mod tests {
         let url = nfo::parse("https://www.themoviedb.org/movie/603");
         let m = to_metadata(&url, NfoKind::Movie).unwrap();
         assert_eq!((m.title, m.external_ids.len()), (None, 1));
+    }
+
+    #[test]
+    fn versions_share_an_nfo_and_movie_sets_become_collections() {
+        let t = tempfile::tempdir().unwrap();
+        let m = t.path().join("Movies");
+        touch(&m.join("Alien (1979) - 720p.mkv"), "");
+        touch(
+            &m.join("Alien (1979).nfo"),
+            "<movie><set><name>Alien Collection</name><overview/></set></movie>",
+        );
+        let sources = vec![src(
+            1,
+            "movie",
+            &m.join("Alien (1979) - 720p.mkv"),
+            None,
+            None,
+        )];
+        let found = find_nfos(&sources, std::slice::from_ref(&m));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].path.ends_with("Alien (1979).nfo"));
+
+        let parsed = nfo::parse(&std::fs::read_to_string(&found[0].path).unwrap());
+        let meta = to_metadata(&parsed, NfoKind::Movie).unwrap();
+        let c = meta.collection.unwrap();
+        assert_eq!(
+            (c.provider.as_str(), c.name.as_str()),
+            ("nfo", "Alien Collection")
+        );
+        // The old flat form.
+        let flat = nfo::parse("<movie><set>Heat Films</set></movie>");
+        assert_eq!(flat.set.as_deref(), Some("Heat Films"));
     }
 }

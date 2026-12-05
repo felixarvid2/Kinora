@@ -45,6 +45,8 @@ pub struct Nfo {
     pub actors: Vec<NfoActor>,
     pub season: Option<i64>,
     pub episode: Option<i64>,
+    /// The movie set (Kodi `<set><name>…</name></set>` or `<set>…</set>`).
+    pub set: Option<String>,
 }
 
 impl Nfo {
@@ -247,6 +249,12 @@ fn apply_field(
                 "plot" => nfo.plot = clean(&value),
                 "outline" if nfo.plot.is_none() => nfo.plot = clean(&value),
                 "tagline" => nfo.tagline = clean(&value),
+                // `<set>` with child elements has only whitespace of its own.
+                "set" | "set/name" => {
+                    if let Some(v) = clean(&value) {
+                        nfo.set = Some(v);
+                    }
+                }
                 "rating" => nfo.rating = nfo.rating.or(value.trim().parse().ok()),
                 "ratings/rating/value" if rating_name_default => {
                     nfo.rating = value.trim().parse().ok().or(nfo.rating)

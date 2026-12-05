@@ -267,3 +267,114 @@ async fn albums_expand_into_tracks_and_smart_playlists_use_rules() {
     assert!(db.add_to_playlist(smart, &[tides]).await.is_err());
     assert_eq!(db.list_playlists().await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn provider_collections_follow_metadata() {
+    use kinora_db::{ItemMetadata, ProviderCollection};
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db
+        .create_library("Movies", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = db.add_library_folder(lib, "/m").await.unwrap().id;
+    let mut ids = vec![];
+    for (title, year) in [("Aliens", 1986), ("Alien", 1979), ("Heat", 1995)] {
+        let f = db
+            .upsert_file(&FileRecord {
+                library_id: lib,
+                folder_id: Some(folder),
+                path: format!("/m/{title}.mkv"),
+                size_bytes: 1,
+                modified_at: 1,
+                kind: "video".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        ids.push(
+            db.place_file(
+                lib,
+                f,
+                &ItemPlacement::Movie {
+                    title: title.into(),
+                    year: Some(year),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    let alien_set = |id: &str, name: &str| ItemMetadata {
+        collection: Some(ProviderCollection {
+            provider: "tmdb".into(),
+            external_id: id.into(),
+            name: name.into(),
+        }),
+        ..Default::default()
+    };
+    db.apply_metadata(ids[0], &alien_set("8091", "Alien Collection"), true)
+        .await
+        .unwrap();
+    // One film is no series yet.
+    assert!(db.list_collections().await.unwrap().is_empty());
+    db.apply_metadata(ids[1], &alien_set("8091", "Alien Collection"), true)
+        .await
+        .unwrap();
+    let list = db.list_collections().await.unwrap();
+    assert_eq!(list.len(), 1);
+    let c = &list[0];
+    assert_eq!(
+        (c.kind.as_str(), c.provider.as_deref()),
+        ("provider", Some("tmdb"))
+    );
+    let titles: Vec<String> = db
+        .collection_items(c.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|i| i.title)
+        .collect();
+    assert_eq!(titles, ["Alien", "Aliens"], "ordered by year");
+    // Hand-picking into a provider collection is refused.
+    assert!(db.add_to_collection(c.id, &[ids[2]]).await.is_err());
+
+    // A name the user chose survives the next refresh.
+    db.update_collection(c.id, Some("Ripley"), None, None)
+        .await
+        .unwrap();
+    db.apply_metadata(ids[0], &alien_set("8091", "Alien Collection"), true)
+        .await
+        .unwrap();
+    assert_eq!(db.collection(c.id).await.unwrap().name, "Ripley");
+
+    // Moving to another series of the same provider leaves the first.
+    db.apply_metadata(ids[0], &alien_set("999", "Other"), true)
+        .await
+        .unwrap();
+    assert_eq!(db.collection_items(c.id).await.unwrap().len(), 1);
+    db.apply_metadata(ids[0], &alien_set("8091", "Alien Collection"), true)
+        .await
+        .unwrap();
+
+    // Fix match clears provider collections.
+    db.clear_match(ids[1]).await.unwrap();
+    assert_eq!(db.collection_items(c.id).await.unwrap().len(), 1);
+    db.apply_metadata(ids[1], &alien_set("8091", "Alien Collection"), true)
+        .await
+        .unwrap();
+
+    // Deleting hides it for good; a refresh does not bring it back.
+    db.delete_collection(c.id).await.unwrap();
+    db.apply_metadata(ids[1], &alien_set("8091", "Alien Collection"), true)
+        .await
+        .unwrap();
+    assert!(
+        db.list_collections()
+            .await
+            .unwrap()
+            .iter()
+            .all(|x| x.id != c.id)
+    );
+    assert!(db.collections_of_item(ids[1]).await.unwrap().is_empty());
+}

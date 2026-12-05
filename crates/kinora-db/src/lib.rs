@@ -35,7 +35,9 @@ pub use lists::{CollectionSummary, LocationEntry, PlaylistEntry, PlaylistSummary
 pub use media::{
     ArtworkSource, FileRecord, ItemPlacement, KnownFile, StreamRecord, SubtitleRecord, sort_title,
 };
-pub use metadata::{CreditInput, ItemMetadata, MatchTarget, NumberedChild, SelectedArtwork};
+pub use metadata::{
+    CreditInput, ItemMetadata, MatchTarget, NumberedChild, ProviderCollection, SelectedArtwork,
+};
 pub use models::*;
 pub use people::{PersonCredit, PersonDetail};
 pub use playback::PositionUpdate;

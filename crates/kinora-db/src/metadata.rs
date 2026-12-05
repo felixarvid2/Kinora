@@ -25,6 +25,16 @@ pub struct ItemMetadata {
     pub credits: Vec<CreditInput>,
     /// (provider, id) pairs, e.g. ("tmdb", "603"), ("imdb", "tt0133093").
     pub external_ids: Vec<(String, String)>,
+    /// The provider's series the item belongs to (a TMDB collection).
+    pub collection: Option<ProviderCollection>,
+}
+
+/// A film series as a provider names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderCollection {
+    pub provider: String,
+    pub external_id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -445,6 +455,10 @@ impl Database {
             .await?;
         }
 
+        if let Some(c) = &m.collection {
+            join_provider_collection(&mut tx, item_id, c).await?;
+        }
+
         if let Some(sig) = nfo_signature {
             for f in &forced {
                 if !locked.iter().any(|l| l == f) {
@@ -485,6 +499,13 @@ impl Database {
             .execute(&mut *tx)
             .await?;
         sqlx::query(
+            "DELETE FROM collection_items WHERE item_id = ?
+               AND collection_id IN (SELECT id FROM collections WHERE kind = 'provider')",
+        )
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
             "UPDATE media_items SET match_status = CASE WHEN match_status = 'manual' THEN 'manual' ELSE 'unmatched' END,
                  match_attempted_at = NULL WHERE id = ?",
         )
@@ -494,4 +515,55 @@ impl Database {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Put an item into a provider collection, creating the collection the
+/// first time (a name the user changed is kept), and take it out of the
+/// same provider's other collections. Items are ordered by year.
+async fn join_provider_collection(
+    tx: &mut sqlx::SqliteConnection,
+    item_id: i64,
+    c: &ProviderCollection,
+) -> DbResult<()> {
+    let name = c.name.trim();
+    if name.is_empty() || c.external_id.trim().is_empty() {
+        return Ok(());
+    }
+    let ts = now();
+    sqlx::query(
+        "INSERT INTO collections (name, kind, provider, external_id, created_at, updated_at)
+         VALUES (?1, 'provider', ?2, ?3, ?4, ?4)
+         ON CONFLICT (provider, external_id) WHERE provider IS NOT NULL DO NOTHING",
+    )
+    .bind(name)
+    .bind(&c.provider)
+    .bind(&c.external_id)
+    .bind(ts)
+    .execute(&mut *tx)
+    .await?;
+    let id: i64 =
+        sqlx::query_scalar("SELECT id FROM collections WHERE provider = ? AND external_id = ?")
+            .bind(&c.provider)
+            .bind(&c.external_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query(
+        "DELETE FROM collection_items WHERE item_id = ?1 AND collection_id IN
+           (SELECT id FROM collections WHERE provider = ?2 AND id <> ?3)",
+    )
+    .bind(item_id)
+    .bind(&c.provider)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO collection_items (collection_id, item_id, position)
+         SELECT ?1, id, COALESCE(year, 9999) FROM media_items WHERE id = ?2
+         ON CONFLICT (collection_id, item_id) DO UPDATE SET position = excluded.position",
+    )
+    .bind(id)
+    .bind(item_id)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }

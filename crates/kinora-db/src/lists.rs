@@ -8,8 +8,16 @@ use sqlx::SqliteConnection;
 
 use crate::{Database, DbError, DbResult, ItemQuery, ItemSummary, LOCAL_USER_ID, now};
 
-/// id, name, description, kind, filter_json, updated_at
-type CollectionRow = (i64, String, Option<String>, String, Option<String>, i64);
+/// id, name, description, kind, filter_json, updated_at, provider
+type CollectionRow = (
+    i64,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    i64,
+    Option<String>,
+);
 /// id, position, item_id, location, title
 type EntryRow = (i64, i64, Option<i64>, Option<String>, Option<String>);
 
@@ -19,8 +27,10 @@ pub struct CollectionSummary {
     pub id: i64,
     pub name: String,
     pub description: Option<String>,
-    /// `manual` or `smart`.
+    /// `manual`, `smart` or `provider` (a film series from a provider).
     pub kind: String,
+    /// For provider collections: where it came from, e.g. `tmdb`.
+    pub provider: Option<String>,
     pub filter: Option<ItemQuery>,
     pub item_count: i64,
     /// Up to four posters for the tile.
@@ -161,7 +171,19 @@ impl Database {
         Ok(())
     }
 
+    /// Delete a collection. A provider collection is hidden instead, so a
+    /// metadata refresh does not create it again.
     pub async fn delete_collection(&self, id: i64) -> DbResult<()> {
+        let r = sqlx::query(
+            "UPDATE collections SET hidden = 1, updated_at = ?2 WHERE id = ?1 AND kind = 'provider'",
+        )
+        .bind(id)
+        .bind(now())
+        .execute(&self.pool)
+        .await?;
+        if r.rows_affected() > 0 {
+            return Ok(());
+        }
         let r = sqlx::query("DELETE FROM collections WHERE id = ?")
             .bind(id)
             .execute(&self.pool)
@@ -172,11 +194,8 @@ impl Database {
         Ok(())
     }
 
-    async fn collection_row(
-        &self,
-        id: i64,
-    ) -> DbResult<(i64, String, Option<String>, String, Option<String>, i64)> {
-        sqlx::query_as("SELECT id, name, description, kind, filter_json, updated_at FROM collections WHERE id = ?")
+    async fn collection_row(&self, id: i64) -> DbResult<CollectionRow> {
+        sqlx::query_as("SELECT id, name, description, kind, filter_json, updated_at, provider FROM collections WHERE id = ?")
             .bind(id)
             .fetch_optional(&self.pool)
             .await?
@@ -190,14 +209,7 @@ impl Database {
 
     async fn summarise_collection(
         &self,
-        (id, name, description, kind, filter_json, updated_at): (
-            i64,
-            String,
-            Option<String>,
-            String,
-            Option<String>,
-            i64,
-        ),
+        (id, name, description, kind, filter_json, updated_at, provider): CollectionRow,
     ) -> DbResult<CollectionSummary> {
         let filter = parse_query(filter_json)?;
         let items = match &filter {
@@ -209,6 +221,7 @@ impl Database {
             name,
             description,
             kind,
+            provider,
             filter,
             item_count: items.len() as i64,
             posters: items
@@ -220,15 +233,21 @@ impl Database {
         })
     }
 
+    /// Every collection, except hidden ones and provider collections with
+    /// fewer than two items in the library (a series of one is no series).
     pub async fn list_collections(&self) -> DbResult<Vec<CollectionSummary>> {
         let rows: Vec<CollectionRow> = sqlx::query_as(
-            "SELECT id, name, description, kind, filter_json, updated_at FROM collections ORDER BY name COLLATE NOCASE",
+            "SELECT id, name, description, kind, filter_json, updated_at, provider FROM collections
+             WHERE hidden = 0 ORDER BY name COLLATE NOCASE",
         )
         .fetch_all(&self.pool)
         .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
-            out.push(self.summarise_collection(row).await?);
+            let c = self.summarise_collection(row).await?;
+            if c.kind != "provider" || c.item_count >= 2 {
+                out.push(c);
+            }
         }
         Ok(out)
     }
@@ -263,7 +282,7 @@ impl Database {
     /// The items of a collection: hand-picked ones in their order, or the
     /// current result of a smart collection's filter.
     pub async fn collection_items(&self, id: i64) -> DbResult<Vec<ItemSummary>> {
-        let (_, _, _, _, filter_json, _) = self.collection_row(id).await?;
+        let (_, _, _, _, filter_json, _, _) = self.collection_row(id).await?;
         match parse_query(filter_json)? {
             Some(f) => self.list_items(&smart_query(&f)).await,
             None => self.manual_collection_items(id).await,
@@ -323,7 +342,7 @@ impl Database {
     pub async fn collections_of_item(&self, item_id: i64) -> DbResult<Vec<(i64, String)>> {
         Ok(sqlx::query_as(
             "SELECT c.id, c.name FROM collections c JOIN collection_items ci ON ci.collection_id = c.id
-             WHERE ci.item_id = ? ORDER BY c.name COLLATE NOCASE",
+             WHERE ci.item_id = ? AND c.hidden = 0 ORDER BY c.name COLLATE NOCASE",
         )
         .bind(item_id)
         .fetch_all(&self.pool)
