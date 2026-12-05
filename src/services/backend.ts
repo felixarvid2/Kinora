@@ -114,6 +114,10 @@ export const backend = {
   applyMatch: (itemId: number, provider: string, providerId: string) =>
     call<ItemDetail>("apply_match", { itemId, provider, providerId }),
   refreshItemMetadata: (itemId: number) => call<MatchOutcome>("refresh_item_metadata", { itemId }),
+  mergeItems: (target: number, source: number) => call<ItemDetail>("merge_items", { target, source }),
+  splitFile: (id: number, fileId: number) => call<ItemDetail>("split_file", { id, fileId }),
+  moveEpisode: (id: number, showId: number, season: number, episode: number) =>
+    call<ItemDetail>("move_episode", { id, showId, season, episode }),
   artworkChoices: (itemId: number) => call<ArtworkChoices>("artwork_choices", { itemId }),
   chooseArtwork: (itemId: number, kind: PickableArt, url: string) => call<ItemDetail>("choose_artwork", { itemId, kind, url }),
   artworkFromFile: (itemId: number, kind: PickableArt, path: string) => call<ItemDetail>("artwork_from_file", { itemId, kind, path }),

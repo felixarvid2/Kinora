@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
-import { Check, ChevronRight, Circle, CircleCheck, FileVideo, FolderOpen, Heart, ImagePlus, ListEnd, ListStart, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert, Undo2 } from "lucide-react";
+import { Check, ChevronRight, Combine, FolderInput, Split, Circle, CircleCheck, FileVideo, FolderOpen, Heart, ImagePlus, ListEnd, ListStart, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert, Undo2 } from "lucide-react";
 import { Artwork, MediaGrid } from "@/components/Media";
 import { Dialog } from "@/components/Dialog";
 import { AddToListMenu } from "@/components/Lists";
@@ -21,6 +21,7 @@ export function ItemDetailPage() {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [children, setChildren] = useState<ItemSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [organising, setOrganising] = useState<"merge" | "move" | null>(null);
   const [pickingArt, setPickingArt] = useState(false);
   const [editing, setEditing] = useState(false);
   const [fixing, setFixing] = useState(false);
@@ -170,6 +171,8 @@ export function ItemDetailPage() {
               {item.kind !== "artist" && <AddToListMenu itemId={item.id} itemTitle={item.title} />}
               <IconButton icon={Pencil} label="Edit details" onClick={() => setEditing(true)} />
               {ART_KINDS[item.kind] && <IconButton icon={ImagePlus} label="Choose artwork" onClick={() => setPickingArt(true)} />}
+              {MERGEABLE.includes(item.kind) && <IconButton icon={Combine} label="Merge a duplicate into this" onClick={() => setOrganising("merge")} />}
+              {item.kind === "episode" && <IconButton icon={FolderInput} label="Move to another show" onClick={() => setOrganising("move")} />}
               {MATCHABLE.includes(item.kind) && (
                 <>
                   <IconButton icon={Search} label="Fix match" onClick={() => setFixing(true)} />
@@ -258,6 +261,20 @@ export function ItemDetailPage() {
                   }
                 }}
                 onPrefer={(prefer) => void mutate(() => backend.setPreferredFile(item.id, prefer ? f.id : null))}
+                onSplit={
+                  item.files.length > 1 && (item.kind === "movie" || item.kind === "video")
+                    ? async () => {
+                        if (!window.confirm(`Make “${f.path.split(/[\\/]/).pop()}” its own item? Use this when two different films were grouped as versions.`)) return;
+                        try {
+                          const d = await backend.splitFile(item.id, f.id);
+                          toast.success("Split into its own item");
+                          navigate(`/item/${d.id}`);
+                        } catch (e) {
+                          toast.error((e as Error).message);
+                        }
+                      }
+                    : undefined
+                }
               />
             ))}
           </div>
@@ -271,6 +288,20 @@ export function ItemDetailPage() {
       )}
 
       <MatchDialog item={item} open={fixing} onClose={() => setFixing(false)} onApplied={(d) => { setItem(d); setFixing(false); void load(); toast.success("Match applied"); }} />
+      <MergeDialog
+        item={item}
+        open={organising === "merge"}
+        onClose={() => setOrganising(null)}
+        onMerged={(d) => { setOrganising(null); setItem(d); void load(); toast.success("Items merged"); }}
+      />
+      {item.kind === "episode" && (
+        <MoveEpisodeDialog
+          item={item}
+          open={organising === "move"}
+          onClose={() => setOrganising(null)}
+          onMoved={(d) => { setOrganising(null); toast.success(`Moved to ${d.ancestors[0]?.title ?? "the show"}`); if (d.id !== item.id) navigate(`/item/${d.id}`); else { setItem(d); void load(); } }}
+        />
+      )}
       {ART_KINDS[item.kind] && (
         <ArtworkDialog item={item} open={pickingArt} onClose={() => setPickingArt(false)} onChanged={(d) => setItem(d)} />
       )}
@@ -381,6 +412,7 @@ function FileCard({
   plays,
   onPlay,
   onPrefer,
+  onSplit,
 }: {
   file: FileDetail;
   /** The item has several files. */
@@ -389,6 +421,8 @@ function FileCard({
   plays: boolean;
   onPlay: () => void;
   onPrefer: (prefer: boolean) => void;
+  /** Give this file its own item (offered when there are several). */
+  onSplit?: () => void;
 }) {
   const describe = (s: FileDetail["streams"][number]) => {
     const parts: (string | null | undefined)[] = [s.codec?.toUpperCase(), s.profile];
@@ -413,6 +447,7 @@ function FileCard({
         )}
         {versions && file.preferred && <Button variant="ghost" onClick={() => onPrefer(false)}>Use the best version</Button>}
         {versions && !plays && !file.missing && <Button variant="ghost" icon={Star} onClick={() => onPrefer(true)}>Always play this</Button>}
+        {onSplit && <IconButton icon={Split} label="Split into its own item" onClick={onSplit} />}
         {!file.missing && <IconButton icon={Play} label={versions ? "Play this version" : "Play this file"} onClick={onPlay} />}
       </div>
       {file.streams.length > 0 && (
@@ -784,5 +819,172 @@ function CandidateTile({ c, wide, current, busy, disabled, onPick }: { c: ImageC
         </span>
       </button>
     </li>
+  );
+}
+
+const MERGEABLE: ItemSummary["kind"][] = ["movie", "show", "album", "artist", "video"];
+
+const KIND_NOUN: Partial<Record<ItemSummary["kind"], string>> = { movie: "movie", show: "show", album: "album", artist: "artist", video: "video", episode: "episode" };
+
+/** Search the item's library for items of one kind. */
+function useItemSearch(open: boolean, libraryId: number, kind: ItemSummary["kind"], exclude: number) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<ItemSummary[] | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const t = window.setTimeout(() => {
+      backend
+        .listItems({ libraryId, kinds: [kind], search: query.trim() || undefined, sort: "title", limit: 40 })
+        .then((r) => live && setResults(r.filter((i) => i.id !== exclude)))
+        .catch(() => live && setResults([]));
+    }, 150);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [open, query, libraryId, kind, exclude]);
+  return { query, setQuery, results };
+}
+
+function ItemChoice({ item, selected, onClick }: { item: ItemSummary; selected: boolean; onClick: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-pressed={selected}
+        className={clsx("flex w-full items-center gap-3 rounded-xl border p-2 text-left transition", selected ? "border-accent bg-accent-soft" : "border-line bg-surface-2 hover:border-accent/60")}
+      >
+        <Artwork item={item} className="w-10 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{item.title} {item.year && <span className="text-muted">({item.year})</span>}</div>
+          <div className="truncate text-xs text-muted">
+            {item.kind === "show" ? `${item.childCount} ${item.childCount === 1 ? "season" : "seasons"}` : item.kind === "album" || item.kind === "artist" ? item.parentTitle ?? "" : formatRuntime(item.runtimeMs) ?? ""}
+          </div>
+        </div>
+      </button>
+    </li>
+  );
+}
+
+function MergeDialog({ item, open, onClose, onMerged }: { item: ItemDetail; open: boolean; onClose: () => void; onMerged: (d: ItemDetail) => void }) {
+  const noun = KIND_NOUN[item.kind] ?? "item";
+  const { query, setQuery, results } = useItemSearch(open, item.libraryId, item.kind, item.id);
+  const [picked, setPicked] = useState<ItemSummary | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) {
+      setQuery(item.title);
+      setPicked(null);
+    }
+  }, [open, item.title, setQuery]);
+  return (
+    <Dialog
+      open={open}
+      title={`Merge a duplicate into “${item.title}”`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            icon={Combine}
+            disabled={!picked || busy}
+            onClick={async () => {
+              if (!picked) return;
+              setBusy(true);
+              try {
+                onMerged(await backend.mergeItems(item.id, picked.id));
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Merge
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-muted">
+        Pick the {noun} that is really the same as this one. Its files, watch state and list entries move here, and it disappears.
+        {item.kind === "show" || item.kind === "album" || item.kind === "artist" ? " Seasons, episodes, albums and tracks with the same numbers or titles are combined." : " Its files become versions of this one."}
+      </p>
+      <TextInput aria-label={`Search ${noun}s`} className="mb-3 w-full" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${noun}s in this library`} />
+      {results && results.length === 0 && <p className="text-sm text-muted">No other {noun}s match.</p>}
+      {results && results.length > 0 && (
+        <ul aria-label="Merge candidates" className="flex flex-col gap-2">
+          {results.map((r) => <ItemChoice key={r.id} item={r} selected={picked?.id === r.id} onClick={() => setPicked(r)} />)}
+        </ul>
+      )}
+    </Dialog>
+  );
+}
+
+function MoveEpisodeDialog({ item, open, onClose, onMoved }: { item: ItemDetail; open: boolean; onClose: () => void; onMoved: (d: ItemDetail) => void }) {
+  const currentShow = item.ancestors[0]?.id ?? 0;
+  const { query, setQuery, results } = useItemSearch(open, item.libraryId, "show", -1);
+  const [show, setShow] = useState<number>(currentShow);
+  const [season, setSeason] = useState("");
+  const [episode, setEpisode] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setShow(currentShow);
+    setSeason(String(item.seasonNumber ?? 1));
+    setEpisode(String(item.episodeNumber ?? 1));
+  }, [open, currentShow, item.seasonNumber, item.episodeNumber, setQuery]);
+  const s = Number(season);
+  const e = Number(episode);
+  const valid = show > 0 && season !== "" && episode !== "" && Number.isInteger(s) && Number.isInteger(e) && s >= 0 && e >= 0;
+  return (
+    <Dialog
+      open={open}
+      title="Move episode"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            icon={FolderInput}
+            disabled={!valid || busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                onMoved(await backend.moveEpisode(item.id, show, s, e));
+              } catch (err) {
+                toast.error((err as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Move
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-muted">Choose the show, season and episode this file really is. If that episode exists already, the two are combined. Season 0 is Specials.</p>
+      <div className="mb-3 flex gap-2">
+        <label className="flex flex-1 flex-col gap-1 text-xs text-muted">
+          Season
+          <TextInput aria-label="Season" inputMode="numeric" value={season} onChange={(ev) => setSeason(ev.target.value)} />
+        </label>
+        <label className="flex flex-1 flex-col gap-1 text-xs text-muted">
+          Episode
+          <TextInput aria-label="Episode" inputMode="numeric" value={episode} onChange={(ev) => setEpisode(ev.target.value)} />
+        </label>
+      </div>
+      <TextInput aria-label="Search shows" className="mb-3 w-full" value={query} onChange={(ev) => setQuery(ev.target.value)} placeholder="Search shows in this library" />
+      {results && (
+        <ul aria-label="Shows" className="flex flex-col gap-2">
+          {results.map((r) => <ItemChoice key={r.id} item={r} selected={show === r.id} onClick={() => setShow(r.id)} />)}
+        </ul>
+      )}
+    </Dialog>
   );
 }

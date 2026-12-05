@@ -64,14 +64,14 @@ Remaining items, scheduled into phase 4 because they depend on its queue and met
 - [x] Local artwork next to media (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`, `<file>-poster.jpg`, `seasonNN-poster.jpg`, artist images)
 - [x] NFO files (`movie.nfo`, `<file>.nfo`, `tvshow.nfo`, `album.nfo`, `artist.nfo`)
 - [x] Manual "fix match": search a provider and pick the right result
-- [ ] Merging and splitting items, moving an episode to another show
+- [x] Merging and splitting items, moving an episode to another show (scans place only unlinked files, so corrections hold)
 
 ## Phase 4: Metadata and organisation 🟡
 
 Goal: libraries look complete without manual work, and stay correct when the user corrects them.
 
 - [x] `kinora-metadata` crate: TMDB, TVmaze and MusicBrainz clients behind one `Matcher`, a per-provider rate limiter shared by every run, and a response cache in `metadata_cache` (empty results are not cached)
-- [x] **TMDB** for movies and TV (user-supplied v3 key or v4 token; attribution in Settings → About); **TVmaze** for TV without a key; **MusicBrainz** (1 request/s, identifying User-Agent) and the **Cover Art Archive** for albums
+- [x] **TMDB** for movies and TV (user-supplied v3 key or v4 token; attribution with the TMDB logo in Settings → About); **TVmaze** for TV without a key; **MusicBrainz** (1 request/s, identifying User-Agent) and the **Cover Art Archive** for albums
 - [x] Background matching after each scan, with progress and cancellation; a confidence threshold (title similarity and year); `match_status` (`unmatched`, `matched`, `manual`, `failed`); a manual match is never replaced by an automatic run; `locked_fields` are respected
 - [x] "Fix match" search and "Refresh metadata" on item pages
 - [x] Artwork download into `cache/artwork` (skipped when the image has not changed); local artwork next to the media wins
@@ -84,7 +84,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] The play queue: play next, add to queue, reorder, remove, shuffle, repeat, auto-advance
 - [x] Global search across libraries (`/` or Ctrl+K)
 - [x] Versions and NFO files (phase 3 remainders above)
-- [ ] Merging and splitting items (phase 3 remainder)
+- [x] Merging and splitting items (phase 3 remainder)
 - **Tests so far:** `kinora-metadata` tests against a local HTTP mock of each provider (match, artwork, cache hits, offline and no-match, v3 key and v4 token, manual match kept on refresh); an opt-in test against the live APIs; DB tests for lists, queue order, search, people, versions and NFO precedence; NFO parser tests; the real-app WebDriver test checks a live TVmaze match, fix match, the queue, collections, playlists with an M3U round trip, local artwork, search, people and genre pages, version choice and an NFO beside a movie.
 - **Acceptance:** with a TMDB key, a folder of correctly named movies matches at least 95 % automatically in a test fixture (**not yet measured** with a real key). With the network off, nothing errors and nothing blocks (covered by the offline test). Edited fields survive a full refresh (covered by `locked_fields_survive_metadata`).
 

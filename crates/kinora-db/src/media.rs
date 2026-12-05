@@ -673,20 +673,20 @@ impl Database {
     }
 }
 
-struct ItemKey<'a> {
-    kind: &'static str,
-    parent: Option<i64>,
-    title: &'a str,
-    year: Option<i32>,
+pub(crate) struct ItemKey<'a> {
+    pub(crate) kind: &'static str,
+    pub(crate) parent: Option<i64>,
+    pub(crate) title: &'a str,
+    pub(crate) year: Option<i32>,
     /// season, episode or track number
-    number: Option<i32>,
-    disc: Option<i32>,
+    pub(crate) number: Option<i32>,
+    pub(crate) disc: Option<i32>,
 }
 
 /// Find an item by its natural key, or create it. Numbered children (seasons,
 /// episodes) match on number; others match on title (case-insensitive) and,
 /// for movies, year.
-async fn find_or_create(
+pub(crate) async fn find_or_create(
     conn: &mut SqliteConnection,
     library_id: i64,
     k: &ItemKey<'_>,

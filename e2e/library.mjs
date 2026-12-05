@@ -214,6 +214,41 @@ try {
   await go("#/");
   results.homeText = await text();
   await shot("home");
+
+  // Organising: split the 360p version of Harbour Lights off through its
+  // button, rescan (the split must hold), then merge it back through the
+  // merge dialog. Last, move an episode to Specials and back.
+  const harbour = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok[0];
+  await go(`#/item/${harbour.id}`);
+  const originalHash = await exec(`arguments[0](location.hash)`);
+  await exec(`window.confirm = () => true; const card=[...document.querySelectorAll("main .rounded-2xl")].find(c => c.innerText.includes("360p.mkv")); card.querySelector('button[aria-label="Split into its own item"]').click(); arguments[0]()`);
+  await sleep(1500);
+  results.splitHash = { from: originalHash, to: await exec(`arguments[0](location.hash)`) };
+  await invoke("scan_library", { id: results.created[0] });
+  for (let i = 0; i < 40; i++) {
+    const r = await invoke("running_scans", {});
+    if (r.ok && r.ok.length === 0 && i > 2) break;
+    await sleep(500);
+  }
+  const afterSplit = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok;
+  results.afterSplit = await Promise.all(afterSplit.map(async (m) => (await invoke("item_detail", { id: m.id })).ok.files.map((f) => f.path.split("/").pop())));
+  await go(`#/item/${harbour.id}`);
+  await exec(`document.querySelector('button[aria-label="Merge a duplicate into this"]').click(); arguments[0]()`);
+  await sleep(1200);
+  results.mergeDialog = await exec(`const d=document.querySelector("dialog[open]"); arguments[0](d ? d.innerText : "")`);
+  await exec(`document.querySelector('dialog[open] [aria-label="Merge candidates"] button').click(); arguments[0]()`);
+  await sleep(200);
+  await shot("merge");
+  await exec(`[...document.querySelectorAll("dialog[open] button")].find(b => b.innerText.trim() === "Merge").click(); arguments[0]()`);
+  await sleep(1500);
+  results.afterMerge = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok.map((m) => m.id);
+  results.mergedFiles = (await invoke("item_detail", { id: harbour.id })).ok.files.length;
+  const ep2 = (await invoke("list_items", { query: { kinds: ["episode"], search: "driver" } })).ok[0];
+  const lightsId = show.ok[0].id;
+  const moved = (await invoke("move_episode", { id: ep2.id, showId: lightsId, season: 0, episode: 7 })).ok;
+  results.moved = moved ? moved.ancestors.map((a) => a.title).join(" > ") + ` #${moved.episodeNumber}` : "failed";
+  await invoke("move_episode", { id: ep2.id, showId: lightsId, season: 1, episode: 2 });
+  results.movedBackSeasons = (await invoke("list_items", { query: { parentId: lightsId } })).ok.map((s) => `${s.kind}:${s.seasonNumber}`);
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -221,6 +256,9 @@ try {
 }
 if (results.error) fail(results.error);
 if (!/Harbour Lights/.test(results.moviesText ?? "")) fail("movie grid did not list Harbour Lights");
+if (results.splitHash?.from === results.splitHash?.to || results.afterSplit?.length !== 2 || !results.afterSplit.some((f) => f.length === 1 && /360p/.test(f[0]))) fail("splitting a version off did not hold after a rescan");
+if (!/Merge a duplicate/.test(results.mergeDialog ?? "") || results.afterMerge?.length !== 1 || results.mergedFiles !== 2) fail("merging the split item back did not work");
+if (results.moved !== "Northern Lights > Specials #7" || results.movedBackSeasons?.join() !== "season:1") fail("moving an episode did not work");
 if (!/Sky Stories[\s\S]*Series from NFO files/.test(results.collectionsText ?? "")) fail("collections page did not show the series");
 if (results.series?.name !== "Sky Stories" || results.series?.provider !== "nfo" || results.series?.items?.join("|") !== "Paper Satellites|Harbour Lights") fail("the movie set did not become a series ordered by year");
 if (!/Current/.test(results.artDialogText ?? "") || !/chosen by you|from TVmaze/.test(results.artDialogText ?? "") || !results.artTiles?.length || !results.artTiles.every(Boolean)) fail("artwork picker did not show TVmaze images");

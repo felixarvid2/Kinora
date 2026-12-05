@@ -384,6 +384,15 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "apply_match":
       lib.applyMatch(Number(args.itemId), String(args.provider), String(args.providerId));
       return r(lib.detail(Number(args.itemId)));
+    case "merge_items": {
+      // The preview keeps no files; the duplicate simply goes away.
+      const i = lib.items.findIndex((x) => x.id === Number(args.source));
+      if (i >= 0) lib.items.splice(i, 1);
+      return r(lib.detail(Number(args.target)));
+    }
+    case "split_file":
+    case "move_episode":
+      return Promise.reject(new Error("The browser preview cannot regroup files."));
     case "artwork_choices":
       return r(lib.artworkChoices(Number(args.itemId)));
     case "choose_artwork":

@@ -1,5 +1,5 @@
 use kinora_db::{ItemDetail, ItemEdit, ItemQuery, ItemSort, ItemSummary};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::library::LibraryService;
 use crate::{AppState, CommandResult};
@@ -148,4 +148,48 @@ pub fn cancel_scan(library: State<'_, LibraryService>, id: i64) -> bool {
 #[tauri::command]
 pub fn running_scans(library: State<'_, LibraryService>) -> Vec<i64> {
     library.running_scans()
+}
+
+async fn changed_item(app: &AppHandle, state: &AppState, id: i64) -> CommandResult<ItemDetail> {
+    let detail = state.db.item_detail(id).await?;
+    let _ = app.emit(crate::library::CHANGED_EVENT, detail.summary.library_id);
+    Ok(detail)
+}
+
+/// Merge `source` into `target` (duplicates of one movie, show or album).
+#[tauri::command]
+pub async fn merge_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: i64,
+    source: i64,
+) -> CommandResult<ItemDetail> {
+    state.db.merge_items(target, source).await?;
+    changed_item(&app, &state, target).await
+}
+
+/// Give one version of a movie its own item. Returns the new item.
+#[tauri::command]
+pub async fn split_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    file_id: i64,
+) -> CommandResult<ItemDetail> {
+    let new_id = state.db.split_file(id, file_id).await?;
+    changed_item(&app, &state, new_id).await
+}
+
+/// Move an episode to another show (or season, or number).
+#[tauri::command]
+pub async fn move_episode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    show_id: i64,
+    season: i32,
+    episode: i32,
+) -> CommandResult<ItemDetail> {
+    let id = state.db.move_episode(id, show_id, season, episode).await?;
+    changed_item(&app, &state, id).await
 }

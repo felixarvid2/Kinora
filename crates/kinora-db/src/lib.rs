@@ -12,6 +12,7 @@ mod lists;
 mod media;
 mod metadata;
 mod models;
+mod organise;
 mod people;
 mod playback;
 mod queue;

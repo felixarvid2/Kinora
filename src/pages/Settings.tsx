@@ -440,8 +440,14 @@ function AboutTab() {
       <p className="text-sm leading-relaxed text-muted">
         A local-first media center. Playback by libmpv, media analysis by FFmpeg. Licensed under the GNU GPL v3 or later.
       </p>
-      <p className="mt-3 text-xs leading-relaxed text-faint">
-        This product uses the TMDB API but is not endorsed or certified by TMDB. TV data from{" "}
+      <p className="mt-3 flex items-center gap-3 text-xs leading-relaxed text-faint">
+        <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer" className="shrink-0">
+          <img src="/tmdb-attribution.svg" alt="TMDB" className="h-3" />
+        </a>
+        <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+      </p>
+      <p className="mt-2 text-xs leading-relaxed text-faint">
+        TV data from{" "}
         <a className="underline" href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>, licensed{" "}
         <a className="underline" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>. Music data
         from <a className="underline" href="https://musicbrainz.org" target="_blank" rel="noreferrer">MusicBrainz</a> (CC0) and the
