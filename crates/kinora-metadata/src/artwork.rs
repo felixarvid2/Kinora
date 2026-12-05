@@ -43,6 +43,17 @@ pub async fn download(
     item_id: i64,
     kind: &str,
 ) -> Result<Option<String>> {
+    download_as(http, paths, provider, url, &format!("{item_id}-{kind}")).await
+}
+
+/// Download `url` to `cache/artwork/{stem}.{ext}`.
+pub async fn download_as(
+    http: &Http,
+    paths: &AppPaths,
+    provider: &str,
+    url: &str,
+    stem: &str,
+) -> Result<Option<String>> {
     // Cover Art Archive images are served from archive.org after a redirect;
     // rate-limit them separately from the MusicBrainz API.
     let limiter_key = if url.contains("coverartarchive.org") {
@@ -57,12 +68,38 @@ pub async fn download(
         .ok_or_else(|| MetadataError::Parse(format!("{url} is not an image")))?;
     let dir = paths.artwork_cache();
     tokio::fs::create_dir_all(&dir).await?;
-    let name = format!("{item_id}-{kind}.{ext}");
+    let name = format!("{stem}.{ext}");
     // Write to a temporary name first so a crash never leaves a half image.
     let tmp = dir.join(format!(".{name}.part"));
     tokio::fs::write(&tmp, &bytes).await?;
     tokio::fs::rename(&tmp, dir.join(&name)).await?;
     Ok(Some(relative(paths.root(), &dir.join(&name))))
+}
+
+/// Copy an image file the user picked into `cache/artwork/{stem}.{ext}`.
+/// Only JPEG, PNG and WebP files up to 40 MB are accepted.
+pub async fn store_file(paths: &AppPaths, source: &Path, stem: &str) -> Result<String> {
+    let meta = tokio::fs::metadata(source).await?;
+    if meta.len() > 40 << 20 {
+        return Err(MetadataError::Parse(format!(
+            "{} is too large for artwork",
+            source.display()
+        )));
+    }
+    let bytes = tokio::fs::read(source).await?;
+    let ext = image_extension(&bytes).ok_or_else(|| {
+        MetadataError::Parse(format!(
+            "{} is not a JPEG, PNG or WebP image",
+            source.display()
+        ))
+    })?;
+    let dir = paths.artwork_cache();
+    tokio::fs::create_dir_all(&dir).await?;
+    let name = format!("{stem}.{ext}");
+    let tmp = dir.join(format!(".{name}.part"));
+    tokio::fs::write(&tmp, &bytes).await?;
+    tokio::fs::rename(&tmp, dir.join(&name)).await?;
+    Ok(relative(paths.root(), &dir.join(&name)))
 }
 
 fn relative(root: &Path, path: &Path) -> String {

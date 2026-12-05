@@ -744,3 +744,131 @@ async fn ids_from_nfo_files_skip_the_title_search() {
     );
     assert!(targets.iter().any(|t| t == "/lookup/shows?thetvdb=79348"));
 }
+
+/// The artwork picker: candidates from TVmaze for a show and a season, a
+/// choice that refreshes keep, URLs from elsewhere refused, and a reset.
+#[tokio::test]
+async fn artwork_picker_lists_chooses_and_resets() {
+    let (db, paths, tmp, lib, folder) = setup(LibraryKind::Tv).await;
+    let e1 = add(
+        &db,
+        lib,
+        folder,
+        "/media/Northern.Lights.S01E01.mkv",
+        episode("Northern Lights", 1, 1),
+    )
+    .await;
+    let show = db.item_detail(e1).await.unwrap().ancestors[0].id;
+    let season = db.item_detail(e1).await.unwrap().ancestors[1].id;
+    let (base, _log) = serve(vec![
+        (
+            "/search/shows",
+            200,
+            fixture("tvmaze-search-northern-lights.json"),
+        ),
+        ("/shows/33046", 200, fixture("tvmaze-show-33046.json")),
+        (
+            "/shows/33046/images",
+            200,
+            fixture("tvmaze-show-33046-images.json"),
+        ),
+        (
+            "/shows/33046/seasons",
+            200,
+            fixture("tvmaze-show-33046-seasons.json"),
+        ),
+        (
+            "/uploads/images/original_untouched/133/333650.jpg",
+            200,
+            fixture("poster.jpg"),
+        ),
+        (
+            "/uploads/images/original_untouched/133/333870.jpg",
+            200,
+            fixture("poster.jpg"),
+        ),
+    ])
+    .await;
+    let mut m = Matcher::new(db.clone(), paths.clone(), ProviderConfig::default()).unwrap();
+    m.http = fast_http(&db);
+    m.tvmaze = Tvmaze::new(&base);
+    m.match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    let automatic = db.selected_artwork(show, "poster").await.unwrap().unwrap();
+    assert_eq!(automatic.source, "tvmaze");
+
+    let candidates = m.artwork_candidates(show).await.unwrap();
+    // The recorded show has one poster and a banner, which is skipped.
+    assert_eq!(candidates.len(), 1, "{candidates:?}");
+    assert_eq!(candidates[0].kind, "poster");
+    assert_eq!(
+        candidates[0].url,
+        format!("{base}/uploads/images/original_untouched/133/333650.jpg")
+    );
+    assert_eq!(candidates[0].width, Some(1040));
+    assert_eq!(
+        automatic.remote_url.as_deref(),
+        Some(candidates[0].url.as_str())
+    );
+    let season_candidates = m.artwork_candidates(season).await.unwrap();
+    assert_eq!(season_candidates.len(), 1);
+    assert!(season_candidates[0].url.ends_with("/333870.jpg"));
+
+    // Choosing the season's image as the show poster is refused: it was
+    // not offered for the show. So is any other URL.
+    assert!(
+        m.choose_artwork(show, "poster", &season_candidates[0].url)
+            .await
+            .is_err()
+    );
+    assert!(
+        m.choose_artwork(show, "poster", "http://127.0.0.1:1/x.jpg")
+            .await
+            .is_err()
+    );
+
+    let path = m
+        .choose_artwork(show, "poster", &candidates[0].url)
+        .await
+        .unwrap();
+    assert!(path.contains("-user-"), "{path}");
+    assert!(tmp.path().join(&path).is_file());
+    let chosen = db.selected_artwork(show, "poster").await.unwrap().unwrap();
+    assert_eq!(chosen.source, "user");
+
+    // A refresh keeps the user's choice.
+    m.refresh_item(show).await.unwrap();
+    assert_eq!(
+        db.selected_artwork(show, "poster")
+            .await
+            .unwrap()
+            .unwrap()
+            .source,
+        "user"
+    );
+
+    // An image file from disk replaces it, and the earlier choice's file goes.
+    let own = tmp.path().join("mine.jpg");
+    std::fs::write(&own, fixture("poster.jpg")).unwrap();
+    let from_file = m.artwork_from_file(show, "poster", &own).await.unwrap();
+    assert!(
+        !tmp.path().join(&path).exists(),
+        "replaced choice left on disk"
+    );
+    assert!(tmp.path().join(&from_file).is_file());
+    let not_image = tmp.path().join("notes.txt");
+    std::fs::write(&not_image, "hello").unwrap();
+    assert!(
+        m.artwork_from_file(show, "poster", &not_image)
+            .await
+            .is_err()
+    );
+
+    // Reset: the automatic image is back and the user's file is gone.
+    m.reset_artwork(show, "poster").await.unwrap();
+    let back = db.selected_artwork(show, "poster").await.unwrap().unwrap();
+    assert_eq!(back.source, "tvmaze");
+    assert_eq!(back.local_path, automatic.local_path);
+    assert!(!tmp.path().join(&from_file).exists());
+}

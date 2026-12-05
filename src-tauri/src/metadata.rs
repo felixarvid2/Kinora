@@ -58,9 +58,19 @@ impl MetadataService {
     /// A matcher configured from the current settings, or an error when the
     /// user turned online lookups off.
     pub async fn matcher(&self, state: &AppState) -> CommandResult<Matcher> {
+        self.build(state, true).await
+    }
+
+    /// A matcher for work that never goes online (artwork from a file,
+    /// undoing an artwork choice), available with lookups turned off.
+    pub async fn offline_matcher(&self, state: &AppState) -> CommandResult<Matcher> {
+        self.build(state, false).await
+    }
+
+    async fn build(&self, state: &AppState, online: bool) -> CommandResult<Matcher> {
         let settings = state.settings.read().await;
         let m = &settings.metadata;
-        if !m.online_lookup {
+        if online && !m.online_lookup {
             return Err(CommandError::Invalid(
                 "online metadata lookup is turned off (Settings → Metadata)".into(),
             ));

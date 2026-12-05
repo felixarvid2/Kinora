@@ -12,7 +12,9 @@ use crate::musicbrainz::MusicBrainz;
 use crate::normalize::{ACCEPT, score, title_similarity};
 use crate::tmdb::Tmdb;
 use crate::tvmaze::Tvmaze;
-use crate::{Candidate, Details, LookupKind, MetadataError, ProviderConfig, Result, artwork};
+use crate::{
+    Candidate, Details, ImageCandidate, LookupKind, MetadataError, ProviderConfig, Result, artwork,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -380,6 +382,138 @@ impl Matcher {
         Ok(())
     }
 
+    /// Every image the item's providers offer, for the artwork picker:
+    /// movies and shows from TMDB and TVmaze, seasons from their show,
+    /// albums from the Cover Art Archive. Only items with a stored provider
+    /// id have candidates; providers that fail are skipped.
+    pub async fn artwork_candidates(&self, item_id: i64) -> Result<Vec<ImageCandidate>> {
+        let t = self.db.match_target(item_id).await?;
+        let (owner, season) = match t.kind.as_str() {
+            "season" => {
+                let d = self.db.item_detail(item_id).await?;
+                let Some(show) = d.ancestors.first() else {
+                    return Ok(vec![]);
+                };
+                let number = self
+                    .db
+                    .numbered_children(show.id)
+                    .await?
+                    .into_iter()
+                    .find(|c| c.id == item_id)
+                    .and_then(|c| c.season_number);
+                match number {
+                    Some(n) => (show.id, Some(n)),
+                    None => return Ok(vec![]),
+                }
+            }
+            _ => (item_id, None),
+        };
+        let kind = match t.kind.as_str() {
+            "movie" => LookupKind::Movie,
+            "show" | "season" => LookupKind::Show,
+            "album" => LookupKind::Album,
+            _ => return Ok(vec![]),
+        };
+        let mut out = Vec::new();
+        let mut take = |r: Result<Vec<ImageCandidate>>, provider: &str| match r {
+            Ok(v) => out.extend(v),
+            Err(e) => tracing::warn!(item_id, provider, error = %e, "artwork candidates failed"),
+        };
+        if let (Some(tmdb), Some(id)) = (
+            &self.tmdb,
+            self.db.external_id(owner, crate::tmdb::PROVIDER).await?,
+        ) {
+            take(tmdb.images(&self.http, kind, &id, season).await, "tmdb");
+        }
+        if kind == LookupKind::Show
+            && let Some(id) = self.db.external_id(owner, crate::tvmaze::PROVIDER).await?
+        {
+            take(self.tvmaze.images(&self.http, &id, season).await, "tvmaze");
+        }
+        if kind == LookupKind::Album
+            && let Some(id) = self
+                .db
+                .external_id(owner, crate::musicbrainz::PROVIDER)
+                .await?
+        {
+            take(
+                self.musicbrainz.covers(&self.http, &id).await,
+                "musicbrainz",
+            );
+        }
+        Ok(out)
+    }
+
+    /// Download one of the item's candidates and select it as the user's
+    /// choice, which automatic matching and local files do not replace.
+    /// Only URLs a provider offered for this item are accepted. Returns the
+    /// stored path, relative to the data folder.
+    pub async fn choose_artwork(&self, item_id: i64, kind: &str, url: &str) -> Result<String> {
+        let candidates = self.artwork_candidates(item_id).await?;
+        let Some(c) = candidates.iter().find(|c| c.kind == kind && c.url == url) else {
+            return Err(MetadataError::Unsupported(format!(
+                "{url} is not an image offered for item {item_id}"
+            )));
+        };
+        let stem = format!("{item_id}-{kind}-user-{:016x}", fnv1a(url));
+        let path = artwork::download_as(&self.http, &self.paths, &c.provider, url, &stem)
+            .await?
+            .ok_or_else(|| MetadataError::Parse(format!("{url} is gone")))?;
+        self.select_user_artwork(item_id, kind, &path, url).await?;
+        Ok(path)
+    }
+
+    /// Use an image file from disk as the item's artwork.
+    pub async fn artwork_from_file(
+        &self,
+        item_id: i64,
+        kind: &str,
+        source: &std::path::Path,
+    ) -> Result<String> {
+        let source_text = source.to_string_lossy();
+        let stem = format!("{item_id}-{kind}-user-{:016x}", fnv1a(&source_text));
+        let path = artwork::store_file(&self.paths, source, &stem).await?;
+        let url = format!("file://{source_text}");
+        self.select_user_artwork(item_id, kind, &path, &url).await?;
+        Ok(path)
+    }
+
+    async fn select_user_artwork(
+        &self,
+        item_id: i64,
+        kind: &str,
+        path: &str,
+        url: &str,
+    ) -> Result<()> {
+        let previous = self.db.selected_artwork(item_id, kind).await?;
+        self.db
+            .set_artwork(item_id, kind, "user", path, Some(url))
+            .await?;
+        // An earlier choice of the user's is not kept on disk.
+        if let Some(old) = previous
+            .filter(|p| p.source == "user")
+            .and_then(|p| p.local_path)
+            .filter(|p| p != path)
+        {
+            let _ = tokio::fs::remove_file(self.paths.root().join(old)).await;
+        }
+        Ok(())
+    }
+
+    /// Undo the user's choice: the previous local, downloaded or generated
+    /// image is selected again.
+    pub async fn reset_artwork(&self, item_id: i64, kind: &str) -> Result<()> {
+        let root = self.paths.root().to_path_buf();
+        let dropped = self
+            .db
+            .reset_artwork(item_id, kind, |p| root.join(p).is_file())
+            .await?;
+        for p in dropped {
+            let _ = tokio::fs::remove_file(root.join(p)).await;
+        }
+        Ok(())
+    }
+
     /// Download and select an image unless the user or local files already
     /// provide one. Failures are logged, not fatal: metadata without a
     /// poster is still useful.
@@ -465,4 +599,11 @@ fn unsupported_reason(kind: LookupKind) -> String {
         LookupKind::Show => "no TV provider is enabled".into(),
         _ => "MusicBrainz is disabled".into(),
     }
+}
+
+/// A stable hash for file names (FNV-1a, 64 bit).
+pub(crate) fn fnv1a(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }

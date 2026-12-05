@@ -75,7 +75,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] Background matching after each scan, with progress and cancellation; a confidence threshold (title similarity and year); `match_status` (`unmatched`, `matched`, `manual`, `failed`); a manual match is never replaced by an automatic run; `locked_fields` are respected
 - [x] "Fix match" search and "Refresh metadata" on item pages
 - [x] Artwork download into `cache/artwork` (skipped when the image has not changed); local artwork next to the media wins
-- [ ] Artwork picker on the item page (choosing among several candidates)
+- [x] Artwork picker on the item page: posters, backgrounds and covers offered by TMDB (`/images`), TVmaze and the Cover Art Archive, or an image file; the choice (`source = 'user'`) survives refreshes and rescans; "Use automatic" restores the previous image. Only URLs a provider offered for that item are downloaded.
 - [x] Credits from TMDB on item pages
 - [x] People pages; genre browsing
 - [x] Collections: hand-picked and smart (rules: kind, genre, years, unwatched, favourites, 4K, order, limit)

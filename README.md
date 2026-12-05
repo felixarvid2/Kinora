@@ -26,7 +26,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 | Identification | Movie title and year, show / season / episode (including multi-episode files), music from tags or the folder layout | `kinora-media` tests |
 | Browsing | Grids, sorting, filters (unwatched, favourites, 4K), full-text search, show → season → episode and artist → album → track pages | Browser checks with the mock backend; real app through WebDriver |
 | Item state | Watched/unwatched (also for whole shows and seasons), favourites, manual metadata edits that lock the edited fields | DB tests |
-| Artwork | `poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`, `<file>-poster.jpg`, `seasonNN-poster.jpg` and artist images next to the media (preferred over downloads); downloaded posters and backdrops; thumbnails extracted from video; a generated title card when there is no image | `kinora-library` unit tests; real app (a local `poster.jpg` is shown) |
+| Artwork | `poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`, `<file>-poster.jpg`, `seasonNN-poster.jpg` and artist images next to the media (preferred over downloads); downloaded posters and backdrops; thumbnails extracted from video; a generated title card when there is no image; an artwork picker (images offered by TMDB, TVmaze and the Cover Art Archive, or an image file) whose choice refreshes and rescans keep, with a reset to the automatic image | `kinora-library` and `kinora-metadata` tests; real app (a local `poster.jpg` is shown; TVmaze images in the picker, an image file, reset) |
 | Online metadata | Matching after each scan (titles, years, overviews, genres, ratings, episode titles, credits from TMDB, artwork) with a confidence threshold; "Fix match" search; "Refresh metadata"; fields you edited are never overwritten; responses cached in SQLite; per-provider rate limits | `kinora-metadata` tests against a local mock of each API; TVmaze verified live in the real app; an opt-in live test (`cargo test -- --ignored`) |
 | Queue | Playing an episode queues the rest of the show, a track the rest of the album; play next, add to queue, reorder, remove, shuffle, repeat one/all; auto-advance when a file ends | `kinora-playback` unit tests; real app (auto-advance after end of file) |
 | Collections | Hand-picked collections and smart collections defined by rules (kind, genre, years, unwatched, favourites, 4K) | DB tests; real app (created through the UI) |
@@ -41,7 +41,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 
 - **The video shows in a separate mpv window** on every platform, which is the default. Embedding video inside the Kinora window is experimental, Windows-only, and has not been tested on real hardware. The plan is in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#td-3-video-surface).
 - **Movies need a TMDB API key** (free, entered under Settings → Metadata). Without one, movies keep the names from their files; TV uses TVmaze and music uses MusicBrainz, which need no key. TMDB matching has been tested against a mock of its API, not yet with a real key in the app.
-- **Not yet done in phase 4:** choosing artwork from several candidates, provider collections (film series), and merging and splitting items. See [ROADMAP.md](ROADMAP.md).
+- **Not yet done in phase 4:** provider collections (film series), and merging and splitting items. See [ROADMAP.md](ROADMAP.md).
 - **Only built and tested on Linux so far.** The Windows build has been cross-compiled, not run. macOS has not been built.
 
 ## Installing dependencies

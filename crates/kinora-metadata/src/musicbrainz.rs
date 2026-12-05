@@ -7,7 +7,7 @@ use kinora_db::ItemMetadata;
 use serde_json::Value;
 
 use crate::http::{DETAILS_TTL, Http, SEARCH_TTL, encode};
-use crate::{Candidate, Details, LookupKind, Result, non_empty, year_of};
+use crate::{Candidate, Details, ImageCandidate, LookupKind, Result, non_empty, year_of};
 
 pub const PROVIDER: &str = "musicbrainz";
 
@@ -69,6 +69,23 @@ impl MusicBrainz {
             return Ok(vec![]);
         };
         Ok(parse_artist_search(&v))
+    }
+
+    /// Every image the Cover Art Archive has for an album, front covers
+    /// first.
+    pub async fn covers(&self, http: &Http, release_group: &str) -> Result<Vec<ImageCandidate>> {
+        let path = format!("/release-group/{}", encode(release_group));
+        Ok(http
+            .get_json(
+                "coverartarchive",
+                &format!("{}{path}", self.cover_base),
+                &path,
+                &[],
+                DETAILS_TTL,
+            )
+            .await?
+            .map(|v| parse_covers(&v))
+            .unwrap_or_default())
     }
 
     pub async fn album(&self, http: &Http, release_group: &str) -> Result<Option<Details>> {
@@ -226,9 +243,62 @@ pub(crate) fn parse_artist(v: &Value) -> Details {
     }
 }
 
+/// A Cover Art Archive listing: the 500 px rendition, front covers first.
+pub(crate) fn parse_covers(v: &Value) -> Vec<ImageCandidate> {
+    let https = |u: String| match u.strip_prefix("http://") {
+        Some(rest) => format!("https://{rest}"),
+        None => u,
+    };
+    let mut out: Vec<(bool, ImageCandidate)> = v["images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let t = &e["thumbnails"];
+            let url = non_empty(t["500"].as_str())
+                .or_else(|| non_empty(t["large"].as_str()))
+                .or_else(|| non_empty(e["image"].as_str()))?;
+            let preview = non_empty(t["250"].as_str())
+                .or_else(|| non_empty(t["small"].as_str()))
+                .unwrap_or_else(|| url.clone());
+            Some((
+                e["front"].as_bool().unwrap_or(false),
+                ImageCandidate {
+                    provider: PROVIDER.into(),
+                    kind: "cover".into(),
+                    url: https(url),
+                    preview: https(preview),
+                    width: None,
+                    height: None,
+                    language: None,
+                },
+            ))
+        })
+        .collect();
+    out.sort_by_key(|(front, _)| !front);
+    out.into_iter().map(|(_, c)| c).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cover_art_archive_listing_puts_the_front_first() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/caa-release-group-ok-computer.json"
+        ))
+        .unwrap();
+        let covers = parse_covers(&v);
+        assert!(covers.len() >= 2, "{covers:?}");
+        assert!(covers[0].url.ends_with("-500.jpg"), "{}", covers[0].url);
+        assert!(covers[0].preview.ends_with("-250.jpg"));
+        assert!(
+            covers
+                .iter()
+                .all(|c| c.url.starts_with("https://") && c.kind == "cover")
+        );
+    }
 
     #[test]
     fn escapes_phrases() {

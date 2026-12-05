@@ -9,7 +9,9 @@ use kinora_db::{CreditInput, ItemMetadata};
 use serde_json::Value;
 
 use crate::http::{DETAILS_TTL, Http, SEARCH_TTL, encode};
-use crate::{Candidate, ChildMeta, Details, LookupKind, Result, non_empty, year_of};
+use crate::{
+    Candidate, ChildMeta, Details, ImageCandidate, LookupKind, Result, non_empty, year_of,
+};
 
 pub const PROVIDER: &str = "tmdb";
 const IMAGE_BASE: &str = "https://image.tmdb.org/t/p";
@@ -126,6 +128,33 @@ impl Tmdb {
         Ok(v[list][0]["id"].as_i64().map(|i| i.to_string()))
     }
 
+    /// Every poster and backdrop of a movie, show or (with `season`) a
+    /// season: images in the user's language, in English and without text.
+    pub async fn images(
+        &self,
+        http: &Http,
+        kind: LookupKind,
+        id: &str,
+        season: Option<i64>,
+    ) -> Result<Vec<ImageCandidate>> {
+        let base = match (kind, season) {
+            (LookupKind::Movie, _) => format!("/movie/{}", encode(id)),
+            (LookupKind::Show, None) => format!("/tv/{}", encode(id)),
+            (LookupKind::Show, Some(n)) => format!("/tv/{}/season/{n}", encode(id)),
+            _ => return Ok(vec![]),
+        };
+        let lang = self.language.split('-').next().unwrap_or("en");
+        let path = format!(
+            "{base}/images?include_image_language={}",
+            encode(&format!("{lang},en,null"))
+        );
+        Ok(self
+            .get(http, &path, DETAILS_TTL)
+            .await?
+            .map(|v| parse_images(&v, &self.image_base))
+            .unwrap_or_default())
+    }
+
     pub async fn movie(&self, http: &Http, id: &str) -> Result<Option<Details>> {
         let path = format!(
             "/movie/{}?append_to_response=credits,release_dates",
@@ -164,6 +193,37 @@ impl Tmdb {
         }
         Ok(Some(details))
     }
+}
+
+/// Posters (`w780`, as automatic matching downloads them) and backdrops
+/// (`w1280`), best voted first within each kind.
+pub(crate) fn parse_images(v: &Value, img: &str) -> Vec<ImageCandidate> {
+    let mut out = Vec::new();
+    for (list, kind, size, preview) in [
+        ("posters", "poster", "w780", "w342"),
+        ("backdrops", "backdrop", "w1280", "w300"),
+    ] {
+        let mut entries: Vec<&Value> = v[list].as_array().into_iter().flatten().collect();
+        entries.sort_by(|a, b| {
+            let score = |x: &Value| x["vote_average"].as_f64().unwrap_or(0.0);
+            score(b).total_cmp(&score(a))
+        });
+        for e in entries {
+            let Some(path) = non_empty(e["file_path"].as_str()) else {
+                continue;
+            };
+            out.push(ImageCandidate {
+                provider: PROVIDER.into(),
+                kind: kind.into(),
+                url: format!("{img}/{size}{path}"),
+                preview: format!("{img}/{preview}{path}"),
+                width: e["width"].as_i64(),
+                height: e["height"].as_i64(),
+                language: non_empty(e["iso_639_1"].as_str()),
+            });
+        }
+    }
+    out
 }
 
 fn image(base: &str, path: Option<&str>, size: &str) -> Option<String> {
@@ -413,4 +473,42 @@ pub(crate) fn parse_season_episodes(v: &Value, img: &str) -> Vec<ChildMeta> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_are_sized_like_automatic_artwork_and_sorted_by_votes() {
+        // Shape from TMDB's documented /movie/{id}/images response.
+        let v: Value = serde_json::json!({
+            "id": 329865,
+            "backdrops": [
+                {"file_path": "/b1.jpg", "width": 3840, "height": 2160, "iso_639_1": null, "vote_average": 5.2}
+            ],
+            "posters": [
+                {"file_path": "/p-low.jpg", "width": 2000, "height": 3000, "iso_639_1": "en", "vote_average": 4.0},
+                {"file_path": "/p-top.jpg", "width": 1000, "height": 1500, "iso_639_1": "sv", "vote_average": 5.6},
+                {"file_path": "", "width": 1, "height": 1}
+            ]
+        });
+        let images = parse_images(&v, "https://image.tmdb.org/t/p");
+        let urls: Vec<&str> = images.iter().map(|i| i.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://image.tmdb.org/t/p/w780/p-top.jpg",
+                "https://image.tmdb.org/t/p/w780/p-low.jpg",
+                "https://image.tmdb.org/t/p/w1280/b1.jpg"
+            ]
+        );
+        assert_eq!(
+            images[0].preview,
+            "https://image.tmdb.org/t/p/w342/p-top.jpg"
+        );
+        assert_eq!(images[0].language.as_deref(), Some("sv"));
+        assert_eq!(images[2].kind, "backdrop");
+        assert_eq!(images[2].language, None);
+    }
 }

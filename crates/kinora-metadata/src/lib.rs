@@ -91,6 +91,23 @@ pub struct Candidate {
     pub provider_score: Option<f64>,
 }
 
+/// An image a provider offers for an item, for the artwork picker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageCandidate {
+    pub provider: String,
+    /// `poster`, `backdrop` or `cover`.
+    pub kind: String,
+    /// The image that is downloaded when chosen.
+    pub url: String,
+    /// A smaller rendition for the picker.
+    pub preview: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    /// ISO 639-1, when the image has text in a language.
+    pub language: Option<String>,
+}
+
 /// Season or episode metadata from a show lookup.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChildMeta {

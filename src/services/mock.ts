@@ -2,7 +2,7 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
+import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 
@@ -383,6 +383,16 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(lib.searchCandidates(Number(args.itemId), args.query as string | undefined));
     case "apply_match":
       lib.applyMatch(Number(args.itemId), String(args.provider), String(args.providerId));
+      return r(lib.detail(Number(args.itemId)));
+    case "artwork_choices":
+      return r(lib.artworkChoices(Number(args.itemId)));
+    case "choose_artwork":
+      lib.chooseArtwork(Number(args.itemId), args.kind as PickableArt, String(args.url));
+      return r(lib.detail(Number(args.itemId)));
+    case "artwork_from_file":
+      return Promise.reject(new Error("The browser preview cannot read image files."));
+    case "reset_artwork":
+      lib.chooseArtwork(Number(args.itemId), args.kind as PickableArt, null);
       return r(lib.detail(Number(args.itemId)));
     case "refresh_item_metadata":
       return r({ type: "skipped", reason: "the browser preview has no network lookups" });

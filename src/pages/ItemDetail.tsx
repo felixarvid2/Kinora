@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
-import { ChevronRight, Circle, CircleCheck, FileVideo, Heart, ListEnd, ListStart, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, Circle, CircleCheck, FileVideo, FolderOpen, Heart, ImagePlus, ListEnd, ListStart, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert, Undo2 } from "lucide-react";
 import { Artwork, MediaGrid } from "@/components/Media";
 import { Dialog } from "@/components/Dialog";
 import { AddToListMenu } from "@/components/Lists";
 import { PersonAvatar, roleLabel } from "@/pages/Person";
 import { Button, EmptyState, IconButton, Section, TextInput } from "@/components/ui";
-import { artUrl, backend } from "@/services/backend";
-import type { Candidate, FileDetail, ItemDetail, ItemEdit, ItemSummary } from "@/types/api";
+import { artUrl, backend, pickImageFile } from "@/services/backend";
+import type { ArtworkChoices, Candidate, FileDetail, ImageCandidate, ItemDetail, ItemEdit, ItemSummary, PickableArt } from "@/types/api";
 import { episodeCode, formatBitrate, formatBytes, formatRuntime, hueOf, isPlayable, progressOf, resolutionLabel } from "@/lib/items";
 import { formatTime, languageName } from "@/lib/format";
 import { useScans } from "@/stores/scans";
@@ -21,6 +21,7 @@ export function ItemDetailPage() {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [children, setChildren] = useState<ItemSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [pickingArt, setPickingArt] = useState(false);
   const [editing, setEditing] = useState(false);
   const [fixing, setFixing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -168,6 +169,7 @@ export function ItemDetailPage() {
               )}
               {item.kind !== "artist" && <AddToListMenu itemId={item.id} itemTitle={item.title} />}
               <IconButton icon={Pencil} label="Edit details" onClick={() => setEditing(true)} />
+              {ART_KINDS[item.kind] && <IconButton icon={ImagePlus} label="Choose artwork" onClick={() => setPickingArt(true)} />}
               {MATCHABLE.includes(item.kind) && (
                 <>
                   <IconButton icon={Search} label="Fix match" onClick={() => setFixing(true)} />
@@ -269,6 +271,9 @@ export function ItemDetailPage() {
       )}
 
       <MatchDialog item={item} open={fixing} onClose={() => setFixing(false)} onApplied={(d) => { setItem(d); setFixing(false); void load(); toast.success("Match applied"); }} />
+      {ART_KINDS[item.kind] && (
+        <ArtworkDialog item={item} open={pickingArt} onClose={() => setPickingArt(false)} onChanged={(d) => setItem(d)} />
+      )}
       <EditDialog item={item} open={editing} onClose={() => setEditing(false)} onSaved={(d) => { setItem(d); setEditing(false); toast.success("Details saved"); }} />
     </article>
   );
@@ -614,5 +619,170 @@ function MatchDialog({ item, open, onClose, onApplied }: { item: ItemDetail; ope
         </ul>
       )}
     </Dialog>
+  );
+}
+
+/** Which images can be chosen for each kind of item. */
+const ART_KINDS: Partial<Record<ItemSummary["kind"], PickableArt[]>> = {
+  movie: ["poster", "backdrop"],
+  show: ["poster", "backdrop"],
+  season: ["poster"],
+  album: ["cover"],
+  artist: ["poster"],
+};
+
+const ART_LABEL: Record<PickableArt, string> = { poster: "Poster", backdrop: "Background", cover: "Cover" };
+
+function sourceLabel(source: string): string {
+  switch (source) {
+    case "user": return "chosen by you";
+    case "local": return "from the media folder";
+    case "generated": return "generated";
+    default: return `from ${providerName(source)}`;
+  }
+}
+
+function ArtworkDialog({ item, open, onClose, onChanged }: { item: ItemDetail; open: boolean; onClose: () => void; onChanged: (d: ItemDetail) => void }) {
+  const kinds = ART_KINDS[item.kind] ?? [];
+  const [kind, setKind] = useState<PickableArt>(kinds[0] ?? "poster");
+  const [choices, setChoices] = useState<ArtworkChoices | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      setChoices(await backend.artworkChoices(item.id));
+    } catch (e) {
+      setChoices({ candidates: [], selected: [] });
+      setError((e as Error).message);
+    }
+  }, [item.id]);
+
+  useEffect(() => {
+    if (!open) return;
+    setChoices(null);
+    setKind(kinds[0] ?? "poster");
+    void load();
+  }, [open, load]);
+
+  const run = async (key: string, action: () => Promise<ItemDetail>, done: string) => {
+    setBusy(key);
+    try {
+      onChanged(await action());
+      toast.success(done);
+      await load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const selected = choices?.selected.find((s) => s.kind === kind);
+  const candidates = (choices?.candidates ?? []).filter((c) => c.kind === kind);
+  const wide = kind === "backdrop";
+
+  return (
+    <Dialog
+      open={open}
+      title="Choose artwork"
+      onClose={onClose}
+      footer={
+        <>
+          {selected?.source === "user" && (
+            <Button icon={Undo2} disabled={busy !== null} onClick={() => void run("reset", () => backend.resetArtwork(item.id, kind), `${ART_LABEL[kind]} reset`)}>
+              Use automatic
+            </Button>
+          )}
+          <Button
+            icon={FolderOpen}
+            disabled={busy !== null}
+            onClick={async () => {
+              const path = await pickImageFile();
+              if (path) await run("file", () => backend.artworkFromFile(item.id, kind, path), `${ART_LABEL[kind]} updated`);
+            }}
+          >
+            From file…
+          </Button>
+        </>
+      }
+    >
+      {kinds.length > 1 && (
+        <div role="tablist" aria-label="Artwork kind" className="mb-4 flex gap-1 rounded-lg bg-surface-2 p-1">
+          {kinds.map((k) => (
+            <button
+              key={k}
+              role="tab"
+              aria-selected={k === kind}
+              onClick={() => setKind(k)}
+              className={clsx("flex-1 rounded-md px-3 py-1.5 text-sm transition", k === kind ? "bg-surface-3 font-medium text-fg" : "text-muted hover:text-fg")}
+            >
+              {ART_LABEL[k]}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mb-3 text-xs text-muted">
+        {selected ? `Current ${ART_LABEL[kind].toLowerCase()}: ${sourceLabel(selected.source)}.` : `No ${ART_LABEL[kind].toLowerCase()} yet.`}{" "}
+        Your choice is kept when metadata is refreshed.
+      </p>
+      {error && <p className="mb-3 text-sm text-danger" role="alert">{error}</p>}
+      {!choices && <p className="text-sm text-muted">Loading images…</p>}
+      {choices && candidates.length === 0 && (
+        <p className="text-sm text-muted">
+          {item.matchStatus === "matched" || item.matchStatus === "manual"
+            ? "The online sources have no other images for this item."
+            : "Match this item with an online source to choose from its images, or pick an image file."}
+        </p>
+      )}
+      {candidates.length > 0 && (
+        <ul aria-label="Available images" className={clsx("grid gap-3", wide ? "grid-cols-2" : "grid-cols-3")}>
+          {candidates.map((c) => (
+            <CandidateTile
+              key={c.url}
+              c={c}
+              wide={wide}
+              current={selected?.remoteUrl === c.url}
+              busy={busy === c.url}
+              disabled={busy !== null}
+              onPick={() => void run(c.url, () => backend.chooseArtwork(item.id, kind, c.url), `${ART_LABEL[kind]} updated`)}
+            />
+          ))}
+        </ul>
+      )}
+    </Dialog>
+  );
+}
+
+function CandidateTile({ c, wide, current, busy, disabled, onPick }: { c: ImageCandidate; wide: boolean; current: boolean; busy: boolean; disabled: boolean; onPick: () => void }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <li>
+      <button
+        type="button"
+        disabled={disabled || current}
+        onClick={onPick}
+        aria-label={`Use this image from ${providerName(c.provider)}${c.width ? `, ${c.width}×${c.height}` : ""}`}
+        className={clsx(
+          "group relative block w-full overflow-hidden rounded-lg bg-surface-2 ring-2 transition disabled:cursor-default",
+          wide ? "aspect-video" : "aspect-[2/3]",
+          current ? "ring-accent" : "ring-transparent hover:ring-accent/60",
+          busy && "animate-pulse",
+        )}
+      >
+        <img src={c.preview} alt="" loading="lazy" onError={() => setFailed(true)} className="absolute inset-0 size-full object-cover" />
+        {current && (
+          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-black">
+            <Check size={10} /> Current
+          </span>
+        )}
+        <span className="absolute inset-x-0 bottom-0 flex justify-between bg-gradient-to-t from-black/80 to-transparent px-1.5 pt-4 pb-1 text-[10px] text-white/85">
+          <span>{providerName(c.provider)}{c.language ? ` · ${c.language.toUpperCase()}` : ""}</span>
+          {c.width && <span>{c.width}×{c.height}</span>}
+        </span>
+      </button>
+    </li>
   );
 }

@@ -93,6 +93,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | `metadata_cache` | Raw provider responses keyed by `(provider, request_key)` with an expiry (7 days for searches, 14 for details). Rescans do not hit rate-limited APIs again, and fetched data stays usable offline. Empty search results are not cached. "Refresh metadata" bypasses the cache. The request key never contains an API key. |
 | `network_sources` | Saved SMB, NFS, HTTP, FTP, WebDAV and DLNA locations. **No secrets**: `credential_ref` names an entry in the OS keychain. |
 | `plugins` | Installed plugins: manifest, version, enabled flag and the JSON array of permissions the user granted. The plugin host links only the granted capabilities. |
+| `artwork.source = 'user'` | An image the user chose in the artwork picker or from a file. Automatic matching and local artwork never replace it; "Use automatic" deletes these rows and selects the newest earlier image whose file still exists. |
 | `media_items_fts` | An FTS5 external-content index over `title`, `original_title` and `overview`, with the `unicode61 remove_diacritics 2` tokenizer. Triggers keep it in sync on insert, delete and update. Searches use prefix queries, so "nor lig" finds "Northern Lights". Global search ranks with `bm25` and weights title 10, original title 6, overview 1. |
 
 ## How the UI reads data

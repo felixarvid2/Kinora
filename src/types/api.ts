@@ -360,6 +360,25 @@ export type ScanEvent =
 export type LookupKind = "movie" | "show" | "album" | "artist";
 
 /** A provider search result (fix match). */
+export type PickableArt = "poster" | "backdrop" | "cover";
+
+/** An image a provider offers for an item. */
+export interface ImageCandidate {
+  provider: string;
+  kind: PickableArt;
+  url: string;
+  preview: string;
+  width: number | null;
+  height: number | null;
+  language: string | null;
+}
+
+export interface ArtworkChoices {
+  candidates: ImageCandidate[];
+  /** What is shown now, per kind: `user`, `local`, `generated` or a provider. */
+  selected: { kind: PickableArt; source: string; remoteUrl: string | null }[];
+}
+
 export interface Candidate {
   provider: string;
   id: string;

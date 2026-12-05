@@ -546,6 +546,52 @@ impl Database {
         Ok(())
     }
 
+    /// Drop the user's chosen image of `kind` and select the newest earlier
+    /// one (local, downloaded or generated) whose file still `exists`.
+    /// Returns the paths of the dropped images, so their files can go.
+    pub async fn reset_artwork(
+        &self,
+        item_id: i64,
+        kind: &str,
+        exists: impl Fn(&str) -> bool,
+    ) -> DbResult<Vec<String>> {
+        let mut tx = self.write_tx().await?;
+        let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+            "SELECT id, source, local_path FROM artwork WHERE item_id = ? AND kind = ? ORDER BY id DESC",
+        )
+        .bind(item_id)
+        .bind(kind)
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM artwork WHERE item_id = ? AND kind = ? AND source = 'user'")
+            .bind(item_id)
+            .bind(kind)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE artwork SET is_selected = 0 WHERE item_id = ? AND kind = ?")
+            .bind(item_id)
+            .bind(kind)
+            .execute(&mut *tx)
+            .await?;
+        let fallback = rows
+            .iter()
+            .find(|(_, source, path)| source != "user" && path.as_deref().is_some_and(&exists));
+        if let Some((id, _, _)) = fallback {
+            sqlx::query("UPDATE artwork SET is_selected = 1 WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        let mut dropped: Vec<String> = rows
+            .into_iter()
+            .filter(|(_, source, _)| source == "user")
+            .filter_map(|(_, _, path)| path)
+            .collect();
+        dropped.dedup();
+        Ok(dropped)
+    }
+
     /// One present file per playable item of a library, with its parent and
     /// grandparent (season and show, album and artist), for finding artwork
     /// stored next to the media.

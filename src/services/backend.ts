@@ -5,6 +5,8 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ArtworkChoices,
+  PickableArt,
   AppInfo,
   AppSettings,
   Candidate,
@@ -112,6 +114,10 @@ export const backend = {
   applyMatch: (itemId: number, provider: string, providerId: string) =>
     call<ItemDetail>("apply_match", { itemId, provider, providerId }),
   refreshItemMetadata: (itemId: number) => call<MatchOutcome>("refresh_item_metadata", { itemId }),
+  artworkChoices: (itemId: number) => call<ArtworkChoices>("artwork_choices", { itemId }),
+  chooseArtwork: (itemId: number, kind: PickableArt, url: string) => call<ItemDetail>("choose_artwork", { itemId, kind, url }),
+  artworkFromFile: (itemId: number, kind: PickableArt, path: string) => call<ItemDetail>("artwork_from_file", { itemId, kind, path }),
+  resetArtwork: (itemId: number, kind: PickableArt) => call<ItemDetail>("reset_artwork", { itemId, kind }),
 
   listCollections: () => call<CollectionSummary[]>("list_collections"),
   collection: (id: number) => call<CollectionView>("collection", { id }),
@@ -179,6 +185,14 @@ export async function pickPlaylistFile(): Promise<string | null> {
   if (!inTauri()) return window.prompt("Playlist file (.m3u)") || null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ multiple: false, filters: [{ name: "Playlists", extensions: ["m3u", "m3u8"] }] });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Ask for an image file to use as artwork. */
+export async function pickImageFile(): Promise<string | null> {
+  if (!inTauri()) return window.prompt("Image file (.jpg, .png, .webp)") || null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ multiple: false, filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }] });
   return typeof picked === "string" ? picked : null;
 }
 

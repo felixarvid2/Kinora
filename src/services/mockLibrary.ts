@@ -1,6 +1,6 @@
 // Sample catalogue for the in-browser mock backend. Titles are invented.
 
-import type { Candidate, HomeRows, ItemDetail, ItemKind, ItemQuery, ItemSummary, LibraryKind } from "@/types/api";
+import type { ArtworkChoices, Candidate, ImageCandidate, PickableArt, HomeRows, ItemDetail, ItemKind, ItemQuery, ItemSummary, LibraryKind } from "@/types/api";
 
 let nextId = 1000;
 export const items: ItemSummary[] = [];
@@ -202,4 +202,46 @@ export function person(id: number) {
     .flatMap((i) => mockCredits(i.id).filter((c) => c.personId === id).map((c) => ({ item: i, role: c.role, character: c.character })))
     .sort((a, b) => (b.item.year ?? 0) - (a.item.year ?? 0));
   return { id, name: PEOPLE[index]!, photoPath: null, provider: null, externalId: null, credits };
+}
+
+// Artwork picker: generated images stand in for provider artwork.
+const chosenArt = new Map<string, { source: string; remoteUrl: string | null }>();
+
+function svgImage(w: number, h: number, hue: number, label: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 60% 45%)"/><stop offset="1" stop-color="hsl(${(hue + 50) % 360} 40% 15%)"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/><text x="50%" y="88%" fill="white" font-family="sans-serif" font-size="${Math.round(w / 9)}" text-anchor="middle">${label}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function artworkChoices(id: number): ArtworkChoices {
+  const i = items.find((x) => x.id === id);
+  if (!i) throw new Error(`item ${id} not found`);
+  const posterKind: PickableArt = i.kind === "album" ? "cover" : "poster";
+  const candidates: ImageCandidate[] = [];
+  if (matched.has(id)) {
+    for (let n = 0; n < 4; n++) {
+      const url = svgImage(400, i.kind === "album" ? 400 : 600, (n * 70 + 20) % 360, `${n + 1}`);
+      candidates.push({ provider: "tmdb", kind: posterKind, url, preview: url, width: 1000, height: 1500, language: n === 1 ? "en" : null });
+    }
+    if (i.kind === "movie" || i.kind === "show") {
+      for (let n = 0; n < 2; n++) {
+        const url = svgImage(640, 360, (n * 120 + 200) % 360, `${n + 1}`);
+        candidates.push({ provider: "tmdb", kind: "backdrop", url, preview: url, width: 3840, height: 2160, language: null });
+      }
+    }
+  }
+  const selected: ArtworkChoices["selected"] = [];
+  for (const kind of ["poster", "backdrop", "cover"] as PickableArt[]) {
+    const c = chosenArt.get(`${id}:${kind}`);
+    if (c) selected.push({ kind, ...c });
+  }
+  return { candidates, selected };
+}
+
+export function chooseArtwork(id: number, kind: PickableArt, url: string | null, source = "user") {
+  const i = items.find((x) => x.id === id);
+  if (!i) return;
+  if (url === null) chosenArt.delete(`${id}:${kind}`);
+  else chosenArt.set(`${id}:${kind}`, { source, remoteUrl: url });
+  if (kind === "backdrop") i.backdrop = url;
+  else i.poster = url;
 }

@@ -6,7 +6,10 @@ use kinora_db::{CreditInput, ItemMetadata};
 use serde_json::Value;
 
 use crate::http::{DETAILS_TTL, Http, SEARCH_TTL, encode};
-use crate::{Candidate, ChildMeta, Details, LookupKind, Result, non_empty, plain_text, year_of};
+use crate::{
+    Candidate, ChildMeta, Details, ImageCandidate, LookupKind, Result, non_empty, plain_text,
+    year_of,
+};
 
 pub const PROVIDER: &str = "tvmaze";
 
@@ -63,6 +66,38 @@ impl Tvmaze {
             )
             .await?;
         Ok(v.and_then(|v| v["id"].as_i64()).map(|i| i.to_string()))
+    }
+
+    async fn get(&self, http: &Http, path: &str) -> Result<Option<Value>> {
+        http.get_json(
+            PROVIDER,
+            &format!("{}{path}", self.base),
+            path,
+            &[],
+            DETAILS_TTL,
+        )
+        .await
+    }
+
+    /// Posters and backgrounds of a show, or the poster of one season.
+    pub async fn images(
+        &self,
+        http: &Http,
+        id: &str,
+        season: Option<i64>,
+    ) -> Result<Vec<ImageCandidate>> {
+        match season {
+            None => Ok(self
+                .get(http, &format!("/shows/{}/images", encode(id)))
+                .await?
+                .map(|v| parse_images(&v))
+                .unwrap_or_default()),
+            Some(n) => Ok(self
+                .get(http, &format!("/shows/{}/seasons", encode(id)))
+                .await?
+                .map(|v| parse_season_images(&v, n))
+                .unwrap_or_default()),
+        }
     }
 
     pub async fn show(&self, http: &Http, id: &str) -> Result<Option<Details>> {
@@ -212,4 +247,58 @@ pub(crate) fn parse_show(v: &Value) -> Details {
         backdrop_url: None,
         children,
     }
+}
+
+/// `/shows/{id}/images`: posters and backgrounds (banners are not used).
+pub(crate) fn parse_images(v: &Value) -> Vec<ImageCandidate> {
+    let mut out: Vec<(bool, ImageCandidate)> = Vec::new();
+    for e in v.as_array().into_iter().flatten() {
+        let kind = match e["type"].as_str() {
+            Some("poster") => "poster",
+            Some("background") => "backdrop",
+            _ => continue,
+        };
+        let original = &e["resolutions"]["original"];
+        let Some(url) = non_empty(original["url"].as_str()) else {
+            continue;
+        };
+        let preview =
+            non_empty(e["resolutions"]["medium"]["url"].as_str()).unwrap_or_else(|| url.clone());
+        out.push((
+            e["main"].as_bool().unwrap_or(false),
+            ImageCandidate {
+                provider: PROVIDER.into(),
+                kind: kind.into(),
+                url,
+                preview,
+                width: original["width"].as_i64(),
+                height: original["height"].as_i64(),
+                language: None,
+            },
+        ));
+    }
+    // The show's main images first.
+    out.sort_by_key(|(main, _)| !main);
+    out.into_iter().map(|(_, c)| c).collect()
+}
+
+/// `/shows/{id}/seasons`: the poster of season `number`.
+pub(crate) fn parse_season_images(v: &Value, number: i64) -> Vec<ImageCandidate> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["number"].as_i64() == Some(number))
+        .filter_map(|s| {
+            let url = non_empty(s["image"]["original"].as_str())?;
+            Some(ImageCandidate {
+                provider: PROVIDER.into(),
+                kind: "poster".into(),
+                preview: non_empty(s["image"]["medium"].as_str()).unwrap_or_else(|| url.clone()),
+                url,
+                width: None,
+                height: None,
+                language: None,
+            })
+        })
+        .collect()
 }

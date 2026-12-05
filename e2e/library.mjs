@@ -65,6 +65,27 @@ try {
   results.fixMatchImages = await exec(`arguments[0]([...document.querySelectorAll("dialog[open] img")].slice(0, 3).map(i => ({src: i.src, ok: i.complete && i.naturalWidth > 0, shown: i.style.display !== "none"})))`);
   await shot("fix-match");
   await exec(`document.querySelector('dialog[open] button[aria-label="Close"]').click(); arguments[0]()`);
+  // Artwork picker: TVmaze's images for the show, the automatic poster
+  // marked current; an image file replaces it and a reset brings it back.
+  const showId = show.ok[0].id;
+  await exec(`document.querySelector('button[aria-label="Choose artwork"]').click(); arguments[0]()`);
+  for (let i = 0; i < 20; i++) {
+    results.artDialogText = await exec(`const d=document.querySelector("dialog[open]"); arguments[0](d ? d.innerText : "")`);
+    if (/TVmaze/.test(results.artDialogText)) break;
+    await sleep(500);
+  }
+  await sleep(1500);
+  results.artTiles = await exec(`arguments[0]([...document.querySelectorAll('dialog[open] [aria-label="Available images"] img')].map(i => i.complete && i.naturalWidth > 0))`);
+  await shot("artwork-picker");
+  await exec(`document.querySelector('dialog[open] button[aria-label="Close"]').click(); arguments[0]()`);
+  const choices = (await invoke("artwork_choices", { itemId: showId })).ok;
+  results.artChoices = { candidates: choices?.candidates.map((c) => `${c.provider}:${c.kind}`), selected: choices?.selected.map((s) => `${s.kind}:${s.source}`) };
+  const fromFile = await invoke("artwork_from_file", { itemId: showId, kind: "poster", path: `${E}/media/Movies/Harbour Lights (2019)/poster.jpg` });
+  results.artFromFile = fromFile.ok?.poster ?? fromFile.err;
+  results.artAfterFile = (await invoke("artwork_choices", { itemId: showId })).ok?.selected.find((s) => s.kind === "poster")?.source;
+  const reset = await invoke("reset_artwork", { itemId: showId, kind: "poster" });
+  results.artAfterReset = { poster: reset.ok?.poster ?? reset.err, source: (await invoke("artwork_choices", { itemId: showId })).ok?.selected.find((s) => s.kind === "poster")?.source };
+  results.artBadKind = (await invoke("reset_artwork", { itemId: showId, kind: "thumb" })).err ?? "accepted";
   // People and genres: TVmaze gives the cast and the genres; both link on.
   await go(`#/item/${show.ok[0].id}`);
   results.firstCast = await exec(`const a=document.querySelector('main a[href^="#/person/"]'); arguments[0](a ? a.innerText.split("\\n")[0] : null)`);
@@ -195,6 +216,11 @@ try {
 }
 if (results.error) fail(results.error);
 if (!/Harbour Lights/.test(results.moviesText ?? "")) fail("movie grid did not list Harbour Lights");
+if (!/Current/.test(results.artDialogText ?? "") || !/chosen by you|from TVmaze/.test(results.artDialogText ?? "") || !results.artTiles?.length || !results.artTiles.every(Boolean)) fail("artwork picker did not show TVmaze images");
+if (!results.artChoices?.candidates?.includes("tvmaze:poster") || !results.artChoices?.selected?.includes("poster:tvmaze")) fail("artwork choices are wrong");
+if (!/-user-/.test(results.artFromFile ?? "") || results.artAfterFile !== "user") fail("artwork from a file was not used");
+if (results.artAfterReset?.source !== "tvmaze" || /-user-/.test(results.artAfterReset?.poster ?? "")) fail("resetting artwork did not bring the automatic poster back");
+if (results.artBadKind === "accepted") fail("an unpickable artwork kind was accepted");
 if (results.nfo?.overview !== "Two amateur astronomers build a satellite out of paper & glue." || results.nfo?.tagline !== "Hand-folded orbit" || results.nfo?.genres?.join() !== "Kitchen-sink Science" || !results.nfo?.credits?.includes("director:Ada Folder") || !results.nfo?.locked?.includes("overview")) fail("NFO metadata was not applied");
 if (!/paper & glue/.test(results.nfoText ?? "") || !/Ada Folder/.test(results.nfoText ?? "")) fail("detail page did not show NFO metadata");
 if (!(results.posterImgs ?? []).length || !results.posterImgs.every((i) => i.ok)) fail("thumbnails did not load over asset://");

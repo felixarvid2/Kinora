@@ -1,5 +1,6 @@
 use kinora_db::ItemDetail;
-use kinora_metadata::{Candidate, LookupKind, MatchOutcome};
+use kinora_metadata::{Candidate, ImageCandidate, LookupKind, MatchOutcome};
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::library::CHANGED_EVENT;
@@ -93,4 +94,131 @@ pub async fn refresh_item_metadata(
     let library_id = state.db.item_detail(item_id).await?.summary.library_id;
     let _ = app.emit(CHANGED_EVENT, library_id);
     Ok(outcome)
+}
+
+/// The artwork picker's data: what the providers offer and what is shown now.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtworkChoices {
+    pub candidates: Vec<ImageCandidate>,
+    pub selected: Vec<SelectedImage>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectedImage {
+    pub kind: String,
+    /// `user`, `local`, `generated` or a provider name.
+    pub source: String,
+    pub remote_url: Option<String>,
+}
+
+const PICKABLE: [&str; 3] = ["poster", "backdrop", "cover"];
+
+fn check_kind(kind: &str) -> CommandResult<()> {
+    if PICKABLE.contains(&kind) {
+        Ok(())
+    } else {
+        Err(CommandError::Invalid(format!(
+            "{kind} artwork cannot be chosen"
+        )))
+    }
+}
+
+async fn selected_images(state: &AppState, item_id: i64) -> CommandResult<Vec<SelectedImage>> {
+    let mut out = Vec::new();
+    for kind in PICKABLE {
+        if let Some(a) = state.db.selected_artwork(item_id, kind).await? {
+            out.push(SelectedImage {
+                kind: kind.into(),
+                source: a.source,
+                remote_url: a.remote_url,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Images the providers offer for an item. Without online lookups (or a
+/// provider id) the list is empty, but the current images are still shown.
+#[tauri::command]
+pub async fn artwork_choices(
+    state: State<'_, AppState>,
+    metadata: State<'_, MetadataService>,
+    item_id: i64,
+) -> CommandResult<ArtworkChoices> {
+    let candidates = match metadata.matcher(&state).await {
+        Ok(m) => m
+            .artwork_candidates(item_id)
+            .await
+            .map_err(to_command_error)?,
+        Err(_) => vec![],
+    };
+    Ok(ArtworkChoices {
+        candidates,
+        selected: selected_images(&state, item_id).await?,
+    })
+}
+
+async fn changed(app: &AppHandle, state: &AppState, item_id: i64) -> CommandResult<ItemDetail> {
+    let detail = state.db.item_detail(item_id).await?;
+    let _ = app.emit(CHANGED_EVENT, detail.summary.library_id);
+    Ok(detail)
+}
+
+/// Use one of the offered images. Automatic matching and local files do
+/// not replace it.
+#[tauri::command]
+pub async fn choose_artwork(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    metadata: State<'_, MetadataService>,
+    item_id: i64,
+    kind: String,
+    url: String,
+) -> CommandResult<ItemDetail> {
+    check_kind(&kind)?;
+    let matcher = metadata.matcher(&state).await?;
+    matcher
+        .choose_artwork(item_id, &kind, &url)
+        .await
+        .map_err(to_command_error)?;
+    changed(&app, &state, item_id).await
+}
+
+/// Use an image file (JPEG, PNG or WebP) as the item's artwork.
+#[tauri::command]
+pub async fn artwork_from_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    metadata: State<'_, MetadataService>,
+    item_id: i64,
+    kind: String,
+    path: String,
+) -> CommandResult<ItemDetail> {
+    check_kind(&kind)?;
+    let matcher = metadata.offline_matcher(&state).await?;
+    matcher
+        .artwork_from_file(item_id, &kind, std::path::Path::new(&path))
+        .await
+        .map_err(to_command_error)?;
+    changed(&app, &state, item_id).await
+}
+
+/// Undo the user's artwork choice.
+#[tauri::command]
+pub async fn reset_artwork(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    metadata: State<'_, MetadataService>,
+    item_id: i64,
+    kind: String,
+) -> CommandResult<ItemDetail> {
+    check_kind(&kind)?;
+    let matcher = metadata.offline_matcher(&state).await?;
+    matcher
+        .reset_artwork(item_id, &kind)
+        .await
+        .map_err(to_command_error)?;
+    changed(&app, &state, item_id).await
 }
