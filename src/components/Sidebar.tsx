@@ -17,6 +17,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router";
 import { isActive, usePlayer } from "@/stores/player";
+import { msg, t } from "@/i18n";
 
 interface NavItem {
   to: string;
@@ -25,19 +26,19 @@ interface NavItem {
 }
 
 const MAIN: NavItem[] = [
-  { to: "/", label: "Home", icon: House },
-  { to: "/movies", label: "Movies", icon: Clapperboard },
-  { to: "/tv", label: "TV Shows", icon: Tv },
-  { to: "/music", label: "Music", icon: Music },
+  { to: "/", label: msg("Home"), icon: House },
+  { to: "/movies", label: msg("Movies"), icon: Clapperboard },
+  { to: "/tv", label: msg("TV Shows"), icon: Tv },
+  { to: "/music", label: msg("Music"), icon: Music },
 ];
 const ORGANISE: NavItem[] = [
-  { to: "/collections", label: "Collections", icon: FolderHeart },
-  { to: "/playlists", label: "Playlists", icon: ListMusic },
+  { to: "/collections", label: msg("Collections"), icon: FolderHeart },
+  { to: "/playlists", label: msg("Playlists"), icon: ListMusic },
 ];
 const SOURCES: NavItem[] = [
-  { to: "/network", label: "Network", icon: Globe },
-  { to: "/downloads", label: "Downloads", icon: Download },
-  { to: "/plugins", label: "Plugins", icon: Puzzle },
+  { to: "/network", label: msg("Network"), icon: Globe },
+  { to: "/downloads", label: msg("Downloads"), icon: Download },
+  { to: "/plugins", label: msg("Plugins"), icon: Puzzle },
 ];
 
 function Item({ item }: { item: NavItem }) {
@@ -56,7 +57,7 @@ function Item({ item }: { item: NavItem }) {
         <>
           {isActive && <span className="accent-gradient absolute top-2 bottom-2 left-0 w-[3px] rounded-full" />}
           <item.icon size={17} strokeWidth={2} className={clsx(isActive && "text-accent")} aria-hidden />
-          {item.label}
+          {t(item.label)}
         </>
       )}
     </NavLink>
@@ -90,8 +91,8 @@ function SearchBox() {
   }, [onSearchPage]);
   useEffect(() => {
     if (!text.trim()) return;
-    const t = setTimeout(() => navigate(`/search?q=${encodeURIComponent(text.trim())}`, { replace: onSearchPage }), 250);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => navigate(`/search?q=${encodeURIComponent(text.trim())}`, { replace: onSearchPage }), 250);
+    return () => clearTimeout(timer);
   }, [text, navigate, onSearchPage]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -111,8 +112,8 @@ function SearchBox() {
       <input
         ref={ref}
         type="search"
-        aria-label="Search all libraries"
-        placeholder="Search"
+        aria-label={t("Search all libraries")}
+        placeholder={t("Search")}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -131,18 +132,18 @@ function SearchBox() {
 export function Sidebar() {
   const playing = isActive(usePlayer((s) => s.snapshot));
   return (
-    <nav aria-label="Main" className="flex w-60 shrink-0 flex-col gap-7 border-r border-line bg-surface/60 px-3 pt-5 pb-4">
+    <nav aria-label={t("Main")} className="flex w-60 shrink-0 flex-col gap-7 border-r border-line bg-surface/60 px-3 pt-5 pb-4">
       <div className="flex items-center gap-2.5 px-3">
         <img src="/kinora.svg" alt="" className="size-8" />
         <span className="font-display text-xl font-semibold tracking-tight">Kinora</span>
       </div>
       <SearchBox />
       <Group items={MAIN} />
-      <Group title="Organise" items={ORGANISE} />
-      <Group title="Sources" items={SOURCES} />
+      <Group title={t("Organise")} items={ORGANISE} />
+      <Group title={t("Sources")} items={SOURCES} />
       <div className="mt-auto flex flex-col gap-0.5">
-        {playing && <Item item={{ to: "/player", label: "Now Playing", icon: CirclePlay }} />}
-        <Item item={{ to: "/settings", label: "Settings", icon: Settings }} />
+        {playing && <Item item={{ to: "/player", label: msg("Now Playing"), icon: CirclePlay }} />}
+        <Item item={{ to: "/settings", label: msg("Settings"), icon: Settings }} />
       </div>
     </nav>
   );

@@ -13,6 +13,8 @@ import { PluginsPage } from "@/pages/Plugins";
 import { DownloadsPage } from "@/pages/Downloads";
 import { CollectionDetailPage, CollectionsPage } from "@/pages/Collections";
 import { PlaylistDetailPage, PlaylistsPage } from "@/pages/Playlists";
+import { useSettings } from "@/stores/settings";
+import { setLanguage } from "@/i18n";
 
 export const routes = [
   {
@@ -48,5 +50,8 @@ export const routes = [
 const router = createHashRouter(routes);
 
 export function App() {
-  return <RouterProvider router={router} />;
+  // Everything is drawn again in the new language when it changes.
+  const lang = useSettings((s) => s.settings?.interface.language ?? "en");
+  setLanguage(lang);
+  return <RouterProvider key={lang} router={router} />;
 }

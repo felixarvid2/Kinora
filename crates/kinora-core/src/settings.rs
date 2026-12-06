@@ -109,6 +109,8 @@ pub struct InterfaceSettings {
     /// Poster size in the library grids.
     pub poster_size: PosterSize,
     pub reduce_motion: bool,
+    /// The language of the interface.
+    pub language: UiLanguage,
 }
 
 impl Default for InterfaceSettings {
@@ -127,8 +129,17 @@ impl Default for InterfaceSettings {
             .to_vec(),
             poster_size: PosterSize::Medium,
             reduce_motion: false,
+            language: UiLanguage::En,
         }
     }
+}
+
+/// Languages the interface is translated into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiLanguage {
+    En,
+    Sv,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +320,22 @@ mod tests {
             .unwrap();
         assert_eq!(s.playback.default_volume, 50);
         assert_eq!(s.playback.hardware_decoding, HwDecode::AutoSafe);
+    }
+
+    #[test]
+    fn the_interface_language_is_english_until_chosen() {
+        let mut s = AppSettings::default();
+        // Saved before the setting existed.
+        s.apply_section("interface", serde_json::json!({ "theme": "light" }))
+            .unwrap();
+        assert_eq!(s.interface.language, UiLanguage::En);
+        s.apply_section("interface", serde_json::json!({ "language": "sv" }))
+            .unwrap();
+        assert_eq!(s.interface.language, UiLanguage::Sv);
+        assert!(
+            s.apply_section("interface", serde_json::json!({ "language": "xx" }))
+                .is_err()
+        );
     }
 
     #[test]

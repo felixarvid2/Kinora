@@ -39,6 +39,7 @@ export const defaultSettings = (): AppSettings => ({
     ],
     poster_size: "medium",
     reduce_motion: false,
+    language: "en",
   },
   playback: {
     hardware_decoding: "auto-safe",

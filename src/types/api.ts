@@ -2,6 +2,7 @@
 // Keep in sync with the serde representations there.
 
 export type LibraryKind = "movies" | "tv" | "anime" | "music" | "home_videos" | "other";
+export type UiLanguage = "en" | "sv";
 export type Theme = "dark" | "light" | "system";
 export type PosterSize = "small" | "medium" | "large";
 export type HwDecode = "no" | "auto-safe" | "auto";
@@ -22,6 +23,7 @@ export interface AppSettings {
     home_sections: string[];
     poster_size: PosterSize;
     reduce_motion: boolean;
+    language: UiLanguage;
   };
   playback: {
     hardware_decoding: HwDecode;

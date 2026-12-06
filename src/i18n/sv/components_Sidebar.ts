@@ -1,0 +1,18 @@
+export default {
+  Home: "Hem",
+  Movies: "Filmer",
+  "TV Shows": "Tv-serier",
+  Music: "Musik",
+  Collections: "Samlingar",
+  Playlists: "Spellistor",
+  Network: "Nätverk",
+  Downloads: "Nedladdningar",
+  Plugins: "Tillägg",
+  "Search all libraries": "Sök i alla bibliotek",
+  Search: "Sök",
+  Main: "Huvudmeny",
+  Organise: "Ordna",
+  Sources: "Källor",
+  "Now Playing": "Spelas nu",
+  Settings: "Inställningar",
+};
