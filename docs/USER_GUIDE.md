@@ -1,0 +1,223 @@
+# Kinora user guide
+
+This guide is for people who use Kinora. For building it from source see the
+[README](../README.md); for writing plugins see [PLUGINS.md](PLUGINS.md).
+
+Kinora is in early development. Everything described here exists and has
+been tested; where something has only been tried in a limited way, the guide
+says so.
+
+## Playing something straight away
+
+- **A file:** press **Ctrl+O**, or start Kinora with a file
+  (`kinora /path/to/film.mkv`).
+- **A stream:** paste an `http(s)://` or HLS address into **Stream URL** on the
+  **Network** page.
+
+Video plays in its own player window (mpv). The **Now playing** page and the
+bar at the bottom of the main window control it. The controls cover:
+
+- **Basics:** pause, seek, frame steps, speed (0.1–8×) and volume (up to 150 %).
+- **Tracks:** audio and subtitle tracks, external subtitle files, and subtitle
+  and audio delay.
+- **Navigation:** chapters, A–B repeat, screenshots (saved in the
+  `screenshots` folder), aspect ratio, fullscreen and always on top.
+- **Picture:** brightness, contrast, saturation, gamma and hue.
+
+Kinora remembers where you stopped, with the tracks and delays you chose, and
+continues from there next time; unfinished items are listed under *Continue
+watching* on the home page. Once you pass the *watched* threshold (90 % by
+default, Settings → Playback) the item counts as watched.
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| Space or K | Play / pause |
+| ← / → | Back / forward by the seek step (10 s by default) |
+| J / L | Back / forward 60 seconds |
+| ↑ / ↓ | Volume up / down |
+| M | Mute |
+| [ / ] | Slower / faster; Backspace for normal speed |
+| , / . | Previous / next frame |
+| Page Up / Page Down | Previous / next chapter |
+| P / N | Previous (or restart) / next in the queue |
+| B | A–B repeat: set A, set B, clear |
+| S | Screenshot |
+| F | Fullscreen |
+| / or Ctrl+K | Search every library |
+
+The full list is under **Settings → Shortcuts**.
+
+## Building a library
+
+1. **Settings → Libraries → Add a library.** Choose a type: movies, TV shows,
+   anime, music, home videos or other. Then add one or more folders.
+2. Kinora scans the folders. It reads each file's details with ffprobe, works
+   out titles, years, seasons and episodes (or artists, albums and tracks),
+   and makes thumbnails. Your files are never changed.
+3. New and changed files are picked up automatically while Kinora runs. That
+   is the *watch folders* setting under Settings → Libraries. You can also
+   press **Scan** on a library page, or turn on a scan at every start.
+
+Name files the usual way: `Film Title (2019).mkv`, `Show/Season 01/Show
+S01E02.mkv`, `Artist/Album/01 Track.flac`. Artwork beside the files is used
+before anything downloaded, for example `poster.jpg`, `folder.jpg`,
+`cover.jpg`, `fanart.jpg`, `<file>-poster.jpg` or `season01-poster.jpg`. So
+are Kodi `.nfo` files (`movie.nfo`, `tvshow.nfo`, `album.nfo` and the like).
+
+### Metadata and artwork
+
+After each scan Kinora looks items up online. It only accepts a match it is
+confident about.
+
+- **TV shows** come from TVmaze and **music** from MusicBrainz. Neither needs
+  an account.
+- **Films** need a free TMDB API key, entered under **Settings → Metadata**.
+  Without one, films keep the names from their files, unless a metadata
+  plugin finds them (see Plugins below).
+- You can turn online lookups off entirely in the same place.
+
+If a match is wrong, open the item and use:
+
+- **Fix match**: search and pick the right entry. Your choice is kept, also
+  when you refresh.
+- **Refresh metadata**: fetch the details again.
+- **Edit details**: change a title, year, description and so on. Fields you
+  edit are locked, so lookups never overwrite them.
+- **Choose artwork**: pick another poster or backdrop, or an image file.
+  Reset goes back to the automatic one.
+- **Merge a duplicate into this**, **Split into its own item**, and moving an
+  episode, for items Kinora grouped wrongly. Corrections survive rescans.
+
+### Browsing
+
+Library pages have:
+
+- sorting by title, date added, year, rating or last played;
+- filters for unwatched, favourites, 4K and genre;
+- a search box.
+
+Large libraries load as you scroll. The count at the top is always the full
+number. The search box in the sidebar (**/** or **Ctrl+K**) searches every
+library at once.
+
+Item pages show the cast and crew; a name leads to everything that person is
+in. An item with several files (a 4K and a 1080p copy, for example) lists
+each version, and you can choose which one plays.
+
+## Collections, playlists and the queue
+
+- **Collections** are hand-picked, or *smart* collections defined by rules
+  (kind, genre, years, unwatched, favourites, 4K). Film series from TMDB or
+  NFO movie sets appear by themselves.
+- **Playlists** can mix library items with loose files and stream addresses.
+  They can also be smart, and you can import and export them as M3U/M3U8.
+- **The queue:** playing an episode queues the rest of the show, and playing
+  a track queues the rest of the album. Use *Play next* and *Add to queue* to
+  change it, reorder or shuffle it, or repeat one item or the whole queue.
+
+## Network shares
+
+On the **Network** page, add a saved location. It can be an SMB share (from a
+NAS, Windows or Samba) or a WebDAV folder (Nextcloud or another web folder).
+
+- **Test connection** checks the details before you save them.
+- Passwords are kept in the system keychain, never in Kinora's database.
+- You can browse and play files without mounting the share.
+- **Add to library** makes a folder on a share part of a library. It is
+  rescanned on a schedule (hourly by default, Settings → Libraries), because
+  shares do not report changes.
+
+Media servers on your network that speak DLNA/UPnP are listed there as well.
+You can browse and play them, but not add them to a library.
+
+Tested with Samba 4, WsgiDAV and minidlna on Linux; not yet with a Windows
+or NAS share. WebDAV supports only basic authentication, so use `https://`
+outside a trusted home network.
+
+## Kinora on other devices: the media server
+
+`kinora-server` serves your library to other computers. It is managed from
+the command line on the computer that holds the library:
+
+```bash
+kinora-server add-user Ada --admin    # asks for a password (8+ characters)
+kinora-server                          # serves http://127.0.0.1:8686
+```
+
+On another computer, open Kinora and choose **Network → Kinora servers → Add
+server**. Enter the server's address and the account. From there you can:
+
+- browse the server's libraries and play from it, either directly or at a
+  lower quality for slow connections;
+- download copies for offline viewing (**Downloads**). Progress goes back to
+  the server.
+
+The server listens only on the computer it runs on until you start it with
+`--allow-lan --bind 0.0.0.0:8686`. It refuses to do that until an
+administrator with a password exists. It does not use HTTPS: keep it on
+your home network and never forward its port to the internet. The last
+administrator cannot be deleted, so the server always has someone who can
+manage it. Other commands: `set-password`, `delete-user`, `list-users`.
+
+## Plugins
+
+Plugins add features without changing Kinora itself. Today they can be
+*metadata plugins*: they find titles, years, descriptions, genres and posters
+from sources Kinora does not know. Their results are offered in **Fix
+match**, and they are asked during automatic matching when Kinora's own
+sources find nothing.
+
+To install a plugin, open **Plugins → Install plugin…** and choose its
+folder. The dialog shows what the plugin is and which web addresses it wants
+to contact.
+
+- **Nothing is allowed until you tick it.**
+- A plugin cannot read or write your files at all.
+- It can only contact the hosts you allowed.
+- Every call it makes has time, memory and request limits.
+
+You can turn a plugin off or remove it on the same page.
+
+## Language and appearance
+
+**Settings → Interface** has these options:
+
+- **Language:** English or Swedish (svenska). The whole interface changes
+  at once; titles and descriptions of your media stay as they are.
+- **Theme:** dark, light, or following the system.
+- **Poster size.**
+- **Reduce motion:** turns animations off. Kinora also follows the system's
+  reduced-motion setting.
+
+## Your data
+
+Everything Kinora knows is in one folder, which you can move with the
+`KINORA_DATA_DIR` environment variable:
+
+| System | Default folder |
+| --- | --- |
+| Linux | `~/.local/share/kinora` |
+| macOS | `~/Library/Application Support/app.Kinora.Kinora` |
+| Windows | `%APPDATA%\Kinora\Kinora\data` |
+
+The `cache` folder can be deleted at any time; it is rebuilt.
+
+Under **Settings → Data & backup** you can:
+
+- **Back up** the library database and check that a backup is intact.
+- **Restore** a backup. It is checked first and applied the next time Kinora
+  starts. The library it replaces is kept in the `backups` folder.
+- **Export** your watch history as CSV or JSON.
+
+## When something goes wrong
+
+- **Logs** are written to the `logs` folder, one file per day. Start Kinora
+  with `RUST_LOG=info,kinora=debug` for more detail.
+- **A film keeps its file name:** add a TMDB key (Settings → Metadata), use
+  Fix match, or check that online lookups are on.
+- **Items on a network share show as missing:** the share was offline at
+  the last rescan. They stay in the library and come back at the next rescan
+  once the share is reachable. Test connection on the Network page shows why
+  it cannot be reached.

@@ -126,7 +126,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] An example plugin (`plugins/tvmaze-example`) and plugin developer documentation ([docs/PLUGINS.md](docs/PLUGINS.md))
 - **Tests so far:** the host against a real test component (limits, sandbox, network grants), the example plugin, stored grants, and the real-app E2E run (install, "Fix match", turn off, remove).
 
-## Phase 8: Polish and release ⬜
+## Phase 8: Polish and release 🟡
 
 - [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware
 - [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion): **started**, see TD-18: axe-core finds nothing on the main pages in either theme and every Tab stop has a visible focus and a name (both checked in the real-app E2E run); reduced motion follows the setting and the system; trying it with real screen readers and the primary buttons' contrast are still to do
@@ -135,7 +135,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] Backup restore from the UI (checked, then applied at the next start with the previous library kept in `backups/`); export of watch history (CSV or JSON)
 - [ ] Signed installers for Windows, macOS and Linux; auto-update (Tauri updater) with signature checks
 - [ ] CI that builds and tests on all three platforms
-- [ ] User documentation
+- [ ] User documentation: **started**, [docs/USER_GUIDE.md](docs/USER_GUIDE.md) covers everyday use; screenshots and per-platform installation are still to come
 
 ## Cross-cutting rules
 
