@@ -33,6 +33,10 @@
   --k-accent: #e8622a;
   --k-accent-2: #e23d4a;
   --k-accent-soft: rgb(232 98 42 / 0.12);
+  /* Accent-coloured text and icons: the accent itself is about 3:1 on these
+     light surfaces, too faint for small text (4.5:1); this shade is 4.7:1 or
+     more on the page, cards and the accent tint. */
+  --k-accent-text: #a63f14;
   /* Darker than the dark theme's, so text in them stays readable (4.5:1). */
   --k-danger: #b0202f;
   --k-success: #0f7a57;
@@ -132,4 +136,9 @@
 }
 .animate-fade-up {
   animation: k-fade-up 0.28s ease-out both;
+}
+
+/* Unlayered, so it wins over the utility of the same name. */
+:root.light .text-accent {
+  color: var(--k-accent-text);
 }

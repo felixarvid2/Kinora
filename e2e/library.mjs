@@ -693,7 +693,9 @@ try {
   // Accessibility: axe-core on pages with real content, in both themes.
   const axeSource = fs0.readFileSync(new URL("../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
   results.axeLoaded = await exec(`try { (0, eval)(arguments[0]); arguments[1](typeof axe === "object") } catch (e) { arguments[1](String(e)) }`, [axeSource]);
-  const someMovie = ((await invoke("list_items", { query: { kinds: ["movie"] } })).ok ?? [])[0];
+  // The film with two versions, so its page has the version list and its
+  // accent-coloured badges.
+  const someMovie = ((await invoke("list_items", { query: { kinds: ["movie"], libraryId: movies.ok.id } })).ok ?? []).find((i) => i.id === movie.id) ?? ((await invoke("list_items", { query: { kinds: ["movie"] } })).ok ?? [])[0];
   const someShow = ((await invoke("list_items", { query: { kinds: ["show"] } })).ok ?? [])[0];
   results.axe = {};
   for (const theme of ["dark", "light"]) {
