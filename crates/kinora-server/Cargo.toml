@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 kinora-core.workspace = true
 kinora-db.workspace = true
+kinora-media.workspace = true
 anyhow.workspace = true
 argon2 = { version = "0.5", features = ["std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tower-log", "tracing"] }
@@ -26,7 +27,8 @@ rpassword = "7"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
-tokio = { workspace = true, features = ["net", "signal"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "signal", "process"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs", "set-header", "trace"] }
 tracing.workspace = true
@@ -35,4 +37,5 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }
 sqlx.workspace = true

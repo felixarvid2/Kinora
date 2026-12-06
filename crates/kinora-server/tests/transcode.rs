@@ -1,0 +1,356 @@
+//! HLS sessions with real ffmpeg on generated media: encoding down to a
+//! smaller height, copying what already fits, ownership, stop and limits.
+//! Skipped (with a message) when ffmpeg or ffprobe is missing.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use kinora_core::{AppPaths, LibraryKind};
+use kinora_db::{Database, FileRecord, ItemPlacement, StreamRecord};
+use kinora_server::{AppState, auth};
+use reqwest::{Client, StatusCode};
+use serde_json::{Value, json};
+
+fn have(tool: &str) -> bool {
+    std::process::Command::new(tool)
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// (height, codec) of the first video stream of a file, via ffprobe.
+fn video_of(path: &Path) -> (i64, String) {
+    let out = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=height,codec_name",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let s = &v["streams"][0];
+    (
+        s["height"].as_i64().unwrap_or(0),
+        s["codec_name"].as_str().unwrap_or("").to_string(),
+    )
+}
+
+struct Fixture {
+    base: String,
+    http: Client,
+    item: i64,
+    state: Arc<AppState>,
+    dir: tempfile::TempDir,
+}
+
+async fn start() -> Option<Fixture> {
+    if !have("ffmpeg") || !have("ffprobe") {
+        eprintln!("skipped: ffmpeg and ffprobe are needed");
+        return None;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::at(dir.path().join("data"));
+    paths.ensure().unwrap();
+    let db = Database::open(&paths.database()).await.unwrap();
+    let media = dir.path().join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let file = media.join("Clip (2020).mkv");
+    let ok = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=1280x720:rate=24:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=10",
+        ])
+        .args([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-g",
+            "48",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "ffmpeg made the clip");
+    let lib = db
+        .create_library("Films", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = db
+        .add_library_folder(lib, media.to_str().unwrap())
+        .await
+        .unwrap()
+        .id;
+    let file_id = db
+        .upsert_file(&FileRecord {
+            library_id: lib,
+            folder_id: Some(folder),
+            path: file.to_str().unwrap().into(),
+            size_bytes: std::fs::metadata(&file).unwrap().len() as i64,
+            modified_at: 1,
+            kind: "video".into(),
+            height: Some(720),
+            streams: vec![
+                StreamRecord {
+                    stream_index: 0,
+                    kind: "video".into(),
+                    codec: Some("h264".into()),
+                    profile: Some("High".into()),
+                    width: Some(1280),
+                    height: Some(720),
+                    ..Default::default()
+                },
+                StreamRecord {
+                    stream_index: 1,
+                    kind: "audio".into(),
+                    codec: Some("aac".into()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let item = db
+        .place_file(
+            lib,
+            file_id,
+            &ItemPlacement::Movie {
+                title: "Clip".into(),
+                year: Some(2020),
+            },
+        )
+        .await
+        .unwrap();
+    db.create_user("Ada", &auth::hash_password("ada password").unwrap(), false)
+        .await
+        .unwrap();
+    db.create_user("Bea", &auth::hash_password("bea password").unwrap(), false)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let state = Arc::new(AppState::new(db, paths, 3));
+    tokio::spawn(kinora_server::serve(
+        state.clone(),
+        listener,
+        std::future::pending(),
+    ));
+    Some(Fixture {
+        base,
+        http: Client::builder().no_proxy().build().unwrap(),
+        item,
+        state,
+        dir,
+    })
+}
+
+impl Fixture {
+    async fn token(&self, name: &str, password: &str) -> String {
+        let r: Value = self
+            .http
+            .post(format!("{}/api/auth/login", self.base))
+            .json(&json!({ "name": name, "password": password }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        r["token"].as_str().unwrap().to_string()
+    }
+
+    async fn transcode(&self, token: &str, body: Value) -> reqwest::Response {
+        self.http
+            .post(format!("{}/api/items/{}/transcode", self.base, self.item))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn get(&self, token: &str, path: &str) -> reqwest::Response {
+        self.http
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    /// Fetch the playlist and its first segment; returns the segment's
+    /// (height, codec) and the playlist text.
+    async fn first_segment(&self, token: &str, playlist: &str) -> ((i64, String), String) {
+        let r = self.get(token, playlist).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()["content-type"], "application/vnd.apple.mpegurl");
+        let text = r.text().await.unwrap();
+        let seg = text
+            .lines()
+            .find(|l| l.ends_with(".ts"))
+            .expect("a segment")
+            .to_string();
+        let base = playlist.rsplit_once('/').unwrap().0;
+        let bytes = self
+            .get(token, &format!("{base}/{seg}"))
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        let local = self.dir.path().join(&seg);
+        std::fs::write(&local, &bytes).unwrap();
+        (video_of(&local), text)
+    }
+}
+
+#[tokio::test]
+async fn hls_sessions_encode_copy_and_belong_to_their_user() {
+    let Some(f) = start().await else { return };
+    let ada = f.token("Ada", "ada password").await;
+    let bea = f.token("Bea", "bea password").await;
+
+    // Smaller than the source: encoded with libx264 and scaled.
+    let r = f.transcode(&ada, json!({ "maxHeight": 360 })).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let small: Value = r.json().await.unwrap();
+    assert_eq!(
+        small["plan"],
+        json!({ "copyVideo": false, "copyAudio": true, "scaleTo": 360 })
+    );
+    let playlist = small["playlist"].as_str().unwrap().to_string();
+    let ((height, codec), text) = f.first_segment(&ada, &playlist).await;
+    assert_eq!((height, codec.as_str()), (360, "h264"));
+    assert!(
+        text.starts_with("#EXTM3U") && text.contains("#EXT-X-PLAYLIST-TYPE:EVENT"),
+        "{text}"
+    );
+
+    // An HLS client (FFmpeg's, which mpv uses) follows the playlist with
+    // the same header.
+    // Run asynchronously: the server answers on this test's runtime.
+    let out = tokio::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-headers",
+            &format!("Authorization: Bearer {ada}\r\n"),
+        ])
+        .args([
+            "-show_entries",
+            "stream=codec_name,height",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(format!("{}{playlist}", f.base))
+        .env("no_proxy", "*")
+        .output()
+        .await
+        .unwrap();
+    let probed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && probed.contains("h264,360") && probed.contains("aac"),
+        "{probed} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Someone else's session is not found; neither are other files in it.
+    assert_eq!(f.get(&bea, &playlist).await.status(), StatusCode::NOT_FOUND);
+    let session = small["session"].as_str().unwrap();
+    for bad in ["ffmpeg.log", "..%2Flibrary.db", "seg1.ts"] {
+        assert_eq!(
+            f.get(&ada, &format!("/api/transcode/{session}/{bad}"))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND,
+            "{bad}"
+        );
+    }
+    let anon = f
+        .http
+        .get(format!("{}{playlist}", f.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    // Already H.264 at 720p: copied, from a start offset.
+    let r = f
+        .transcode(&ada, json!({ "maxHeight": 1080, "start": 4 }))
+        .await;
+    let copy: Value = r.json().await.unwrap();
+    assert_eq!(copy["plan"]["copyVideo"], true);
+    assert_eq!(copy["start"], 4.0);
+    let ((height, _), _) = f
+        .first_segment(&ada, copy["playlist"].as_str().unwrap())
+        .await;
+    assert_eq!(height, 720);
+
+    // Two sessions per account: a third is refused until one stops.
+    let third = f.transcode(&ada, json!({})).await;
+    assert_eq!(third.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let stop = f
+        .http
+        .delete(format!("{}/api/transcode/{session}", f.base))
+        .bearer_auth(&bea)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        stop.status(),
+        StatusCode::NOT_FOUND,
+        "only the owner can stop it"
+    );
+    let stop = f
+        .http
+        .delete(format!("{}/api/transcode/{session}", f.base))
+        .bearer_auth(&ada)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stop.status(), StatusCode::NO_CONTENT);
+    assert_eq!(f.get(&ada, &playlist).await.status(), StatusCode::NOT_FOUND);
+    let folder = f.dir.path().join("data/cache/transcode").join(session);
+    assert!(!folder.exists(), "the session's files are deleted");
+    assert_eq!(f.transcode(&ada, json!({})).await.status(), StatusCode::OK);
+
+    // Three in total on this server: Bea's first is refused now.
+    assert_eq!(f.transcode(&bea, json!({})).await.status(), StatusCode::OK);
+    assert_eq!(
+        f.transcode(&bea, json!({})).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    // Idle sessions are ended.
+    assert_eq!(f.state.transcoder.sessions().len(), 3);
+    assert_eq!(f.state.transcoder.reap(std::time::Duration::ZERO).await, 3);
+    assert!(f.state.transcoder.sessions().is_empty());
+
+    assert_eq!(
+        f.transcode(&ada, json!({ "maxHeight": 10 })).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+}

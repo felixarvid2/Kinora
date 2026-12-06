@@ -107,11 +107,12 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] REST API for browsing (libraries, item queries, details, continue watching, next up), progress reporting, watched and favourite flags, and images
 - [ ] Playback sessions (what each account is playing, for an admin view)
 - [x] Direct play with HTTP ranges (local files; files on network shares not yet)
-- [ ] Direct stream and FFmpeg HLS transcoding when needed, with hardware encoders where available
+- [x] FFmpeg HLS sessions per account: copy when the source fits (H.264/AAC within the height), else libx264/AAC scaled down; idle sessions ended; limits per account and in total
+- [ ] Hardware encoders (VAAPI, NVENC, QSV, VideoToolbox) where available
 - [x] Binds to localhost by default; LAN access only with `--allow-lan` after an admin password exists; never exposed publicly by default
 - [ ] The desktop app as a client of a remote server; a Downloads page for offline copies
-- **Tests so far:** `kinora-server` API tests over HTTP (see TD-14) and `kinora-db` tests for accounts, sessions and per-user state.
-- **Acceptance:** API tests (**done for the parts built**); transcoding tests on generated media (**not yet**); a security review of the auth flows before LAN mode is enabled (**only the author's own review so far**).
+- **Tests so far:** `kinora-server` API and transcoding tests over HTTP (see TD-14) and `kinora-db` tests for accounts, sessions and per-user state.
+- **Acceptance:** API tests (**done for the parts built**); transcoding tests on generated media (**done**: encode, copy, a real HLS client); a security review of the auth flows before LAN mode is enabled (**only the author's own review so far**).
 
 ## Phase 7: Plugins ⬜
 

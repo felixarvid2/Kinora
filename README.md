@@ -38,7 +38,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 | Network shares | Saved SMB 2/3 and WebDAV (`http(s)://`, HTTP Basic authentication) locations (NAS, Windows or Samba shares, Nextcloud and other web folders) browsed and played without mounting them; "Test connection" before saving; passwords in the system keychain, never in the database; playback through a token-protected stream proxy on 127.0.0.1 with seeking, resume and history under the file's `smb://` or `https://` address; play a whole folder in order. **Libraries on shares**: "Add to library" from a folder listing; files are probed and thumbnailed through the proxy, NFO files, artwork and subtitles beside them are copied to a local mirror; rescans on a schedule (default hourly); while a share is offline its items stay, marked missing. **DLNA/UPnP media servers** on the local network are found automatically (SSDP) and browsed; their files play in order under the server's titles, with resume and history |  `kinora-network` tests against a local Samba server, a local WsgiDAV server and the Linux Secret Service (gnome-keyring); a `kinora-library` test with a stand-in share (scan, mirror, offline, back online); real app (add through the dialog, browse, play, resume, a library on the share with its NFO and poster, offline, remove; the password is checked to be absent from the data folder), and the same for WebDAV (wrong password, browse, play, resume, a library on it); DLNA against a local minidlna server (discovery, browsing, playback with the server's title, resume) in `kinora-network` and in the real app |
 | Search | One search box (`/` or Ctrl+K) across every library, grouped by kind, title matches first | DB test; real app |
 | Data | Database backup and verification, settings stored per section | DB tests |
-| Media server (early) | `kinora-server`: accounts with Argon2id passwords, sign-in sessions, a REST API for libraries, items, progress, watched and favourite flags, images and direct play with ranges; localhost by default, LAN only with `--allow-lan` after an admin password exists | API tests over HTTP; DB tests for accounts and per-user state; the binary started and signed in to by hand |
+| Media server (early) | `kinora-server`: accounts with Argon2id passwords, sign-in sessions, a REST API for libraries, items, progress, watched and favourite flags, images, direct play with ranges and HLS transcoding (copy or H.264/AAC, per-account sessions); localhost by default, LAN only with `--allow-lan` after an admin password exists | API tests over HTTP; transcoding tests with generated media and FFmpeg's HLS client; DB tests for accounts and per-user state; the binary started and signed in to by hand |
 
 ### Known limitations
 
@@ -84,7 +84,7 @@ Open a file directly with `kinora /path/to/file.mkv`.
 
 ### Media server (early)
 
-`kinora-server` serves the same library over a REST API: accounts, browsing, progress per account, images and direct play. It has no client yet; it is usable with any HTTP client.
+`kinora-server` serves the same library over a REST API: accounts, browsing, progress per account, images, direct play and HLS transcoding (ffmpeg must be installed, as for the app). It has no client yet; it is usable with any HTTP client.
 
 ```bash
 cargo run -p kinora-server -- add-user Ada --admin    # asks for a password (8+ characters)

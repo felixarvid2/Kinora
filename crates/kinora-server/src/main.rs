@@ -11,7 +11,7 @@ use kinora_server::{AppState, auth, check_bind};
 
 const USAGE: &str = "\
 Usage:
-  kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan]
+  kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan] [--max-transcodes N]
   kinora-server add-user NAME [--admin] [--password-stdin]
   kinora-server set-password NAME [--password-stdin]
   kinora-server delete-user NAME
@@ -36,6 +36,7 @@ struct Args {
     admin: bool,
     password_stdin: bool,
     data_dir: Option<String>,
+    max_transcodes: usize,
 }
 
 fn parse_args() -> anyhow::Result<Args> {
@@ -47,6 +48,7 @@ fn parse_args() -> anyhow::Result<Args> {
         admin: false,
         password_stdin: false,
         data_dir: None,
+        max_transcodes: 2,
     };
     let mut positional = Vec::new();
     let mut it = std::env::args().skip(1);
@@ -55,6 +57,13 @@ fn parse_args() -> anyhow::Result<Args> {
             "--bind" => args.bind = it.next().context("--bind needs ADDRESS:PORT")?,
             "--data-dir" => args.data_dir = Some(it.next().context("--data-dir needs a folder")?),
             "--allow-lan" => args.allow_lan = true,
+            "--max-transcodes" => {
+                args.max_transcodes = it
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| (1..=32).contains(n))
+                    .context("--max-transcodes needs a number from 1 to 32")?
+            }
             "--admin" => args.admin = true,
             "--password-stdin" => args.password_stdin = true,
             "-h" | "--help" => {
@@ -147,11 +156,7 @@ async fn main() -> anyhow::Result<()> {
                     "listening on http://{local}, reachable from the local network. Traffic is not encrypted; do not forward this port to the internet."
                 );
             }
-            let state = Arc::new(AppState {
-                db: db.clone(),
-                paths,
-                throttle: Default::default(),
-            });
+            let state = Arc::new(AppState::new(db.clone(), paths, args.max_transcodes));
             kinora_server::serve(state, listener, async {
                 let _ = tokio::signal::ctrl_c().await;
                 tracing::info!("stopping");

@@ -84,11 +84,7 @@ async fn start() -> Fixture {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let state = Arc::new(AppState {
-        db: db.clone(),
-        paths,
-        throttle: Default::default(),
-    });
+    let state = Arc::new(AppState::new(db.clone(), paths, 2));
     tokio::spawn(kinora_server::serve(
         state,
         listener,

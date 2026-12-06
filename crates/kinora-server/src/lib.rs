@@ -15,6 +15,7 @@
 //! - Non-administrators never see paths on the server's disk.
 
 pub mod auth;
+pub mod transcode;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -42,6 +43,25 @@ pub struct AppState {
     pub db: Database,
     pub paths: AppPaths,
     pub throttle: Throttle,
+    pub transcoder: transcode::Transcoder,
+}
+
+impl AppState {
+    /// State for serving `db`, with ffmpeg found as the desktop app finds
+    /// it and at most `max_transcodes` HLS sessions at once.
+    pub fn new(db: Database, paths: AppPaths, max_transcodes: usize) -> Self {
+        let transcoder = transcode::Transcoder::new(
+            paths.root().join("cache").join("transcode"),
+            kinora_media::tool_path("ffmpeg"),
+            max_transcodes,
+        );
+        Self {
+            db,
+            paths,
+            throttle: Throttle::default(),
+            transcoder,
+        }
+    }
 }
 
 pub type Shared = Arc<AppState>;
@@ -58,6 +78,8 @@ pub enum ApiError {
     Invalid(String),
     TooMany(u64),
     NotImplemented(&'static str),
+    /// The server has no capacity for this now.
+    Busy(String),
     Internal(String),
 }
 
@@ -83,6 +105,7 @@ impl IntoResponse for ApiError {
             ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             ApiError::Invalid(m) => (StatusCode::BAD_REQUEST, m),
             ApiError::NotImplemented(m) => (StatusCode::NOT_IMPLEMENTED, m.to_string()),
+            ApiError::Busy(m) => (StatusCode::SERVICE_UNAVAILABLE, m),
             ApiError::TooMany(secs) => {
                 let mut r = (
                     StatusCode::TOO_MANY_REQUESTS,
@@ -520,6 +543,115 @@ async fn stream_item(s: Session, UrlPath(id): UrlPath<i64>, req: Request) -> Api
     serve_below(dir, &file, req).await
 }
 
+/// The local file of an item's playable version and its streams.
+async fn local_source(s: &Session, id: i64) -> ApiResult<(PathBuf, transcode::Source)> {
+    let (file_id, path) = s.db.playable_file(id).await?;
+    if kinora_core::remote::is_remote(&path) {
+        return Err(ApiError::NotImplemented(
+            "files on network shares are not streamed by the server yet",
+        ));
+    }
+    let detail = s.db.item_detail(id).await?;
+    let streams = detail
+        .files
+        .into_iter()
+        .find(|f| f.file.id == file_id)
+        .map(|f| f.streams)
+        .unwrap_or_default();
+    let video = streams.iter().find(|st| st.kind == "video");
+    let audio = streams.iter().find(|st| st.kind == "audio");
+    Ok((
+        PathBuf::from(path),
+        transcode::Source {
+            video_codec: video.and_then(|v| v.codec.clone()),
+            video_profile: video.and_then(|v| v.profile.clone()),
+            height: video
+                .and_then(|v| v.height)
+                .and_then(|h| u32::try_from(h).ok()),
+            audio_codec: audio.and_then(|a| a.codec.clone()),
+        },
+    ))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscodeReply {
+    session: String,
+    /// The playlist to open (with the same Authorization header).
+    playlist: String,
+    plan: transcode::Plan,
+    /// Seconds into the file where the stream starts.
+    start: f64,
+}
+
+/// Start an HLS session for an item.
+async fn start_transcode(
+    State(state): State<Shared>,
+    s: Session,
+    UrlPath(id): UrlPath<i64>,
+    Json(mut req): Json<transcode::Request>,
+) -> ApiResult<Json<TranscodeReply>> {
+    if !req.start.is_finite() || req.start < 0.0 {
+        req.start = 0.0;
+    }
+    if req.max_height.is_some_and(|h| h < 144) {
+        return Err(ApiError::Invalid("maxHeight is at least 144".into()));
+    }
+    let (input, source) = local_source(&s, id).await?;
+    if !input.is_file() {
+        return Err(ApiError::NotFound("the file is missing".into()));
+    }
+    let plan = transcode::plan(&source, &req);
+    let session = state
+        .transcoder
+        .start(s.user.id, id, &input, &plan, &req)
+        .await
+        .map_err(|e| match e {
+            transcode::TranscodeError::Busy => ApiError::Busy(e.to_string()),
+            other => ApiError::Internal(other.to_string()),
+        })?;
+    tracing::info!(user = %s.user.name, item = id, ?plan, "transcode started");
+    Ok(Json(TranscodeReply {
+        playlist: format!("/api/transcode/{session}/index.m3u8"),
+        session,
+        plan,
+        start: req.start,
+    }))
+}
+
+async fn transcode_file(
+    State(state): State<Shared>,
+    s: Session,
+    UrlPath((session, name)): UrlPath<(String, String)>,
+    req: Request,
+) -> ApiResult<Response> {
+    let path = state
+        .transcoder
+        .file(&session, s.user.id, &name)
+        .ok_or_else(|| ApiError::NotFound("no such transcode file".into()))?;
+    let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut r = serve_below(&root, &path, req).await?;
+    if name.ends_with(".m3u8") {
+        r.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/vnd.apple.mpegurl"),
+        );
+    }
+    Ok(r)
+}
+
+async fn stop_transcode(
+    State(state): State<Shared>,
+    s: Session,
+    UrlPath(session): UrlPath<String>,
+) -> ApiResult<StatusCode> {
+    if state.transcoder.stop(&session, s.user.id).await {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::NotFound("no such transcode".into()))
+    }
+}
+
 async fn not_found() -> ApiError {
     ApiError::NotFound("no such endpoint".into())
 }
@@ -544,6 +676,9 @@ pub fn router(state: Shared) -> Router {
         .route("/api/items/{id}/progress", post(report_progress))
         .route("/api/items/{id}/image/{kind}", get(item_image))
         .route("/api/items/{id}/stream", get(stream_item))
+        .route("/api/items/{id}/transcode", post(start_transcode))
+        .route("/api/transcode/{session}", delete(stop_transcode))
+        .route("/api/transcode/{session}/{file}", get(transcode_file))
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(SetResponseHeaderLayer::overriding(
@@ -589,10 +724,30 @@ pub async fn serve(
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    // End HLS sessions nobody fetches from any more.
+    let reaper = {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+            loop {
+                tick.tick().await;
+                state.transcoder.reap(transcode::IDLE).await;
+            }
+        })
+    };
     let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
+    let _stop_reaper = AbortOnDrop(reaper);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 #[cfg(test)]
