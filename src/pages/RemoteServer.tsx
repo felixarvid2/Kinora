@@ -361,6 +361,10 @@ export function RemoteServerPage() {
   const [server, setServer] = useState<RemoteServer | null>(null);
   const [libraries, setLibraries] = useState<RemoteLibrary[] | null>(null);
   const [items, setItems] = useState<ItemSummary[] | null>(null);
+  // The server sends pages of at most 500 and no total: a full page means
+  // there may be more.
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [detail, setDetail] = useState<ItemSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -398,9 +402,15 @@ export function RemoteServerPage() {
     }
     let live = true;
     setItems(null);
+    setMore(false);
+    const q = remoteQuery(library, parent, search);
     backend
-      .remoteItems(id, remoteQuery(library, parent, search))
-      .then((r) => live && setItems(r.items))
+      .remoteItems(id, q)
+      .then((r) => {
+        if (!live) return;
+        setItems(r.items);
+        setMore(r.items.length >= (q.limit ?? 0));
+      })
       .catch((e: Error) => {
         if (!live) return;
         setItems([]);
@@ -437,6 +447,22 @@ export function RemoteServerPage() {
     if (q) p.q = q;
     if (next.item != null) p.item = String(next.item);
     setParams(p);
+  };
+
+  const loadMore = () => {
+    if (!items || loadingMore) return;
+    const q = remoteQuery(library, parent, search);
+    const shown = items;
+    setLoadingMore(true);
+    backend
+      .remoteItems(id, { ...q, offset: shown.length })
+      .then((r) => {
+        const known = new Set(shown.map((i) => i.id));
+        setItems([...shown, ...r.items.filter((i) => !known.has(i.id))]);
+        setMore(r.items.length >= (q.limit ?? 0));
+      })
+      .catch((e: Error) => toast.error(e.message))
+      .finally(() => setLoadingMore(false));
   };
 
   const playable = (items ?? []).filter((i) => isPlayable(i.kind));
@@ -623,7 +649,14 @@ export function RemoteServerPage() {
           ) : items.length === 0 ? (
             <EmptyState icon={LibraryBig} title={search ? t("Nothing found") : t("Nothing here yet")} />
           ) : (
-            <MediaGrid items={items} linkFor={linkFor} onPlay={(i) => (isPlayable(i.kind) ? void play(i) : navigate(linkFor(i)))} />
+            <>
+              <MediaGrid items={items} linkFor={linkFor} onPlay={(i) => (isPlayable(i.kind) ? void play(i) : navigate(linkFor(i)))} />
+              {more && (
+                <div className="mt-8 flex justify-center">
+                  <Button onClick={loadMore} disabled={loadingMore}>{t("Load more")}</Button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}

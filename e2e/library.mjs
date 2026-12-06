@@ -24,6 +24,8 @@ const shot = async (name) => {
 const go = async (hash) => { await exec(`location.hash = arguments[0]; arguments[1]()`, [hash]); await sleep(1200); };
 const text = () => exec(`arguments[0](document.querySelector("main").innerText)`);
 const results = {};
+const SERVER_BIN_PATH = new URL("../target/debug/kinora-server", import.meta.url).pathname;
+const fs0 = await import("node:fs");
 try {
   await sleep(2500);
   const movies = await invoke("create_library", { name: "Movies", kind: "movies" });
@@ -407,8 +409,7 @@ try {
   // runs over this app's own data folder, the app signs in to it through
   // the Network page, browses its films with posters and plays one over
   // HTTP with the token, and progress lands on the server.
-  const SERVER_BIN = new URL("../target/debug/kinora-server", import.meta.url).pathname;
-  const fs0 = await import("node:fs");
+  const SERVER_BIN = SERVER_BIN_PATH;
   if (fs0.existsSync(SERVER_BIN)) {
     const { spawn, spawnSync } = await import("node:child_process");
     const pass = "e2e server password";
@@ -720,14 +721,14 @@ try {
     }
     results.keyboard[route] = stops;
   }
-  // A large library comes in pages: 450 more films, written straight into
+  // A large library comes in pages: 550 more films, written straight into
   // the database, then the grid shows 200, more as it scrolls, and the count.
   const movieLibs = ((await invoke("list_libraries", {})).ok ?? []).filter((l) => l.kind === "movies").map((l) => l.id);
   (await import("node:child_process")).execFileSync("python3", ["-c", `
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1], timeout=30)
 db.executemany("INSERT INTO media_items (library_id, kind, title, sort_title, added_at, updated_at) VALUES (?, 'movie', ?, ?, 1, 1)",
-               [(int(sys.argv[2]), f"Extra film {n:03}", f"extra film {n:03}") for n in range(450)])
+               [(int(sys.argv[2]), f"Extra film {n:03}", f"extra film {n:03}") for n in range(550)])
 db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
   results.pagedTotal = (await invoke("count_items", { query: { kinds: ["movie"], libraryIds: movieLibs } })).ok;
   await go("#/settings");
@@ -743,6 +744,31 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
   for (let i = 0; i < 3; i++) { await scrollToEnd(); await sleep(1500); }
   results.pagedAll = await cards();
   results.pagedMoreLeft = await exec(`arguments[0]([...document.querySelectorAll('main button')].some((b)=>b.innerText.trim()==="Load more"))`);
+  // The same films through a Kinora server, which sends pages of 500.
+  if (fs0.existsSync(SERVER_BIN_PATH)) {
+    const { spawn } = await import("node:child_process");
+    const server = spawn(SERVER_BIN_PATH, ["--data-dir", `${E}/data`, "serve", "--bind", "127.0.0.1:18687"], { stdio: "ignore" });
+    try {
+      for (let i = 0; i < 40; i++) {
+        if (await fetch("http://127.0.0.1:18687/api/health").then((r) => r.ok, () => false)) break;
+        await sleep(250);
+      }
+      const added = (await invoke("add_remote_server", { name: "Paging server", address: "127.0.0.1:18687", username: "e2e", password: "e2e server password" })).ok;
+      const lib = ((await invoke("remote_libraries", { id: added?.id })).ok ?? []).find((l) => l.kind === "movies");
+      results.remoteExpected = (await invoke("count_items", { query: { kinds: ["movie", "video"], libraryIds: [lib?.id] } })).ok;
+      await go(`#/remote/${added?.id}?library=${lib?.id}`);
+      await sleep(1500);
+      const remoteCards = () => exec(`arguments[0](new Set([...document.querySelectorAll('main a[href*="item="]')].map((a) => a.getAttribute("href"))).size)`);
+      results.remotePagedFirst = await remoteCards();
+      await exec(`const b=[...document.querySelectorAll('main button')].find((b)=>b.innerText.trim()==="Load more"); if (b) b.click(); arguments[0](!!b)`);
+      await sleep(2000);
+      results.remotePagedAll = await remoteCards();
+      results.remoteMoreLeft = await exec(`arguments[0]([...document.querySelectorAll('main button')].some((b)=>b.innerText.trim()==="Load more"))`);
+      await invoke("remove_remote_server", { id: added?.id });
+    } finally {
+      server.kill();
+    }
+  }
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -875,7 +901,8 @@ if (!results.restoreJunk || !(results.restoreStaged > 0) || results.restorePendi
 if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\S]*Cancel restore[\s\S]*Restart now[\s\S]*Export watch history/.test(results.dataText ?? "")) fail(`the data settings are wrong: ${results.dataText}`);
 if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
 if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
-if (!(results.pagedTotal >= 450) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== 200 || results.pagedSecond !== 400 || results.pagedAll !== results.pagedTotal || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, cards ${results.pagedFirst} → ${results.pagedSecond} → ${results.pagedAll}, more left ${results.pagedMoreLeft}`);
+if (fs0.existsSync(SERVER_BIN_PATH) && (results.remotePagedFirst !== 500 || !(results.remoteExpected > 500) || results.remotePagedAll !== results.remoteExpected || results.remoteMoreLeft)) fail(`the server's films did not page: ${results.remotePagedFirst} → ${results.remotePagedAll} of ${results.remoteExpected}, more left ${results.remoteMoreLeft}`);
+if (!(results.pagedTotal >= 550) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== 200 || results.pagedSecond !== 400 || results.pagedAll !== results.pagedTotal || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, cards ${results.pagedFirst} → ${results.pagedSecond} → ${results.pagedAll}, more left ${results.pagedMoreLeft}`);
 for (const [page, stops] of Object.entries(results.keyboard ?? {})) {
   const real = (stops ?? []).filter(Boolean);
   if (real.length < 5) fail(`Tab reached too little on ${page}: ${JSON.stringify(stops)}`);
