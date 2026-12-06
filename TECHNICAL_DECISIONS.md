@@ -52,7 +52,7 @@ The webview itself cannot host a native video surface. Options (b) and (c) mean 
 | Platform | (a) own window | (b) `wid` child window | (c) render API |
 | --- | --- | --- | --- |
 | Windows | Works | mpv supports `wid` with an HWND. Kinora creates a child HWND (`embedded_surface` in `src-tauri/src/playback.rs`) | Possible with a GL context in a child window |
-| Linux X11 | Works | Supported for X11 window ids | GtkGLArea in a GtkOverlay under a transparent webview |
+| Linux X11 | Works | Supported for X11 window ids: Kinora creates a child window over the page's video area (`video_area.rs`) | GtkGLArea in a GtkOverlay under a transparent webview |
 | Linux Wayland | Works | **Not supported** by mpv on Wayland | Same as X11 (GLArea) |
 | macOS | Works | Limited | NSOpenGLView/CAOpenGLLayer below the WKWebView |
 
@@ -60,7 +60,8 @@ The webview itself cannot host a native video surface. Options (b) and (c) mean 
 
 - **Default: (a) on every platform** (`video_surface = "window"`). It always works, and it is what the real-app tests exercise.
 - **Experimental: (b) on Windows** (`video_surface = "embedded"`). It compiles (cross-checked for `x86_64-pc-windows-gnu`) but has not been run on Windows hardware, so the settings screen labels it experimental.
-- **Planned: (c)** as the long-term embedded path for Linux and macOS (phase 8). The render API is the only route that also works on Wayland.
+- **Experimental: (b) on Linux under X11.** `src-tauri/src/video_area.rs` creates a child X window of the main window (with `x11rb` on its own connection, so X errors are values rather than Xlib's process-wide handler) and gives its id to mpv as `wid`. The Now playing page shows a video box and reports its rectangle (CSS pixels; scaled by the window's scale factor, clipped to the scrolling content so the window never covers the sidebar) on resize, scroll and DOM changes; the child window follows it, and mpv's own window inside it is resized with it (mpv sizes it once, when it starts). A native window sits above the webview and would hide HTML, so it is unmapped while a menu, popover or dialog is open, on every other page and when nothing plays. Tested in the real app under Xvfb (`e2e/embedded.mjs`): the X display shows mpv's picture in the box and matches the webview with a menu open and on another page. On Wayland (no `wid`) and macOS the player window is used, and the Now playing page says so.
+- **Planned: (c)** as the long-term embedded path for Wayland and macOS (phase 8). The render API is the only route that also works on Wayland.
 
 **Revisit** when Tauri exposes a supported way to compose native layers with the webview.
 

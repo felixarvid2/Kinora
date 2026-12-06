@@ -109,3 +109,17 @@ node e2e/library.mjs "$E"             # exits non-zero and prints FAIL: lines on
 Folder pickers and file dialogs are native dialogs WebDriver cannot reach,
 which is why libraries are created, and M3U files exported and imported, with
 `invoke` rather than by clicking.
+
+## Embedded video (Linux, X11)
+
+`embedded.mjs` chooses "Embedded" in the settings, plays a test picture and
+compares what the X display shows (`import -window root`, ImageMagick) with
+the webview's own screenshot, where the video area is a black box: on the
+Now playing page they must differ (mpv's picture is there), and with the
+speed menu open or on another page they must match (the video window is
+hidden). Run it like `library.mjs`, under `xvfb-run` with tauri-driver:
+
+```bash
+xvfb-run -a -s "-screen 0 1600x1000x24" tauri-driver &
+node e2e/embedded.mjs "$(mktemp -d)"
+```

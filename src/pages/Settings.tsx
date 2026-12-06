@@ -189,7 +189,7 @@ function PlaybackTab({ s }: { s: AppSettings }) {
             ]}
           />
         </Field>
-        <Field label={t("Video display")} description={t("Embedded playback inside the main window is experimental and currently Windows-only; other platforms use the player window.")}>
+        <Field label={t("Video display")} description={t("Embedded playback inside the main window is experimental: on Windows, and on Linux under X11, where the video shows on the Now playing page. Elsewhere (Wayland, macOS) the player window is used.")}>
           <Select
             label={t("Video display")}
             value={p.video_surface}

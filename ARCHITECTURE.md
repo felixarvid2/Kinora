@@ -122,7 +122,7 @@ This crate finds online metadata for library items. It never runs unless "online
 
 This crate wraps libmpv through the `libmpv2` crate.
 
-- **`PlayerConfig`** turns `AppSettings` into mpv options: hwdec, cache, subtitle style, volume limit, screenshot folder, reconnect options for streams, and the video surface. The surface is mpv's own window (default), an embedded native window handle (Windows, experimental), or `vo=null` for tests.
+- **`PlayerConfig`** turns `AppSettings` into mpv options: hwdec, cache, subtitle style, volume limit, screenshot folder, reconnect options for streams, and the video surface. The surface is mpv's own window (default), an embedded native window handle (experimental: the main window on Windows; under X11 a child window that `src-tauri/src/video_area.rs` keeps over the Now playing page's video area), or `vo=null` for tests.
 - **`Player`** owns the mpv handle and one event thread.
   - The event thread reads events with the raw C API (`mpv_wait_event`), because the safe wrapper turns `END_FILE` errors into a bare `Err` and loses the reason.
   - It observes the properties the UI needs and keeps a `PlaybackSnapshot`, which it sends as `PlayerEvent::State` at most every 100 ms. It also sends `FileLoaded`, `Ended {reason, position, duration, error}` and `Shutdown`.

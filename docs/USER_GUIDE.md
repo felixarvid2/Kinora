@@ -32,8 +32,10 @@ and start it.
 - **A stream:** paste an `http(s)://` or HLS address into **Stream URL** on the
   **Network** page.
 
-Video plays in its own player window (mpv). The **Now playing** page and the
-bar at the bottom of the main window control it. The controls cover:
+Video plays in its own player window (mpv). On Linux under X11 you can show
+it inside Kinora instead, on the **Now playing** page (Settings → Video
+display → Embedded, experimental). The **Now playing** page and the bar at
+the bottom of the main window control it. The controls cover:
 
 - **Basics:** pause, seek, frame steps, speed (0.1–8×) and volume (up to 150 %).
 - **Tracks:** audio and subtitle tracks, external subtitle files, and subtitle

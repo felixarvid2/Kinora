@@ -17,6 +17,7 @@ import {
 import clsx from "clsx";
 import { Button, Card, EmptyState, IconButton } from "@/components/ui";
 import { SeekBar } from "@/components/SeekBar";
+import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
 import { isActive, usePlayer } from "@/stores/player";
@@ -59,6 +60,11 @@ export function PlayerPage() {
 function NowPlaying({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
   const surface = useSettings((x) => x.settings?.playback.video_surface ?? "window");
+  const embeddable = useVideoAreaAvailable();
+  // Embedded video shows on this page under X11; elsewhere (and on Wayland,
+  // where embedding is not possible) the player has its own window.
+  const embedded = surface === "embedded" && embeddable;
+  const ownWindow = surface === "window" || (surface === "embedded" && !embeddable && !isWindows());
   const entry = usePlayer((p) => (p.queue?.current != null ? p.queue.entries[p.queue.current] : undefined));
   const fromQueue = entry?.location === s.location ? entry : undefined;
   const title = fromQueue?.title || s.mediaTitle || displayName(s.location!);
@@ -67,6 +73,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
 
   return (
     <div className="flex flex-col gap-6">
+      {embedded && s.hasVideo && <VideoArea aspect={s.width && s.height ? s.width / s.height : 16 / 9} />}
       <div className="relative overflow-hidden rounded-3xl border border-line bg-surface">
         <div className="pointer-events-none absolute -top-40 -right-32 size-[520px] rounded-full accent-gradient opacity-[0.12] blur-3xl" />
         <div className="relative flex items-center gap-8 p-8">
@@ -87,7 +94,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
               <Badge tone={s.hwdec ? "accent" : undefined}>{s.hwdec ? t("Hardware · {decoder}", { decoder: s.hwdec }) : s.hasVideo ? t("Software decoding") : t("Audio")}</Badge>
               {s.cacheSeconds != null && s.cacheSeconds > 0 && <Badge>{t("Buffered {n} s", { n: Math.round(s.cacheSeconds) })}</Badge>}
             </div>
-            {s.hasVideo && surface === "window" && (
+            {s.hasVideo && ownWindow && (
               <p className="mt-4 text-xs text-muted">{t("Video is shown in the player window. These controls and the keyboard shortcuts work in both windows.")}</p>
             )}
           </div>
@@ -129,7 +136,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
                 label={t("Keep player window on top")}
                 active={s.onTop}
                 onClick={() => send({ type: "set_on_top", onTop: !s.onTop })}
-                disabled={!s.hasVideo || surface !== "window"}
+                disabled={!s.hasVideo || !ownWindow}
               />
               <FullscreenButton />
               <VolumeControl s={s} />
@@ -325,4 +332,8 @@ function TrackList({ s }: { s: PlaybackSnapshot }) {
       </table>
     </Card>
   );
+}
+
+function isWindows(): boolean {
+  return navigator.userAgent.includes("Windows");
 }

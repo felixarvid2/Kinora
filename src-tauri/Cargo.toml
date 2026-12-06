@@ -40,3 +40,8 @@ kinora-server.workspace = true
 sqlx.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Embedded video under X11 (a child window mpv draws into); pure Rust, so
+# X errors come back as values instead of Xlib's process-wide handler.
+x11rb = { version = "0.14", default-features = false }

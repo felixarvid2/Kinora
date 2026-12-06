@@ -11,7 +11,7 @@ Status key:
 | Phase | Status |
 | --- | --- |
 | 1. Foundation | ✅ |
-| 2. Playback | ✅ (embedded video surface is experimental) |
+| 2. Playback | ✅ (embedded video is experimental: Linux X11 tested, Windows untested, Wayland and macOS use the player window) |
 | 3. Local library | ✅ (remaining items listed below) |
 | 4. Metadata and organisation | 🟡 (every item built; the 95 % matching target needs a TMDB key to measure) |
 | 5. Network sources | 🟡 (SMB, WebDAV and DLNA built; not yet tried against a Windows share) |
@@ -129,7 +129,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 
 ## Phase 8: Polish and release 🟡
 
-- [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware
+- [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware: **Linux under X11 done** another way (a child window mpv draws into, kept over the Now playing page's video area and hidden under menus and on other pages; checked in the real app under Xvfb, `e2e/embedded.mjs`). Still open: Wayland and macOS (render API), and Windows hardware
 - [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion): **started**, see TD-18: axe-core finds nothing on the main pages in either theme and every Tab stop has a visible focus and a name (both checked in the real-app E2E run); reduced motion follows the setting and the system; trying it with real screen readers and the primary buttons' contrast are still to do
 - [x] Localisation (English and Swedish first): the whole interface in Swedish, chosen in Settings → Interface; kept complete by a test (TD-17)
 - [ ] Performance with large libraries (50k+ items: virtualised grids, query plans): **started**: library grids load 200 items at a time as you scroll, with the real count (they used to stop silently at 2000 per library); a test with 50 000 films checks pages and counts (45 ms for the first page, 90 ms for the last, in a debug build); pages pick their ids first and single-library sorts use indexes; smart lists count every match and say when they are capped; library, collection and server grids are windowed (only the rows near the view are in the page, checked in the real app with 556 and 1056 films). Still open: keyset pagination for deep pages

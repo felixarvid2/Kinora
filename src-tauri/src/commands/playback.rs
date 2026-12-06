@@ -169,3 +169,25 @@ mod tests {
         ));
     }
 }
+
+/// Where the player page's video area is (CSS pixels), or `None` to hide
+/// the embedded video. Only used for embedded video under X11.
+#[tauri::command]
+pub fn set_video_area(
+    window: tauri::WebviewWindow,
+    video: State<'_, crate::video_area::VideoArea>,
+    area: Option<crate::video_area::Area>,
+) {
+    let placement = area.and_then(|a| {
+        let scale = window.scale_factor().ok()?;
+        let inner = window.inner_size().ok()?;
+        crate::video_area::place(a, scale, (inner.width, inner.height))
+    });
+    video.set(placement);
+}
+
+/// Whether embedded video can show inside this window (Linux under X11).
+#[tauri::command]
+pub fn video_area_available(window: tauri::WebviewWindow) -> bool {
+    crate::playback::x11_parent(&window).is_some()
+}

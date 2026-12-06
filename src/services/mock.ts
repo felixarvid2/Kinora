@@ -458,6 +458,10 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(db.history.slice(0, Number(args.limit ?? 50)));
     case "continue_watching":
       return r(db.positions.slice(0, Number(args.limit ?? 20)));
+    case "set_video_area":
+      return r(null);
+    case "video_area_available":
+      return r(false);
     case "playable_extensions":
       return r(["mkv", "mp4", "avi", "mov", "webm", "mp3", "flac"]);
     default: {

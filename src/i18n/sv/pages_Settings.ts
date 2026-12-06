@@ -43,8 +43,8 @@ export default {
   "Automatic, all decoders": "Automatisk, alla avkodare",
   "Off (software)": "Av (mjukvara)",
   "Video display": "Videovisning",
-  "Embedded playback inside the main window is experimental and currently Windows-only; other platforms use the player window.":
-    "Inbäddad uppspelning i huvudfönstret är experimentell och fungerar för närvarande bara på Windows; andra plattformar använder spelarfönstret.",
+  "Embedded playback inside the main window is experimental: on Windows, and on Linux under X11, where the video shows on the Now playing page. Elsewhere (Wayland, macOS) the player window is used.":
+    "Inbäddad uppspelning i huvudfönstret är experimentell: på Windows, och på Linux under X11, där videon visas på sidan Spelas nu. I övriga fall (Wayland, macOS) används spelarfönstret.",
   "Player window": "Spelarfönster",
   "Embedded (experimental)": "Inbäddad (experimentell)",
   Defaults: "Standardvärden",

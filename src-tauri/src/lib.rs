@@ -12,6 +12,7 @@ mod playback;
 mod plugins;
 mod remote;
 mod state;
+mod video_area;
 
 use kinora_core::{AppPaths, logging};
 use tauri::Manager;
@@ -57,6 +58,7 @@ pub fn run() {
             app.manage(remote::RemoteService::default());
             app.manage(downloads::DownloadService::default());
             app.manage(playback::PlaybackService::new());
+            app.manage(video_area::VideoArea::default());
             app.manage(library::LibraryService::default());
             app.manage(plugins);
             start_plugins(app.handle().clone());

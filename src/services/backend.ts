@@ -224,6 +224,9 @@ export const backend = {
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
   continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
   playableExtensions: () => call<string[]>("playable_extensions"),
+  setVideoArea: (area: { x: number; y: number; width: number; height: number } | null) =>
+    call<void>("set_video_area", { area }),
+  videoAreaAvailable: () => call<boolean>("video_area_available"),
 };
 
 /** Ask the user for a media file. Returns null when cancelled. */

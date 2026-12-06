@@ -674,15 +674,35 @@ async fn save_position_with(
     .await
 }
 
-/// The native handle of the main window, when mpv can render into it.
+/// The native window mpv should render into, when embedding works here:
+/// the main window on Windows; under X11 a child window that follows the
+/// player page's video area (`video_area`). Wayland has no `wid` support.
 fn embedded_surface(app: &AppHandle) -> Option<VideoSurface> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let window = app.get_webview_window("main")?;
+    #[cfg(target_os = "linux")]
+    if let Some(parent) = x11_parent(&window) {
+        let area = app.state::<crate::video_area::VideoArea>();
+        return area
+            .window_in(parent)
+            .map(|id| VideoSurface::Embedded(i64::from(id)));
+    }
     let handle = window.window_handle().ok()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(h) => Some(VideoSurface::Embedded(h.hwnd.get() as i64)),
-        // X11 embedding is covered by WebKitGTK's own window, and Wayland has
-        // no `wid` support; see ARCHITECTURE.md.
+        _ => None,
+    }
+}
+
+/// The X11 window id of `window`, when it is an X11 window.
+pub fn x11_parent(window: &tauri::WebviewWindow) -> Option<u32> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
+        RawWindowHandle::Xcb(h) => Some(h.window.get()),
         _ => None,
     }
 }
