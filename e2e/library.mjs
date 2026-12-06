@@ -689,6 +689,19 @@ try {
   await chooseLanguage("en");
   await sleep(1200);
   results.englishSidebar = await exec(`arguments[0](document.querySelector('nav').innerText)`);
+  // Accessibility: axe-core on pages with real content, in both themes.
+  const axeSource = fs0.readFileSync(new URL("../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
+  results.axeLoaded = await exec(`try { (0, eval)(arguments[0]); arguments[1](typeof axe === "object") } catch (e) { arguments[1](String(e)) }`, [axeSource]);
+  const someMovie = ((await invoke("list_items", { query: { kinds: ["movie"] } })).ok ?? [])[0];
+  const someShow = ((await invoke("list_items", { query: { kinds: ["show"] } })).ok ?? [])[0];
+  results.axe = {};
+  for (const theme of ["dark", "light"]) {
+    for (const route of ["#/", "#/movies", "#/tv", `#/item/${someMovie?.id}`, `#/item/${someShow?.id}`, "#/search?q=Harbour", "#/collections", "#/playlists", "#/network", "#/plugins", "#/settings/libraries"]) {
+      await go(route);
+      results.axe[`${theme} ${route}`] = await exec(`document.documentElement.classList.remove("dark","light"); document.documentElement.classList.add(arguments[0]); setTimeout(() => axe.run(document, { resultTypes: ["violations"] }).then((r) => arguments[1](r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.slice(0, 3).map((n) => n.html.slice(0, 160)) })))).catch((e) => arguments[1](String(e))), 300)`, [theme]);
+    }
+  }
+  await exec(`document.documentElement.classList.remove("light"); document.documentElement.classList.add("dark"); arguments[0]()`);
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -821,6 +834,11 @@ if (!results.restoreJunk || !(results.restoreStaged > 0) || results.restorePendi
 if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\S]*Cancel restore[\s\S]*Restart now[\s\S]*Export watch history/.test(results.dataText ?? "")) fail(`the data settings are wrong: ${results.dataText}`);
 if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
 if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
+if (results.axeLoaded !== true) fail(`axe-core did not load: ${results.axeLoaded}`);
+for (const [page, found] of Object.entries(results.axe ?? {})) {
+  if (!Array.isArray(found)) fail(`axe-core failed on ${page}: ${found}`);
+  else if (found.length) fail(`accessibility problems on ${page}: ${JSON.stringify(found)}`);
+}
 if (/\bMovies\b|\bScan\b|\bFavourites\b/.test(results.swedishMovies ?? "")) fail(`the movies page still has English text in Swedish: ${results.swedishMovies}`);
 if (!/Movies[\s\S]*Settings/.test(results.englishSidebar ?? "")) fail(`the interface did not switch back to English: ${results.englishSidebar}`);
 if (!/No plugins installed/.test(results.pluginsEmpty ?? "")) fail("the plugins page did not say none are installed");

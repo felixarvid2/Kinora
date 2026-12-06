@@ -72,7 +72,7 @@ export function PersonPage() {
 
   if (missing) {
     return (
-      <EmptyState icon={UserRound} title={t("Person not found")} action={<Button onClick={() => navigate(-1)}>{t("Back")}</Button>}>
+      <EmptyState page icon={UserRound} title={t("Person not found")} action={<Button onClick={() => navigate(-1)}>{t("Back")}</Button>}>
         {t("Nothing in your libraries credits this person any more.")}
       </EmptyState>
     );

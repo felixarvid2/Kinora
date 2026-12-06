@@ -41,6 +41,7 @@ export function PlayerPage() {
   if (!isActive(s)) {
     return (
       <EmptyState
+        page
         icon={Film}
         title={t("Nothing is playing")}
         action={<Button icon={FolderOpen} variant="primary" onClick={() => void openFileDialog()}>{t("Open file")}</Button>}

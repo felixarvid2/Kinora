@@ -53,7 +53,7 @@ export function ItemDetailPage() {
     void load();
   }, [load, revision, location]);
 
-  if (error) return <EmptyState icon={TriangleAlert} title={t("Item not available")}>{error}</EmptyState>;
+  if (error) return <EmptyState page icon={TriangleAlert} title={t("Item not available")}>{error}</EmptyState>;
   if (!item) return <div className="h-80 animate-pulse rounded-3xl bg-surface-2" aria-busy />;
 
   const mutate = async (fn: () => Promise<unknown>) => {

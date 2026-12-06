@@ -98,7 +98,7 @@ export function CollectionDetailPage() {
 
   if (missing) {
     return (
-      <EmptyState icon={FolderHeart} title={t("Collection not found")} action={<Button onClick={() => navigate("/collections")}>{t("All collections")}</Button>}>
+      <EmptyState page icon={FolderHeart} title={t("Collection not found")} action={<Button onClick={() => navigate("/collections")}>{t("All collections")}</Button>}>
         {t("It may have been deleted.")}
       </EmptyState>
     );

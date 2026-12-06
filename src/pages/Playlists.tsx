@@ -112,7 +112,7 @@ export function PlaylistDetailPage() {
 
   if (missing) {
     return (
-      <EmptyState icon={ListMusic} title={t("Playlist not found")} action={<Button onClick={() => navigate("/playlists")}>{t("All playlists")}</Button>}>
+      <EmptyState page icon={ListMusic} title={t("Playlist not found")} action={<Button onClick={() => navigate("/playlists")}>{t("All playlists")}</Button>}>
         {t("It may have been deleted.")}
       </EmptyState>
     );

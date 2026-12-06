@@ -86,12 +86,16 @@ export function Card({ className, children }: { className?: string; children: Re
   return <div className={clsx("rounded-2xl border border-line bg-surface p-5", className)}>{children}</div>;
 }
 
+/** `page` when it stands in for a whole page (nothing found, nothing
+ *  playing): its title is then the page's level-one heading. */
 export function EmptyState({
   icon: Icon,
   title,
   children,
   action,
+  page = false,
 }: {
+  page?: boolean;
   icon: LucideIcon;
   title: string;
   children?: ReactNode;
@@ -102,7 +106,11 @@ export function EmptyState({
       <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
         <Icon size={22} aria-hidden />
       </div>
-      <h3 className="text-base font-semibold">{title}</h3>
+      {page ? (
+        <h1 className="text-base font-semibold">{title}</h1>
+      ) : (
+        <h2 className="text-base font-semibold">{title}</h2>
+      )}
       {children && <div className="mt-1.5 max-w-md text-sm leading-relaxed text-muted">{children}</div>}
       {action && <div className="mt-5">{action}</div>}
     </div>

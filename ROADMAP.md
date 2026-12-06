@@ -129,7 +129,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 ## Phase 8: Polish and release ⬜
 
 - [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware
-- [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion)
+- [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion): **started**, see TD-18: axe-core finds nothing on the main pages in either theme (checked in the real-app E2E run); reduced motion follows the setting and the system; a keyboard and screen-reader walk-through is still to do
 - [x] Localisation (English and Swedish first): the whole interface in Swedish, chosen in Settings → Interface; kept complete by a test (TD-17)
 - [ ] Performance with large libraries (50k+ items: virtualised grids, query plans)
 - [x] Backup restore from the UI (checked, then applied at the next start with the previous library kept in `backups/`); export of watch history (CSV or JSON)
