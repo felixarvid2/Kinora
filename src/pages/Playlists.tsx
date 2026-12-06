@@ -171,6 +171,11 @@ export function PlaylistDetailPage() {
           </>
         }
       />
+      {p.entryCount > view.entries.length && view.entries.length > 0 && (
+        <p role="note" className="mb-5 text-sm text-muted">
+          {t("Only the first {n} of {total} entries are listed and played. Narrow the rules to include the rest.", { n: view.entries.length, total: p.entryCount })}
+        </p>
+      )}
       {view.entries.length === 0 ? (
         <EmptyState icon={ListMusic} title={smart ? t("Nothing matches these rules") : t("This playlist is empty")}>
           {smart ? t("Edit the rules, or add more to your libraries.") : t("Add episodes, films, albums or tracks from their pages, or add a file with the + button.")}

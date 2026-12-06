@@ -146,6 +146,11 @@ export function CollectionDetailPage() {
           </>
         }
       />
+      {c.itemCount > view.items.length && view.items.length > 0 && (
+        <p role="note" className="mb-5 text-sm text-muted">
+          {t("Showing the first {n} of {total}. A smart collection lists at most {n} items; narrow its rules to see the rest.", { n: view.items.length, total: c.itemCount })}
+        </p>
+      )}
       {view.items.length === 0 ? (
         <EmptyState icon={FolderHeart} title={c.kind === "smart" ? t("Nothing matches these rules") : t("This collection is empty")}>
           {c.kind === "smart" ? t("Edit the rules, or add more to your libraries.") : t("Open a movie, show or album and use “Add to playlist or collection”.")}

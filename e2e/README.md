@@ -68,7 +68,9 @@ then checks through the UI that these work:
   `python3`), and the movie grid must show the right count, load 200 at a
   time as it scrolls and reach every film; with `kinora-server` built, the
   same library is served on 127.0.0.1:18687 and its grid must reach every
-  film through "Load more"
+  film through "Load more"; 500 more films then take a smart collection and
+  a smart playlist past their 1000-item limit, and their pages must list
+  1000 and say how many match
 
 Linux only (tauri-driver has no macOS support). Screenshots of each step are
 written to the fixture folder.

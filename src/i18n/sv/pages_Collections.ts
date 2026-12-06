@@ -30,4 +30,7 @@ export default {
     "Öppna en film, serie eller ett album och välj ”Lägg till i spellista eller samling”.",
   "Remove {title} from the collection": "Ta bort {title} från samlingen",
   "Remove from collection": "Ta bort från samlingen",
+
+  "Showing the first {n} of {total}. A smart collection lists at most {n} items; narrow its rules to see the rest.":
+    "Visar de första {n} av {total}. En smart samling listar högst {n} objekt; snäva in reglerna för att se resten.",
 };

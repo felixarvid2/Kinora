@@ -32,6 +32,8 @@ pub struct CollectionSummary {
     /// For provider collections: where it came from, e.g. `tmdb`.
     pub provider: Option<String>,
     pub filter: Option<ItemQuery>,
+    /// Every item it holds; a smart collection lists at most
+    /// [`SMART_LIMIT`] of them.
     pub item_count: i64,
     /// Up to four posters for the tile.
     pub posters: Vec<String>,
@@ -46,6 +48,8 @@ pub struct PlaylistSummary {
     /// `standard` or `smart`.
     pub kind: String,
     pub rules: Option<ItemQuery>,
+    /// Every entry; a smart playlist plays at most [`SMART_LIMIT`] of them,
+    /// and `duration_ms` is the length of what plays.
     pub entry_count: i64,
     pub duration_ms: i64,
     pub updated_at: i64,
@@ -95,8 +99,9 @@ fn check_name(name: &str) -> DbResult<&str> {
 }
 
 /// Smart lists are capped so a broad filter cannot return the whole
-/// library in one go.
-const SMART_LIMIT: i64 = 1000;
+/// library in one go: a smart collection lists, and a smart playlist plays,
+/// at most this many items. Their counts still say how many match.
+pub const SMART_LIMIT: i64 = 1000;
 
 fn smart_query(q: &ItemQuery) -> ItemQuery {
     let mut q = q.clone();
@@ -106,6 +111,16 @@ fn smart_query(q: &ItemQuery) -> ItemQuery {
 }
 
 impl Database {
+    /// How many items a smart filter matches, within its own limit (which
+    /// may be above [`SMART_LIMIT`]: then fewer are listed than counted).
+    async fn smart_count(&self, f: &ItemQuery) -> DbResult<i64> {
+        let n = self.count_items(f).await?;
+        Ok(match f.limit {
+            Some(l) => n.min(l.max(1)),
+            None => n,
+        })
+    }
+
     // ----- collections -----
 
     pub async fn create_collection(
@@ -212,9 +227,17 @@ impl Database {
         (id, name, description, kind, filter_json, updated_at, provider): CollectionRow,
     ) -> DbResult<CollectionSummary> {
         let filter = parse_query(filter_json)?;
-        let items = match &filter {
-            Some(f) => self.list_items(&smart_query(f)).await?,
-            None => self.manual_collection_items(id).await?,
+        let (item_count, items) = match &filter {
+            Some(f) => {
+                // Only the tile's posters are needed, not every match.
+                let mut q = smart_query(f);
+                q.limit = q.limit.map(|l| l.min(4));
+                (self.smart_count(f).await?, self.list_items(&q).await?)
+            }
+            None => {
+                let items = self.manual_collection_items(id).await?;
+                (items.len() as i64, items)
+            }
         };
         Ok(CollectionSummary {
             id,
@@ -223,7 +246,7 @@ impl Database {
             kind,
             provider,
             filter,
-            item_count: items.len() as i64,
+            item_count,
             posters: items
                 .iter()
                 .filter_map(|i| i.poster.clone())
@@ -427,9 +450,10 @@ impl Database {
         let rules = parse_query(rules_json)?;
         let (entry_count, duration_ms) = match &rules {
             Some(r) => {
+                // The duration is of what plays: at most SMART_LIMIT items.
                 let items = self.list_items(&smart_query(r)).await?;
                 (
-                    items.len() as i64,
+                    self.smart_count(r).await?,
                     items.iter().filter_map(|i| i.runtime_ms).sum(),
                 )
             }

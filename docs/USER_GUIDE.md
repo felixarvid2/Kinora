@@ -110,7 +110,8 @@ each version, and you can choose which one plays.
 
 - **Collections** are hand-picked, or *smart* collections defined by rules
   (kind, genre, years, unwatched, favourites, 4K). Film series from TMDB or
-  NFO movie sets appear by themselves.
+  NFO movie sets appear by themselves. A smart collection or playlist shows
+  and plays at most 1000 items; its page says so when more match.
 - **Playlists** can mix library items with loose files and stream addresses.
   They can also be smart, and you can import and export them as M3U/M3U8.
 - **The queue:** playing an episode queues the rest of the show, and playing

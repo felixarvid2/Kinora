@@ -769,6 +769,26 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
       server.kill();
     }
   }
+  // Smart lists stop at 1000 items but say how many match: 500 more films
+  // take the movies past that.
+  (await import("node:child_process")).execFileSync("python3", ["-c", `
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=30)
+db.executemany("INSERT INTO media_items (library_id, kind, title, sort_title, added_at, updated_at) VALUES (?, 'movie', ?, ?, 1, 1)",
+               [(int(sys.argv[2]), f"Capped film {n:03}", f"capped film {n:03}") for n in range(500)])
+db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
+  results.cappedTotal = (await invoke("count_items", { query: { kinds: ["movie"] } })).ok;
+  const everything = (await invoke("create_collection", { name: "Every film", filter: { kinds: ["movie"], sort: "title" } })).ok;
+  results.cappedSummary = (await invoke("list_collections", {})).ok?.find((c) => c.id === everything?.id)?.itemCount;
+  await go(`#/collections/${everything?.id}`);
+  await sleep(1500);
+  results.cappedNote = await exec(`arguments[0](document.querySelector('main [role="note"]')?.innerText ?? "")`);
+  results.cappedCards = await cards();
+  const everyPlaylist = (await invoke("create_playlist", { name: "Every film", rules: { kinds: ["movie"], sort: "title" } })).ok;
+  await go(`#/playlists/${everyPlaylist?.id}`);
+  await sleep(1500);
+  results.cappedPlaylistNote = await exec(`arguments[0](document.querySelector('main [role="note"]')?.innerText ?? "")`);
+  results.cappedPlaylistRows = await exec(`arguments[0](document.querySelectorAll('main ol[aria-label="Playlist entries"] > li').length)`);
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -902,6 +922,8 @@ if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\
 if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
 if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
 if (fs0.existsSync(SERVER_BIN_PATH) && (results.remotePagedFirst !== 500 || !(results.remoteExpected > 500) || results.remotePagedAll !== results.remoteExpected || results.remoteMoreLeft)) fail(`the server's films did not page: ${results.remotePagedFirst} → ${results.remotePagedAll} of ${results.remoteExpected}, more left ${results.remoteMoreLeft}`);
+if (!(results.cappedTotal > 1000) || results.cappedSummary !== results.cappedTotal || results.cappedCards !== 1000 || !results.cappedNote.includes(`Showing the first 1000 of ${results.cappedTotal}`)) fail(`the capped smart collection did not say so: ${results.cappedSummary} of ${results.cappedTotal}, ${results.cappedCards} cards, note ${JSON.stringify(results.cappedNote)}`);
+if (results.cappedPlaylistRows !== 1000 || !results.cappedPlaylistNote.includes(`first 1000 of ${results.cappedTotal} entries`)) fail(`the capped smart playlist did not say so: ${results.cappedPlaylistRows} rows, note ${JSON.stringify(results.cappedPlaylistNote)}`);
 if (!(results.pagedTotal >= 550) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== 200 || results.pagedSecond !== 400 || results.pagedAll !== results.pagedTotal || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, cards ${results.pagedFirst} → ${results.pagedSecond} → ${results.pagedAll}, more left ${results.pagedMoreLeft}`);
 for (const [page, stops] of Object.entries(results.keyboard ?? {})) {
   const real = (stops ?? []).filter(Boolean);

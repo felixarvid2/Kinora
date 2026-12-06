@@ -39,7 +39,7 @@ pub use browse::{
 };
 pub use downloads::{Download, NewDownload};
 pub use error::{DbError, DbResult};
-pub use lists::{CollectionSummary, LocationEntry, PlaylistEntry, PlaylistSummary};
+pub use lists::{CollectionSummary, LocationEntry, PlaylistEntry, PlaylistSummary, SMART_LIMIT};
 pub use media::{
     ArtworkSource, FileRecord, ItemPlacement, KnownFile, StreamRecord, SubtitleRecord, sort_title,
 };

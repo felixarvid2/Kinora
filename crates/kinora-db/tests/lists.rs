@@ -378,3 +378,64 @@ async fn provider_collections_follow_metadata() {
     );
     assert!(db.collections_of_item(ids[1]).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn smart_lists_count_every_match_but_list_a_capped_number() {
+    let (db, _, _) = movies().await;
+    let lib = db.list_libraries().await.unwrap()[0].id;
+    // 1200 more films of one minute each, after the four in sort order.
+    sqlx::query(
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1200)
+         INSERT INTO media_items (library_id, kind, title, sort_title, runtime_ms, added_at, updated_at)
+         SELECT ?1, 'movie', 'Film ' || x, 'film ' || printf('%04d', x), 60000, x, x FROM n",
+    )
+    .bind(lib)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let all = ItemQuery {
+        kinds: vec!["movie".into()],
+        sort: kinora_db::ItemSort::Title,
+        ..Default::default()
+    };
+
+    let c = db
+        .create_collection("Everything", None, Some(&all))
+        .await
+        .unwrap();
+    let summary = db.collection(c).await.unwrap();
+    assert_eq!(summary.item_count, 1204, "the count is not capped");
+    assert_eq!(summary.posters.len(), 0);
+    let listed = db.collection_items(c).await.unwrap();
+    assert_eq!(listed.len() as i64, kinora_db::SMART_LIMIT);
+    assert_eq!(listed[0].title, "Alpha");
+
+    // A limit in the rules is part of the collection's definition.
+    let fifty = ItemQuery {
+        limit: Some(50),
+        ..all.clone()
+    };
+    let c50 = db
+        .create_collection("Fifty", None, Some(&fifty))
+        .await
+        .unwrap();
+    assert_eq!(db.collection(c50).await.unwrap().item_count, 50);
+    assert_eq!(db.collection_items(c50).await.unwrap().len(), 50);
+    let few = ItemQuery {
+        min_year: Some(2000),
+        limit: Some(5000),
+        ..all.clone()
+    };
+    let cf = db.create_collection("Few", None, Some(&few)).await.unwrap();
+    assert_eq!(db.collection(cf).await.unwrap().item_count, 2);
+
+    let p = db.create_playlist("Everything", Some(&all)).await.unwrap();
+    let summary = db.playlist(p).await.unwrap();
+    assert_eq!(summary.entry_count, 1204);
+    assert_eq!(
+        db.playlist_entries(p).await.unwrap().len() as i64,
+        kinora_db::SMART_LIMIT
+    );
+    // Alpha to Delta have no runtime; the 996 films after them play.
+    assert_eq!(summary.duration_ms, 996 * 60_000);
+}

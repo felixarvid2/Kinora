@@ -27,4 +27,7 @@ export default {
   "Move up": "Flytta upp",
   "Move down": "Flytta ned",
   "Remove from playlist": "Ta bort från spellistan",
+
+  "Only the first {n} of {total} entries are listed and played. Narrow the rules to include the rest.":
+    "Bara de första {n} av {total} posterna listas och spelas. Snäva in reglerna för att få med resten.",
 };
