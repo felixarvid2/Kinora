@@ -17,6 +17,7 @@ mod organise;
 mod people;
 mod playback;
 mod queue;
+mod remote;
 mod search;
 mod settings;
 mod users;
@@ -46,6 +47,7 @@ pub use network::NetworkSource;
 pub use people::{PersonCredit, PersonDetail};
 pub use playback::PositionUpdate;
 pub use queue::QueueRow;
+pub use remote::RemoteServer;
 pub use users::User;
 
 /// The local user that exists in every database.

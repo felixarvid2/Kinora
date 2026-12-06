@@ -499,10 +499,11 @@ async fn serve_below(root: &Path, file: &Path, req: Request) -> ApiResult<Respon
     if !file.starts_with(&root) || !file.is_file() {
         return Err(ApiError::NotFound("file not found".into()));
     }
+    // ServeFile cannot fail (its error type is Infallible).
     let response = ServeFile::new(file)
         .oneshot(req)
         .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+        .unwrap_or_else(|never| match never {});
     Ok(response.into_response())
 }
 

@@ -173,3 +173,43 @@ async fn each_user_has_their_own_watch_state() {
         (0, 1)
     );
 }
+
+#[tokio::test]
+async fn remote_servers_are_saved_without_tokens() {
+    let db = Database::open_in_memory().await.unwrap();
+    let s = db
+        .add_remote_server(
+            "Living room",
+            "http://192.168.1.5:8686",
+            "ada",
+            "remote-server-1",
+        )
+        .await
+        .unwrap();
+    assert_eq!(s.credential_ref, "remote-server-1");
+    let json = serde_json::to_string(&s).unwrap();
+    assert!(
+        !json.contains("remote-server-1"),
+        "the keychain reference stays out of the UI: {json}"
+    );
+    assert!(
+        db.add_remote_server("Again", "http://192.168.1.5:8686", "bea", "x")
+            .await
+            .is_err()
+    );
+    assert!(
+        db.add_remote_server(" ", "http://h:1", "bea", "x")
+            .await
+            .is_err()
+    );
+    db.set_remote_server_credential(s.id, "remote-server-2")
+        .await
+        .unwrap();
+    assert_eq!(
+        db.list_remote_servers().await.unwrap()[0].credential_ref,
+        "remote-server-2"
+    );
+    db.remove_remote_server(s.id).await.unwrap();
+    assert!(db.list_remote_servers().await.unwrap().is_empty());
+    assert!(db.remove_remote_server(s.id).await.is_err());
+}
