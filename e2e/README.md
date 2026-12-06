@@ -19,9 +19,11 @@ then checks through the UI that these work:
 - global search from the sidebar box
 - plugins: the fixtures build the plugin host's test plugin (needs the
   `wasm32-unknown-unknown` Rust target); the test reads its manifest,
-  refuses a grant it did not ask for, installs it with nothing granted,
-  checks the Plugins page, applies its "Fix match" result, turns it off and
-  removes it
+  refuses a grant it did not ask for and an install under another id,
+  installs it with nothing granted, checks the Plugins page, applies its
+  "Fix match" result, refreshes that item (the plugin is asked again and the
+  match kept), lets automatic matching match another film through it, turns
+  it off and removes it
 - network locations, when `KINORA_TEST_SMB` (and `KINORA_TEST_SMB_USER`,
   `KINORA_TEST_SMB_PASSWORD`) point at a test share such as the one
   `scripts/samba-test-server.sh` starts: a wrong password is reported, the
@@ -58,6 +60,15 @@ then checks through the UI that these work:
   with its sibling under the server's title, history keeps that title, and
   reopening it resumes.
 - the home page
+- the interface in Swedish, chosen in Settings, and back to English
+- accessibility: axe-core (from `node_modules`) on eleven pages with content
+  in the dark and the light theme, and Tab pressed through three pages, every
+  stop needing a visible focus and a name
+- a large library: 550 films are written straight into the database (with
+  `python3`), and the movie grid must show the right count, load 200 at a
+  time as it scrolls and reach every film; with `kinora-server` built, the
+  same library is served on 127.0.0.1:18687 and its grid must reach every
+  film through "Load more"
 
 Linux only (tauri-driver has no macOS support). Screenshots of each step are
 written to the fixture folder.
