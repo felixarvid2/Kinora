@@ -175,6 +175,8 @@ export const backend = {
     call<RemoteServer>("add_remote_server", { name, address, username, password }),
   signInRemoteServer: (id: number, password: string) => call<RemoteServer>("sign_in_remote_server", { id, password }),
   removeRemoteServer: (id: number) => call<void>("remove_remote_server", { id }),
+  setRemoteStreamQuality: (id: number, maxHeight: number | null) =>
+    call<RemoteServer>("set_remote_stream_quality", { id, maxHeight }),
   remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),
   remoteItems: (id: number, query: ItemQuery) => call<RemoteListing>("remote_items", { id, query }),
   remoteItem: (id: number, item: number) => call<ItemSummary>("remote_item", { id, item }),

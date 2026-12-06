@@ -90,6 +90,21 @@ describe("Kinora servers", () => {
     await mockCall("remove_remote_server", { id: s.id });
     expect(await mockCall("remote_servers")).toEqual([]);
   });
+
+  it("keeps a streaming quality per server", async () => {
+    const { streamQualityOf } = await import("./RemoteServer");
+    const s = await mockCall<{ id: number; streamMaxHeight: number | null }>("add_remote_server", { name: "", address: "studio.local:8686", username: "demo", password: "preview" });
+    expect(s.streamMaxHeight).toBeNull();
+    expect(streamQualityOf(s)).toBe("original");
+    const set = await mockCall<{ streamMaxHeight: number | null }>("set_remote_stream_quality", { id: s.id, maxHeight: 720 });
+    expect(set.streamMaxHeight).toBe(720);
+    expect(streamQualityOf(set)).toBe("720");
+    expect(streamQualityOf({ streamMaxHeight: 900 })).toBe("720");
+    expect(streamQualityOf({ streamMaxHeight: 240 })).toBe("480");
+    await expect(mockCall("set_remote_stream_quality", { id: s.id, maxHeight: 10 })).rejects.toMatchObject({ kind: "invalid" });
+    await mockCall("set_remote_stream_quality", { id: s.id, maxHeight: null });
+    expect((await mockCall<{ streamMaxHeight: number | null }[]>("remote_servers"))[0]!.streamMaxHeight).toBeNull();
+  });
 });
 
 describe("downloads", () => {

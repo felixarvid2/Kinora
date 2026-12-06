@@ -38,9 +38,18 @@ pub struct LoadOptions {
     /// The title to show and record instead of the one mpv finds (a DLNA
     /// file's URL says nothing about it).
     pub title: Option<String>,
-    /// Extra HTTP headers for this file only (`Name: value`), such as a
-    /// Kinora server's `Authorization`. Cleared for the next file.
+    /// Extra HTTP headers for this file only (`Name: value`). Cleared for
+    /// the next file. Never put a secret here: FFmpeg sends these headers
+    /// to every host a redirect or playlist names (Kinora servers' tokens
+    /// go through `kinora_network::ServerProxy` instead).
     pub http_headers: Vec<String>,
+    /// Report positions from the stream's own timestamps instead of
+    /// counting from its first frame: an HLS stream a server started
+    /// part-way through a film then says where in the film it is.
+    pub absolute_time: bool,
+    /// The length to report when the stream knows only part of it (an HLS
+    /// stream still being encoded).
+    pub duration: Option<f64>,
 }
 
 /// Picture adjustments and simple video filters.
@@ -186,6 +195,10 @@ impl Player {
         self.set(
             "http-header-fields",
             options.http_headers.join(",").as_str(),
+        )?;
+        self.set(
+            "rebase-start-time",
+            if options.absolute_time { "no" } else { "yes" },
         )?;
         let target = options
             .stream_url
@@ -473,6 +486,11 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
             Some(RawEvent::Property { name, value }) => {
                 let mut s = lock(&shared.snapshot);
                 urgent |= apply_property(&mut s, name, value);
+                if name == "duration"
+                    && let Some(known) = current.as_ref().and_then(|(_, o)| o.duration)
+                {
+                    s.duration = Some(known);
+                }
                 dirty = true;
             }
             Some(RawEvent::StartFile) => {
@@ -482,7 +500,7 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                 let mut s = lock(&shared.snapshot);
                 s.location = current.as_ref().map(|(l, _)| l.clone());
                 s.position = 0.0;
-                s.duration = None;
+                s.duration = current.as_ref().and_then(|(_, o)| o.duration);
                 dirty = true;
                 urgent = true;
             }

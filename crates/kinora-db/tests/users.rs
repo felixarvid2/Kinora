@@ -209,6 +209,23 @@ async fn remote_servers_are_saved_without_tokens() {
         db.list_remote_servers().await.unwrap()[0].credential_ref,
         "remote-server-2"
     );
+    assert_eq!(s.stream_max_height, None, "the original file by default");
+    assert_eq!(
+        db.set_remote_stream_quality(s.id, Some(720))
+            .await
+            .unwrap()
+            .stream_max_height,
+        Some(720)
+    );
+    assert!(db.set_remote_stream_quality(s.id, Some(100)).await.is_err());
+    assert!(db.set_remote_stream_quality(999, None).await.is_err());
+    assert_eq!(
+        db.set_remote_stream_quality(s.id, None)
+            .await
+            .unwrap()
+            .stream_max_height,
+        None
+    );
     db.remove_remote_server(s.id).await.unwrap();
     assert!(db.list_remote_servers().await.unwrap().is_empty());
     assert!(db.remove_remote_server(s.id).await.is_err());

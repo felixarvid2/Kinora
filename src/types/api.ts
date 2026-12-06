@@ -256,6 +256,9 @@ export interface RemoteServer {
   url: string;
   username: string;
   createdAt: number;
+  /** Largest picture height to stream (the server transcodes); `null`
+   * plays the original file. */
+  streamMaxHeight: number | null;
 }
 
 /** A library on a Kinora server; folders are only shown to its admins. */

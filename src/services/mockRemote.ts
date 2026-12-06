@@ -70,13 +70,20 @@ export function remoteCommand(command: string, a: Record<string, unknown>): unkn
       if (url !== HOST) throw invalid("the server cannot be reached");
       if (servers.some((s) => s.url === url)) throw invalid(`${url} is already added`);
       if (a.username !== "demo" || a.password !== "preview") throw invalid("the server refused the user name or password");
-      const s: RemoteServer = { id: nextId++, name: String(a.name ?? "").trim() || url.replace(/^https?:\/\//, ""), url, username: "demo", createdAt: Math.floor(Date.now() / 1000) };
+      const s: RemoteServer = { id: nextId++, name: String(a.name ?? "").trim() || url.replace(/^https?:\/\//, ""), url, username: "demo", createdAt: Math.floor(Date.now() / 1000), streamMaxHeight: null };
       servers.push(s);
       return s;
     }
     case "sign_in_remote_server": {
       const s = server(a.id);
       if (a.password !== "preview") throw invalid("the server refused the user name or password");
+      return s;
+    }
+    case "set_remote_stream_quality": {
+      const s = server(a.id);
+      const h = a.maxHeight == null ? null : Number(a.maxHeight);
+      if (h != null && (h < 144 || h > 4320)) throw invalid("the streaming height is from 144 to 4320");
+      s.streamMaxHeight = h;
       return s;
     }
     case "remove_remote_server":

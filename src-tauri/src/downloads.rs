@@ -966,6 +966,66 @@ mod tests {
             state.transcoder.sessions().is_empty(),
             "the server session was ended"
         );
+
+        // Streaming at a set quality: the server transcodes from the resume
+        // point, and the player gets the playlist through the local proxy.
+        let location = format!("{}/api/items/{item}/stream", server.url);
+        remote
+            .set_stream_quality(&db, server.id, Some(240))
+            .await
+            .unwrap();
+        let source = remote
+            .player_source(&db, &location, 3.0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(source.transcoded);
+        assert_eq!(source.duration, Some(9.0));
+        assert!(
+            source.url.starts_with("http://127.0.0.1:") && source.url.ends_with("/index.m3u8"),
+            "{}",
+            source.url
+        );
+        let playlist = {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let rest = source.url.strip_prefix("http://").unwrap();
+            let (host, path) = rest.split_once('/').unwrap();
+            let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
+            s.write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).await.unwrap();
+            out
+        };
+        assert!(
+            playlist.starts_with("HTTP/1.1 200") && playlist.contains("seg00000.ts"),
+            "{playlist}"
+        );
+        let first = state.transcoder.sessions();
+        assert_eq!(first.len(), 1);
+        // The next item (here the same one again) ends the previous stream.
+        let again = remote
+            .player_source(&db, &location, 0.0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(again.url, source.url);
+        let second = state.transcoder.sessions();
+        assert_eq!(second.len(), 1);
+        assert_ne!(first, second);
+        // Back to the original file: no transcoding, the stream ended.
+        remote
+            .set_stream_quality(&db, server.id, None)
+            .await
+            .unwrap();
+        let direct = remote
+            .player_source(&db, &location, 3.0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!direct.transcoded && direct.url.ends_with(&format!("/items/{item}")));
+        assert!(state.transcoder.sessions().is_empty());
     }
 
     #[test]

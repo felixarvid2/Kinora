@@ -99,6 +99,10 @@ pub fn ffmpeg_args(input: &Path, dir: &Path, plan: &Plan, req: &Request) -> Vec<
     if req.start > 0.0 {
         a.extend(["-ss".into(), format!("{:.3}", req.start)]);
     }
+    // Keep the file's own timestamps, so a stream started part-way through
+    // still says where in the film it is (players show positions from
+    // them; the segments start at 0 rather than the MPEG-TS default 1.4 s).
+    a.push("-copyts".into());
     a.extend(["-i".into(), input.to_string_lossy().into_owned()]);
     a.extend(["-map", "0:v:0?", "-map", "0:a:0?", "-sn", "-dn"].map(String::from));
     if plan.copy_video {
@@ -122,7 +126,10 @@ pub fn ffmpeg_args(input: &Path, dir: &Path, plan: &Plan, req: &Request) -> Vec<
         // A keyframe at every segment boundary, so segments start cleanly.
         a.extend([
             "-force_key_frames".into(),
-            format!("expr:gte(t,n_forced*{SEGMENT_SECS})"),
+            format!(
+                "expr:gte(t,{:.3}+n_forced*{SEGMENT_SECS})",
+                req.start.max(0.0)
+            ),
         ]);
         if let Some(kbps) = req.max_video_kbps {
             a.extend([
@@ -144,6 +151,10 @@ pub fn ffmpeg_args(input: &Path, dir: &Path, plan: &Plan, req: &Request) -> Vec<
     }
     a.extend(
         [
+            "-muxdelay",
+            "0",
+            "-muxpreload",
+            "0",
             "-f",
             "hls",
             "-hls_time",
@@ -464,7 +475,8 @@ mod tests {
             ..Default::default()
         };
         let a = ffmpeg_args(Path::new("/m/Heat.mkv"), Path::new("/t/abc"), &p, &req).join(" ");
-        assert!(a.contains("-ss 12.500 -i /m/Heat.mkv"), "{a}");
+        assert!(a.contains("-ss 12.500 -copyts -i /m/Heat.mkv"), "{a}");
+        assert!(a.contains("expr:gte(t,12.500+n_forced*4)"), "{a}");
         assert!(
             a.contains("-c:v libx264")
                 && a.contains("scale=-2:'trunc(min(360,ih)/2)*2'")

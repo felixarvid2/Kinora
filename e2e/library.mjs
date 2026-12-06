@@ -475,6 +475,28 @@ try {
       results.serverAnon = await fetch(`http://127.0.0.1:18686/api/items/${item}/stream`).then((r) => r.status, (e) => String(e));
       const walk = (d) => fs0.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
       results.serverPasswordInFiles = walk(`${E}/data`).filter((f) => fs0.readFileSync(f).includes(Buffer.from(pass)));
+      // Stream at 480p: the server transcodes from the resume point, and
+      // the player shows film time and the film's length.
+      results.serverResumeMs = (await invoke("remote_item", { id: remoteId, item })).ok?.positionMs;
+      await go(`#/remote/${remoteId}`);
+      await sleep(1200);
+      results.qualityOptions = await exec(`const s=document.querySelector('select[aria-label="Streaming quality"]'); arguments[0](s ? [...s.options].map(o=>o.text) : null)`);
+      await exec(`const s=document.querySelector('select[aria-label="Streaming quality"]'); const set=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set; set.call(s,'480'); s.dispatchEvent(new Event('change',{bubbles:true})); arguments[0]()`);
+      await sleep(800);
+      results.qualitySaved = ((await invoke("remote_servers", {})).ok ?? [])[0]?.streamMaxHeight;
+      await exec(`const b=[...document.querySelectorAll('main button[aria-label^="Play Harbour Lights"]')][0]; if (b) b.click(); arguments[0](!!b)`);
+      results.hlsFirst = null;
+      for (let i = 0; i < 60; i++) {
+        const st = (await invoke("player_state", {})).ok;
+        if (st?.position > 0 && st?.height && results.hlsFirst == null) results.hlsFirst = st;
+        results.hlsPlayer = st;
+        if (st?.position > 0 && st?.height && st.position > (results.hlsFirst?.position ?? 0) + 0.5) break;
+        await sleep(250);
+      }
+      await shot("server-hls");
+      await invoke("player_command", { command: { type: "stop" } });
+      await sleep(1000);
+      await invoke("set_remote_stream_quality", { id: remoteId, maxHeight: null });
       // Download the film through its panel, then play the copy.
       await go(`#/remote/${remoteId}?library=${(await invoke("remote_libraries", { id: remoteId })).ok?.[0]?.id}&item=${item}`);
       await sleep(1200);
@@ -674,6 +696,11 @@ if (results.serverUser !== undefined) {
   if (!(results.serverItem?.positionMs > 0)) fail(`progress did not reach the server: ${JSON.stringify(results.serverItem?.positionMs)}`);
   if (results.serverAnon !== 401) fail(`the server streamed without a token: ${results.serverAnon}`);
   if (results.serverPasswordInFiles?.length !== 0) fail(`the server password was written to ${results.serverPasswordInFiles}`);
+  if (results.qualityOptions?.join() !== "Original quality,Stream at 1080p,Stream at 720p,Stream at 480p") fail(`the streaming choices are wrong: ${results.qualityOptions}`);
+  if (results.qualitySaved !== 480) fail(`the streaming quality was not saved: ${results.qualitySaved}`);
+  if (results.hlsPlayer?.height !== 480 || !/^http:\/\/127\.0\.0\.1:18686\/api\/items\/\d+\/stream$/.test(results.hlsPlayer?.location ?? "")) fail(`the film did not stream at 480p: ${JSON.stringify(results.hlsPlayer)}`);
+  if (!(results.hlsFirst?.position >= results.serverResumeMs / 1000 - 4.5) || !(results.hlsFirst?.position > 1)) fail(`the stream did not start at the resume point in film time: ${results.hlsFirst?.position} vs ${results.serverResumeMs} ms`);
+  if (!(Math.abs((results.hlsPlayer?.duration ?? 0) - 8) < 1)) fail(`the stream did not report the film's length: ${results.hlsPlayer?.duration}`);
   if (!results.downloadClicked || results.download?.status !== "done") fail(`downloading from the server did not finish: ${JSON.stringify(results.download)}`);
   if (!results.fixtureSizes?.includes(results.downloadSize) || results.download?.receivedBytes !== results.downloadSize) fail(`the downloaded copy is not the film: ${results.downloadSize} vs ${results.fixtureSizes}`);
   if (!/Harbour Lights[\s\S]*E2E server/.test(results.downloadsText ?? "")) fail("the Downloads page did not list the copy");

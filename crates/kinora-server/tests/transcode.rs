@@ -42,6 +42,30 @@ fn video_of(path: &Path) -> (i64, String) {
     )
 }
 
+/// When the first video frame of a media file is due, in seconds.
+fn start_of(path: &Path) -> f64 {
+    let out = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=start_time",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .unwrap();
+    // MPEG-TS lists a stream once more per program: take the first line.
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .and_then(|l| l.trim().parse().ok())
+        .unwrap_or(-1.0)
+}
+
 struct Fixture {
     base: String,
     http: Client,
@@ -233,8 +257,11 @@ async fn hls_sessions_encode_copy_and_belong_to_their_user() {
     let ada = f.token("Ada", "ada password").await;
     let bea = f.token("Bea", "bea password").await;
 
-    // Smaller than the source: encoded with libx264 and scaled.
-    let r = f.transcode(&ada, json!({ "maxHeight": 360 })).await;
+    // Smaller than the source: encoded with libx264 and scaled, from 2 s
+    // in, keeping the file's own timestamps.
+    let r = f
+        .transcode(&ada, json!({ "maxHeight": 360, "start": 2 }))
+        .await;
     assert_eq!(r.status(), StatusCode::OK);
     let small: Value = r.json().await.unwrap();
     assert_eq!(
@@ -244,6 +271,16 @@ async fn hls_sessions_encode_copy_and_belong_to_their_user() {
     let playlist = small["playlist"].as_str().unwrap().to_string();
     let ((height, codec), text) = f.first_segment(&ada, &playlist).await;
     assert_eq!((height, codec.as_str()), (360, "h264"));
+    let first = f.dir.path().join(
+        text.lines()
+            .find(|l| l.ends_with(".ts"))
+            .expect("a segment"),
+    );
+    let start = start_of(&first);
+    assert!(
+        (start - 2.0).abs() < 0.1,
+        "the first segment's video starts at {start}"
+    );
     assert!(
         text.starts_with("#EXTM3U") && text.contains("#EXT-X-PLAYLIST-TYPE:EVENT"),
         "{text}"

@@ -113,7 +113,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] The desktop app as a client of a remote server: sign-in with the token in the keychain, browsing with cached posters, direct play through a local proxy that adds the token (the player never holds it), progress back to the server
 - [x] Downloads page: offline copies of server items, resumable with HTTP ranges, played without the server, progress reported back when it is reachable
 - [x] Smaller downloads (1080p/720p/480p): the server transcodes, the app remuxes the HLS stream into MP4
-- [ ] Transcoded (HLS) playback from the desktop client when a file does not play directly or the network is slow
+- [x] Transcoded (HLS) playback from the desktop client: a streaming quality per server (1080p/720p/480p), started at the resume point and shown in film time
 - **Tests so far:** `kinora-server` API and transcoding tests over HTTP (see TD-14), `kinora-db` tests for accounts, sessions and per-user state, the desktop client against a real server, and the real app signing in, browsing and playing from a server.
 - **Acceptance:** API tests (**done for the parts built**); transcoding tests on generated media (**done**: encode, copy, a real HLS client); a security review of the auth flows before LAN mode is enabled (**done**: an independent review found 2 high, 2 medium and 4 low issues, all fixed and tested; remaining minor points are listed in TD-14).
 

@@ -233,14 +233,21 @@ impl PlaybackService {
         }
         options.stream_url = stream_url;
         options.title = title;
-        if let Some(url) = app
+        let start = options.start.unwrap_or(0.0);
+        if let Some(source) = app
             .state::<crate::remote::RemoteService>()
-            .player_url(&state.db, &location)
+            .player_source(&state.db, &location, start)
             .await?
         {
-            options.stream_url = Some(url);
+            options.stream_url = Some(source.url);
+            if source.transcoded {
+                // The server starts the stream at the resume point, and
+                // its timestamps say where in the film that is.
+                options.start = None;
+                options.absolute_time = true;
+                options.duration = source.duration;
+            }
         }
-        let start = options.start.unwrap_or(0.0);
 
         let dead = {
             let mut inner = self.lock();

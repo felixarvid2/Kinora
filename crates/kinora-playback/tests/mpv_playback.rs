@@ -503,3 +503,70 @@ fn plays_audio_only_files() {
         )
     });
 }
+
+/// An HLS stream started 3 seconds into the clip, keeping its timestamps,
+/// as a Kinora server makes one.
+fn hls_from_three_seconds(clip: &Path, dir: &Path) -> PathBuf {
+    let out = dir.join("hls");
+    std::fs::create_dir_all(&out).unwrap();
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-ss", "3", "-copyts", "-i"])
+        .arg(clip)
+        .args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+        ])
+        .args(["-c:a", "aac", "-muxdelay", "0", "-muxpreload", "0"])
+        .args(["-f", "hls", "-hls_time", "2", "-hls_list_size", "0"])
+        .arg(out.join("index.m3u8"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    out.join("index.m3u8")
+}
+
+#[test]
+fn a_stream_started_part_way_reports_film_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let playlist = hls_from_three_seconds(&clip, dir.path());
+    let (p, rx) = player(dir.path());
+    p.load(
+        "kinora-test://film",
+        LoadOptions {
+            stream_url: Some(playlist.to_string_lossy().into_owned()),
+            absolute_time: true,
+            duration: Some(6.0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let s = wait_state(&rx, "playback past the start", |s| s.position > 3.2);
+    assert_eq!(
+        s.duration,
+        Some(6.0),
+        "the known length, not the stream's 3 s"
+    );
+    assert!(s.position < 6.0, "{}", s.position);
+
+    // The next file counts from its first frame again.
+    p.load(
+        &playlist.to_string_lossy(),
+        LoadOptions {
+            paused: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let own = playlist.to_string_lossy().into_owned();
+    let s = wait_state(&rx, "the stream on its own", |s| {
+        s.location.as_deref() == Some(own.as_str()) && s.duration.is_some_and(|d| d < 4.0)
+    });
+    assert!(s.position < 1.0, "{}", s.position);
+}

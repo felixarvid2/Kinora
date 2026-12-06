@@ -44,6 +44,18 @@ pub async fn sign_in_remote_server(
     remote.sign_in_again(&state.db, id, &password).await
 }
 
+/// Stream at most `max_height` lines from this server (it transcodes), or
+/// the original file with `null`.
+#[tauri::command]
+pub async fn set_remote_stream_quality(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    max_height: Option<u32>,
+) -> CommandResult<RemoteServer> {
+    remote.set_stream_quality(&state.db, id, max_height).await
+}
+
 /// Sign out, delete the token, cached images and downloaded copies.
 #[tauri::command]
 pub async fn remove_remote_server(

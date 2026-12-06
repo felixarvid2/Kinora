@@ -17,9 +17,12 @@ pub struct RemoteServer {
     #[serde(skip)]
     pub credential_ref: String,
     pub created_at: i64,
+    /// Largest picture height to stream (the server transcodes down to
+    /// it); `None` plays the original file.
+    pub stream_max_height: Option<i64>,
 }
 
-const COLUMNS: &str = "id, name, url, username, credential_ref, created_at";
+const COLUMNS: &str = "id, name, url, username, credential_ref, created_at, stream_max_height";
 
 impl Database {
     pub async fn add_remote_server(
@@ -70,6 +73,29 @@ impl Database {
         .fetch_optional(&self.pool)
         .await?
         .ok_or_else(|| DbError::not_found("server", id))
+    }
+
+    /// Stream at most `max_height` lines from this server (144 to 4320),
+    /// or the original file with `None`.
+    pub async fn set_remote_stream_quality(
+        &self,
+        id: i64,
+        max_height: Option<i64>,
+    ) -> DbResult<RemoteServer> {
+        if max_height.is_some_and(|h| !(144..=4320).contains(&h)) {
+            return Err(DbError::Invalid(
+                "the streaming height is from 144 to 4320".into(),
+            ));
+        }
+        let done = sqlx::query("UPDATE remote_servers SET stream_max_height = ? WHERE id = ?")
+            .bind(max_height)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        if done.rows_affected() == 0 {
+            return Err(DbError::not_found("server", id));
+        }
+        self.get_remote_server(id).await
     }
 
     /// Replace the keychain reference after signing in again.

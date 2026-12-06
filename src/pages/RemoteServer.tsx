@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ChevronRight, Download, KeyRound, LibraryBig, Play, Plus, RotateCcw, Search, Server, Trash2, Tv } from "lucide-react";
-import { Button, Chip, EmptyState, IconButton, PageHeader, Section, TextInput } from "@/components/ui";
+import { Button, Chip, EmptyState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { MenuItem, MenuLabel, Popover } from "@/components/Popover";
 import { Artwork, MediaGrid } from "@/components/Media";
@@ -44,6 +44,25 @@ export const DOWNLOAD_QUALITIES: { label: string; height: number | null; hint: s
   { label: "720p", height: 720, hint: "H.264, smaller" },
   { label: "480p", height: 480, hint: "H.264, smallest" },
 ];
+
+/** How a server's items are streamed: the original file, or a copy the
+ * server transcodes on the fly (for slow networks or files this computer
+ * cannot play). */
+export const STREAM_QUALITIES: { value: string; label: string; height: number | null }[] = [
+  { value: "original", label: "Original quality", height: null },
+  { value: "1080", label: "Stream at 1080p", height: 1080 },
+  { value: "720", label: "Stream at 720p", height: 720 },
+  { value: "480", label: "Stream at 480p", height: 480 },
+];
+
+/** The streaming choice that matches a server's saved height (a height
+ * set elsewhere shows as the nearest choice not above it). */
+export const streamQualityOf = (server: Pick<RemoteServer, "streamMaxHeight">): string => {
+  const h = server.streamMaxHeight;
+  if (h == null) return "original";
+  const fit = STREAM_QUALITIES.filter((q) => q.height != null && q.height <= h);
+  return (fit[0] ?? STREAM_QUALITIES[STREAM_QUALITIES.length - 1]!).value;
+};
 
 /** An error that a new sign-in fixes. */
 export const needsSignIn = (message: string | null): boolean => !!message && /sign in again/i.test(message);
@@ -387,17 +406,36 @@ export function RemoteServerPage() {
 
   const title = server?.name ?? "Kinora server";
 
+  const setQuality = async (value: string) => {
+    const height = STREAM_QUALITIES.find((q) => q.value === value)?.height ?? null;
+    try {
+      setServer(await backend.setRemoteStreamQuality(id, height));
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
   return (
     <>
       <PageHeader
         title={title}
         subtitle={server ? `${server.url} · signed in as ${server.username}` : undefined}
         actions={
-          playable.length > 1 && (
-            <Button variant="primary" icon={Play} onClick={() => void play(playable[0]!)}>
-              Play all ({playable.length})
-            </Button>
-          )
+          <>
+            {server && (
+              <Select
+                label="Streaming quality"
+                value={streamQualityOf(server)}
+                onChange={(v) => void setQuality(v)}
+                options={STREAM_QUALITIES.map((q) => ({ value: q.value, label: q.label }))}
+              />
+            )}
+            {playable.length > 1 && (
+              <Button variant="primary" icon={Play} onClick={() => void play(playable[0]!)}>
+                Play all ({playable.length})
+              </Button>
+            )}
+          </>
         }
       />
 

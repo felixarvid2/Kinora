@@ -47,6 +47,20 @@ pub struct RemoteService {
     tokens: Mutex<HashMap<i64, String>>,
     /// Streams to the player with the token added, started on first use.
     proxy: tokio::sync::OnceCell<Arc<ServerProxy>>,
+    /// The HLS session playing from each server, ended when the next item
+    /// starts (a server allows each account only a few).
+    streams: Mutex<HashMap<i64, String>>,
+}
+
+/// What the player opens for a server's item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerSource {
+    pub url: String,
+    /// A transcoded stream that the server started at the resume point
+    /// and that carries the film's own timestamps.
+    pub transcoded: bool,
+    /// The item's running time, for a stream still being encoded.
+    pub duration: Option<f64>,
 }
 
 impl Default for RemoteService {
@@ -96,6 +110,7 @@ impl RemoteService {
             creds,
             tokens: Mutex::new(HashMap::new()),
             proxy: tokio::sync::OnceCell::new(),
+            streams: Mutex::new(HashMap::new()),
         }
     }
 
@@ -434,15 +449,89 @@ impl RemoteService {
     /// What the player opens for a server's stream URL: a local proxy URL
     /// that adds the token, so mpv never holds it (FFmpeg would send a
     /// header it was given to any host a redirect or playlist names).
-    /// `None` for other locations.
-    pub async fn player_url(&self, db: &Database, location: &str) -> CommandResult<Option<String>> {
+    /// With a streaming quality set for the server, the server transcodes
+    /// from `start` seconds into an HLS stream. `None` for other locations.
+    pub async fn player_source(
+        &self,
+        db: &Database,
+        location: &str,
+        start: f64,
+    ) -> CommandResult<Option<PlayerSource>> {
         let Some((server, item)) = self.server_of(db, location).await else {
             return Ok(None);
         };
         let token = self.token(&server)?;
-        let proxy = self.proxy().await?;
+        let proxy = self.proxy().await?.clone();
         proxy.register(server.id, &server.url, &token);
-        Ok(Some(proxy.item_url(server.id, item)))
+        self.end_stream(&server).await;
+        let Some(height) = server.stream_max_height else {
+            return Ok(Some(PlayerSource {
+                url: proxy.item_url(server.id, item),
+                transcoded: false,
+                duration: None,
+            }));
+        };
+        let duration = self
+            .get(&server, &format!("/api/items/{item}"))
+            .await
+            .ok()
+            .and_then(|d| d["runtimeMs"].as_i64())
+            .filter(|ms| *ms > 0)
+            .map(|ms| ms as f64 / 1000.0);
+        let reply = self
+            .post(
+                &server,
+                &format!("/api/items/{item}/transcode"),
+                &json!({ "maxHeight": height, "start": start.max(0.0) }),
+            )
+            .await?;
+        let session = reply["session"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
+            .ok_or_else(|| CommandError::Internal("the server did not start a stream".into()))?
+            .to_string();
+        let url = proxy.hls_url(server.id, &session);
+        self.lock_streams().insert(server.id, session);
+        Ok(Some(PlayerSource {
+            url,
+            transcoded: true,
+            duration,
+        }))
+    }
+
+    fn lock_streams(&self) -> std::sync::MutexGuard<'_, HashMap<i64, String>> {
+        self.streams.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// End the HLS session playing from `server`, if any. The server would
+    /// end it after a few idle minutes anyway.
+    pub async fn end_stream(&self, server: &RemoteServer) {
+        let Some(session) = self.lock_streams().remove(&server.id) else {
+            return;
+        };
+        if let Ok(token) = self.token(server)
+            && let Err(e) = self
+                .client
+                .delete(&server.url, &token, &format!("/api/transcode/{session}"))
+                .await
+        {
+            tracing::debug!(error = %e, "could not end a stream on the server");
+        }
+    }
+
+    /// Stream at most `max_height` lines from this server, or the original
+    /// file.
+    pub async fn set_stream_quality(
+        &self,
+        db: &Database,
+        id: i64,
+        max_height: Option<u32>,
+    ) -> CommandResult<RemoteServer> {
+        Ok(db
+            .set_remote_stream_quality(id, max_height.map(i64::from))
+            .await?)
     }
 
     /// The server item a finished download at `location` (a local path)
@@ -670,10 +759,11 @@ mod tests {
         // The player gets a local proxy URL, never the token; the proxy
         // adds it for this server's stream URLs only.
         let url = service
-            .player_url(&db, &locations[0])
+            .player_source(&db, &locations[0], 0.0)
             .await
             .unwrap()
-            .expect("a proxy URL for the server's stream");
+            .expect("a proxy URL for the server's stream")
+            .url;
         assert!(url.starts_with("http://127.0.0.1:"), "{url}");
         assert!(!url.contains(&token), "{url}");
         let part = get_local(&url, "bytes=2-5").await;
@@ -691,7 +781,11 @@ mod tests {
             "/home/ada/film.mkv".to_string(),
         ] {
             assert!(
-                service.player_url(&db, &other).await.unwrap().is_none(),
+                service
+                    .player_source(&db, &other, 0.0)
+                    .await
+                    .unwrap()
+                    .is_none(),
                 "{other}"
             );
         }
