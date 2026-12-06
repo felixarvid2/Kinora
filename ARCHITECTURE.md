@@ -40,9 +40,10 @@ Kinora is built from separate subsystems that talk through narrow interfaces. It
 
 `kinora-network` is used by the app beside the library: an SMB2/3 client (pure-Rust `smb2`) with one session per saved location, a WebDAV client (`reqwest`), DLNA/UPnP discovery and browsing (`dlna`, used by the app's `MediaServers` service; files play by URL, without the proxy), the OS keychain for passwords, and a stream proxy on `127.0.0.1` that serves share files to mpv and ffprobe with range requests ([TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)).
 
+`kinora-server` is a second binary over the same database: an `axum` REST API with accounts and sessions, per-user state through `Database::for_user`, and direct play ([TD-14](TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built)).
+
 Planned crates, documented in [ROADMAP.md](ROADMAP.md):
 
-- `kinora-server`: HTTP API, auth, transcoding sessions
 - `kinora-plugins`: WASM host with a permission system
 
 ## Crates
@@ -188,5 +189,5 @@ mpv's own threads (decoding, rendering, audio output) are managed by libmpv.
 - The asset protocol can read only the Kinora data folder, which is where thumbnails and artwork live. It cannot read your media folders.
 - Capabilities grant only the core API, window fullscreen control and the open/save dialogs.
 - Outgoing requests go only to the metadata providers, only when online lookups are on, and with an identifying User-Agent.
-- The only listener is the network stream proxy. It binds to `127.0.0.1` on a random port, drops connections from other addresses, and serves only URLs that carry a 128-bit token created at start-up, so other users and programs on the machine cannot read shares through it. The media server (phase 6) will listen on localhost only by default, and will require authentication before it can be exposed to the network.
+- The only listener is the network stream proxy. It binds to `127.0.0.1` on a random port, drops connections from other addresses, and serves only URLs that carry a 128-bit token created at start-up, so other users and programs on the machine cannot read shares through it. The media server (`kinora-server`, a separate binary) listens on localhost only by default, needs a session token for everything but its health check and sign-in, and refuses to listen beyond the computer until `--allow-lan` is given and an administrator with a password exists.
 - Network-share passwords are stored in the OS keychain (`keyring`); the `network_sources` row only names the entry, and the UI never receives it. The TMDB API key is still stored in the settings table; moving it to the keychain is planned.

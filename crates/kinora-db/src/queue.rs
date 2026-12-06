@@ -84,7 +84,7 @@ impl Database {
         };
         let sql = format!(
             "{SELECT_HEAD}{}{SELECT_TAIL}{scope}) WHERE path IS NOT NULL AND {keep} ORDER BY {order}",
-            crate::BEST_FILE_ORDER
+            crate::best_file_order(self.user_id)
         );
         let rows: Vec<QueueRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(key)

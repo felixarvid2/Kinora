@@ -1,4 +1,4 @@
-use crate::{Database, DbResult, HistoryEntry, LOCAL_USER_ID, PlaybackPosition, now};
+use crate::{Database, DbResult, HistoryEntry, PlaybackPosition, now};
 
 const POSITION_COLUMNS: &str = "location, file_id, position_ms, duration_ms, audio_track, subtitle_track, \
                                 subtitle_delay_ms, audio_delay_ms, updated_at";
@@ -28,7 +28,7 @@ impl Database {
                  subtitle_delay_ms = excluded.subtitle_delay_ms, audio_delay_ms = excluded.audio_delay_ms,
                  updated_at = excluded.updated_at",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(u.location)
         .bind(u.file_id)
         .bind(u.position_ms.max(0))
@@ -47,7 +47,7 @@ impl Database {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {POSITION_COLUMNS} FROM playback_positions WHERE user_id = ? AND location = ?"
         )))
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(location)
         .fetch_optional(&self.pool)
         .await?)
@@ -56,7 +56,7 @@ impl Database {
     /// Forget the resume point (after the file was watched to the end).
     pub async fn clear_position(&self, location: &str) -> DbResult<()> {
         sqlx::query("DELETE FROM playback_positions WHERE user_id = ? AND location = ?")
-            .bind(LOCAL_USER_ID)
+            .bind(self.user_id)
             .bind(location)
             .execute(&self.pool)
             .await?;
@@ -69,7 +69,7 @@ impl Database {
             "SELECT {POSITION_COLUMNS} FROM playback_positions WHERE user_id = ? AND position_ms > 0
              ORDER BY updated_at DESC LIMIT ?"
         )))
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?)
@@ -84,7 +84,7 @@ impl Database {
                       WHERE f.path = ?2 LIMIT 1), ?4)
              RETURNING id",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(location)
         .bind(title)
         .bind(now())
@@ -150,7 +150,7 @@ impl Database {
             "SELECT id, location, title, file_id, item_id, started_at, ended_at, position_ms, duration_ms, completed
              FROM watch_history WHERE user_id = ? ORDER BY started_at DESC, id DESC LIMIT ?",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?)

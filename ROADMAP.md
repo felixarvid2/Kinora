@@ -88,7 +88,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - **Tests so far:** `kinora-metadata` tests against a local HTTP mock of each provider (match, artwork, cache hits, offline and no-match, v3 key and v4 token, manual match kept on refresh); an opt-in test against the live APIs; DB tests for lists, queue order, search, people, versions and NFO precedence; NFO parser tests; the real-app WebDriver test checks a live TVmaze match, fix match, the queue, collections, playlists with an M3U round trip, local artwork, search, people and genre pages, version choice and an NFO beside a movie.
 - **Acceptance:** with a TMDB key, a folder of correctly named movies matches at least 95 % automatically in a test fixture (**not yet measured** with a real key). With the network off, nothing errors and nothing blocks (covered by the offline test). Edited fields survive a full refresh (covered by `locked_fields_survive_metadata`).
 
-## Phase 5: Network sources ⬜
+## Phase 5: Network sources 🟡
 
 - [x] Direct URL playback (http/https/HLS/DASH via mpv). Already available.
 - [x] Saved network locations (`network_sources`), with credentials in the OS keychain
@@ -100,15 +100,18 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - **Tests so far:** `kinora-network` against a local Samba 4 server (`scripts/samba-test-server.sh`: listing, ranged reads, wrong password, the proxy refusing a forged token) and the Linux Secret Service; the real-app test adds a location through the dialog, browses, plays, resumes by `smb://` address, checks that the password is in the keychain and nowhere in the data folder, adds a share folder to a new library (both movies found, the NFO plot and the local poster applied, files probed, an item played), removes the location and checks that a rescan keeps the items as missing. WebDAV: `kinora-network` against a local WsgiDAV server (`scripts/webdav-test-server.sh`: listing, ranged reads, wrong password, a folder that does not exist), and the same real-app steps (wrong password, browse, play, resume by `http://` address, a library on it, password absent from the data folder). DLNA: `kinora-network` against a local minidlna server (`scripts/dlna-test-server.sh`: discovery, browsing to a film, a ranged read of its URL, an unknown folder), and the real-app test finds the server on the Network page, opens its folders, plays a film (queued with its sibling, shown and recorded under the server's title) and resumes it. `kinora-library` scans a stand-in share through `RemoteFs` (mirror, deleted sidecars, offline, back online).
 - **Acceptance:** tested against a Samba container and a Windows share in CI or a documented manual test (**Samba done, Windows share not yet**). Credentials never appear in the database or logs.
 
-## Phase 6: Media server ⬜
+## Phase 6: Media server 🟡
 
-- [ ] `kinora-server` binary (axum) reusing the crates and the database; can run headless
-- [ ] Accounts (Argon2id), sessions, an admin role; per-user watch state
-- [ ] REST API for browsing, playback sessions, progress reporting, and images
-- [ ] Direct play and direct stream; FFmpeg HLS transcoding when needed, with hardware encoders where available
-- [ ] Binds to localhost by default; LAN access only after an admin password exists; never exposed publicly by default
+- [x] `kinora-server` binary (axum) reusing the crates and the database; runs headless, accounts managed from the command line ([TD-14](TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built))
+- [x] Accounts (Argon2id), sessions (tokens stored hashed), sign-in throttling, an admin role; per-user watch state (`Database::for_user`)
+- [x] REST API for browsing (libraries, item queries, details, continue watching, next up), progress reporting, watched and favourite flags, and images
+- [ ] Playback sessions (what each account is playing, for an admin view)
+- [x] Direct play with HTTP ranges (local files; files on network shares not yet)
+- [ ] Direct stream and FFmpeg HLS transcoding when needed, with hardware encoders where available
+- [x] Binds to localhost by default; LAN access only with `--allow-lan` after an admin password exists; never exposed publicly by default
 - [ ] The desktop app as a client of a remote server; a Downloads page for offline copies
-- **Acceptance:** API tests; transcoding tests on generated media; a security review of the auth flows before LAN mode is enabled.
+- **Tests so far:** `kinora-server` API tests over HTTP (see TD-14) and `kinora-db` tests for accounts, sessions and per-user state.
+- **Acceptance:** API tests (**done for the parts built**); transcoding tests on generated media (**not yet**); a security review of the auth flows before LAN mode is enabled (**only the author's own review so far**).
 
 ## Phase 7: Plugins ⬜
 

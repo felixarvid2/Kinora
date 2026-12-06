@@ -19,6 +19,7 @@ mod playback;
 mod queue;
 mod search;
 mod settings;
+mod users;
 
 use std::path::Path;
 use std::str::FromStr;
@@ -45,6 +46,7 @@ pub use network::NetworkSource;
 pub use people::{PersonCredit, PersonDetail};
 pub use playback::PositionUpdate;
 pub use queue::QueueRow;
+pub use users::User;
 
 /// The local user that exists in every database.
 pub const LOCAL_USER_ID: i64 = 1;
@@ -52,14 +54,23 @@ pub const LOCAL_USER_ID: i64 = 1;
 /// `ORDER BY` terms that pick the file to play for an item (`m` is
 /// `media_item_files`, `f` is `media_files`): the user's chosen version,
 /// then the highest resolution, then the largest file.
-pub(crate) const BEST_FILE_ORDER: &str = "COALESCE(f.id = (SELECT u.preferred_file_id FROM user_item_data u WHERE u.item_id = m.item_id AND u.user_id = 1), 0) DESC, COALESCE(f.height, 0) DESC, f.size_bytes DESC";
+pub(crate) fn best_file_order(user_id: i64) -> String {
+    format!(
+        "COALESCE(f.id = (SELECT u.preferred_file_id FROM user_item_data u WHERE u.item_id = m.item_id AND u.user_id = {user_id}), 0) DESC, COALESCE(f.height, 0) DESC, f.size_bytes DESC"
+    )
+}
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// Handle to the library database. Cheap to clone.
+///
+/// Per-user state (watched flags, resume points, history, playlists,
+/// favourites, chosen versions) is read and written for the handle's user:
+/// the local user unless the handle came from [`Database::for_user`].
 #[derive(Debug, Clone)]
 pub struct Database {
     pool: SqlitePool,
+    user_id: i64,
 }
 
 impl Database {
@@ -95,7 +106,24 @@ impl Database {
     async fn from_pool(pool: SqlitePool) -> DbResult<Self> {
         MIGRATOR.run(&pool).await?;
         tracing::debug!("database migrations applied");
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            user_id: LOCAL_USER_ID,
+        })
+    }
+
+    /// The same database, acting for user `user_id` (a media server
+    /// account). Shares the connection pool.
+    pub fn for_user(&self, user_id: i64) -> Self {
+        Self {
+            pool: self.pool.clone(),
+            user_id,
+        }
+    }
+
+    /// The user this handle reads and writes per-user state for.
+    pub fn user_id(&self) -> i64 {
+        self.user_id
     }
 
     /// Begin a transaction that will write. `BEGIN IMMEDIATE` takes the write

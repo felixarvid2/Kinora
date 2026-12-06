@@ -8,6 +8,7 @@ members = [
     "crates/kinora-metadata",
     "crates/kinora-playback",
     "crates/kinora-network",
+    "crates/kinora-server",
     "src-tauri",
 ]
 
@@ -26,6 +27,7 @@ kinora-library = { path = "crates/kinora-library" }
 kinora-metadata = { path = "crates/kinora-metadata" }
 kinora-playback = { path = "crates/kinora-playback" }
 kinora-network = { path = "crates/kinora-network" }
+kinora-server = { path = "crates/kinora-server" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

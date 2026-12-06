@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite};
 
 use crate::media::{StreamRecord, SubtitleRecord, sort_title};
-use crate::{Database, DbError, DbResult, LOCAL_USER_ID, now};
+use crate::{Database, DbError, DbResult, now};
 
 /// One tile in a grid or row of a list.
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
@@ -136,7 +136,7 @@ pub(crate) fn fts_query(text: &str) -> Option<String> {
 
 impl Database {
     pub async fn list_items(&self, q: &ItemQuery) -> DbResult<Vec<ItemSummary>> {
-        let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(summary_select(LOCAL_USER_ID));
+        let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(summary_select(self.user_id));
         b.push(" WHERE 1 = 1");
         if let Some(lib) = q.library_id {
             b.push(" AND i.library_id = ").push_bind(lib);
@@ -212,7 +212,7 @@ impl Database {
     }
 
     pub async fn item_summary(&self, id: i64) -> DbResult<ItemSummary> {
-        let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(summary_select(LOCAL_USER_ID));
+        let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(summary_select(self.user_id));
         b.push(" WHERE i.id = ").push_bind(id);
         b.build_query_as()
             .fetch_optional(&self.pool)
@@ -239,7 +239,7 @@ impl Database {
                      AND e.sn * 100000 + e.en > last.pos ORDER BY e.sn, e.en LIMIT 1) AS next
              FROM last WHERE next IS NOT NULL ORDER BY last.played DESC LIMIT ?2",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
@@ -256,7 +256,7 @@ impl Database {
             "SELECT m.item_id FROM playback_positions pp JOIN media_item_files m ON m.file_id = pp.file_id
              WHERE pp.user_id = ? AND pp.position_ms > 0 GROUP BY m.item_id ORDER BY MAX(pp.updated_at) DESC LIMIT ?",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
@@ -311,9 +311,9 @@ impl Database {
                     COALESCE(f.id = (SELECT u.preferred_file_id FROM user_item_data u WHERE u.item_id = m.item_id AND u.user_id = ?), 0) AS preferred
              FROM media_item_files m JOIN media_files f ON f.id = m.file_id WHERE m.item_id = ?
              ORDER BY f.missing_since IS NOT NULL, {}, f.path",
-            crate::BEST_FILE_ORDER
+            crate::best_file_order(self.user_id)
         )))
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(id)
         .fetch_all(&self.pool)
         .await?;

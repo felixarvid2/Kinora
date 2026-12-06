@@ -4,10 +4,11 @@ name: ci
 # integration tests. Windows and macOS compile-check the workspace
 # (cargo check does not link libmpv).
 
+# Every push runs it: the repository has no `main` branch, and its default
+# branch is a working branch.
 on:
   pull_request:
   push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

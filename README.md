@@ -5,7 +5,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 - **Playback** uses [libmpv](https://mpv.io), so Kinora decodes everything mpv can, with hardware acceleration.
 - **The library** is stored in a single SQLite file on your machine. It works offline, and you can back it up with one click.
 - **Metadata** comes from TMDB (with your own API key), TVmaze and MusicBrainz, and artwork you keep next to your files is used first.
-- **The app** is built with [Tauri 2](https://v2.tauri.app): a Rust core with a React interface. A media server and sandboxed plugins are planned (see [ROADMAP.md](ROADMAP.md)).
+- **The app** is built with [Tauri 2](https://v2.tauri.app): a Rust core with a React interface. A first version of the media server (`kinora-server`) exists; sandboxed plugins are planned (see [ROADMAP.md](ROADMAP.md)).
 
 > **Status: early development (roadmap phases 1–3 done, phase 4 mostly done, of 8).** The features below are implemented and tested. Everything else is planned, and screens for planned features say so. Nothing here claims to work unless a test or a run of the real app showed it working.
 
@@ -38,6 +38,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 | Network shares | Saved SMB 2/3 and WebDAV (`http(s)://`, HTTP Basic authentication) locations (NAS, Windows or Samba shares, Nextcloud and other web folders) browsed and played without mounting them; "Test connection" before saving; passwords in the system keychain, never in the database; playback through a token-protected stream proxy on 127.0.0.1 with seeking, resume and history under the file's `smb://` or `https://` address; play a whole folder in order. **Libraries on shares**: "Add to library" from a folder listing; files are probed and thumbnailed through the proxy, NFO files, artwork and subtitles beside them are copied to a local mirror; rescans on a schedule (default hourly); while a share is offline its items stay, marked missing. **DLNA/UPnP media servers** on the local network are found automatically (SSDP) and browsed; their files play in order under the server's titles, with resume and history |  `kinora-network` tests against a local Samba server, a local WsgiDAV server and the Linux Secret Service (gnome-keyring); a `kinora-library` test with a stand-in share (scan, mirror, offline, back online); real app (add through the dialog, browse, play, resume, a library on the share with its NFO and poster, offline, remove; the password is checked to be absent from the data folder), and the same for WebDAV (wrong password, browse, play, resume, a library on it); DLNA against a local minidlna server (discovery, browsing, playback with the server's title, resume) in `kinora-network` and in the real app |
 | Search | One search box (`/` or Ctrl+K) across every library, grouped by kind, title matches first | DB test; real app |
 | Data | Database backup and verification, settings stored per section | DB tests |
+| Media server (early) | `kinora-server`: accounts with Argon2id passwords, sign-in sessions, a REST API for libraries, items, progress, watched and favourite flags, images and direct play with ranges; localhost by default, LAN only with `--allow-lan` after an admin password exists | API tests over HTTP; DB tests for accounts and per-user state; the binary started and signed in to by hand |
 
 ### Known limitations
 
@@ -80,6 +81,18 @@ npm run tauri build      # release bundles (deb, AppImage, msi, dmg depending on
 ```
 
 Open a file directly with `kinora /path/to/file.mkv`.
+
+### Media server (early)
+
+`kinora-server` serves the same library over a REST API: accounts, browsing, progress per account, images and direct play. It has no client yet; it is usable with any HTTP client.
+
+```bash
+cargo run -p kinora-server -- add-user Ada --admin    # asks for a password (8+ characters)
+cargo run -p kinora-server                             # http://127.0.0.1:8686, this computer only
+curl -s -H 'Content-Type: application/json' -d '{"name":"Ada","password":"…"}' http://127.0.0.1:8686/api/auth/login
+```
+
+It shares the desktop app's data folder (or `--data-dir`). It listens only on `127.0.0.1` unless you pass `--allow-lan` with `--bind 0.0.0.0:8686`, which it refuses until an administrator with a password exists. It does not speak HTTPS: keep it on your home network and never forward its port to the internet. Details: [TD-14](TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built).
 
 ### Environment variables
 

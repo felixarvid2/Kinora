@@ -42,7 +42,8 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 
 | Table | Purpose |
 | --- | --- |
-| `users` | Accounts. `password_hash` is NULL for the local user. `is_admin` will gate server administration. |
+| `users` | Accounts. `password_hash` is NULL for the local user (who therefore cannot sign in to the media server); media server accounts have an Argon2id PHC string. `is_admin` gates account management on the server. The desktop app reads and writes per-user state as the local user; the server uses `Database::for_user` with the signed-in account. |
+| `sessions` | Media server sign-ins (migration 0006): the SHA-256 hash of the token (never the token), the account, an optional client name, creation, last use (updated at most once a minute) and expiry. Deleting a user deletes their sessions; changing a password deletes them too. |
 | `settings` | Key/value pairs, each value a JSON document. Application settings use one key per section (`app.interface`, `app.playback`, `app.library`, `app.metadata`, `app.subtitles`), so a corrupt or outdated section falls back to its defaults without affecting the others. Plugins will store their settings under their own keys. |
 
 ### Libraries and files
@@ -109,6 +110,7 @@ Filters (library, kinds, parent, unwatched, favourites, genre, year range, minim
 ## Migrations
 
 - `0005_provider_collections.sql` adds `collections.provider`, `external_id` and `hidden`.
+- `0006_sessions.sql` adds `sessions` for media server sign-ins.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
 - New schema changes go into new files (`0006_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).

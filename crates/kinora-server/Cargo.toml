@@ -1,0 +1,38 @@
+[package]
+name = "kinora-server"
+description = "Kinora's media server: accounts, a REST API for browsing, progress and direct play over the shared library database"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "kinora_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kinora-server"
+path = "src/main.rs"
+
+[dependencies]
+kinora-core.workspace = true
+kinora-db.workspace = true
+anyhow.workspace = true
+argon2 = { version = "0.5", features = ["std"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tower-log", "tracing"] }
+base64 = "0.22"
+getrandom = "0.3"
+rpassword = "7"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { workspace = true, features = ["net", "signal"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs", "set-header", "trace"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+tempfile.workspace = true
+sqlx.workspace = true

@@ -2,7 +2,7 @@
 
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
-use crate::{Database, DbError, DbResult, LOCAL_USER_ID, now};
+use crate::{Database, DbError, DbResult, now};
 
 /// A file as the scanner last saw it.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -455,7 +455,7 @@ impl Database {
                  play_count = CASE WHEN excluded.watched THEN MAX(play_count, 1) ELSE play_count END",
         )
         .bind(item_id)
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(watched)
         .bind(ts)
         .execute(&mut *tx)
@@ -468,7 +468,7 @@ impl Database {
                      (SELECT file_id FROM media_item_files WHERE item_id IN (SELECT id FROM tree))",
             )
             .bind(item_id)
-            .bind(LOCAL_USER_ID)
+            .bind(self.user_id)
             .execute(&mut *tx)
             .await?;
         }
@@ -481,7 +481,7 @@ impl Database {
             "INSERT INTO user_item_data (user_id, item_id, favorite) VALUES (?, ?, ?)
              ON CONFLICT(user_id, item_id) DO UPDATE SET favorite = excluded.favorite",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(item_id)
         .bind(favorite)
         .execute(&self.pool)
@@ -510,7 +510,7 @@ impl Database {
             "INSERT INTO user_item_data (user_id, item_id, preferred_file_id) VALUES (?, ?, ?)
              ON CONFLICT(user_id, item_id) DO UPDATE SET preferred_file_id = excluded.preferred_file_id",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(item_id)
         .bind(file_id)
         .execute(&self.pool)
@@ -663,7 +663,7 @@ impl Database {
             "SELECT f.id, f.path FROM media_item_files m JOIN media_files f ON f.id = m.file_id
              WHERE m.item_id = ? AND f.missing_since IS NULL
              ORDER BY {} LIMIT 1",
-            crate::BEST_FILE_ORDER
+            crate::best_file_order(self.user_id)
         );
         sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(item_id)

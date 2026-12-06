@@ -1,0 +1,175 @@
+//! Accounts, sessions, and per-user state kept apart.
+
+use kinora_core::LibraryKind;
+use kinora_db::{Database, FileRecord, ItemPlacement, ItemQuery, LOCAL_USER_ID, PositionUpdate};
+
+#[tokio::test]
+async fn accounts_and_sessions() {
+    let db = Database::open_in_memory().await.unwrap();
+    assert!(
+        !db.has_admin_with_password().await.unwrap(),
+        "the local user has no password"
+    );
+    let ada = db
+        .create_user(" Ada ", "$argon2id$hash-a", true)
+        .await
+        .unwrap();
+    assert_eq!(
+        (ada.name.as_str(), ada.is_admin, ada.has_password),
+        ("Ada", true, true)
+    );
+    assert!(db.has_admin_with_password().await.unwrap());
+    assert!(
+        db.create_user("ADA", "x", false).await.is_err(),
+        "names are unique ignoring case"
+    );
+    assert!(db.create_user("", "x", false).await.is_err());
+    assert!(db.create_user("bad\nname", "x", false).await.is_err());
+
+    let (user, hash) = db.user_for_sign_in("ada").await.unwrap().unwrap();
+    assert_eq!((user.id, hash.as_str()), (ada.id, "$argon2id$hash-a"));
+    assert!(
+        db.user_for_sign_in("local").await.unwrap().is_none(),
+        "the local user cannot sign in"
+    );
+    assert!(db.user_for_sign_in("nobody").await.unwrap().is_none());
+
+    db.create_session(ada.id, b"token-hash-1", Some("test"), 3600)
+        .await
+        .unwrap();
+    db.create_session(ada.id, b"token-hash-old", None, -1)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.session_user(b"token-hash-1")
+            .await
+            .unwrap()
+            .map(|u| u.id),
+        Some(ada.id)
+    );
+    assert!(
+        db.session_user(b"token-hash-old").await.unwrap().is_none(),
+        "expired"
+    );
+    assert!(db.session_user(b"other").await.unwrap().is_none());
+    assert_eq!(db.prune_sessions().await.unwrap(), 1);
+
+    // A new password ends every session.
+    db.set_password_hash(ada.id, "$argon2id$hash-b")
+        .await
+        .unwrap();
+    assert!(db.session_user(b"token-hash-1").await.unwrap().is_none());
+    db.create_session(ada.id, b"token-hash-2", None, 3600)
+        .await
+        .unwrap();
+    db.delete_session(b"token-hash-2").await.unwrap();
+    assert!(db.session_user(b"token-hash-2").await.unwrap().is_none());
+
+    assert!(db.delete_user(LOCAL_USER_ID).await.is_err());
+    assert!(db.set_password_hash(LOCAL_USER_ID, "x").await.is_err());
+    db.create_session(ada.id, b"token-hash-3", None, 3600)
+        .await
+        .unwrap();
+    db.delete_user(ada.id).await.unwrap();
+    assert!(
+        db.session_user(b"token-hash-3").await.unwrap().is_none(),
+        "sessions go with the user"
+    );
+    assert_eq!(db.list_users().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn each_user_has_their_own_watch_state() {
+    let local = Database::open_in_memory().await.unwrap();
+    let lib = local
+        .create_library("M", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = local.add_library_folder(lib, "/m").await.unwrap().id;
+    let file = local
+        .upsert_file(&FileRecord {
+            library_id: lib,
+            folder_id: Some(folder),
+            path: "/m/Heat (1995).mkv".into(),
+            size_bytes: 1,
+            modified_at: 1,
+            kind: "video".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let item = local
+        .place_file(
+            lib,
+            file,
+            &ItemPlacement::Movie {
+                title: "Heat".into(),
+                year: Some(1995),
+            },
+        )
+        .await
+        .unwrap();
+    let bea = local.create_user("Bea", "hash", false).await.unwrap();
+    let theirs = local.for_user(bea.id);
+    assert_eq!((local.user_id(), theirs.user_id()), (LOCAL_USER_ID, bea.id));
+
+    theirs.set_watched(item, true).await.unwrap();
+    theirs.set_favorite(item, true).await.unwrap();
+    theirs
+        .save_position(&PositionUpdate {
+            location: "/m/Heat (1995).mkv",
+            file_id: None,
+            position_ms: 60_000,
+            duration_ms: Some(600_000),
+            audio_track: None,
+            subtitle_track: None,
+            subtitle_delay_ms: 0,
+            audio_delay_ms: 0,
+        })
+        .await
+        .unwrap();
+    theirs
+        .start_history("/m/Heat (1995).mkv", Some("Heat"))
+        .await
+        .unwrap();
+    theirs.create_playlist("Bea's", None).await.unwrap();
+
+    let mine = local.item_summary(item).await.unwrap();
+    let hers = theirs.item_summary(item).await.unwrap();
+    assert!(!mine.watched && !mine.favorite && mine.position_ms.is_none());
+    assert!(hers.watched && hers.favorite);
+    assert!(
+        local
+            .get_position("/m/Heat (1995).mkv")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        theirs
+            .get_position("/m/Heat (1995).mkv")
+            .await
+            .unwrap()
+            .unwrap()
+            .position_ms,
+        60_000
+    );
+    assert!(local.recent_history(10).await.unwrap().is_empty());
+    assert_eq!(theirs.recent_history(10).await.unwrap().len(), 1);
+    assert!(local.list_playlists().await.unwrap().is_empty());
+    assert_eq!(theirs.list_playlists().await.unwrap().len(), 1);
+    let favs = |db: Database| async move {
+        db.list_items(&ItemQuery {
+            favorites_only: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .len()
+    };
+    assert_eq!(
+        (favs(local.clone()).await, favs(theirs.clone()).await),
+        (0, 1)
+    );
+}

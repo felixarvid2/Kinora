@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
-use crate::{Database, DbError, DbResult, ItemQuery, ItemSummary, LOCAL_USER_ID, now};
+use crate::{Database, DbError, DbResult, ItemQuery, ItemSummary, now};
 
 /// id, name, description, kind, filter_json, updated_at, provider
 type CollectionRow = (
@@ -360,7 +360,7 @@ impl Database {
             "INSERT INTO playlists (user_id, name, kind, rules_json, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .bind(name)
         .bind(kind)
         .bind(rules)
@@ -402,7 +402,7 @@ impl Database {
     pub async fn delete_playlist(&self, id: i64) -> DbResult<()> {
         let r = sqlx::query("DELETE FROM playlists WHERE id = ? AND user_id = ?")
             .bind(id)
-            .bind(LOCAL_USER_ID)
+            .bind(self.user_id)
             .execute(&self.pool)
             .await?;
         if r.rows_affected() == 0 {
@@ -414,7 +414,7 @@ impl Database {
     async fn playlist_row(&self, id: i64) -> DbResult<(i64, String, String, Option<String>, i64)> {
         sqlx::query_as("SELECT id, name, kind, rules_json, updated_at FROM playlists WHERE id = ? AND user_id = ?")
             .bind(id)
-            .bind(LOCAL_USER_ID)
+            .bind(self.user_id)
             .fetch_optional(&self.pool)
             .await?
             .ok_or_else(|| DbError::not_found("playlist", id))
@@ -463,7 +463,7 @@ impl Database {
         let rows: Vec<(i64, String, String, Option<String>, i64)> = sqlx::query_as(
             "SELECT id, name, kind, rules_json, updated_at FROM playlists WHERE user_id = ? ORDER BY name COLLATE NOCASE",
         )
-        .bind(LOCAL_USER_ID)
+        .bind(self.user_id)
         .fetch_all(&self.pool)
         .await?;
         let mut out = Vec::with_capacity(rows.len());
