@@ -221,3 +221,11 @@ Kodi NFO files are the most common way people have already curated a library, so
 - **Ids:** provider ids from the NFO are stored as external ids. The matcher uses a stored id first, and turns an IMDb or TVDB id into a TMDB or TVmaze id with the provider's lookup endpoint, so a correct NFO never depends on a title search.
 - **Changes:** `nfo_signature` (`mtime-size`) records the file last applied. An unchanged NFO is skipped on later scans, so an edit made in the app afterwards stays until the NFO itself changes.
 - Kinora does not write NFO files.
+
+## TD-17 Interface translations
+
+- **Approach.** A small module of our own (`src/i18n`), not a library: the English text is the key (`t("Play")`), with `{name}` placeholders (`t("{n} of {total}", { n, total })`), `tn(n, one, other)` for counts and `msg()` to mark strings in module-level constants that are translated where they are shown. A missing translation falls back to English. Swedish lives in one file per source file (`src/i18n/sv/pages_ItemDetail.ts`), merged with `import.meta.glob`, so translations sit next to nothing else and can be edited without touching code.
+- **Why not i18next or FormatJS.** The interface needs two languages, plain placeholders and one/other plurals (English and Swedish pluralise the same way); a library would add runtime size and an extraction tool without changing what the code looks like. ICU plural rules can be added if a language with more forms arrives.
+- **Choosing the language.** Settings → Interface → Language (`interface.language`, `en` or `sv`, default English). The whole interface is drawn again when it changes (the router is keyed by the language) and `<html lang>` follows it, so screen readers pronounce it right. Dates and numbers use `sv-SE` or `en-GB`.
+- **What is not translated.** Text from the backend (error messages from Rust, the server or plugins), and data: titles, overviews, names, file names. Rust error messages stay English for now.
+- **Kept complete by a test.** `src/i18n/i18n.test.ts` scans every source file for strings passed to `t`, `tn` and `msg` and fails when one has no Swedish translation or its placeholders differ; the real-app E2E run switches to Swedish in Settings, checks the sidebar and a library page, and switches back.

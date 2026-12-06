@@ -661,6 +661,24 @@ try {
   await sleep(500);
   results.restoreAfterCancel = (await invoke("restore_status", {})).ok;
   results.restoreFileLeft = fs0.existsSync(`${E}/data/library.db.restore`);
+  // The interface in Swedish, chosen in Settings, and back to English.
+  await go("#/settings/interface");
+  await sleep(800);
+  const chooseLanguage = (value) => exec(`const s=[...document.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.value==="sv")); if (!s) return arguments[1](false); const set=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set; set.call(s,arguments[0]); s.dispatchEvent(new Event('change',{bubbles:true})); arguments[1](true)`, [value]);
+  results.languageChosen = await chooseLanguage("sv");
+  await sleep(1200);
+  results.swedishSidebar = await exec(`arguments[0](document.querySelector('nav').innerText)`);
+  results.swedishLang = await exec(`arguments[0](document.documentElement.lang)`);
+  results.swedishSaved = (await invoke("get_settings", {})).ok?.interface?.language;
+  await go("#/movies");
+  await sleep(1000);
+  results.swedishMovies = await text();
+  await shot("swedish-movies");
+  await go("#/settings/interface");
+  await sleep(800);
+  await chooseLanguage("en");
+  await sleep(1200);
+  results.englishSidebar = await exec(`arguments[0](document.querySelector('nav').innerText)`);
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -792,6 +810,9 @@ if (results.historyJsonCount !== results.historyCsvCount || results.historyJson?
 if (!results.restoreJunk || !(results.restoreStaged > 0) || results.restorePending?.pending !== true) fail(`staging a restore failed: ${results.restoreJunk} ${results.restoreStaged} ${JSON.stringify(results.restorePending)}`);
 if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\S]*Cancel restore[\s\S]*Restart now[\s\S]*Export watch history/.test(results.dataText ?? "")) fail(`the data settings are wrong: ${results.dataText}`);
 if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
+if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
+if (/\bMovies\b|\bScan\b|\bFavourites\b/.test(results.swedishMovies ?? "")) fail(`the movies page still has English text in Swedish: ${results.swedishMovies}`);
+if (!/Movies[\s\S]*Settings/.test(results.englishSidebar ?? "")) fail(`the interface did not switch back to English: ${results.englishSidebar}`);
 if (!/No plugins installed/.test(results.pluginsEmpty ?? "")) fail("the plugins page did not say none are installed");
 if (results.pluginOffer?.manifest?.name !== "Echo films" || results.pluginOffer?.requested?.join() !== "network:images.example.org") fail(`the plugin's manifest was not read: ${JSON.stringify(results.pluginOffer)}`);
 if (!/does not ask for it/.test(results.pluginBadGrant ?? "")) fail(`a permission the plugin did not ask for was granted: ${results.pluginBadGrant}`);
