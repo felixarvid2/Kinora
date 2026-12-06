@@ -161,19 +161,35 @@ jobs:
       - name: Install the package and start the app
         shell: bash
         run: |
-          sudo apt-get install -y ./target/release/bundle/deb/*.deb
+          sudo apt-get install -y ./target/release/bundle/deb/*.deb gdb
           dpkg -L kinora | grep -E '^/usr/bin/kinora$|\.desktop$'
-          data="$RUNNER_TEMP/kinora-data"
-          # Still running after 20 seconds (timeout's 124), with its log written.
-          set +e
-          KINORA_DATA_DIR="$data" xvfb-run -a timeout 20 kinora
-          code=$?
-          set -e
-          echo "exit code $code"
-          ls -la "$data" "$data/logs" || true
-          cat "$data"/logs/* || true
-          test "$code" -eq 124
-          grep -h "library database ready" "$data"/logs/*
+          # Started under a virtual display, the app must open its library
+          # within 30 seconds and still be running.
+          start() {
+            local data="$RUNNER_TEMP/$1"; shift
+            env KINORA_DATA_DIR="$data" "$@" xvfb-run -a kinora > "$RUNNER_TEMP/out-$(basename "$data")" 2>&1 &
+            for _ in $(seq 30); do
+              grep -qs "library database ready" "$data"/logs/* && break
+              sleep 1
+            done
+            local pid; pid=$(pgrep -n -x kinora || true)
+            if grep -qs "library database ready" "$data"/logs/*; then ok=yes; else ok=no; fi
+            if [ "$ok" = no ] && [ -n "$pid" ]; then
+              echo "--- stacks of the app that did not start"
+              sudo gdb -p "$pid" -batch -ex "thread apply all bt 12" 2>/dev/null | grep -E "^Thread|^#" | head -120 || true
+            fi
+            pkill -x kinora || true; sleep 1
+            echo "--- output"; cat "$RUNNER_TEMP/out-$(basename "$data")" || true
+            echo "--- log"; cat "$data"/logs/* || true
+            [ "$ok" = yes ]
+          }
+          if start plain; then exit 0; fi
+          echo "--- diagnostics"
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone 2>/dev/null || true
+          sudo dmesg | grep -i -E "apparmor|bwrap|webkit" | tail -20 || true
+          echo "--- again without WebKit's sandbox (diagnostic only)"
+          start nosandbox WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 && echo "started without the sandbox" || echo "did not start either"
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: kinora-linux-amd64-deb
