@@ -702,6 +702,24 @@ try {
     }
   }
   await exec(`document.documentElement.classList.remove("light"); document.documentElement.classList.add("dark"); arguments[0]()`);
+  // Keyboard: every Tab stop shows where focus is and has a name.
+  const tab = () => req("POST", S("/actions"), { actions: [{ type: "key", id: "keyboard", actions: [{ type: "keyDown", value: "\uE004" }, { type: "keyUp", value: "\uE004" }] }] });
+  results.keyboard = {};
+  for (const route of ["#/movies", `#/item/${someMovie?.id}`, "#/settings/playback"]) {
+    await go(route);
+    await exec(`document.activeElement?.blur(); arguments[0]()`);
+    const stops = [];
+    for (let i = 0; i < 40; i++) {
+      await tab();
+      stops.push(await exec(`const el = document.activeElement; if (!el || el === document.body) return arguments[0](null);
+        const cs = getComputedStyle(el);
+        const probe = document.createElement("div"); probe.style.color = "var(--k-accent)"; document.body.appendChild(probe); const accent = getComputedStyle(probe).color; probe.remove();
+        const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none" || cs.borderTopColor === accent;
+        const name = (el.getAttribute("aria-label") || el.innerText || el.title || el.placeholder || el.querySelector("img")?.alt || (el.labels?.[0]?.innerText) || "").trim();
+        arguments[0]({ el: el.tagName.toLowerCase() + ":" + name.slice(0, 40), ring, named: name.length > 0 })`));
+    }
+    results.keyboard[route] = stops;
+  }
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -834,6 +852,12 @@ if (!results.restoreJunk || !(results.restoreStaged > 0) || results.restorePendi
 if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\S]*Cancel restore[\s\S]*Restart now[\s\S]*Export watch history/.test(results.dataText ?? "")) fail(`the data settings are wrong: ${results.dataText}`);
 if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
 if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
+for (const [page, stops] of Object.entries(results.keyboard ?? {})) {
+  const real = (stops ?? []).filter(Boolean);
+  if (real.length < 5) fail(`Tab reached too little on ${page}: ${JSON.stringify(stops)}`);
+  const hidden = real.filter((s) => !s.ring || !s.named).map((s) => s.el);
+  if (hidden.length) fail(`Tab stops without a visible focus or a name on ${page}: ${[...new Set(hidden)].join(", ")}`);
+}
 if (results.axeLoaded !== true) fail(`axe-core did not load: ${results.axeLoaded}`);
 for (const [page, found] of Object.entries(results.axe ?? {})) {
   if (!Array.isArray(found)) fail(`axe-core failed on ${page}: ${found}`);
