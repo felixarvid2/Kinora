@@ -891,3 +891,140 @@ async fn artwork_picker_lists_chooses_and_resets() {
     assert_eq!(back.local_path, automatic.local_path);
     assert!(!tmp.path().join(&from_file).exists());
 }
+
+/// Stands in for the app's plugins.
+struct FakeExtras {
+    asked: Mutex<Vec<String>>,
+}
+
+impl kinora_metadata::ExtraProviders for FakeExtras {
+    fn search<'a>(
+        &'a self,
+        kind: LookupKind,
+        title: &'a str,
+        _year: Option<i64>,
+    ) -> kinora_metadata::BoxFuture<'a, Vec<kinora_metadata::Candidate>> {
+        self.asked.lock().unwrap().push(title.to_string());
+        let found = |id: &str, title: &str, year| kinora_metadata::Candidate {
+            provider: "plugin:org.example.films".into(),
+            id: id.into(),
+            kind,
+            title: title.into(),
+            year: Some(year),
+            overview: None,
+            image_url: None,
+            subtitle: None,
+            provider_score: None,
+        };
+        let out = match title {
+            "Heat" => vec![found("2", "Heat Wave", 2001), found("1", "Heat", 1995)],
+            _ => vec![found("3", "Something else", 1950)],
+        };
+        Box::pin(async move { out })
+    }
+
+    fn details<'a>(
+        &'a self,
+        provider: &'a str,
+        id: &'a str,
+    ) -> kinora_metadata::BoxFuture<
+        'a,
+        Option<(
+            kinora_metadata::Details,
+            Option<kinora_metadata::FetchedImage>,
+        )>,
+    > {
+        let d = kinora_metadata::Details {
+            provider: provider.into(),
+            id: id.into(),
+            meta: kinora_db::ItemMetadata {
+                title: Some("Heat".into()),
+                year: Some(1995),
+                overview: Some("From a plugin.".into()),
+                external_ids: vec![(provider.into(), id.into())],
+                ..Default::default()
+            },
+            poster_url: None,
+            backdrop_url: None,
+            children: Vec::new(),
+        };
+        let png = b"\x89PNG\r\n\x1a\nnot really".to_vec();
+        Box::pin(async move { Some((d, Some(("https://img.example.org/heat.png".into(), png)))) })
+    }
+}
+
+#[tokio::test]
+async fn extra_providers_match_what_the_built_in_one_cannot() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Movies).await;
+    let heat = add(
+        &db,
+        lib,
+        folder,
+        "/media/Heat.1995.mkv",
+        ItemPlacement::Movie {
+            title: "Heat".into(),
+            year: Some(1995),
+        },
+    )
+    .await;
+    let other = add(
+        &db,
+        lib,
+        folder,
+        "/media/Ronin.1998.mkv",
+        ItemPlacement::Movie {
+            title: "Ronin".into(),
+            year: Some(1998),
+        },
+    )
+    .await;
+    let extras = Arc::new(FakeExtras {
+        asked: Mutex::new(Vec::new()),
+    });
+    // No TMDB key: only the extra provider can match films.
+    let m = Matcher::new(db.clone(), paths.clone(), ProviderConfig::default())
+        .unwrap()
+        .with_extras(extras.clone());
+
+    let outcome = m
+        .match_item(&db.match_target(heat).await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&outcome, MatchOutcome::Matched { provider, id, .. }
+            if provider == "plugin:org.example.films" && id == "1"),
+        "the best-scoring candidate, not the first: {outcome:?}"
+    );
+    let d = db.item_detail(heat).await.unwrap();
+    assert_eq!(d.summary.overview.as_deref(), Some("From a plugin."));
+    assert_eq!(
+        db.external_id(heat, "plugin:org.example.films")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("1")
+    );
+    let poster = db.selected_artwork(heat, "poster").await.unwrap().unwrap();
+    assert_eq!(poster.source, "plugin:org.example.films");
+    assert!(paths.root().join(poster.local_path.unwrap()).is_file());
+
+    // A candidate that does not score well enough is not applied, and the
+    // item stays pending, as without the extra provider.
+    let outcome = m
+        .match_item(&db.match_target(other).await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Skipped { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(db.item_detail(other).await.unwrap().summary.title, "Ronin");
+    assert_eq!(db.match_targets(lib, false).await.unwrap().len(), 1);
+    // Refreshing goes through the same path.
+    let outcome = m.refresh_item(other).await.unwrap();
+    assert!(
+        matches!(outcome, MatchOutcome::Skipped { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(*extras.asked.lock().unwrap(), ["Heat", "Ronin", "Ronin"]);
+}

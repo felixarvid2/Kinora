@@ -46,6 +46,9 @@ pub fn run() {
             app.asset_protocol_scope()
                 .allow_directory(paths.root(), true)?;
             let metadata = metadata::MetadataService::new(&state)?;
+            // Automatic matching asks plugins after the built-in providers.
+            let plugins = std::sync::Arc::new(plugins::PluginService::default());
+            metadata.set_extras(plugins.clone());
             let network = tauri::async_runtime::block_on(network::NetworkService::start())?;
             app.manage(state);
             app.manage(metadata);
@@ -55,7 +58,7 @@ pub fn run() {
             app.manage(downloads::DownloadService::default());
             app.manage(playback::PlaybackService::new());
             app.manage(library::LibraryService::default());
-            app.manage(plugins::PluginService::default());
+            app.manage(plugins);
             start_plugins(app.handle().clone());
             start_library(app.handle().clone());
             library::LibraryService::start_network_rescans(app.handle().clone());
@@ -101,7 +104,7 @@ fn open_from_command_line(app: tauri::AppHandle) {
 fn start_plugins(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        app.state::<plugins::PluginService>()
+        app.state::<std::sync::Arc<plugins::PluginService>>()
             .load_installed(&state)
             .await;
     });

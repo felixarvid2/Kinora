@@ -496,3 +496,38 @@ fn stage(source: &Path, root: &Path, staging: &Path) -> CommandResult<Manifest> 
     }
     Ok(staged)
 }
+
+/// Automatic matching asks the running metadata plugins, as "Fix match"
+/// does; the poster is fetched with the plugin's own permissions.
+impl kinora_metadata::ExtraProviders for PluginService {
+    fn search<'a>(
+        &'a self,
+        kind: LookupKind,
+        title: &'a str,
+        year: Option<i64>,
+    ) -> kinora_metadata::BoxFuture<'a, Vec<Candidate>> {
+        Box::pin(PluginService::search(self, kind, title, year))
+    }
+
+    fn details<'a>(
+        &'a self,
+        provider: &'a str,
+        id: &'a str,
+    ) -> kinora_metadata::BoxFuture<'a, Option<(Details, Option<kinora_metadata::FetchedImage>)>>
+    {
+        Box::pin(async move {
+            let (details, poster) = PluginService::details(self, provider, id).ok()?;
+            let image = match poster {
+                Some((plugin, url)) => match plugin.fetch_image(&url).await {
+                    Ok((bytes, _)) => Some((url, bytes)),
+                    Err(e) => {
+                        tracing::warn!(plugin = %provider, error = %e, "plugin poster not fetched");
+                        None
+                    }
+                },
+                None => None,
+            };
+            Some((details, image))
+        })
+    }
+}

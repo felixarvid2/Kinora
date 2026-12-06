@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use kinora_db::ItemDetail;
 use kinora_metadata::{Candidate, ImageCandidate, LookupKind, MatchOutcome};
 use serde::Serialize;
@@ -38,7 +40,7 @@ pub fn running_matches(metadata: State<'_, MetadataService>) -> Vec<i64> {
 pub async fn search_metadata(
     state: State<'_, AppState>,
     metadata: State<'_, MetadataService>,
-    plugins: State<'_, PluginService>,
+    plugins: State<'_, Arc<PluginService>>,
     item_id: i64,
     query: Option<String>,
     year: Option<i64>,
@@ -76,7 +78,7 @@ pub async fn apply_match(
     app: AppHandle,
     state: State<'_, AppState>,
     metadata: State<'_, MetadataService>,
-    plugins: State<'_, PluginService>,
+    plugins: State<'_, Arc<PluginService>>,
     item_id: i64,
     provider: String,
     provider_id: String,
@@ -145,7 +147,7 @@ pub async fn refresh_item_metadata(
     app: AppHandle,
     state: State<'_, AppState>,
     metadata: State<'_, MetadataService>,
-    plugins: State<'_, PluginService>,
+    plugins: State<'_, Arc<PluginService>>,
     item_id: i64,
 ) -> CommandResult<MatchOutcome> {
     let matcher = metadata.matcher(&state).await?;

@@ -24,7 +24,7 @@ pub mod tvmaze;
 use kinora_db::ItemMetadata;
 use serde::{Deserialize, Serialize};
 
-pub use matcher::{MatchOutcome, MatchReport, Matcher};
+pub use matcher::{BoxFuture, ExtraProviders, FetchedImage, MatchOutcome, MatchReport, Matcher};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MetadataError {

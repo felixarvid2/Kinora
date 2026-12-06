@@ -4,10 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use kinora_metadata::http::Http;
-use kinora_metadata::{Matcher, MetadataError, ProviderConfig};
+use kinora_metadata::{ExtraProviders, Matcher, MetadataError, ProviderConfig};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -43,6 +43,8 @@ pub struct MetadataService {
     /// Libraries to run again once their current run ends (new items
     /// arrived from a scan meanwhile).
     again: Mutex<HashSet<i64>>,
+    /// The plugins, asked when the built-in provider has no match.
+    extras: OnceLock<Arc<dyn ExtraProviders>>,
 }
 
 impl MetadataService {
@@ -52,7 +54,12 @@ impl MetadataService {
             http,
             runs: Mutex::default(),
             again: Mutex::default(),
+            extras: OnceLock::new(),
         })
+    }
+
+    pub fn set_extras(&self, extras: Arc<dyn ExtraProviders>) {
+        let _ = self.extras.set(extras);
     }
 
     /// A matcher configured from the current settings, or an error when the
@@ -80,12 +87,16 @@ impl MetadataService {
             language: m.language.clone(),
             enabled: m.enabled_providers.clone(),
         };
-        Ok(Matcher::with_http(
+        let matcher = Matcher::with_http(
             self.http.clone(),
             state.db.clone(),
             state.paths.clone(),
             config,
-        ))
+        );
+        Ok(match self.extras.get() {
+            Some(extras) if online => matcher.with_extras(Arc::clone(extras)),
+            _ => matcher,
+        })
     }
 
     /// Match the library's pending items in the background. With `retry`,

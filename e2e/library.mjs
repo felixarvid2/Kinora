@@ -641,6 +641,11 @@ try {
   // A refresh asks the plugin again and keeps the user's choice.
   results.pluginRefreshed = await invoke("refresh_item_metadata", { itemId: paperItem?.id });
   results.pluginAfterRefresh = (await invoke("item_detail", { id: paperItem?.id })).ok;
+  // Without a TMDB key films have no built-in provider: matching asks the
+  // plugin, and its candidate scores well enough to be applied.
+  const unmatched = ((await invoke("list_items", { query: { kinds: ["movie"] } })).ok ?? []).find((i) => i.id !== paperItem?.id && /Harbour Lights/.test(i.title));
+  results.pluginAutoMatch = unmatched && (await invoke("refresh_item_metadata", { itemId: unmatched.id }));
+  results.pluginAutoDetail = unmatched && (await invoke("item_detail", { id: unmatched.id })).ok;
   // Turned off, it is not asked; removed, its folder is gone.
   await exec(`const b=document.querySelector('li[aria-label="Echo films"] [role="switch"]'); if (b) b.click(); arguments[0](!!b)`);
   await sleep(800);
@@ -829,6 +834,7 @@ if (!/Echo films[\s\S]*Running[\s\S]*Send requests to images\.example\.org · no
 if (results.pluginCandidate?.title !== "Harbour Lights Redux" || results.pluginCandidate?.subtitle !== "Echo films" || results.pluginCandidate?.year !== 2016) fail(`the plugin did not answer "Fix match": ${JSON.stringify(results.pluginCandidate)}`);
 if (results.pluginApplied?.title !== "Harbour Lights Redux" || !results.pluginApplied?.genres?.includes("Drama") || !results.pluginApplied?.externalIds?.some((x) => x.provider === "plugin:org.kinora.e2e")) fail(`the plugin's match was not applied: ${JSON.stringify(results.pluginApplied && { title: results.pluginApplied.title, genres: results.pluginApplied.genres, ids: results.pluginApplied.externalIds })}`);
 if (results.pluginRefreshed?.ok?.type !== "matched" || results.pluginRefreshed?.ok?.provider !== "plugin:org.kinora.e2e" || results.pluginAfterRefresh?.title !== "Harbour Lights Redux" || results.pluginAfterRefresh?.externalIds?.map((x) => x.provider).join() !== "plugin:org.kinora.e2e") fail(`refreshing a plugin match did not keep it: ${JSON.stringify(results.pluginRefreshed)} ${JSON.stringify(results.pluginAfterRefresh && { title: results.pluginAfterRefresh.title, ids: results.pluginAfterRefresh.externalIds })}`);
+if (results.pluginAutoMatch?.ok?.type !== "matched" || results.pluginAutoMatch?.ok?.provider !== "plugin:org.kinora.e2e" || !results.pluginAutoDetail?.genres?.includes("Drama") || results.pluginAutoDetail?.matchStatus !== "matched") fail(`automatic matching did not ask the plugin: ${JSON.stringify(results.pluginAutoMatch)} ${JSON.stringify(results.pluginAutoDetail && { title: results.pluginAutoDetail.title, status: results.pluginAutoDetail.matchStatus, genres: results.pluginAutoDetail.genres })}`);
 if (results.pluginAfterOff?.status !== "disabled" || results.pluginSearchOff !== 0) fail(`turning the plugin off did not stop it: ${JSON.stringify(results.pluginAfterOff)} ${results.pluginSearchOff}`);
 if (results.pluginRemoved?.err || results.pluginFolderLeft) fail("removing the plugin left its folder");
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

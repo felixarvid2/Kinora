@@ -1,5 +1,7 @@
 //! Installing and managing plugins.
 
+use std::sync::Arc;
+
 use tauri::State;
 
 use crate::plugins::{PluginOffer, PluginService, PluginView};
@@ -9,7 +11,7 @@ use crate::{AppState, CommandResult};
 #[tauri::command]
 pub async fn inspect_plugin(
     state: State<'_, AppState>,
-    plugins: State<'_, PluginService>,
+    plugins: State<'_, Arc<PluginService>>,
     path: String,
 ) -> CommandResult<PluginOffer> {
     plugins.inspect(&state, &path).await
@@ -20,7 +22,7 @@ pub async fn inspect_plugin(
 #[tauri::command]
 pub async fn install_plugin(
     state: State<'_, AppState>,
-    plugins: State<'_, PluginService>,
+    plugins: State<'_, Arc<PluginService>>,
     path: String,
     id: String,
     granted: Vec<String>,
@@ -31,7 +33,7 @@ pub async fn install_plugin(
 #[tauri::command]
 pub async fn list_plugins(
     state: State<'_, AppState>,
-    plugins: State<'_, PluginService>,
+    plugins: State<'_, Arc<PluginService>>,
 ) -> CommandResult<Vec<PluginView>> {
     plugins.list(&state).await
 }
@@ -39,7 +41,7 @@ pub async fn list_plugins(
 #[tauri::command]
 pub async fn set_plugin_enabled(
     state: State<'_, AppState>,
-    plugins: State<'_, PluginService>,
+    plugins: State<'_, Arc<PluginService>>,
     id: String,
     enabled: bool,
 ) -> CommandResult<PluginView> {
@@ -49,7 +51,7 @@ pub async fn set_plugin_enabled(
 #[tauri::command]
 pub async fn remove_plugin(
     state: State<'_, AppState>,
-    plugins: State<'_, PluginService>,
+    plugins: State<'_, Arc<PluginService>>,
     id: String,
 ) -> CommandResult<()> {
     plugins.remove(&state, &id).await

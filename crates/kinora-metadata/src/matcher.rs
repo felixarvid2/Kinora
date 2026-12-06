@@ -1,6 +1,9 @@
 //! Matching library items to provider entries and applying the result.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kinora_core::AppPaths;
@@ -15,6 +18,33 @@ use crate::tvmaze::Tvmaze;
 use crate::{
     Candidate, Details, ImageCandidate, LookupKind, MetadataError, ProviderConfig, Result, artwork,
 };
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// An image fetched by an extra provider: its URL and its bytes.
+pub type FetchedImage = (String, Vec<u8>);
+
+/// Providers beyond the built-in ones (the app's plugins), asked when the
+/// built-in provider for a kind finds no match or there is none. Movies
+/// and shows only: albums need the artist checked, which these do not
+/// report.
+pub trait ExtraProviders: Send + Sync {
+    /// Candidates for a title; failures are the implementation's to log.
+    fn search<'a>(
+        &'a self,
+        kind: LookupKind,
+        title: &'a str,
+        year: Option<i64>,
+    ) -> BoxFuture<'a, Vec<Candidate>>;
+
+    /// Details for a candidate `search` returned, with the poster already
+    /// fetched (under the provider's own rules) when it has one.
+    fn details<'a>(
+        &'a self,
+        provider: &'a str,
+        id: &'a str,
+    ) -> BoxFuture<'a, Option<(Details, Option<FetchedImage>)>>;
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -53,6 +83,8 @@ pub struct Matcher {
     pub tmdb: Option<Tmdb>,
     pub tvmaze: Tvmaze,
     pub musicbrainz: MusicBrainz,
+    /// Asked after the built-in provider; see [`ExtraProviders`].
+    pub extras: Option<Arc<dyn ExtraProviders>>,
 }
 
 impl Matcher {
@@ -76,7 +108,59 @@ impl Matcher {
             tmdb,
             tvmaze: Tvmaze::default(),
             musicbrainz: MusicBrainz::default(),
+            extras: None,
         }
+    }
+
+    /// Also ask `extras` when the built-in provider has no match.
+    pub fn with_extras(mut self, extras: Arc<dyn ExtraProviders>) -> Self {
+        self.extras = Some(extras);
+        self
+    }
+
+    fn extras_for(&self, kind: LookupKind) -> Option<&Arc<dyn ExtraProviders>> {
+        self.extras
+            .as_ref()
+            .filter(|_| matches!(kind, LookupKind::Movie | LookupKind::Show))
+    }
+
+    /// Ask the extra providers; the best candidate is applied when it
+    /// scores as well as a built-in match must.
+    async fn match_with_extras(
+        &self,
+        t: &MatchTarget,
+        kind: LookupKind,
+    ) -> Result<Option<MatchOutcome>> {
+        let Some(extras) = self.extras_for(kind) else {
+            return Ok(None);
+        };
+        let mut found = extras.search(kind, &t.title, t.year).await;
+        found.retain(|c| score(&t.title, t.year, &c.title, c.year) >= ACCEPT);
+        found.sort_by(|a, b| {
+            score(&t.title, t.year, &b.title, b.year)
+                .total_cmp(&score(&t.title, t.year, &a.title, a.year))
+        });
+        let Some(best) = found.into_iter().next() else {
+            return Ok(None);
+        };
+        let Some((details, poster)) = extras.details(&best.provider, &best.id).await else {
+            return Ok(None);
+        };
+        self.apply(t.id, kind, &details).await?;
+        if let Some((url, bytes)) = poster {
+            let poster_kind = "poster";
+            if let Err(e) = self
+                .store_artwork_bytes(t.id, poster_kind, &best.provider, &url, &bytes)
+                .await
+            {
+                tracing::warn!(item_id = t.id, error = %e, "poster not saved");
+            }
+        }
+        Ok(Some(MatchOutcome::Matched {
+            provider: best.provider,
+            id: best.id,
+            title: details.meta.title.unwrap_or(best.title),
+        }))
     }
 
     /// Which provider looks up `kind`, given the configuration.
@@ -189,6 +273,11 @@ impl Matcher {
             });
         };
         if self.provider_for(kind).is_none() {
+            // Without a built-in provider the item stays as it was unless
+            // an extra provider matches it.
+            if let Some(outcome) = self.match_with_extras(t, kind).await? {
+                return Ok(outcome);
+            }
             return Ok(MatchOutcome::Skipped {
                 reason: unsupported_reason(kind),
             });
@@ -224,11 +313,14 @@ impl Matcher {
             }
             s >= ACCEPT
         });
-        let Some(best) = best else {
-            self.db.mark_match_attempt(t.id, "failed").await?;
-            return Ok(MatchOutcome::NoMatch);
+        let details = match &best {
+            Some(best) => self.details(&best.provider, kind, &best.id).await?,
+            None => None,
         };
-        let Some(details) = self.details(&best.provider, kind, &best.id).await? else {
+        let (Some(best), Some(details)) = (best, details) else {
+            if let Some(outcome) = self.match_with_extras(t, kind).await? {
+                return Ok(outcome);
+            }
             self.db.mark_match_attempt(t.id, "failed").await?;
             return Ok(MatchOutcome::NoMatch);
         };
@@ -307,10 +399,9 @@ impl Matcher {
                 reason: format!("{} items are not matched", t.kind),
             });
         };
+        // Without a built-in provider, extra providers may still match it.
         let Some(provider) = self.provider_for(kind) else {
-            return Ok(MatchOutcome::Skipped {
-                reason: unsupported_reason(kind),
-            });
+            return self.match_item(&t).await;
         };
         if let Some(id) = self.db.external_id(item_id, provider).await?
             && let Some(details) = self

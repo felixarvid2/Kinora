@@ -121,7 +121,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 
 - [x] wasmtime host for WebAssembly components (WIT interfaces), with no ambient access: no WASI is linked; network only through a host call limited to granted hosts ([TD-13](TECHNICAL_DECISIONS.md#td-13-plugins-phase-7-first-part-built))
 - [x] Manifest with declared permissions; an install dialog that shows them (nothing granted until ticked); permissions stored in `plugins.granted_permissions`; per-host network allow-lists
-- [ ] Extension points: metadata providers (**done** in "Fix match"; not yet in automatic matching), subtitle providers, item actions
+- [ ] Extension points: metadata providers (**done**: "Fix match" and automatic matching of films and shows), subtitle providers, item actions
 - [x] Resource limits (fuel, memory, requests, response size) and crash isolation (a fresh instance per call; traps end only that call)
 - [x] An example plugin (`plugins/tvmaze-example`) and plugin developer documentation ([docs/PLUGINS.md](docs/PLUGINS.md))
 - **Tests so far:** the host against a real test component (limits, sandbox, network grants), the example plugin, stored grants, and the real-app E2E run (install, "Fix match", turn off, remove).
