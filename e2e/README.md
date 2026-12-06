@@ -73,6 +73,20 @@ then checks through the UI that these work:
   1000 and say how many match; a search for those films must show the best
   24 and say that 500 match
 
+`e2e/csp.mjs` checks the content security policy, which only a build with
+the frontend embedded has (Vite's dev server sends none):
+
+```bash
+npm run build && cargo build -p kinora --features tauri/custom-protocol
+xvfb-run -a tauri-driver &   # with KINORA_DATA_DIR set to an empty folder
+node e2e/csp.mjs
+```
+
+It serves a real image from 127.0.0.1:18690 and checks that the app refuses
+to load it or fetch it, that it does load a `data:` image, and that `eval` of
+a string is refused. Rebuild without the feature before running
+`library.mjs`, which injects axe-core with `eval`.
+
 Linux only (tauri-driver has no macOS support). Screenshots of each step are
 written to the fixture folder.
 
