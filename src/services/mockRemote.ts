@@ -79,6 +79,13 @@ export function remoteCommand(command: string, a: Record<string, unknown>): unkn
       if (a.password !== "preview") throw invalid("the server refused the user name or password");
       return s;
     }
+    case "remote_now_playing":
+      server(a.id);
+      // The demo account administers the pretend server.
+      return [
+        { user: "demo", client: "Kinora desktop", itemId: 203, title: "The Ferry", positionMs: 754_000, durationMs: 2_820_000, transcoding: false, secondsAgo: 2 },
+        { user: "guest", client: "Kinora desktop", itemId: 101, title: "Orchard Light", positionMs: 3_301_000, durationMs: 6_120_000, transcoding: true, secondsAgo: 5 },
+      ];
     case "set_remote_stream_quality": {
       const s = server(a.id);
       const h = a.maxHeight == null ? null : Number(a.maxHeight);

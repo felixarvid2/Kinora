@@ -105,7 +105,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] `kinora-server` binary (axum) reusing the crates and the database; runs headless, accounts managed from the command line ([TD-14](TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built))
 - [x] Accounts (Argon2id), sessions (tokens stored hashed), sign-in throttling that bursts cannot outrun, a cap on parallel Argon2 work, an admin role; per-user watch state (`Database::for_user`)
 - [x] REST API for browsing (libraries, item queries, details, continue watching, next up), progress reporting, watched and favourite flags, and images
-- [ ] Playback sessions (what each account is playing, for an admin view)
+- [x] Playback sessions: what each signed-in device is playing (from its progress reports, with direct play or transcoding), for administrators (`GET /api/playing`, "Playing now" on the server's page in the app)
 - [x] Direct play with HTTP ranges, for local files and files on saved SMB/WebDAV locations (through the stream proxy); transcoding reads shares the same way
 - [x] FFmpeg HLS sessions per account: copy when the source fits (H.264/AAC within the height), else libx264/AAC scaled down; idle sessions ended; limits per account and in total
 - [ ] Hardware encoders (VAAPI, NVENC, QSV, VideoToolbox) where available

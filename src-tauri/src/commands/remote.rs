@@ -44,6 +44,17 @@ pub async fn sign_in_remote_server(
     remote.sign_in_again(&state.db, id, &password).await
 }
 
+/// What each device signed in to a server is playing (`null` unless this
+/// account is an administrator there).
+#[tauri::command]
+pub async fn remote_now_playing(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+) -> CommandResult<Option<serde_json::Value>> {
+    remote.now_playing(&state.db, id).await
+}
+
 /// Stream at most `max_height` lines from this server (it transcodes), or
 /// the original file with `null`.
 #[tauri::command]

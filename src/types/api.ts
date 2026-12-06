@@ -261,6 +261,19 @@ export interface RemoteServer {
   streamMaxHeight: number | null;
 }
 
+/** What a device signed in to a Kinora server is playing (for its
+ * administrators). */
+export interface NowPlaying {
+  user: string;
+  client: string | null;
+  itemId: number;
+  title: string;
+  positionMs: number;
+  durationMs: number | null;
+  transcoding: boolean;
+  secondsAgo: number;
+}
+
 /** A library on a Kinora server; folders are only shown to its admins. */
 export interface RemoteLibrary {
   id: number;

@@ -753,3 +753,57 @@ async fn idle_and_excess_connections_are_closed() {
         .await
         .expect("a silent connection is closed");
 }
+
+#[tokio::test]
+async fn administrators_see_what_is_playing() {
+    let f = start().await;
+    let ada = f.token("Ada", "ada password").await;
+    let bea = f.token("Bea", "bea password").await;
+    let playing = |token: String| {
+        let r = f.get(&token, "/api/playing");
+        async move { r.send().await.unwrap() }
+    };
+    assert_eq!(
+        playing(ada.clone()).await.json::<Value>().await.unwrap(),
+        json!([])
+    );
+    let report = |finished: bool| {
+        f.send(
+            reqwest::Method::POST,
+            &bea,
+            &format!("/api/items/{}/progress", f.item),
+            json!({ "positionMs": 61_000, "durationMs": 6_000_000, "finished": finished }),
+        )
+        .send()
+    };
+    assert_eq!(
+        report(false).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let list: Value = playing(ada.clone()).await.json().await.unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(
+        (
+            list[0]["user"].as_str(),
+            list[0]["client"].as_str(),
+            list[0]["title"].as_str(),
+            list[0]["positionMs"].as_i64(),
+            list[0]["transcoding"].as_bool()
+        ),
+        (
+            Some("Bea"),
+            Some("test"),
+            Some("Heat"),
+            Some(61_000),
+            Some(false)
+        )
+    );
+    assert_eq!(
+        playing(bea.clone()).await.status(),
+        StatusCode::FORBIDDEN,
+        "only administrators see it"
+    );
+    // Finishing the item ends the entry.
+    assert_eq!(report(true).await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(playing(ada).await.json::<Value>().await.unwrap(), json!([]));
+}

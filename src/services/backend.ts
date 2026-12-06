@@ -41,6 +41,7 @@ import type {
   RemoteLibrary,
   RemoteListing,
   RemoteServer,
+  NowPlaying,
 } from "@/types/api";
 import { mockCall, mockListen } from "./mock";
 
@@ -175,6 +176,7 @@ export const backend = {
     call<RemoteServer>("add_remote_server", { name, address, username, password }),
   signInRemoteServer: (id: number, password: string) => call<RemoteServer>("sign_in_remote_server", { id, password }),
   removeRemoteServer: (id: number) => call<void>("remove_remote_server", { id }),
+  remoteNowPlaying: (id: number) => call<NowPlaying[] | null>("remote_now_playing", { id }),
   setRemoteStreamQuality: (id: number, maxHeight: number | null) =>
     call<RemoteServer>("set_remote_stream_quality", { id, maxHeight }),
   remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),

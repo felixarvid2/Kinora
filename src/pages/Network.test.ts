@@ -91,6 +91,14 @@ describe("Kinora servers", () => {
     expect(await mockCall("remote_servers")).toEqual([]);
   });
 
+  it("describes what a server's devices play", async () => {
+    const { describePlaying } = await import("./RemoteServer");
+    const s = await mockCall<{ id: number }>("add_remote_server", { name: "", address: "studio.local:8686", username: "demo", password: "preview" });
+    const playing = await mockCall<import("@/types/api").NowPlaying[]>("remote_now_playing", { id: s.id });
+    expect(describePlaying(playing[0]!)).toBe("12:34 of 47:00 · direct play · Kinora desktop");
+    expect(describePlaying({ ...playing[1]!, durationMs: null, client: null })).toBe("55:01 · transcoding · unknown device");
+  });
+
   it("keeps a streaming quality per server", async () => {
     const { streamQualityOf } = await import("./RemoteServer");
     const s = await mockCall<{ id: number; streamMaxHeight: number | null }>("add_remote_server", { name: "", address: "studio.local:8686", username: "demo", password: "preview" });

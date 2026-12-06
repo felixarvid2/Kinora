@@ -170,6 +170,17 @@ impl Database {
         Ok(())
     }
 
+    /// The client name a session signed in with ("Kinora desktop").
+    pub async fn session_client(&self, token_hash: &[u8]) -> DbResult<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT client FROM sessions WHERE token_hash = ?")
+                .bind(token_hash)
+                .fetch_optional(&self.pool)
+                .await?
+                .flatten(),
+        )
+    }
+
     /// The user a token hash belongs to, when the session has not expired.
     /// Records the use at most once a minute.
     pub async fn session_user(&self, token_hash: &[u8]) -> DbResult<Option<User>> {

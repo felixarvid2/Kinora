@@ -13,7 +13,8 @@ import { backend } from "@/services/backend";
 import { toast } from "@/stores/toasts";
 import { formatRuntime, isPlayable, subtitleOf } from "@/lib/items";
 import { parseTrail } from "@/pages/Network";
-import type { ItemKind, ItemQuery, ItemSummary, LibraryKind, RemoteLibrary, RemoteServer } from "@/types/api";
+import { formatTime } from "@/lib/format";
+import type { ItemKind, ItemQuery, ItemSummary, LibraryKind, NowPlaying, RemoteLibrary, RemoteServer } from "@/types/api";
 
 /** What a library shows at its top level. */
 export function topKinds(kind: LibraryKind): ItemKind[] {
@@ -63,6 +64,52 @@ export const streamQualityOf = (server: Pick<RemoteServer, "streamMaxHeight">): 
   const fit = STREAM_QUALITIES.filter((q) => q.height != null && q.height <= h);
   return (fit[0] ?? STREAM_QUALITIES[STREAM_QUALITIES.length - 1]!).value;
 };
+
+/** One line for a device's playback: where it is and how it is served. */
+export const describePlaying = (p: NowPlaying): string =>
+  [
+    p.durationMs ? `${formatTime(p.positionMs / 1000)} of ${formatTime(p.durationMs / 1000)}` : formatTime(p.positionMs / 1000),
+    p.transcoding ? "transcoding" : "direct play",
+    p.client ?? "unknown device",
+  ].join(" · ");
+
+/** What the server's devices are playing, refreshed every 10 seconds; shown
+ * to its administrators only. */
+function NowPlayingSection({ id }: { id: number }) {
+  const [playing, setPlaying] = useState<NowPlaying[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      backend
+        .remoteNowPlaying(id)
+        .then((p) => live && setPlaying(p))
+        .catch(() => live && setPlaying(null));
+    void load();
+    const timer = window.setInterval(load, 10_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [id]);
+  if (!playing || playing.length === 0) return null;
+  return (
+    <Section title="Playing now">
+      <ul aria-label="Playing now" className="divide-y divide-line rounded-2xl border border-line bg-surface">
+        {playing.map((p, i) => (
+          <li key={`${p.user}-${p.itemId}-${i}`} className="flex items-center gap-3 px-4 py-3">
+            <Play size={14} className="shrink-0 text-accent" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-medium">
+                {p.user} · {p.title}
+              </div>
+              <div className="truncate text-xs text-muted">{describePlaying(p)}</div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
 
 /** An error that a new sign-in fixes. */
 export const needsSignIn = (message: string | null): boolean => !!message && /sign in again/i.test(message);
@@ -457,6 +504,7 @@ export function RemoteServerPage() {
         </EmptyState>
       ) : (
         <>
+          <NowPlayingSection id={id} />
           <div className="mb-4 flex flex-wrap items-center gap-2">
             {(libraries ?? []).map((l) => (
               <Chip key={l.id} active={library?.id === l.id && !search} icon={LibraryBig} onClick={() => go({ library: l.id, trail: [], q: "" })}>

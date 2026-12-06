@@ -83,6 +83,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         remote::sign_in_remote_server,
         remote::remove_remote_server,
         remote::set_remote_stream_quality,
+        remote::remote_now_playing,
         remote::remote_libraries,
         remote::remote_items,
         remote::remote_item,

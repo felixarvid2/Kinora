@@ -521,6 +521,18 @@ impl RemoteService {
         }
     }
 
+    /// What every device signed in to the server is playing; `None` when
+    /// this account is not an administrator there.
+    pub async fn now_playing(&self, db: &Database, id: i64) -> CommandResult<Option<Value>> {
+        let server = db.get_remote_server(id).await?;
+        let token = self.token(&server)?;
+        match self.client.get(&server.url, &token, "/api/playing").await {
+            Ok(list) => Ok(Some(list)),
+            Err(NetworkError::AccessDenied(_)) => Ok(None),
+            Err(e) => Err(self.failed(&server, e)),
+        }
+    }
+
     /// Stream at most `max_height` lines from this server, or the original
     /// file.
     pub async fn set_stream_quality(
@@ -813,6 +825,29 @@ mod tests {
             .unwrap();
         assert_eq!(ronin["watched"], true, "{ronin}");
         assert!(ronin["positionMs"].is_null());
+        // What is playing is for the server's administrators only.
+        assert_eq!(service.now_playing(&db, server.id).await.unwrap(), None);
+        sqlx::query("UPDATE users SET is_admin = 1 WHERE name = 'Ada'")
+            .execute(server_db.pool())
+            .await
+            .unwrap();
+        // A device plays one thing at a time: finishing Ronin ended its
+        // entry, so play Heat again.
+        assert_eq!(
+            service.now_playing(&db, server.id).await.unwrap(),
+            Some(json!([]))
+        );
+        service
+            .report(&db, &paths, &locations[0], 30.0, Some(600.0), false)
+            .await;
+        let playing = service
+            .now_playing(&db, server.id)
+            .await
+            .unwrap()
+            .expect("an administrator sees what is playing");
+        assert_eq!(playing[0]["title"], "Heat", "{playing}");
+        assert_eq!(playing[0]["client"], "Kinora desktop", "{playing}");
+        assert_eq!(playing[0]["positionMs"], 30_000, "{playing}");
         // ...and the next play starts Ronin from the beginning.
         service
             .locations(&db, server.id, &items[1..])

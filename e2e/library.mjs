@@ -480,6 +480,8 @@ try {
       results.serverResumeMs = (await invoke("remote_item", { id: remoteId, item })).ok?.positionMs;
       await go(`#/remote/${remoteId}`);
       await sleep(1200);
+      results.nowPlayingForUser = (await invoke("remote_now_playing", { id: remoteId })).ok;
+      results.nowPlayingShown = await exec(`arguments[0](!!document.querySelector('ul[aria-label="Playing now"]'))`);
       results.qualityOptions = await exec(`const s=document.querySelector('select[aria-label="Streaming quality"]'); arguments[0](s ? [...s.options].map(o=>o.text) : null)`);
       await exec(`const s=document.querySelector('select[aria-label="Streaming quality"]'); const set=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set; set.call(s,'480'); s.dispatchEvent(new Event('change',{bubbles:true})); arguments[0]()`);
       await sleep(800);
@@ -697,6 +699,7 @@ if (results.serverUser !== undefined) {
   if (results.serverAnon !== 401) fail(`the server streamed without a token: ${results.serverAnon}`);
   if (results.serverPasswordInFiles?.length !== 0) fail(`the server password was written to ${results.serverPasswordInFiles}`);
   if (results.qualityOptions?.join() !== "Original quality,Stream at 1080p,Stream at 720p,Stream at 480p") fail(`the streaming choices are wrong: ${results.qualityOptions}`);
+  if (results.nowPlayingForUser !== null || results.nowPlayingShown !== false) fail(`what is playing was shown to an account that is not an administrator: ${JSON.stringify(results.nowPlayingForUser)} ${results.nowPlayingShown}`);
   if (results.qualitySaved !== 480) fail(`the streaming quality was not saved: ${results.qualitySaved}`);
   if (results.hlsPlayer?.height !== 480 || !/^http:\/\/127\.0\.0\.1:18686\/api\/items\/\d+\/stream$/.test(results.hlsPlayer?.location ?? "")) fail(`the film did not stream at 480p: ${JSON.stringify(results.hlsPlayer)}`);
   if (!(results.hlsFirst?.position >= results.serverResumeMs / 1000 - 4.5) || !(results.hlsFirst?.position > 1)) fail(`the stream did not start at the resume point in film time: ${results.hlsFirst?.position} vs ${results.serverResumeMs} ms`);

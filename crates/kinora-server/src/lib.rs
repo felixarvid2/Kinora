@@ -57,7 +57,25 @@ pub struct AppState {
     hashing: Arc<tokio::sync::Semaphore>,
     /// Host names accepted besides the ones [`host_allowed`] always takes.
     allowed_hosts: Vec<String>,
+    /// What each signed-in device is playing, by session (token hash), from
+    /// its progress reports.
+    playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
 }
+
+/// An item a device reported progress for.
+#[derive(Debug, Clone)]
+struct NowPlaying {
+    user_id: i64,
+    user_name: String,
+    item_id: i64,
+    position_ms: i64,
+    duration_ms: Option<i64>,
+    updated: std::time::Instant,
+}
+
+/// How long a device counts as playing after its last progress report
+/// (players report every few seconds while playing).
+pub const PLAYING_TTL: std::time::Duration = std::time::Duration::from_secs(90);
 
 impl AppState {
     /// State for serving `db`, with ffmpeg found as the desktop app finds
@@ -87,7 +105,12 @@ impl AppState {
                     .clamp(1, 8),
             )),
             allowed_hosts: Vec::new(),
+            playing: std::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    fn lock_playing(&self) -> std::sync::MutexGuard<'_, HashMap<Vec<u8>, NowPlaying>> {
+        self.playing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Also accept requests that name the server `hosts`.
@@ -582,11 +605,31 @@ struct Progress {
 /// Report how far an item has been played (in the file the server streams
 /// for it).
 async fn report_progress(
+    State(state): State<Shared>,
     s: Session,
     UrlPath(id): UrlPath<i64>,
     Json(p): Json<Progress>,
 ) -> ApiResult<StatusCode> {
     let (file_id, path) = s.db.playable_file(id).await?;
+    {
+        let mut playing = state.lock_playing();
+        playing.retain(|_, n| n.updated.elapsed() < PLAYING_TTL);
+        if p.finished {
+            playing.remove(&s.token_hash);
+        } else {
+            playing.insert(
+                s.token_hash.clone(),
+                NowPlaying {
+                    user_id: s.user.id,
+                    user_name: s.user.name.clone(),
+                    item_id: id,
+                    position_ms: p.position_ms.max(0),
+                    duration_ms: p.duration_ms.filter(|d| *d > 0),
+                    updated: std::time::Instant::now(),
+                },
+            );
+        }
+    }
     if p.finished {
         s.db.clear_position(&path).await?;
         s.db.set_watched(id, true).await?;
@@ -604,6 +647,64 @@ async fn report_progress(
         .await?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayingView {
+    user: String,
+    /// The name the device signed in with.
+    client: Option<String>,
+    item_id: i64,
+    title: String,
+    position_ms: i64,
+    duration_ms: Option<i64>,
+    /// The server is transcoding it for that account.
+    transcoding: bool,
+    seconds_ago: u64,
+}
+
+/// What every signed-in device is playing now; administrators only.
+async fn now_playing(
+    State(state): State<Shared>,
+    Admin(s): Admin,
+) -> ApiResult<Json<Vec<PlayingView>>> {
+    let entries: Vec<(Vec<u8>, NowPlaying)> = {
+        let mut playing = state.lock_playing();
+        playing.retain(|_, n| n.updated.elapsed() < PLAYING_TTL);
+        playing
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    };
+    let transcodes = state.transcoder.sessions();
+    let mut out = Vec::with_capacity(entries.len());
+    for (token_hash, n) in entries {
+        let title =
+            s.db.item_detail(n.item_id)
+                .await
+                .map(|d| d.summary.title)
+                .unwrap_or_else(|_| format!("item {}", n.item_id));
+        out.push(PlayingView {
+            user: n.user_name,
+            client: state.db.session_client(&token_hash).await.ok().flatten(),
+            item_id: n.item_id,
+            title,
+            position_ms: n.position_ms,
+            duration_ms: n.duration_ms,
+            transcoding: transcodes
+                .iter()
+                .any(|(_, user, item)| *user == n.user_id && *item == n.item_id),
+            seconds_ago: n.updated.elapsed().as_secs(),
+        });
+    }
+    out.sort_by(|a, b| {
+        a.user
+            .to_lowercase()
+            .cmp(&b.user.to_lowercase())
+            .then(a.title.cmp(&b.title))
+    });
+    Ok(Json(out))
 }
 
 /// Serve a file below `root` with range support, or 404.
@@ -844,6 +945,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/me/password", post(change_password))
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/users/{id}", delete(delete_user))
+        .route("/api/playing", get(now_playing))
         .route("/api/libraries", get(libraries))
         .route("/api/items/query", post(query_items))
         .route("/api/items/continue", get(continue_watching))
