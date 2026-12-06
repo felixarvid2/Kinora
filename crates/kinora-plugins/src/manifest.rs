@@ -27,6 +27,8 @@ pub enum PluginKind {
     MetadataProvider,
     /// Finds subtitles for what is playing (`subtitle-provider` world).
     SubtitleProvider,
+    /// Offers actions in an item page's menu (`item-actions` world).
+    ItemActions,
 }
 
 /// Permissions a plugin asks for. Anything not listed is not available.

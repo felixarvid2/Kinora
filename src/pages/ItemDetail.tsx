@@ -5,6 +5,7 @@ import { Check, ChevronRight, Combine, FolderInput, Split, Circle, CircleCheck, 
 import { Artwork, MediaGrid } from "@/components/Media";
 import { Dialog } from "@/components/Dialog";
 import { AddToListMenu } from "@/components/Lists";
+import { PluginActions } from "@/components/PluginActions";
 import { PersonAvatar, roleLabel } from "@/pages/Person";
 import { Button, EmptyState, IconButton, Section, TextInput } from "@/components/ui";
 import { artUrl, backend, pickImageFile } from "@/services/backend";
@@ -170,6 +171,7 @@ export function ItemDetailPage() {
                 </>
               )}
               {item.kind !== "artist" && <AddToListMenu itemId={item.id} itemTitle={item.title} />}
+              <PluginActions itemId={item.id} />
               <IconButton icon={Pencil} label={t("Edit details")} onClick={() => setEditing(true)} />
               {ART_KINDS[item.kind] && <IconButton icon={ImagePlus} label={t("Choose artwork")} onClick={() => setPickingArt(true)} />}
               {MERGEABLE.includes(item.kind) && <IconButton icon={Combine} label={t("Merge a duplicate into this")} onClick={() => setOrganising("merge")} />}

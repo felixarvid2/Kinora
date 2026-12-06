@@ -5,15 +5,16 @@
 //! else) into `plugins/<id>/` below the data folder. It is compiled and
 //! checked before it is recorded, so a broken plugin is never installed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use kinora_metadata::{Candidate, Details, LookupKind};
 use kinora_plugins::{
-    Limits, LoadedPlugin, MANIFEST_FILE, MAX_COMPONENT_BYTES, Manifest, MediaKind, Permission,
-    PluginHost, PluginKind, SearchQuery, SubtitleQuery, SubtitleResult, valid_id,
+    ActionItem, ActionOutcome, ItemAction, Limits, LoadedPlugin, MANIFEST_FILE,
+    MAX_COMPONENT_BYTES, Manifest, MediaKind, Permission, PluginHost, PluginKind, SearchQuery,
+    SubtitleQuery, SubtitleResult, valid_id,
 };
 use serde::Serialize;
 
@@ -21,6 +22,8 @@ use crate::{AppState, CommandError, CommandResult};
 
 /// How long "Fix match" waits for one plugin.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an item action plugin gets to list or run an action.
+const ACTION_TIMEOUT: Duration = Duration::from_secs(15);
 /// Prefix of the provider name plugin candidates carry.
 pub const PROVIDER_PREFIX: &str = "plugin:";
 const MAX_MANIFEST_BYTES: u64 = 64 << 10;
@@ -67,6 +70,20 @@ pub struct PluginService {
     offered: Mutex<HashMap<(String, String), kinora_plugins::Candidate>>,
     /// The subtitles plugins offered in recent searches, by (plugin, id).
     offered_subtitles: Mutex<HashMap<(String, String), SubtitleResult>>,
+    /// The actions plugins offered, by (plugin, action id, item id).
+    offered_actions: Mutex<HashSet<(String, String, i64)>>,
+    /// Links actions returned that the user has not opened yet.
+    offered_links: Mutex<HashSet<String>>,
+}
+
+/// An action a plugin offers for an item, with the plugin it came from.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginAction {
+    pub plugin: String,
+    pub plugin_name: String,
+    #[serde(flatten)]
+    pub action: ItemAction,
 }
 
 /// A subtitle a plugin found, with the plugin it came from.
@@ -421,6 +438,92 @@ impl PluginService {
             Some(e) if out.is_empty() => Err(CommandError::Invalid(e)),
             _ => Ok(out),
         }
+    }
+
+    /// Ask every running item action plugin what it offers for an item.
+    /// A plugin that fails or is slow is logged and left out.
+    pub async fn item_actions(&self, item_id: i64, item: &ActionItem) -> Vec<PluginAction> {
+        let plugins: Vec<Arc<LoadedPlugin>> = lock(&self.loaded)
+            .values()
+            .filter(|p| p.manifest().kind == PluginKind::ItemActions)
+            .cloned()
+            .collect();
+        let mut out = Vec::new();
+        for plugin in plugins {
+            let id = plugin.manifest().id.clone();
+            let found =
+                match tokio::time::timeout(ACTION_TIMEOUT, plugin.item_actions(item.clone())).await
+                {
+                    Ok(Ok(found)) => found,
+                    Ok(Err(e)) => {
+                        tracing::warn!(plugin = %id, error = %e, "item actions failed");
+                        continue;
+                    }
+                    Err(_) => {
+                        tracing::warn!(plugin = %id, "item actions timed out");
+                        continue;
+                    }
+                };
+            let mut offered = lock(&self.offered_actions);
+            if offered.len() > 2000 {
+                offered.clear();
+            }
+            for action in found {
+                offered.insert((id.clone(), action.id.clone(), item_id));
+                out.push(PluginAction {
+                    plugin: id.clone(),
+                    plugin_name: plugin.manifest().name.clone(),
+                    action,
+                });
+            }
+        }
+        out
+    }
+
+    /// Carry out an action a plugin offered for this item. A link it
+    /// returns is remembered, so that only it can be opened afterwards.
+    pub async fn run_item_action(
+        &self,
+        plugin: &str,
+        id: &str,
+        item_id: i64,
+        item: ActionItem,
+    ) -> CommandResult<ActionOutcome> {
+        if !lock(&self.offered_actions).contains(&(plugin.to_string(), id.to_string(), item_id)) {
+            return Err(CommandError::Invalid(
+                "that action was not offered for this item".into(),
+            ));
+        }
+        let loaded = lock(&self.loaded)
+            .get(plugin)
+            .cloned()
+            .ok_or_else(|| CommandError::Invalid(format!("the plugin {plugin} is not running")))?;
+        let outcome = tokio::time::timeout(ACTION_TIMEOUT, loaded.run_action(id.to_string(), item))
+            .await
+            .map_err(|_| CommandError::Invalid("the plugin did not answer in time".into()))?
+            .map_err(plugin_error)?;
+        if let ActionOutcome::OpenUrl(url) = &outcome {
+            let mut links = lock(&self.offered_links);
+            if links.len() > 200 {
+                links.clear();
+            }
+            links.insert(url.clone());
+        }
+        Ok(outcome)
+    }
+
+    /// Open a link an action returned, once the user agreed, in the
+    /// system's browser. Any other address is refused.
+    pub fn open_link(&self, url: &str) -> CommandResult<()> {
+        if !lock(&self.offered_links).remove(url) {
+            return Err(CommandError::Invalid(
+                "that link did not come from a plugin action".into(),
+            ));
+        }
+        // Checked again: the set only ever holds checked links.
+        let url = kinora_plugins::check_link(url).map_err(CommandError::Invalid)?;
+        open::that_detached(&url)
+            .map_err(|e| CommandError::Invalid(format!("the browser could not be opened: {e}")))
     }
 
     /// Download a subtitle a plugin offered in a recent search and save it

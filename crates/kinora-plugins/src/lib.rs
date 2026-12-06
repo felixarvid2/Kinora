@@ -13,8 +13,9 @@ mod host;
 mod manifest;
 
 pub use host::{
-    Candidate, Limits, LoadedPlugin, MAX_COMPONENT_BYTES, MAX_SUBTITLE_BYTES, MediaKind,
-    PluginHost, SearchQuery, SubtitleFormat, SubtitleQuery, SubtitleResult,
+    ActionItem, ActionOutcome, Candidate, ItemAction, Limits, LoadedPlugin, MAX_COMPONENT_BYTES,
+    MAX_SUBTITLE_BYTES, MediaKind, PluginHost, SearchQuery, SubtitleFormat, SubtitleQuery,
+    SubtitleResult, check_link,
 };
 pub use manifest::{
     API_VERSION, MANIFEST_FILE, Manifest, Permission, PluginKind, Requested, valid_id,

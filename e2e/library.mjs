@@ -863,6 +863,54 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
       web.kill();
     }
   }
+  // An item action plugin: its actions on a film's page, a message shown,
+  // and a link opened (by the stand-in xdg-open) only after the user agreed.
+  {
+    results.actPlugin = (await invoke("install_plugin", { path: `${E}/actionplugin`, id: "org.kinora.e2e-actions", granted: [] })).ok;
+    const film = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour", libraryId: movies.ok.id } })).ok?.[0];
+    results.actFilm = film?.title;
+    await go(`#/item/${film?.id}`);
+    await sleep(1500);
+    const menu = async () => {
+      await exec(`document.querySelector('main button[aria-label="Plugin actions"]').click(); arguments[0]()`);
+      await sleep(400);
+    };
+    const choose = async (label) => {
+      await menu();
+      await exec(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((b) => b.innerText.startsWith(arguments[0])).click(); arguments[1]()`, [label]);
+      await sleep(1500);
+    };
+    await menu();
+    results.actMenu = await exec(`arguments[0]([...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((b) => b.innerText.replace(/\\s+/g, " ").trim()))`);
+    await exec(`document.querySelector('main button[aria-label="Plugin actions"]').click(); arguments[0]()`);
+    const dialog = () => exec(`arguments[0](document.querySelector("dialog[open]")?.innerText ?? "")`);
+    const press = (label) => exec(`[...document.querySelectorAll("dialog[open] button")].find((b) => b.innerText.trim() === arguments[0]).click(); arguments[1]()`, [label]);
+    const opened = () => (fs0.existsSync(`${E}/opened.txt`) ? fs0.readFileSync(`${E}/opened.txt`, "utf8").trim().split("\n") : []);
+    await choose("Say what this is");
+    results.actMessage = await dialog();
+    await press("OK");
+    await choose("Open on Example Wiki");
+    results.actAsk = await dialog();
+    results.actOpenedBefore = opened();
+    await press("Cancel");
+    await sleep(500);
+    results.actOpenedAfterCancel = opened();
+    await choose("Open on Example Wiki");
+    results.actAddress = await exec(`arguments[0](document.querySelector('dialog[open] [aria-label="Address"]')?.innerText ?? "")`);
+    await press("Open link");
+    await sleep(1500);
+    results.actOpened = opened();
+    // Only a link an action just returned opens, and only once.
+    results.actReopen = (await invoke("open_plugin_link", { url: results.actAddress })).err?.message;
+    results.actOther = (await invoke("open_plugin_link", { url: "https://example.org/" })).err?.message;
+    results.actBadLink = (await invoke("run_plugin_item_action", { plugin: "org.kinora.e2e-actions", id: "bad-link", itemId: film?.id })).err?.message;
+    results.actNotOffered = (await invoke("run_plugin_item_action", { plugin: "org.kinora.e2e-actions", id: "secret", itemId: film?.id })).err?.message;
+    await invoke("remove_plugin", { id: "org.kinora.e2e-actions" });
+    await go("#/settings");
+    await go(`#/item/${film?.id}`);
+    await sleep(1200);
+    results.actGone = await exec(`arguments[0](!document.querySelector('main button[aria-label="Plugin actions"]'))`);
+  }
   // Search shows the best 24 per kind, and says how many match in all.
   await go("#/search?q=capped");
   await sleep(800);
@@ -1008,6 +1056,13 @@ if (!/Find subtitles/.test(results.subDialogFirst ?? "")) fail(`the Find subtitl
 if (results.subRows?.length !== 6 || !/^EN Good for Harbour Lights/i.test(results.subRows[0] ?? "") || !/Test subtitles · SRT/.test(results.subRows[0] ?? "")) fail(`the dialog did not list the plugin's subtitles: ${JSON.stringify(results.subRows)}`);
 if (!results.subDialogClosed || !results.subTracks?.some((t) => t.external && t.selected) || !results.subFiles?.some((f) => /^org\.kinora\.e2e-subs-[0-9a-f]{16}\.[a-z-]+\.srt$/.test(f))) fail(`the chosen subtitle was not loaded: closed ${results.subDialogClosed}, tracks ${JSON.stringify(results.subTracks)}, files ${JSON.stringify(results.subFiles)}`);
 if (results.subReplayTracks?.filter((t) => t.external).length !== 1) fail(`the downloaded subtitle was not loaded again: ${JSON.stringify(results.subReplayTracks)}`);
+if (results.actPlugin?.status !== "running" || results.actPlugin?.kind !== "item-actions") fail(`the action plugin was not installed: ${JSON.stringify(results.actPlugin)}`);
+if (JSON.stringify(results.actMenu) !== JSON.stringify(["Open on Example Wiki Test actions", "Say what this is Test actions", "Bad link Test actions", "Link with a user name Test actions", "Fail Test actions"])) fail(`the plugin's actions were not listed: ${JSON.stringify(results.actMenu)}`);
+if (!results.actMessage?.includes(`${results.actFilm} is a movie from`)) fail(`the action's message was not shown: ${JSON.stringify(results.actMessage)}`);
+const wiki = `https://wiki.example.org/${(results.actFilm ?? "").replace(/[^A-Za-z0-9]/g, "_")}?imdb=`;
+if (!/Open this link\?/.test(results.actAsk ?? "") || !results.actAsk?.includes(wiki) || results.actOpenedBefore?.length || results.actOpenedAfterCancel?.length) fail(`the link was not asked about first: ${JSON.stringify(results.actAsk)}, opened ${JSON.stringify(results.actOpenedBefore)} / ${JSON.stringify(results.actOpenedAfterCancel)}`);
+if (results.actOpened?.length !== 1 || results.actOpened[0] !== results.actAddress || !results.actAddress.startsWith(wiki)) fail(`the agreed link was not opened: ${JSON.stringify(results.actOpened)} vs ${results.actAddress}`);
+if (!/did not come from a plugin action/.test(results.actReopen ?? "") || !/did not come from a plugin action/.test(results.actOther ?? "") || !/not a web page/.test(results.actBadLink ?? "") || !/not offered/.test(results.actNotOffered ?? "") || !results.actGone) fail(`a plugin link or action was not refused: ${results.actReopen} / ${results.actOther} / ${results.actBadLink} / ${results.actNotOffered} / gone ${results.actGone}`);
 if (!/not a srt subtitle/.test(results.subPageRefused ?? "") || !/not offered/.test(results.subNotOffered ?? "")) fail(`a bad subtitle was loaded: ${results.subPageRefused} / ${results.subNotOffered}`);
 if (!/\b500 matches\b/.test(results.searchCapped?.header ?? "") || results.searchCapped?.cards !== 24 || !results.searchCapped?.note.includes("The best 24 of 500")) fail(`search did not give the full count: ${JSON.stringify(results.searchCapped)}`);
 if (results.cappedPlaylistRows !== 1000 || !results.cappedPlaylistNote.includes(`first 1000 of ${results.cappedTotal} entries`)) fail(`the capped smart playlist did not say so: ${results.cappedPlaylistRows} rows, note ${JSON.stringify(results.cappedPlaylistNote)}`);

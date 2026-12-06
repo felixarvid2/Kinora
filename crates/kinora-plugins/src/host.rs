@@ -33,6 +33,19 @@ mod subtitle_world {
     });
 }
 
+mod action_world {
+    wasmtime::component::bindgen!({
+        path: "wit",
+        world: "item-actions",
+        imports: { default: trappable },
+        with: { "kinora:plugin/host": super::metadata_world::kinora::plugin::host },
+    });
+}
+
+use action_world::ItemActions;
+use action_world::exports::kinora::plugin::actions::{
+    Action as WitAction, Item as WitItem, Outcome as WitOutcome,
+};
 use metadata_world::MetadataProvider;
 use metadata_world::kinora;
 use metadata_world::kinora::plugin::host::{Level, Response};
@@ -45,6 +58,7 @@ use subtitle_world::exports::kinora::plugin::subtitles::{
 
 const MAX_CANDIDATES: usize = 50;
 const MAX_SUBTITLES: usize = 100;
+const MAX_ACTIONS: usize = 10;
 /// The largest subtitle file Kinora accepts from a plugin.
 pub const MAX_SUBTITLE_BYTES: usize = 4 << 20;
 /// The largest component Kinora compiles.
@@ -169,6 +183,52 @@ pub struct SubtitleResult {
     pub name: String,
     pub format: SubtitleFormat,
     pub hearing_impaired: bool,
+}
+
+/// The item an item action plugin is asked about.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionItem {
+    pub kind: String,
+    pub title: String,
+    pub year: Option<u32>,
+    pub parent_title: Option<String>,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    /// (source, id) pairs, e.g. ("imdb", "tt0113277").
+    pub external_ids: Vec<(String, String)>,
+}
+
+impl ActionItem {
+    fn to_wit(&self) -> WitItem {
+        WitItem {
+            kind: self.kind.clone(),
+            title: self.title.clone(),
+            year: self.year,
+            parent_title: self.parent_title.clone(),
+            season: self.season,
+            episode: self.episode,
+            external_ids: self.external_ids.clone(),
+        }
+    }
+}
+
+/// One action a plugin offers for an item.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ItemAction {
+    pub id: String,
+    pub label: String,
+}
+
+/// What an action came to.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum ActionOutcome {
+    /// Show this to the user.
+    Message(String),
+    /// Open this page in the browser once the user agrees (already checked
+    /// by [`check_link`]).
+    OpenUrl(String),
 }
 
 /// Compiles plugins. One per process is enough; it is cheap to clone.
@@ -326,6 +386,9 @@ impl LoadedPlugin {
                 SubtitleProvider::instantiate(&mut store, &self.component, &self.host.linker)
                     .map(drop)
             }
+            PluginKind::ItemActions => {
+                ItemActions::instantiate(&mut store, &self.component, &self.host.linker).map(drop)
+            }
         };
         linked.map_err(|e| call_error(&e))
     }
@@ -350,6 +413,65 @@ impl LoadedPlugin {
             SubtitleProvider::instantiate(&mut store, &self.component, &self.host.linker)
                 .map_err(|e| call_error(&e))?;
         Ok((store, bindings))
+    }
+
+    fn actions(&self) -> Result<(Store<State>, ItemActions)> {
+        if self.manifest.kind != PluginKind::ItemActions {
+            return Err(PluginError::Plugin(
+                "this is not an item action plugin".into(),
+            ));
+        }
+        let mut store = self.store()?;
+        let bindings = ItemActions::instantiate(&mut store, &self.component, &self.host.linker)
+            .map_err(|e| call_error(&e))?;
+        Ok((store, bindings))
+    }
+
+    /// The actions an item action plugin offers for `item`: at most
+    /// [`MAX_ACTIONS`], with short labels.
+    pub async fn item_actions(self: &Arc<Self>, item: ActionItem) -> Result<Vec<ItemAction>> {
+        let this = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let (mut store, bindings) = this.actions()?;
+            let found = bindings
+                .kinora_plugin_actions()
+                .call_actions(&mut store, &item.to_wit())
+                .map_err(|e| call_error(&e))?;
+            Ok(found
+                .into_iter()
+                .filter_map(tidy_action)
+                .take(MAX_ACTIONS)
+                .collect())
+        })
+        .await
+        .map_err(|e| PluginError::Trap(e.to_string()))?
+    }
+
+    /// Carry out an action. A message is cut to a reasonable length; a link
+    /// must be a plain http(s) URL (no user name or password in it), else
+    /// the call fails.
+    pub async fn run_action(
+        self: &Arc<Self>,
+        id: String,
+        item: ActionItem,
+    ) -> Result<ActionOutcome> {
+        let this = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let (mut store, bindings) = this.actions()?;
+            let outcome = bindings
+                .kinora_plugin_actions()
+                .call_run(&mut store, &clip(&id, 200), &item.to_wit())
+                .map_err(|e| call_error(&e))?
+                .map_err(|m| PluginError::Plugin(clip(&m, 500)))?;
+            match outcome {
+                WitOutcome::Message(m) => Ok(ActionOutcome::Message(clip(m.trim(), 2000))),
+                WitOutcome::OpenUrl(u) => check_link(&u)
+                    .map(ActionOutcome::OpenUrl)
+                    .map_err(PluginError::Plugin),
+            }
+        })
+        .await
+        .map_err(|e| PluginError::Trap(e.to_string()))?
     }
 
     /// Ask a subtitle plugin for subtitles, in a fresh instance on a
@@ -503,6 +625,31 @@ impl LoadedPlugin {
             genres: c.genres.iter().take(20).map(|g| clip(g, 100)).collect(),
         }
     }
+}
+
+fn tidy_action(a: WitAction) -> Option<ItemAction> {
+    let label = clip(a.label.trim(), 80).replace('\n', " ");
+    (!label.is_empty() && !a.id.is_empty()).then(|| ItemAction {
+        id: clip(&a.id, 200),
+        label,
+    })
+}
+
+/// A link an action may open: http(s), at most 2000 characters, and no user
+/// name or password (which can make an address look like another site's).
+pub fn check_link(url: &str) -> std::result::Result<String, String> {
+    if url.len() > 2000 {
+        return Err("the plugin's link is too long".into());
+    }
+    let parsed =
+        url::Url::parse(url.trim()).map_err(|e| format!("the plugin's link is not valid: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("the plugin's link is not a web page".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("the plugin's link has a user name in it".into());
+    }
+    Ok(parsed.to_string())
 }
 
 fn tidy_subtitle(s: WitSubtitle) -> Option<SubtitleResult> {

@@ -24,6 +24,8 @@ kinora-network.workspace = true
 kinora-plugins.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
+# Opens a link a plugin action returned, once the user agreed.
+open = "5"
 raw-window-handle = "0.6"
 serde.workspace = true
 serde_json.workspace = true

@@ -16,8 +16,8 @@ Status key:
 | 4. Metadata and organisation | 🟡 (every item built; the 95 % matching target needs a TMDB key to measure) |
 | 5. Network sources | 🟡 (SMB, WebDAV and DLNA built; not yet tried against a Windows share) |
 | 6. Media server | 🟡 (hardware encoders remain) |
-| 7. Plugins | 🟡 (metadata and subtitle plugins built; item actions remain) |
-| 8. Polish and release | 🟡 (started: Swedish, accessibility, large libraries, user guide) |
+| 7. Plugins | ✅ (metadata, subtitle and item action plugins; per-plugin settings, a catalogue and signing are not planned yet) |
+| 8. Polish and release | 🟡 (started: Swedish, accessibility, large libraries with windowed grids, user guide, tests on Windows and macOS in CI) |
 
 ## Phase 1: Foundation ✅
 
@@ -117,14 +117,14 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - **Tests so far:** `kinora-server` API and transcoding tests over HTTP (see TD-14), `kinora-db` tests for accounts, sessions and per-user state, the desktop client against a real server, and the real app signing in, browsing and playing from a server.
 - **Acceptance:** API tests (**done for the parts built**); transcoding tests on generated media (**done**: encode, copy, a real HLS client); a security review of the auth flows before LAN mode is enabled (**done**: an independent review found 2 high, 2 medium and 4 low issues, all fixed and tested; remaining minor points are listed in TD-14).
 
-## Phase 7: Plugins 🟡
+## Phase 7: Plugins ✅
 
 - [x] wasmtime host for WebAssembly components (WIT interfaces), with no ambient access: no WASI is linked; network only through a host call limited to granted hosts ([TD-13](TECHNICAL_DECISIONS.md#td-13-plugins-phase-7-first-part-built))
 - [x] Manifest with declared permissions; an install dialog that shows them (nothing granted until ticked); permissions stored in `plugins.granted_permissions`; per-host network allow-lists
-- [ ] Extension points: metadata providers (**done**: "Fix match" and automatic matching of films and shows), subtitle providers (**done**: "Find subtitles…" in the player), item actions
+- [x] Extension points: metadata providers ("Fix match" and automatic matching of films and shows), subtitle providers ("Find subtitles…" in the player, loaded again on later plays), item actions ("Plugin actions" on a title's page; links open only after the user agrees)
 - [x] Resource limits (fuel, memory, requests, response size) and crash isolation (a fresh instance per call; traps end only that call)
 - [x] An example plugin (`plugins/tvmaze-example`) and plugin developer documentation ([docs/PLUGINS.md](docs/PLUGINS.md))
-- **Tests so far:** the host against a real test component (limits, sandbox, network grants), the example plugin, stored grants, and the real-app E2E run (install, "Fix match", turn off, remove).
+- **Tests:** the host against real test components (limits, sandbox, network grants, subtitles checked, actions tidied and links checked), the example plugin, stored grants, and the real-app E2E run (install, "Fix match", turn off, remove; a subtitle found, loaded and loaded again; item actions with a message and a link opened only after agreeing).
 
 ## Phase 8: Polish and release 🟡
 

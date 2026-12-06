@@ -101,7 +101,8 @@ cargo install tauri-driver --locked
 cargo build -p kinora                 # debug build loads the UI from the dev server
 npm run dev &                         # Vite on :1420
 E=$(mktemp -d) && e2e/make-fixtures.sh "$E"
-KINORA_DATA_DIR="$E/data" xvfb-run -a tauri-driver &
+# $E/bin holds a stand-in xdg-open that records links instead of opening them
+PATH="$E/bin:$PATH" KINORA_DATA_DIR="$E/data" xvfb-run -a tauri-driver &
 node e2e/library.mjs "$E"             # exits non-zero and prints FAIL: lines on failure
 ```
 

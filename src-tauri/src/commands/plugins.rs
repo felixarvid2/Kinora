@@ -140,3 +140,57 @@ pub async fn load_plugin_subtitle(
     }
     Ok(path)
 }
+
+/// An item as item action plugins see it.
+async fn action_item(state: &AppState, item_id: i64) -> CommandResult<kinora_plugins::ActionItem> {
+    let detail = state.db.item_detail(item_id).await?;
+    let s = &detail.summary;
+    let number = |n: Option<i64>| n.and_then(|n| u32::try_from(n).ok());
+    Ok(kinora_plugins::ActionItem {
+        kind: s.kind.clone(),
+        title: s.title.clone(),
+        year: number(s.year),
+        parent_title: s.parent_title.clone(),
+        season: number(s.season_number),
+        episode: number(s.episode_number),
+        external_ids: detail
+            .external_ids
+            .iter()
+            .map(|e| (e.provider.clone(), e.external_id.clone()))
+            .collect(),
+    })
+}
+
+/// The actions running item action plugins offer for an item.
+#[tauri::command]
+pub async fn plugin_item_actions(
+    state: State<'_, AppState>,
+    plugins: State<'_, Arc<PluginService>>,
+    item_id: i64,
+) -> CommandResult<Vec<crate::plugins::PluginAction>> {
+    let item = action_item(&state, item_id).await?;
+    Ok(plugins.item_actions(item_id, &item).await)
+}
+
+/// Carry out an action a plugin offered for an item: a message to show, or
+/// a link the user is asked about before it opens.
+#[tauri::command]
+pub async fn run_plugin_item_action(
+    state: State<'_, AppState>,
+    plugins: State<'_, Arc<PluginService>>,
+    plugin: String,
+    id: String,
+    item_id: i64,
+) -> CommandResult<kinora_plugins::ActionOutcome> {
+    let item = action_item(&state, item_id).await?;
+    plugins.run_item_action(&plugin, &id, item_id, item).await
+}
+
+/// Open a link a plugin action returned, after the user agreed.
+#[tauri::command]
+pub async fn open_plugin_link(
+    plugins: State<'_, Arc<PluginService>>,
+    url: String,
+) -> CommandResult<()> {
+    plugins.open_link(&url)
+}

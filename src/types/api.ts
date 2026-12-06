@@ -647,7 +647,7 @@ export interface PluginManifest {
   permissions: { network: string[] };
 }
 
-export type PluginKind = "metadata-provider" | "subtitle-provider";
+export type PluginKind = "metadata-provider" | "subtitle-provider" | "item-actions";
 
 /** What is playing, as a subtitle plugin search. */
 export interface SubtitleQuery {
@@ -660,6 +660,17 @@ export interface SubtitleQuery {
 }
 
 /** A subtitle a plugin found. */
+/** An action an item action plugin offers for an item. */
+export interface PluginAction {
+  plugin: string;
+  pluginName: string;
+  id: string;
+  label: string;
+}
+
+/** What a plugin action came to; a link is opened only once the user agrees. */
+export type ActionOutcome = { type: "message"; value: string } | { type: "openUrl"; value: string };
+
 export interface PluginSubtitle {
   plugin: string;
   pluginName: string;

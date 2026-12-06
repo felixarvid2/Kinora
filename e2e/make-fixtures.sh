@@ -70,3 +70,25 @@ network = ["127.0.0.1:18691"]
 TOML
 printf '1\n00:00:00,000 --> 00:00:30,000\nKinora test subtitle\n' > "$dir/subs/good.srt"
 printf '<html><body>Not found</body></html>' > "$dir/subs/page.srt"
+# An item action plugin (crates/kinora-plugins/tests/action-guest), with no
+# permissions at all.
+cargo build -q --release --target wasm32-unknown-unknown --manifest-path "$root/crates/kinora-plugins/tests/action-guest/Cargo.toml" --target-dir "$root/target/plugin-guests"
+mkdir -p "$dir/actionplugin"
+(cd "$root" && cargo run -q -p kinora-plugins --example pack -- target/plugin-guests/wasm32-unknown-unknown/release/kinora_test_action_guest.wasm "$dir/actionplugin/plugin.wasm")
+cat > "$dir/actionplugin/kinora-plugin.toml" <<'TOML'
+id = "org.kinora.e2e-actions"
+name = "Test actions"
+version = "1.0.0"
+description = "Offers a link, a message and actions that misbehave."
+author = "Kinora tests"
+api = "0.1"
+kind = "item-actions"
+component = "plugin.wasm"
+TOML
+# Stands in for the browser: records the links Kinora asks it to open.
+mkdir -p "$dir/bin"
+cat > "$dir/bin/xdg-open" <<SH
+#!/bin/sh
+printf '%s\n' "\$1" >> "$dir/opened.txt"
+SH
+chmod +x "$dir/bin/xdg-open"

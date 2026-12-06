@@ -103,3 +103,48 @@ world subtitle-provider {
     import host;
     export subtitles;
 }
+
+interface actions {
+    /// The item on the page an action is offered on.
+    record item {
+        /// `movie`, `show`, `season`, `episode`, `album`, `artist`, `track`
+        /// or `video`.
+        kind: string,
+        title: string,
+        year: option<u32>,
+        /// The show's or artist's title, for a season, episode or track.
+        parent-title: option<string>,
+        season: option<u32>,
+        episode: option<u32>,
+        /// The item's ids at metadata sources, as (source, id), e.g.
+        /// (`imdb`, `tt0113277`) or (`tmdb`, `949`).
+        external-ids: list<tuple<string, string>>,
+    }
+
+    /// An action shown in the item page's menu.
+    record action {
+        /// The plugin's own id for it, passed back to `run`.
+        id: string,
+        /// What the menu shows, e.g. "Open on Example Wiki".
+        label: string,
+    }
+
+    variant outcome {
+        /// A short message to show the user.
+        message(string),
+        /// An http(s) page to open in the user's browser. Kinora shows the
+        /// address and opens it only if the user agrees.
+        open-url(string),
+    }
+
+    /// The actions this plugin offers for `item` (none is fine).
+    actions: func(item: item) -> list<action>;
+
+    /// Carry out one of the actions `actions` offered for `item`.
+    run: func(id: string, item: item) -> result<outcome, string>;
+}
+
+world item-actions {
+    import host;
+    export actions;
+}

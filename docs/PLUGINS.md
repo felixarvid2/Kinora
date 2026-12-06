@@ -41,6 +41,7 @@ has a fuel budget (roughly two billion WebAssembly instructions), one linear
 memory of at most 64 MiB and 30 s of wall-clock time. It may write 500 log
 lines (256 KiB in all) and pass the host at most 1 MiB at a time. Going past
 any of these, or panicking, ends that call with an error and nothing else.
+Item actions get at most 15 s.
 "Fix match" waits at most 30 s for a plugin.
 
 ## Subtitle plugins
@@ -64,6 +65,31 @@ when it is at most 4 MiB and looks like its format; text that is not UTF-8
 is read as Windows-1252. A loaded subtitle is remembered for that file and
 loaded again whenever it plays, without asking the plugin again.
 
+## Item action plugins
+
+A plugin with `kind = "item-actions"` targets the `item-actions` world and
+exports `actions`:
+
+- `actions(item)`: the actions you offer for an item, shown in the
+  **Plugin actions** menu on its page. The item has its kind, title, year,
+  the show's or artist's title, season and episode numbers, and its ids at
+  metadata sources as `(source, id)` pairs, e.g. `("imdb", "tt0113277")`.
+  Return an empty list when you have nothing for it. Kinora shows at most
+  10 actions per plugin and drops those without an id or a label; labels
+  are cut to 80 characters.
+- `run(id, item)`: carry one out. Return `message(text)` to show the user a
+  short text (at most 2000 characters, control characters removed), or
+  `open-url(url)` to suggest a web page.
+
+Kinora never opens a page on its own: it shows the full address and opens
+it in the browser only when the user chooses **Open link**. The address
+must be `http` or `https` with no user name or password in it (which can
+make one site's address look like another's); anything else ends the call
+with an error. Kinora runs only an action the plugin offered for that item,
+and opens only a link an action has just returned, once. An action plugin
+needs no permissions to offer links; ask for network hosts only if `run`
+itself must fetch something.
+
 ## What Kinora does with results
 
 Kinora tidies what a metadata plugin returns: at most 50 candidates, text cut to a
@@ -82,7 +108,7 @@ version = "0.1.0"
 description = "Finds films on example.org."   # up to 500 characters
 author = "You"                  # up to 100 characters
 api = "0.1"                     # the WIT package version this targets
-kind = "metadata-provider"
+kind = "metadata-provider"     # or "subtitle-provider", "item-actions"
 component = "plugin.wasm"       # a .wasm file name beside the manifest
 
 [permissions]

@@ -32,4 +32,8 @@ export default {
   "Subtitle plugins are asked from “{item}” in the player's subtitle menu.":
     "Undertexttillägg frågas från ”{item}” i spelarens undertextmeny.",
   "Find subtitles…": "Hitta undertexter…",
+  "Item actions": "Objektåtgärder",
+  "Item action plugins add actions to the {button} menu on a title's page.":
+    "Tillägg för objektåtgärder lägger till åtgärder i menyn {button} på en titels sida.",
+  "Plugin actions": "Tilläggsåtgärder",
 };

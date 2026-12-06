@@ -9,8 +9,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use kinora_plugins::{
-    Limits, MediaKind, Permission, PluginError, PluginHost, SearchQuery, SubtitleFormat,
-    SubtitleQuery,
+    ActionItem, ActionOutcome, Limits, MediaKind, Permission, PluginError, PluginHost, SearchQuery,
+    SubtitleFormat, SubtitleQuery, check_link,
 };
 
 fn target_dir() -> PathBuf {
@@ -681,4 +681,106 @@ async fn responses_up_to_the_body_limit_reach_the_plugin() {
         .await
         .unwrap();
     assert!(found[0].overview.as_deref().unwrap().starts_with("200 "));
+}
+
+fn action_guest() -> &'static [u8] {
+    static GUEST: OnceLock<Vec<u8>> = OnceLock::new();
+    GUEST.get_or_init(|| {
+        build(
+            "tests/action-guest",
+            "kinora_test_action_guest",
+            "wasm32-unknown-unknown",
+        )
+    })
+}
+
+fn heat() -> ActionItem {
+    ActionItem {
+        kind: "movie".into(),
+        title: "Heat (Director's cut)".into(),
+        year: Some(1995),
+        external_ids: vec![("imdb".into(), "tt0113277".into())],
+        ..ActionItem::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn item_action_plugins_offer_checked_actions() {
+    let host = PluginHost::new(limits()).unwrap();
+    let dir = plugin_dir_of("item-actions", action_guest(), &[]);
+    let plugin = Arc::new(host.load(dir.path(), &[]).unwrap());
+
+    // Actions without an id or a label are dropped.
+    let offered = plugin.item_actions(heat()).await.unwrap();
+    let ids: Vec<&str> = offered.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["wiki", "info", "bad-link", "user-link", "fail"]);
+    assert_eq!(offered[0].label, "Open on Example Wiki");
+    // At most ten, and none when the plugin has nothing for the item.
+    let many = ActionItem {
+        title: "many".into(),
+        ..heat()
+    };
+    assert_eq!(plugin.item_actions(many).await.unwrap().len(), 10);
+    let show = ActionItem {
+        kind: "show".into(),
+        ..heat()
+    };
+    assert!(plugin.item_actions(show).await.unwrap().is_empty());
+
+    // The item reaches the plugin; links come back checked.
+    assert_eq!(
+        plugin.run_action("wiki".into(), heat()).await.unwrap(),
+        ActionOutcome::OpenUrl(
+            "https://wiki.example.org/Heat__Director_s_cut_?imdb=tt0113277".into()
+        )
+    );
+    // Control characters are taken out of messages.
+    assert_eq!(
+        plugin.run_action("info".into(), heat()).await.unwrap(),
+        ActionOutcome::Message("Heat (Director's cut) is a movie from 1995".into())
+    );
+    let bad = plugin
+        .run_action("bad-link".into(), heat())
+        .await
+        .unwrap_err();
+    assert!(bad.to_string().contains("not a web page"), "{bad}");
+    let user = plugin
+        .run_action("user-link".into(), heat())
+        .await
+        .unwrap_err();
+    assert!(user.to_string().contains("user name"), "{user}");
+    let failed = plugin.run_action("fail".into(), heat()).await.unwrap_err();
+    assert!(matches!(failed, PluginError::Plugin(m) if m == "this action always fails"));
+
+    // An action plugin is not asked for metadata or subtitles, nor a
+    // metadata plugin for actions.
+    assert!(plugin.search(query("Heat")).await.is_err());
+    assert!(
+        plugin
+            .search_subtitles(SubtitleQuery::default())
+            .await
+            .is_err()
+    );
+    let meta_dir = plugin_dir(guest(), &[]);
+    let meta = Arc::new(host.load(meta_dir.path(), &[]).unwrap());
+    assert!(meta.item_actions(heat()).await.is_err());
+}
+
+#[test]
+fn only_plain_web_links_are_opened() {
+    assert_eq!(
+        check_link("https://example.org/a b").unwrap(),
+        "https://example.org/a%20b"
+    );
+    for bad in [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "kinora://x",
+        "https://user:pw@example.org/",
+        "https://example.org@evil.example/",
+        "not a url",
+    ] {
+        assert!(check_link(bad).is_err(), "{bad}");
+    }
+    assert!(check_link(&format!("https://example.org/{}", "a".repeat(2000))).is_err());
 }

@@ -185,7 +185,10 @@ match**, and they are asked during automatic matching when Kinora's own
 sources find nothing. *Subtitle plugins* find subtitles for what is
 playing: choose **Find subtitles…** in the player's subtitle menu, check the
 title, and load one of the results. A subtitle you load is remembered and
-loaded again the next time that file plays.
+loaded again the next time that file plays. *Item action plugins* add
+actions to the **Plugin actions** menu on a title's page. An action can show
+you a message or suggest a web page: Kinora shows the address first and
+opens it in your browser only if you choose **Open link**.
 
 To install a plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants

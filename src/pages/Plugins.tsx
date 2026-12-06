@@ -13,7 +13,7 @@ import { t } from "@/i18n";
 /** A permission string as a sentence for the install dialog. */
 /** What a plugin does, in a word or two. */
 function kindLabel(kind: PluginKind): string {
-  return kind === "subtitle-provider" ? t("Subtitles") : t("Metadata");
+  return kind === "subtitle-provider" ? t("Subtitles") : kind === "item-actions" ? t("Item actions") : t("Metadata");
 }
 
 export function describePermission(p: string): string {
@@ -71,7 +71,8 @@ export function PluginsPage() {
       <p className="mb-6 max-w-2xl text-sm leading-relaxed text-muted">
         {t("Plugins are sandboxed WebAssembly components. They cannot read or write your files, and they reach only the network hosts you allow when installing them.")}{" "}
         {t("Metadata plugins add their results to “{button}”.", { button: t("Fix match") })}{" "}
-        {t("Subtitle plugins are asked from “{item}” in the player's subtitle menu.", { item: t("Find subtitles…") })}
+        {t("Subtitle plugins are asked from “{item}” in the player's subtitle menu.", { item: t("Find subtitles…") })}{" "}
+        {t("Item action plugins add actions to the {button} menu on a title's page.", { button: t("Plugin actions") })}
       </p>
       {plugins && plugins.length === 0 && (
         <EmptyState icon={Puzzle} title={t("No plugins installed")} action={install}>
