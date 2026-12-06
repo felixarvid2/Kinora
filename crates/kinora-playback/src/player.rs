@@ -38,6 +38,9 @@ pub struct LoadOptions {
     /// The title to show and record instead of the one mpv finds (a DLNA
     /// file's URL says nothing about it).
     pub title: Option<String>,
+    /// Extra HTTP headers for this file only (`Name: value`), such as a
+    /// Kinora server's `Authorization`. Cleared for the next file.
+    pub http_headers: Vec<String>,
 }
 
 /// Picture adjustments and simple video filters.
@@ -161,6 +164,17 @@ impl Player {
         if location.trim().is_empty() {
             return Err(PlaybackError::Invalid("empty location".into()));
         }
+        // A string list: entries are comma-separated, so a value with a
+        // comma in it cannot be passed and is refused.
+        if options
+            .http_headers
+            .iter()
+            .any(|h| h.contains([',', '\r', '\n']))
+        {
+            return Err(PlaybackError::Invalid(
+                "an HTTP header may not contain a comma or line break".into(),
+            ));
+        }
         self.ensure_alive()?;
         let start = options
             .start
@@ -169,6 +183,10 @@ impl Player {
         self.set("start", start.as_str())?;
         self.set("pause", options.paused)?;
         self.set("force-media-title", options.title.as_deref().unwrap_or(""))?;
+        self.set(
+            "http-header-fields",
+            options.http_headers.join(",").as_str(),
+        )?;
         let target = options
             .stream_url
             .clone()

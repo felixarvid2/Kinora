@@ -233,6 +233,10 @@ impl PlaybackService {
         }
         options.stream_url = stream_url;
         options.title = title;
+        options.http_headers = app
+            .state::<crate::remote::RemoteService>()
+            .headers_for(&state.db, &location)
+            .await?;
         let start = options.start.unwrap_or(0.0);
 
         let dead = {
@@ -461,6 +465,12 @@ async fn finish(
     if let Err(e) = result {
         tracing::warn!(error = %e, "could not update resume point");
     }
+    // A Kinora server's item: the server keeps its own resume point.
+    if completed || (reason != EndReason::Error && position > 0.0) {
+        app.state::<crate::remote::RemoteService>()
+            .report(db, location, position, duration, completed)
+            .await;
+    }
     if let Some(id) = session.and_then(|s| s.history_id) {
         let ms = (position * 1000.0) as i64;
         let title = snapshot_title.as_deref();
@@ -484,6 +494,15 @@ async fn save_position(app: &AppHandle, location: &str, snapshot: &PlaybackSnaps
     if let Err(e) = save_position_with(&state.db, location, snapshot).await {
         tracing::warn!(error = %e, "could not save resume point");
     }
+    app.state::<crate::remote::RemoteService>()
+        .report(
+            &state.db,
+            location,
+            snapshot.position,
+            snapshot.duration,
+            false,
+        )
+        .await;
 }
 
 async fn save_position_with(

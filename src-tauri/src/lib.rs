@@ -8,6 +8,7 @@ mod library;
 mod metadata;
 mod network;
 mod playback;
+mod remote;
 mod state;
 
 use kinora_core::{AppPaths, logging};
@@ -44,6 +45,7 @@ pub fn run() {
             app.manage(metadata);
             app.manage(network);
             app.manage(dlna::MediaServers::default());
+            app.manage(remote::RemoteService::default());
             app.manage(playback::PlaybackService::new());
             app.manage(library::LibraryService::default());
             start_library(app.handle().clone());

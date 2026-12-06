@@ -9,6 +9,7 @@ mod metadata;
 mod network;
 mod playback;
 mod queue;
+mod remote;
 mod settings;
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
@@ -77,6 +78,14 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         network::browse_network,
         network::media_servers,
         network::browse_media_server,
+        remote::remote_servers,
+        remote::add_remote_server,
+        remote::sign_in_remote_server,
+        remote::remove_remote_server,
+        remote::remote_libraries,
+        remote::remote_items,
+        remote::remote_item,
+        remote::play_remote,
         queue::play_item,
         queue::play_version,
         queue::play_items,

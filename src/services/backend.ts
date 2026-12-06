@@ -37,6 +37,9 @@ import type {
   PlaylistView,
   QueueCommand,
   QueueView,
+  RemoteLibrary,
+  RemoteListing,
+  RemoteServer,
 } from "@/types/api";
 import { mockCall, mockListen } from "./mock";
 
@@ -165,6 +168,16 @@ export const backend = {
   /** DLNA servers on the local network; searches the first time and when `refresh`. */
   mediaServers: (refresh = false) => call<MediaServer[]>("media_servers", { refresh }),
   browseMediaServer: (location: string, id = "0") => call<MediaServerListing>("browse_media_server", { location, id }),
+  /** Kinora servers this app is signed in to. */
+  remoteServers: () => call<RemoteServer[]>("remote_servers"),
+  addRemoteServer: (name: string, address: string, username: string, password: string) =>
+    call<RemoteServer>("add_remote_server", { name, address, username, password }),
+  signInRemoteServer: (id: number, password: string) => call<RemoteServer>("sign_in_remote_server", { id, password }),
+  removeRemoteServer: (id: number) => call<void>("remove_remote_server", { id }),
+  remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),
+  remoteItems: (id: number, query: ItemQuery) => call<RemoteListing>("remote_items", { id, query }),
+  remoteItem: (id: number, item: number) => call<ItemSummary>("remote_item", { id, item }),
+  playRemote: (id: number, items: number[], start = 0, titles?: string[]) => call<OpenResult>("play_remote", { id, items, start, titles }),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),

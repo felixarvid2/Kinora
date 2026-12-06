@@ -403,6 +403,85 @@ try {
     await invoke("remove_network_source", { id: davId });
   }
 
+  // Kinora server (when target/debug/kinora-server is built): the server
+  // runs over this app's own data folder, the app signs in to it through
+  // the Network page, browses its films with posters and plays one over
+  // HTTP with the token, and progress lands on the server.
+  const SERVER_BIN = new URL("../target/debug/kinora-server", import.meta.url).pathname;
+  const fs0 = await import("node:fs");
+  if (fs0.existsSync(SERVER_BIN)) {
+    const { spawn, spawnSync } = await import("node:child_process");
+    const pass = "e2e server password";
+    const add = spawnSync(SERVER_BIN, ["--data-dir", `${E}/data`, "add-user", "e2e", "--password-stdin"], { input: `${pass}\n` });
+    results.serverUser = add.status;
+    const server = spawn(SERVER_BIN, ["--data-dir", `${E}/data`, "serve", "--bind", "127.0.0.1:18686"], { stdio: "ignore" });
+    try {
+      for (let i = 0; i < 40; i++) {
+        if (await fetch("http://127.0.0.1:18686/api/health").then((r) => r.ok, () => false)) break;
+        await sleep(250);
+      }
+      await go("#/network");
+      const click = (sel, txt) => exec(`const b=[...document.querySelectorAll(arguments[0])].find(b=>b.innerText.trim()===arguments[1]); if (b) b.click(); arguments[2](!!b)`, [sel, txt]);
+      const fill = (label, value) => exec(`const i=document.querySelector('dialog[open] input[aria-label="'+arguments[0]+'"]'); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set; set.call(i, arguments[1]); i.dispatchEvent(new Event("input",{bubbles:true})); arguments[2]()`, [label, value]);
+      await click("main button", "Add server");
+      await sleep(400);
+      await fill("Server address", "127.0.0.1:18686");
+      await fill("Server name", "E2E server");
+      await fill("User name", "e2e");
+      await fill("Password", "wrong password");
+      await click("dialog[open] button", "Sign in");
+      await sleep(1500);
+      results.serverWrong = await exec(`const a=document.querySelector('dialog[open] [role="alert"]'); arguments[0](a ? a.innerText : "")`);
+      await fill("Password", pass);
+      await click("dialog[open] button", "Sign in");
+      for (let i = 0; i < 20; i++) {
+        await sleep(400);
+        if ((await exec(`arguments[0](location.hash)`)).startsWith("#/remote/")) break;
+      }
+      results.serverHash = await exec(`arguments[0](location.hash)`);
+      for (let i = 0; i < 30; i++) {
+        results.serverText = await text();
+        if (/Harbour Lights/.test(results.serverText)) break;
+        await sleep(400);
+      }
+      await sleep(800);
+      results.serverPosters = await exec(`arguments[0]([...document.querySelectorAll("main img")].map(i => ({src: decodeURIComponent(i.src).split("/").slice(-4).join("/"), ok: i.complete && i.naturalWidth > 0})))`);
+      await shot("server-browse");
+      // The show opens to its seasons.
+      await exec(`const c=[...document.querySelectorAll('main [aria-label="Kinora servers"], main button')].find(b=>b.innerText.trim()==="TV"); if (c) c.click(); arguments[0]()`);
+      await sleep(1500);
+      results.serverTvText = await text();
+      const servers = (await invoke("remote_servers", {})).ok ?? [];
+      results.serverSaved = servers.map((x) => `${x.name}|${x.url}|${x.username}`);
+      const remoteId = servers[0]?.id;
+      // Play the film from its card.
+      await go(`#/remote/${remoteId}`);
+      await sleep(1500);
+      results.serverPlayClicked = await exec(`const b=[...document.querySelectorAll('main button[aria-label^="Play Harbour Lights"]')][0]; if (b) b.click(); arguments[0](!!b)`);
+      for (let i = 0; i < 30; i++) {
+        results.serverPlayer = (await invoke("player_state", {})).ok;
+        if (results.serverPlayer?.duration && results.serverPlayer.position > 0.3) break;
+        await sleep(300);
+      }
+      await shot("server-player");
+      await invoke("player_command", { command: { type: "seek_to", seconds: (results.serverPlayer?.duration ?? 8) * 0.5 } });
+      await sleep(1500);
+      await invoke("player_command", { command: { type: "stop" } });
+      await sleep(2000);
+      // The server's own view of the item, with the app's token.
+      const item = Number(/\/api\/items\/(\d+)\/stream$/.exec(results.serverPlayer?.location ?? "")?.[1]);
+      results.serverItem = (await invoke("remote_item", { id: remoteId, item })).ok;
+      results.serverAnon = await fetch(`http://127.0.0.1:18686/api/items/${item}/stream`).then((r) => r.status, (e) => String(e));
+      const walk = (d) => fs0.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+      results.serverPasswordInFiles = walk(`${E}/data`).filter((f) => fs0.readFileSync(f).includes(Buffer.from(pass)));
+      await invoke("remove_remote_server", { id: remoteId });
+      results.serverAfterRemove = (await invoke("remote_servers", {})).ok?.length;
+      results.serverCacheLeft = fs0.existsSync(`${E}/data/cache/remote/${remoteId}`);
+    } finally {
+      server.kill();
+    }
+  }
+
   // DLNA (when a test server runs, see scripts/dlna-test-server.sh): the
   // Network page finds it, its folders are browsed, and a file plays under
   // the server's title and resumes by its URL.
@@ -531,6 +610,22 @@ if (process.env.KINORA_TEST_DAV) {
   if (results.davFolder !== `${dav}/Movies`) fail("the WebDAV folder was not added to a library");
   if (results.davItems?.length !== 2 || !results.davItems.some((i) => /^Harbour Lights\|false\|cache\/artwork\/local\|/.test(i)) || !results.davItems.some((i) => /^Paper Satellites\|false\|.*\|true$/.test(i))) fail(`the WebDAV library is wrong: ${results.davItems}`);
   if (results.davPasswordInFiles?.length !== 0) fail(`the WebDAV password was written to ${results.davPasswordInFiles}`);
+}
+if (results.serverUser !== undefined) {
+  if (results.serverUser !== 0) fail("kinora-server add-user failed");
+  if (!/no longer accepts|refused|wrong/i.test(results.serverWrong ?? "")) fail(`a wrong server password was not reported: ${results.serverWrong}`);
+  if (!/^#\/remote\/\d+/.test(results.serverHash ?? "")) fail("signing in did not open the server page");
+  if (results.serverSaved?.join() !== "E2E server|http://127.0.0.1:18686|e2e") fail(`the server was not saved: ${results.serverSaved}`);
+  if (!/Movies[\s\S]*Harbour Lights[\s\S]*Paper Satellites/.test(results.serverText ?? "")) fail("the server's film library was not listed");
+  if (!results.serverPosters?.some((p) => /^cache\/remote\/\d+\//.test(p.src) && p.ok)) fail(`no cached server poster was shown: ${JSON.stringify(results.serverPosters)}`);
+  if (!/Northern Lights/.test(results.serverTvText ?? "")) fail("the server's TV library was not listed");
+  if (!results.serverPlayClicked) fail("the play button on the server's film was not found");
+  if (!/^http:\/\/127\.0\.0\.1:18686\/api\/items\/\d+\/stream$/.test(results.serverPlayer?.location ?? "") || !(results.serverPlayer?.position > 0)) fail(`a film from the server did not play: ${results.serverPlayer?.location}`);
+  if (results.serverPlayer?.mediaTitle !== "Harbour Lights") fail(`the player did not show the server's title: ${results.serverPlayer?.mediaTitle}`);
+  if (!(results.serverItem?.positionMs > 0)) fail(`progress did not reach the server: ${JSON.stringify(results.serverItem?.positionMs)}`);
+  if (results.serverAnon !== 401) fail(`the server streamed without a token: ${results.serverAnon}`);
+  if (results.serverPasswordInFiles?.length !== 0) fail(`the server password was written to ${results.serverPasswordInFiles}`);
+  if (results.serverAfterRemove !== 0 || results.serverCacheLeft) fail("removing the server left it or its posters behind");
 }
 if (process.env.KINORA_TEST_DLNA) {
   if (!results.dlnaFound) fail("the Network page did not find the DLNA server");

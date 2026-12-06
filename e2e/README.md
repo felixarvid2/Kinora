@@ -35,6 +35,13 @@ then checks through the UI that these work:
   wrong password is reported, the share is browsed, a file plays and resumes
   by its `http://` address, a folder added to a new library is scanned, the
   password is nowhere in the data folder, and the location is removed.
+- a Kinora server, when `target/debug/kinora-server` is built: the test
+  adds an account and starts the server over the app's own data folder on
+  127.0.0.1:18686, then signs in through the Network page (a wrong password
+  first), checks the films with cached posters and the TV library, plays a
+  film over HTTP with the token, checks the position reached the server and
+  that the stream refuses a request without a token, that the password is
+  nowhere in the data folder, and removes the server
 - DLNA media servers, when `KINORA_TEST_DLNA` is set and a server such as
   the one `scripts/dlna-test-server.sh` starts is running over the fixture
   media: the Network page finds it, its folders open, a film plays queued

@@ -76,10 +76,13 @@ function Badges({ item }: { item: ItemSummary }) {
   );
 }
 
-export function PosterCard({ item, shape, onPlay }: { item: ItemSummary; shape?: ArtShape; onPlay?: (item: ItemSummary) => void }) {
+/** Where a card leads; local items open their detail page. */
+export type LinkFor = (item: ItemSummary) => string;
+
+export function PosterCard({ item, shape, onPlay, linkFor }: { item: ItemSummary; shape?: ArtShape; onPlay?: (item: ItemSummary) => void; linkFor?: LinkFor }) {
   return (
     <div className="group min-w-0">
-      <Link to={`/item/${item.id}`} className="block rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+      <Link to={linkFor ? linkFor(item) : `/item/${item.id}`} className="block rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
         <Artwork
           item={item}
           shape={shape}
@@ -109,12 +112,12 @@ export function PosterCard({ item, shape, onPlay }: { item: ItemSummary; shape?:
 
 const MIN_WIDTH: Record<ArtShape, string> = { poster: "150px", square: "160px", wide: "240px" };
 
-export function MediaGrid({ items, shape, onPlay }: { items: ItemSummary[]; shape?: ArtShape; onPlay?: (item: ItemSummary) => void }) {
+export function MediaGrid({ items, shape, onPlay, linkFor }: { items: ItemSummary[]; shape?: ArtShape; onPlay?: (item: ItemSummary) => void; linkFor?: LinkFor }) {
   const s = shape ?? (items[0] ? artShape(items[0].kind) : "poster");
   return (
     <div className="grid gap-x-5 gap-y-7" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${MIN_WIDTH[s]}, 1fr))` }}>
       {items.map((i) => (
-        <PosterCard key={i.id} item={i} shape={s} onPlay={onPlay} />
+        <PosterCard key={i.id} item={i} shape={s} onPlay={onPlay} linkFor={linkFor} />
       ))}
     </div>
   );

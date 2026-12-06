@@ -31,5 +31,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+kinora-server.workspace = true
+sqlx.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

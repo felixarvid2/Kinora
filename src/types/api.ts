@@ -248,6 +248,30 @@ export interface MediaServerListing {
   entries: MediaServerEntry[];
 }
 
+/** A Kinora server the app is signed in to (the token is in the keychain). */
+export interface RemoteServer {
+  id: number;
+  name: string;
+  /** `http(s)://host[:port]` */
+  url: string;
+  username: string;
+  createdAt: number;
+}
+
+/** A library on a Kinora server; folders are only shown to its admins. */
+export interface RemoteLibrary {
+  id: number;
+  name: string;
+  kind: LibraryKind;
+  folders?: string[] | null;
+}
+
+export interface RemoteListing {
+  server: RemoteServer;
+  /** The server's items; posters point at local copies. */
+  items: ItemSummary[];
+}
+
 export interface HistoryEntry {
   id: number;
   location: string;

@@ -55,3 +55,39 @@ describe("parseTrail", () => {
     expect(parseTrail('[["1"],["2","b"],[3,"c"]]')).toEqual([["2", "b"]]);
   });
 });
+
+describe("Kinora servers", () => {
+  beforeEach(() => resetMock());
+
+  it("builds the server's queries", async () => {
+    const { remoteQuery, topKinds, needsSignIn } = await import("./RemoteServer");
+    expect(topKinds("tv")).toEqual(["show"]);
+    expect(topKinds("music")).toEqual(["album"]);
+    expect(topKinds("home_videos")).toEqual(["movie", "video"]);
+    const films = { id: 3, name: "Films", kind: "movies" as const };
+    expect(remoteQuery(films, null, "")).toEqual({ sort: "title", limit: 500, libraryId: 3, kinds: ["movie", "video"] });
+    expect(remoteQuery(films, null, " orchard ")).toEqual({ sort: "title", limit: 500, libraryId: 3, search: "orchard" });
+    expect(remoteQuery(films, { id: 9, kind: "season" }, "x")).toEqual({ parentId: 9, sort: "number", limit: 500 });
+    expect(remoteQuery(null, { id: 4, kind: "artist" }, "")).toMatchObject({ sort: "year" });
+    expect(needsSignIn("Studio no longer accepts this sign-in; sign in again")).toBe(true);
+    expect(needsSignIn("the server cannot be reached")).toBe(false);
+  });
+
+  it("signs in, browses, plays and removes a server in the mock", async () => {
+    await expect(mockCall("add_remote_server", { name: "", address: "studio.local:8686", username: "demo", password: "nope" })).rejects.toMatchObject({ kind: "invalid" });
+    await expect(mockCall("add_remote_server", { name: "", address: "http://demo:x@studio.local:8686", username: "demo", password: "preview" })).rejects.toMatchObject({ kind: "invalid" });
+    const s = await mockCall<{ id: number; url: string; name: string }>("add_remote_server", { name: "", address: "studio.local:8686/", username: "demo", password: "preview" });
+    expect(s.url).toBe("http://studio.local:8686");
+    expect(s.name).toBe("studio.local:8686");
+    const libs = await mockCall<{ id: number; kind: string }[]>("remote_libraries", { id: s.id });
+    expect(libs.map((l) => l.kind)).toEqual(["movies", "tv"]);
+    const seasons = await mockCall<{ items: { id: number; kind: string }[] }>("remote_items", { id: s.id, query: { parentId: 201, sort: "number" } });
+    expect(seasons.items.map((i) => i.kind)).toEqual(["season"]);
+    await mockCall("play_remote", { id: s.id, items: [203, 204], start: 1, titles: ["The Ferry", "Fog Signals"] });
+    const queue = await mockCall<{ current: number; entries: { location: string; title: string }[] }>("queue_state");
+    expect(queue.current).toBe(1);
+    expect(queue.entries[1]).toMatchObject({ location: "http://studio.local:8686/api/items/204/stream", title: "Fog Signals" });
+    await mockCall("remove_remote_server", { id: s.id });
+    expect(await mockCall("remote_servers")).toEqual([]);
+  });
+});

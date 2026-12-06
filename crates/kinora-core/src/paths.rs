@@ -60,6 +60,12 @@ impl AppPaths {
         self.root.join("cache").join("network")
     }
 
+    /// Posters and backdrops of Kinora servers the app is signed in to,
+    /// one folder per server.
+    pub fn remote_cache(&self) -> PathBuf {
+        self.root.join("cache").join("remote")
+    }
+
     /// Rolling log files.
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")

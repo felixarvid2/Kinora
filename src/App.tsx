@@ -4,6 +4,7 @@ import { HomePage } from "@/pages/Home";
 import { PlayerPage } from "@/pages/Player";
 import { MediaServerPage, NetworkBrowserPage, NetworkPage } from "@/pages/Network";
 import { SettingsPage } from "@/pages/Settings";
+import { RemoteServerPage } from "@/pages/RemoteServer";
 import { LibraryPage } from "@/pages/Library";
 import { ItemDetailPage } from "@/pages/ItemDetail";
 import { SearchPage } from "@/pages/Search";
@@ -32,6 +33,7 @@ export const routes = [
       { path: "network", element: <NetworkPage /> },
       { path: "network/dlna", element: <MediaServerPage /> },
       { path: "network/:id", element: <NetworkBrowserPage /> },
+      { path: "remote/:id", element: <RemoteServerPage /> },
       { path: "downloads", element: <DownloadsPage /> },
       { path: "plugins", element: <PluginsPage /> },
       { path: "settings", element: <SettingsPage /> },

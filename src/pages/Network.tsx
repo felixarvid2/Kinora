@@ -10,6 +10,7 @@ import { formatTime, relativeTime } from "@/lib/format";
 import { formatBytes } from "@/lib/items";
 import { useLibraries } from "@/stores/libraries";
 import { LIBRARY_KINDS } from "@/pages/Settings";
+import { RemoteServersSection } from "@/pages/RemoteServer";
 import type { HistoryEntry, LibraryKind, MediaServer, MediaServerListing, NetworkListing, NetworkSource } from "@/types/api";
 
 const PROTOCOLS = ["http://", "https://", "rtsp://", "rtmp://", "ftp://", "smb://", "udp://"];
@@ -152,6 +153,8 @@ export function NetworkPage() {
           </ul>
         )}
       </Section>
+
+      <RemoteServersSection />
 
       <Section
         title="Media servers on this network"

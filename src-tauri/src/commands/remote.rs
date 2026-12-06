@@ -1,0 +1,108 @@
+//! Kinora servers the app is signed in to: saved servers, browsing and
+//! playback.
+
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State};
+
+use kinora_db::RemoteServer;
+
+use crate::playback::{OpenResult, PlaybackService};
+use crate::remote::{RemoteListing, RemoteService};
+use crate::{AppState, CommandError, CommandResult};
+
+#[tauri::command]
+pub async fn remote_servers(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+) -> CommandResult<Vec<RemoteServer>> {
+    remote.list(&state.db).await
+}
+
+/// Sign in to a server and save it. The password is used once and not kept.
+#[tauri::command]
+pub async fn add_remote_server(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    name: String,
+    address: String,
+    username: String,
+    password: String,
+) -> CommandResult<RemoteServer> {
+    remote
+        .add(&state.db, &name, &address, &username, &password)
+        .await
+}
+
+#[tauri::command]
+pub async fn sign_in_remote_server(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    password: String,
+) -> CommandResult<RemoteServer> {
+    remote.sign_in_again(&state.db, id, &password).await
+}
+
+#[tauri::command]
+pub async fn remove_remote_server(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+) -> CommandResult<()> {
+    remote.remove(&state.db, &state.paths, id).await
+}
+
+#[tauri::command]
+pub async fn remote_libraries(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+) -> CommandResult<Value> {
+    remote.libraries(&state.db, id).await
+}
+
+/// Items on a server; `query` is the server's item query (library,
+/// parent, kinds, sort, search, limit, offset).
+#[tauri::command]
+pub async fn remote_items(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    query: Value,
+) -> CommandResult<RemoteListing> {
+    remote.items(&state.db, &state.paths, id, query).await
+}
+
+#[tauri::command]
+pub async fn remote_item(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    item: i64,
+) -> CommandResult<Value> {
+    remote.item(&state.db, &state.paths, id, item).await
+}
+
+/// Play items of a server in order, starting at `start`.
+#[tauri::command]
+pub async fn play_remote(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    id: i64,
+    items: Vec<i64>,
+    start: Option<usize>,
+    titles: Option<Vec<String>>,
+) -> CommandResult<OpenResult> {
+    if items.len() > 500 {
+        return Err(CommandError::Invalid(
+            "at most 500 items can be queued".into(),
+        ));
+    }
+    let locations = {
+        let state = app.state::<AppState>();
+        app.state::<RemoteService>()
+            .locations(&state.db, id, &items)
+            .await?
+    };
+    super::queue::play_locations(app, playback, locations, start, titles).await
+}

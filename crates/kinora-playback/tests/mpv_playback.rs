@@ -348,6 +348,99 @@ fn a_given_title_replaces_the_files_own_and_is_cleared_after() {
     assert_ne!(s.media_title.as_deref(), Some("Harbour Lights"));
 }
 
+/// A one-file HTTP server that answers 401 unless the request carries
+/// `Authorization: Bearer secret`; returns its URL.
+fn guarded_server(file: std::path::PathBuf) -> String {
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/clip.mkv", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let file = file.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut stream = stream;
+                let (mut authorised, mut from) = (false, 0u64);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    let lower = line.to_ascii_lowercase();
+                    if lower == "authorization: bearer secret" {
+                        authorised = true;
+                    }
+                    if let Some(r) = lower.strip_prefix("range: bytes=") {
+                        from = r.split('-').next().unwrap_or("0").parse().unwrap_or(0);
+                    }
+                }
+                if !authorised {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                    );
+                    return;
+                }
+                let mut f = std::fs::File::open(&file).unwrap();
+                let len = f.metadata().unwrap().len();
+                f.seek(SeekFrom::Start(from)).unwrap();
+                let mut body = Vec::new();
+                f.read_to_end(&mut body).unwrap();
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\ncontent-type: video/x-matroska\r\naccept-ranges: bytes\r\ncontent-range: bytes {from}-{}/{len}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    len - 1,
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            });
+        }
+    });
+    url
+}
+
+#[test]
+fn http_headers_are_sent_for_one_file_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let url = guarded_server(clip);
+    let (p, rx) = player(dir.path());
+    p.load(
+        &url,
+        LoadOptions {
+            paused: true,
+            http_headers: vec!["Authorization: Bearer secret".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    wait_state(&rx, "the guarded file to open", |s| {
+        s.duration.is_some_and(|d| d > 0.0)
+    });
+    // The next file gets no header: the same URL is refused now.
+    p.load(&url, LoadOptions::default()).unwrap();
+    match wait_event(&rx, "the refusal", |e| {
+        matches!(
+            e,
+            PlayerEvent::Ended {
+                reason: EndReason::Error,
+                ..
+            }
+        )
+    }) {
+        PlayerEvent::Ended { location, .. } => assert_eq!(location, url),
+        _ => unreachable!(),
+    }
+    let bad = LoadOptions {
+        http_headers: vec!["X-A: 1,2".into()],
+        ..Default::default()
+    };
+    assert!(p.load(&url, bad).is_err());
+}
+
 #[test]
 fn reports_unplayable_files() {
     let dir = tempfile::tempdir().unwrap();
