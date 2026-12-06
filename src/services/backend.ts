@@ -24,6 +24,8 @@ import type {
   LibraryKind,
   MatchOutcome,
   NamedRef,
+  MediaServer,
+  MediaServerListing,
   NetworkListing,
   NetworkSource,
   OpenResult,
@@ -98,7 +100,8 @@ export const backend = {
   playVersion: (id: number, fileId: number, resume = true) => call<OpenResult>("play_version", { id, fileId, resume }),
   setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
-  playLocations: (locations: string[], start = 0) => call<OpenResult>("play_locations", { locations, start }),
+  /** Play addresses in order; `titles` (same order) are shown instead of the file names. */
+  playLocations: (locations: string[], start = 0, titles?: string[]) => call<OpenResult>("play_locations", { locations, start, titles }),
   queueState: () => call<QueueView>("queue_state"),
   queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),
   queue: (command: QueueCommand) => call<QueueView>("queue_command", { command }),
@@ -159,6 +162,9 @@ export const backend = {
   renameNetworkSource: (id: number, name: string) => call<void>("rename_network_source", { id, name }),
   removeNetworkSource: (id: number) => call<void>("remove_network_source", { id }),
   browseNetwork: (id: number, path = "") => call<NetworkListing>("browse_network", { id, path }),
+  /** DLNA servers on the local network; searches the first time and when `refresh`. */
+  mediaServers: (refresh = false) => call<MediaServer[]>("media_servers", { refresh }),
+  browseMediaServer: (location: string, id = "0") => call<MediaServerListing>("browse_media_server", { location, id }),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),

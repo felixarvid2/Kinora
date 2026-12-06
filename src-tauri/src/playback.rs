@@ -158,7 +158,9 @@ impl PlaybackService {
         let entry = self
             .edit_queue(app, |q| q.replace(entries, start).cloned())
             .ok_or_else(|| CommandError::Invalid("nothing to play".into()))?;
-        self.open_inner(app, entry.location, resume, true).await
+        let title = entry.given_title();
+        self.open_inner(app, entry.location, title, resume, true)
+            .await
     }
 
     /// Play the next or previous entry, or a given one.
@@ -172,7 +174,12 @@ impl PlaybackService {
             .cloned()
         });
         match entry {
-            Some(e) => Ok(Some(self.open_inner(app, e.location, true, true).await?)),
+            Some(e) => {
+                let title = e.given_title();
+                Ok(Some(
+                    self.open_inner(app, e.location, title, true, true).await?,
+                ))
+            }
             None => Ok(None),
         }
     }
@@ -185,13 +192,14 @@ impl PlaybackService {
         location: String,
         resume: bool,
     ) -> CommandResult<OpenResult> {
-        self.open_inner(app, location, resume, false).await
+        self.open_inner(app, location, None, resume, false).await
     }
 
     async fn open_inner(
         &self,
         app: &AppHandle,
         location: String,
+        title: Option<String>,
         resume: bool,
         from_queue: bool,
     ) -> CommandResult<OpenResult> {
@@ -224,6 +232,7 @@ impl PlaybackService {
             options.audio_delay = p.audio_delay_ms as f64 / 1000.0;
         }
         options.stream_url = stream_url;
+        options.title = title;
         let start = options.start.unwrap_or(0.0);
 
         let dead = {
@@ -395,7 +404,13 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     });
                     if let Some(entry) = next
                         && let Err(e) = service
-                            .open_inner(&app, entry.location.clone(), true, true)
+                            .open_inner(
+                                &app,
+                                entry.location.clone(),
+                                entry.given_title(),
+                                true,
+                                true,
+                            )
                             .await
                     {
                         tracing::warn!(location = %entry.location, error = %e, "could not play the next queue entry");

@@ -1,8 +1,10 @@
 use kinora_db::NetworkSource;
 use tauri::State;
 
+use crate::dlna::{MediaServerListing, MediaServers};
 use crate::network::{NetworkListing, NetworkService};
 use crate::{AppState, CommandResult};
+use kinora_network::DlnaServer;
 
 #[tauri::command]
 pub async fn network_sources(state: State<'_, AppState>) -> CommandResult<Vec<NetworkSource>> {
@@ -71,5 +73,27 @@ pub async fn browse_network(
 ) -> CommandResult<NetworkListing> {
     network
         .browse(&state.db, id, path.as_deref().unwrap_or(""))
+        .await
+}
+
+/// DLNA/UPnP media servers on the local network. Searches (for a few
+/// seconds) the first time and when `refresh` is set.
+#[tauri::command]
+pub async fn media_servers(
+    servers: State<'_, MediaServers>,
+    refresh: Option<bool>,
+) -> CommandResult<Vec<DlnaServer>> {
+    servers.list(refresh.unwrap_or(false)).await
+}
+
+/// The contents of a folder (`id`, `"0"` at the top) on a media server.
+#[tauri::command]
+pub async fn browse_media_server(
+    servers: State<'_, MediaServers>,
+    location: String,
+    id: Option<String>,
+) -> CommandResult<MediaServerListing> {
+    servers
+        .browse(&location, id.as_deref().unwrap_or("0"))
         .await
 }

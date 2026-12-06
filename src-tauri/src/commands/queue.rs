@@ -17,6 +17,7 @@ pub(crate) fn entry(row: QueueRow) -> QueueEntry {
         title: row.title,
         kind: Some(row.kind),
         duration_ms: row.runtime_ms,
+        named: false,
     }
 }
 
@@ -121,10 +122,20 @@ pub async fn play_locations(
     playback: State<'_, PlaybackService>,
     locations: Vec<String>,
     start: Option<usize>,
+    titles: Option<Vec<String>>,
 ) -> CommandResult<OpenResult> {
+    let titles = titles.unwrap_or_default();
     let entries = locations
         .iter()
-        .map(|l| QueueEntry::for_location(l))
+        .enumerate()
+        .map(|(i, l)| {
+            let mut e = QueueEntry::for_location(l);
+            if let Some(t) = titles.get(i).map(|t| t.trim()).filter(|t| !t.is_empty()) {
+                e.title = t.chars().take(500).collect();
+                e.named = true;
+            }
+            e
+        })
         .collect();
     playback
         .play_queue(&app, entries, start.unwrap_or(0), true)

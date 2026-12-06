@@ -38,7 +38,7 @@ Kinora is built from separate subsystems that talk through narrow interfaces. It
 
 `kinora-metadata` sits beside `kinora-library`: it reads match targets from `kinora-db`, talks to TMDB, TVmaze, MusicBrainz and the Cover Art Archive over HTTPS, and writes metadata and artwork back.
 
-`kinora-network` is used by the app beside the library: an SMB2/3 client (pure-Rust `smb2`) with one session per saved location, a WebDAV client (`reqwest`), the OS keychain for passwords, and a stream proxy on `127.0.0.1` that serves share files to mpv and ffprobe with range requests ([TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)).
+`kinora-network` is used by the app beside the library: an SMB2/3 client (pure-Rust `smb2`) with one session per saved location, a WebDAV client (`reqwest`), DLNA/UPnP discovery and browsing (`dlna`, used by the app's `MediaServers` service; files play by URL, without the proxy), the OS keychain for passwords, and a stream proxy on `127.0.0.1` that serves share files to mpv and ffprobe with range requests ([TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)).
 
 Planned crates, documented in [ROADMAP.md](ROADMAP.md):
 

@@ -35,6 +35,11 @@ then checks through the UI that these work:
   wrong password is reported, the share is browsed, a file plays and resumes
   by its `http://` address, a folder added to a new library is scanned, the
   password is nowhere in the data folder, and the location is removed.
+- DLNA media servers, when `KINORA_TEST_DLNA` is set and a server such as
+  the one `scripts/dlna-test-server.sh` starts is running over the fixture
+  media: the Network page finds it, its folders open, a film plays queued
+  with its sibling under the server's title, history keeps that title, and
+  reopening it resumes.
 - the home page
 
 Linux only (tauri-driver has no macOS support). Screenshots of each step are

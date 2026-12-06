@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { isShareAddress, isStreamUrl, nameForAddress } from "./Network";
+import { isShareAddress, isStreamUrl, nameForAddress, parseTrail } from "./Network";
 import { mockCall, resetMock } from "@/services/mock";
 
 describe("network addresses", () => {
@@ -38,5 +38,20 @@ describe("mock network backend", () => {
     expect(l.entries[0]!.location).toBe("smb://nas.local/media/TV/Signal Fires/Signal Fires S01E01.mkv");
     await mockCall("remove_network_source", { id: s.id });
     expect(await mockCall("network_sources")).toEqual([]);
+  });
+});
+
+describe("parseTrail", () => {
+  it("reads the folders opened on a media server", () => {
+    expect(parseTrail(JSON.stringify([["64", "Browse Folders"], ["64$0", "Movies"]]))).toEqual([
+      ["64", "Browse Folders"],
+      ["64$0", "Movies"],
+    ]);
+  });
+  it("ignores anything else", () => {
+    expect(parseTrail(null)).toEqual([]);
+    expect(parseTrail("not json")).toEqual([]);
+    expect(parseTrail('{"a":1}')).toEqual([]);
+    expect(parseTrail('[["1"],["2","b"],[3,"c"]]')).toEqual([["2", "b"]]);
   });
 });

@@ -321,7 +321,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "play_locations": {
       const locations = (args.locations as string[]).filter(Boolean);
       if (!locations.length) throw { kind: "invalid", message: "nothing to play" };
-      const entries = locations.map((location) => ({ itemId: null, location, title: location.split("/").pop() ?? location, subtitle: null, kind: null, durationMs: null }));
+      const titles = (args.titles as string[] | undefined) ?? [];
+      const entries = locations.map((location, i) => ({ itemId: null, location, title: titles[i]?.trim() || (location.split("/").pop() ?? location), subtitle: null, kind: null, durationMs: null }));
       const start = Math.min(Number(args.start ?? 0), entries.length - 1);
       queue = { entries, current: start, repeat: "off", hasNext: start + 1 < entries.length, hasPrevious: start > 0 };
       emit("player://queue", queue);

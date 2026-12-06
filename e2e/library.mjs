@@ -402,6 +402,54 @@ try {
     results.davPasswordInFiles = walk(`${E}/data`).filter((f) => fs.readFileSync(f).includes(Buffer.from(pass)));
     await invoke("remove_network_source", { id: davId });
   }
+
+  // DLNA (when a test server runs, see scripts/dlna-test-server.sh): the
+  // Network page finds it, its folders are browsed, and a file plays under
+  // the server's title and resumes by its URL.
+  if (process.env.KINORA_TEST_DLNA) {
+    await go("#/network");
+    let found = false;
+    for (let i = 0; i < 40 && !found; i++) {
+      found = await exec(`const a=[...document.querySelectorAll('main [aria-label="Media servers"] a')].find(a=>a.innerText.includes("Kinora Test DLNA")); if (a) a.click(); arguments[0](!!a)`);
+      if (!found) await sleep(250);
+    }
+    results.dlnaFound = found;
+    await sleep(800);
+    const open = async (prefix) => {
+      for (let i = 0; i < 30; i++) {
+        const ok = await exec(`const b=[...document.querySelectorAll('main [aria-label="Folder contents"] button')].find(b=>b.innerText.startsWith(${JSON.stringify(prefix)})); if (b) b.click(); arguments[0](!!b)`);
+        if (ok) return true;
+        await sleep(250);
+      }
+      return false;
+    };
+    results.dlnaOpened = [await open("Browse Folders"), await open("Movies")];
+    await sleep(600);
+    results.dlnaMoviesText = await text();
+    results.dlnaOpened.push(await open("Harbour Lights (2019)\n"));
+    await sleep(600);
+    results.dlnaFolderText = await text();
+    await shot("dlna-browse");
+    // The full-size film (the one without "- 360p").
+    results.dlnaOpened.push(await exec(`const b=[...document.querySelectorAll('main [aria-label="Folder contents"] button')].find(b=>b.innerText.startsWith("Harbour Lights (2019)\\n")); if (b) b.click(); arguments[0](!!b)`));
+    for (let i = 0; i < 30; i++) {
+      results.dlnaPlayer = (await invoke("player_state", {})).ok;
+      if (results.dlnaPlayer?.duration && results.dlnaPlayer.position > 0.3) break;
+      await sleep(300);
+    }
+    await shot("dlna-player");
+    const dlnaLocation = results.dlnaPlayer?.location;
+    results.dlnaQueue = (await invoke("queue_state", {})).ok?.entries?.map((e) => e.title);
+    await invoke("player_command", { command: { type: "seek_to", seconds: (results.dlnaPlayer?.duration ?? 8) * 0.5 } });
+    await sleep(1500);
+    await invoke("player_command", { command: { type: "stop" } });
+    await sleep(1500);
+    results.dlnaHistory = ((await invoke("playback_history", { limit: 5 })).ok ?? []).find((h) => h.location === dlnaLocation)?.title;
+    results.dlnaResume = (await invoke("player_open", { location: dlnaLocation })).ok;
+    await sleep(1200);
+    await invoke("player_command", { command: { type: "stop" } });
+    results.dlnaMissing = (await invoke("browse_media_server", { location: "http://127.0.0.1:1/rootDesc.xml", id: "0" })).err?.message;
+  }
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -483,5 +531,17 @@ if (process.env.KINORA_TEST_DAV) {
   if (results.davFolder !== `${dav}/Movies`) fail("the WebDAV folder was not added to a library");
   if (results.davItems?.length !== 2 || !results.davItems.some((i) => /^Harbour Lights\|false\|cache\/artwork\/local\|/.test(i)) || !results.davItems.some((i) => /^Paper Satellites\|false\|.*\|true$/.test(i))) fail(`the WebDAV library is wrong: ${results.davItems}`);
   if (results.davPasswordInFiles?.length !== 0) fail(`the WebDAV password was written to ${results.davPasswordInFiles}`);
+}
+if (process.env.KINORA_TEST_DLNA) {
+  if (!results.dlnaFound) fail("the Network page did not find the DLNA server");
+  if (!results.dlnaOpened?.every(Boolean)) fail(`DLNA folders could not be opened: ${results.dlnaOpened}`);
+  if (!/Harbour Lights \(2019\)[\s\S]*Paper/.test(results.dlnaMoviesText ?? "")) fail("the DLNA Movies folder listing is wrong");
+  if (!/Harbour Lights \(2019\) - 360p/.test(results.dlnaFolderText ?? "")) fail("the DLNA film folder listing is wrong");
+  if (!/^http:\/\/[^/]+:8200\/MediaItems\//.test(results.dlnaPlayer?.location ?? "") || !(results.dlnaPlayer?.position > 0)) fail(`a DLNA file did not play: ${JSON.stringify(results.dlnaPlayer?.location)}`);
+  if (results.dlnaPlayer?.mediaTitle !== "Harbour Lights (2019)") fail(`the player did not show the server's title: ${results.dlnaPlayer?.mediaTitle}`);
+  if (results.dlnaQueue?.length !== 2 || results.dlnaQueue[0] !== "Harbour Lights (2019)") fail(`playing from a DLNA folder did not queue it: ${results.dlnaQueue}`);
+  if (results.dlnaHistory !== "Harbour Lights (2019)") fail(`history did not keep the server's title: ${results.dlnaHistory}`);
+  if (!(results.dlnaResume?.start > 0)) fail("reopening a DLNA file did not resume");
+  if (!results.dlnaMissing) fail("an unreachable media server did not report an error");
 }
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

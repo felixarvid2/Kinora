@@ -15,9 +15,17 @@ pub struct QueueEntry {
     pub subtitle: Option<String>,
     pub kind: Option<String>,
     pub duration_ms: Option<i64>,
+    /// The title was given by the caller, so the player shows it.
+    #[serde(skip)]
+    pub named: bool,
 }
 
 impl QueueEntry {
+    /// The title the player should show, when the caller gave one.
+    pub fn given_title(&self) -> Option<String> {
+        self.named.then(|| self.title.clone())
+    }
+
     /// An entry for a file or URL opened directly.
     pub fn for_location(location: &str) -> Self {
         let title = location
@@ -32,6 +40,7 @@ impl QueueEntry {
             subtitle: None,
             kind: None,
             duration_ms: None,
+            named: false,
         }
     }
 }

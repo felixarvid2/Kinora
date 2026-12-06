@@ -5,11 +5,14 @@
 //! macOS and Linux. The player gets files through [`proxy::StreamProxy`],
 //! a range-request HTTP server bound to `127.0.0.1` that only answers URLs
 //! carrying its random token. WebDAV folders ([`dav`]) are read over HTTP
-//! with `PROPFIND` and ranged `GET`, through the same proxy. Passwords live in the OS keychain
+//! with `PROPFIND` and ranged `GET`, through the same proxy. DLNA/UPnP media
+//! servers ([`dlna`]) are found with SSDP and browsed through their
+//! ContentDirectory service; mpv plays their HTTP URLs directly. Passwords live in the OS keychain
 //! ([`creds`]); the database only names the keychain entry.
 
 pub mod creds;
 pub mod dav;
+pub mod dlna;
 pub mod fs;
 pub mod location;
 pub mod proxy;
@@ -17,6 +20,7 @@ pub mod smb;
 
 pub use creds::{CredentialStore, KeyringStore, MemoryStore, new_reference};
 pub use dav::{DavLocation, DavPool, DavSource};
+pub use dlna::{DlnaClient, DlnaEntry, DlnaServer};
 pub use fs::NetworkFs;
 pub use location::SmbLocation;
 pub use proxy::{Pools, StreamProxy};

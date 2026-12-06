@@ -35,6 +35,9 @@ pub struct LoadOptions {
     /// network file served by the local proxy). Events and snapshots keep
     /// reporting the location, so resume points and history use it.
     pub stream_url: Option<String>,
+    /// The title to show and record instead of the one mpv finds (a DLNA
+    /// file's URL says nothing about it).
+    pub title: Option<String>,
 }
 
 /// Picture adjustments and simple video filters.
@@ -165,6 +168,7 @@ impl Player {
             .map_or("none".to_string(), |s| format!("{s:.3}"));
         self.set("start", start.as_str())?;
         self.set("pause", options.paused)?;
+        self.set("force-media-title", options.title.as_deref().unwrap_or(""))?;
         let target = options
             .stream_url
             .clone()

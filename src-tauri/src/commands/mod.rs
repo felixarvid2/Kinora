@@ -75,6 +75,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         network::rename_network_source,
         network::remove_network_source,
         network::browse_network,
+        network::media_servers,
+        network::browse_media_server,
         queue::play_item,
         queue::play_version,
         queue::play_items,

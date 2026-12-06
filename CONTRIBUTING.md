@@ -31,7 +31,7 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) first. In short:
 | Probing, identification, thumbnails | `crates/kinora-media` |
 | Scanning, watching, local artwork | `crates/kinora-library` |
 | Online metadata, providers, artwork downloads | `crates/kinora-metadata` |
-| SMB and WebDAV clients, keychain, stream proxy | `crates/kinora-network` |
+| SMB, WebDAV and DLNA clients, keychain, stream proxy | `crates/kinora-network` |
 | Talking to mpv, the play queue | `crates/kinora-playback` |
 | Settings, paths, shared types | `crates/kinora-core` |
 | Exposing something to the UI | a command in `src-tauri/src/commands/` (keep it thin), the matching type in `src/types/api.ts`, a wrapper in `src/services/backend.ts` **and** a mock implementation in `src/services/mock.ts` |

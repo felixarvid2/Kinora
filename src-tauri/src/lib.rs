@@ -2,6 +2,7 @@
 //! them to the React frontend as Tauri commands.
 
 mod commands;
+mod dlna;
 mod error;
 mod library;
 mod metadata;
@@ -42,6 +43,7 @@ pub fn run() {
             app.manage(state);
             app.manage(metadata);
             app.manage(network);
+            app.manage(dlna::MediaServers::default());
             app.manage(playback::PlaybackService::new());
             app.manage(library::LibraryService::default());
             start_library(app.handle().clone());

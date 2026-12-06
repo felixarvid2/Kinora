@@ -317,6 +317,38 @@ fn a_stream_url_plays_under_the_location_it_stands_for() {
 }
 
 #[test]
+fn a_given_title_replaces_the_files_own_and_is_cleared_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    let path = clip.to_str().unwrap();
+    p.load(
+        path,
+        LoadOptions {
+            paused: true,
+            title: Some("Harbour Lights".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    wait_state(&rx, "the given title", |s| {
+        s.media_title.as_deref() == Some("Harbour Lights")
+    });
+    p.load(
+        path,
+        LoadOptions {
+            paused: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let s = wait_state(&rx, "mpv's own title", |s| {
+        s.duration.is_some() && s.media_title.is_some()
+    });
+    assert_ne!(s.media_title.as_deref(), Some("Harbour Lights"));
+}
+
+#[test]
 fn reports_unplayable_files() {
     let dir = tempfile::tempdir().unwrap();
     let bogus = dir.path().join("broken.mkv");

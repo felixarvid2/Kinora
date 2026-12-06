@@ -2,7 +2,24 @@
 // pretend server, nas.local, whose share "media" accepts user "demo" with
 // password "preview" (or guests); every other server is unreachable.
 
-import type { NetworkEntry, NetworkListing, NetworkSource } from "@/types/api";
+import type { MediaServer, MediaServerEntry, NetworkEntry, NetworkListing, NetworkSource } from "@/types/api";
+
+// One pretend DLNA server, "Living Room NAS", with a folder view like
+// minidlna's.
+const DLNA: MediaServer = { location: "http://192.168.1.20:8200/rootDesc.xml", name: "Living Room NAS", udn: "uuid:preview-0001", model: "MiniDLNA" };
+const DLNA_TREE: Record<string, MediaServerEntry[]> = {
+  "0": [
+    { id: "64", title: "Browse Folders", isDir: true, kind: null, url: null, size: null, durationMs: null, childCount: 2, playable: false },
+    { id: "2", title: "Video", isDir: true, kind: null, url: null, size: null, durationMs: null, childCount: 1, playable: false },
+  ],
+  "64": [{ id: "64$0", title: "Movies", isDir: true, kind: null, url: null, size: null, durationMs: null, childCount: 2, playable: false }],
+  "2": [{ id: "64$0", title: "Movies", isDir: true, kind: null, url: null, size: null, durationMs: null, childCount: 2, playable: false }],
+  "64$0": [
+    { id: "64$0$0", title: "Harbour Lights (2019)", isDir: false, kind: "video", url: "http://192.168.1.20:8200/MediaItems/21.mkv", size: 1_468_006_400, durationMs: 6_120_000, childCount: null, playable: true },
+    { id: "64$0$1", title: "Paper Satellites (2021)", isDir: false, kind: "video", url: "http://192.168.1.20:8200/MediaItems/22.mkv", size: 734_003_200, durationMs: 5_400_000, childCount: null, playable: true },
+    { id: "64$0$2", title: "poster", isDir: false, kind: "image", url: "http://192.168.1.20:8200/MediaItems/23.jpg", size: 220_000, durationMs: null, childCount: null, playable: false },
+  ],
+};
 
 const TREE: Record<string, [string, number][]> = {
   "": [["Movies", -1], ["TV", -1], ["Readme.txt", 1_200]],
@@ -84,6 +101,15 @@ export function networkCommand(command: string, a: Record<string, unknown>): unk
       const s = sources.find((x) => x.id === Number(a.id));
       if (!s) throw { kind: "not_found", message: "network source not found" };
       return listing(s, String(a.path ?? "").replace(/^\/+|\/+$/g, ""));
+    }
+    case "media_servers":
+      return [DLNA];
+    case "browse_media_server": {
+      if (a.location !== DLNA.location) throw invalid("the server cannot be reached");
+      const id = String(a.id ?? "0");
+      const entries = DLNA_TREE[id];
+      if (!entries) throw { kind: "not_found", message: "not found: no such folder on the server" };
+      return { server: DLNA, id, entries };
     }
     default:
       return undefined;

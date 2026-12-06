@@ -2,7 +2,7 @@ import { createHashRouter, RouterProvider } from "react-router";
 import { AppLayout } from "@/layouts/AppLayout";
 import { HomePage } from "@/pages/Home";
 import { PlayerPage } from "@/pages/Player";
-import { NetworkBrowserPage, NetworkPage } from "@/pages/Network";
+import { MediaServerPage, NetworkBrowserPage, NetworkPage } from "@/pages/Network";
 import { SettingsPage } from "@/pages/Settings";
 import { LibraryPage } from "@/pages/Library";
 import { ItemDetailPage } from "@/pages/ItemDetail";
@@ -30,6 +30,7 @@ export const routes = [
       { path: "playlists", element: <PlaylistsPage /> },
       { path: "playlists/:id", element: <PlaylistDetailPage /> },
       { path: "network", element: <NetworkPage /> },
+      { path: "network/dlna", element: <MediaServerPage /> },
       { path: "network/:id", element: <NetworkBrowserPage /> },
       { path: "downloads", element: <DownloadsPage /> },
       { path: "plugins", element: <PluginsPage /> },

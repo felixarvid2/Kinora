@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { ChevronRight, File, Folder, FolderOpen, Globe, KeyRound, LibraryBig, Link2, ListVideo, Play, Plus, Server, Trash2 } from "lucide-react";
+import { ChevronRight, File, Folder, FolderOpen, Globe, KeyRound, LibraryBig, Link2, ListVideo, Music, Play, Plus, Radio, RefreshCw, Server, Trash2 } from "lucide-react";
 import { Button, Card, EmptyState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { backend } from "@/services/backend";
 import { usePlayer } from "@/stores/player";
 import { toast } from "@/stores/toasts";
-import { relativeTime } from "@/lib/format";
+import { formatTime, relativeTime } from "@/lib/format";
 import { formatBytes } from "@/lib/items";
 import { useLibraries } from "@/stores/libraries";
 import { LIBRARY_KINDS } from "@/pages/Settings";
-import type { HistoryEntry, LibraryKind, NetworkListing, NetworkSource } from "@/types/api";
+import type { HistoryEntry, LibraryKind, MediaServer, MediaServerListing, NetworkListing, NetworkSource } from "@/types/api";
 
 const PROTOCOLS = ["http://", "https://", "rtsp://", "rtmp://", "ftp://", "smb://", "udp://"];
 
@@ -48,8 +48,22 @@ export function NetworkPage() {
   const [recent, setRecent] = useState<HistoryEntry[]>([]);
   const [sources, setSources] = useState<NetworkSource[] | null>(null);
   const [adding, setAdding] = useState(false);
+  const [servers, setServers] = useState<MediaServer[] | null>(null);
+  const [searching, setSearching] = useState(false);
   const open = usePlayer((p) => p.open);
   const navigate = useNavigate();
+
+  const findServers = useCallback((refresh: boolean) => {
+    setSearching(true);
+    void backend
+      .mediaServers(refresh)
+      .then(setServers)
+      .catch((e: Error) => {
+        setServers([]);
+        toast.error(e.message);
+      })
+      .finally(() => setSearching(false));
+  }, []);
 
   const loadSources = useCallback(() => {
     void backend
@@ -63,6 +77,7 @@ export function NetworkPage() {
 
   useEffect(() => {
     loadSources();
+    findServers(false);
     void backend
       .playbackHistory(200)
       .then((h) => {
@@ -72,7 +87,7 @@ export function NetworkPage() {
         );
       })
       .catch(() => undefined);
-  }, [loadSources]);
+  }, [loadSources, findServers]);
 
   const play = async (location: string) => {
     if (await open(location)) navigate("/player");
@@ -132,6 +147,47 @@ export function NetworkPage() {
                   </span>
                 </Link>
                 <IconButton icon={Trash2} label={`Remove ${s.name}`} onClick={() => void remove(s)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section
+        title="Media servers on this network"
+        action={
+          <Button icon={RefreshCw} onClick={() => findServers(true)} disabled={searching}>
+            {searching ? "Searching…" : "Search again"}
+          </Button>
+        }
+      >
+        {servers === null ? (
+          <p className="text-sm text-muted">Searching the local network…</p>
+        ) : servers.length === 0 ? (
+          <EmptyState icon={Radio} title="No media servers found">
+            DLNA/UPnP media servers (a NAS media server, minidlna, Gerbera, or the DLNA option of Plex or Jellyfin) on your local network
+            show up here. If yours is missing, check that it is running and that your firewall allows UPnP discovery (UDP port 1900).
+          </EmptyState>
+        ) : (
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Media servers">
+            {servers.map((s) => (
+              <li key={s.location}>
+                <Link
+                  to={`/network/dlna?${new URLSearchParams({ server: s.location })}`}
+                  className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-4 hover:border-accent/60"
+                >
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <Radio size={18} aria-hidden />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold">{s.name}</span>
+                    <span className="block truncate text-xs text-muted">{s.model ?? new URL(s.location).host}</span>
+                    <span className="mt-0.5 flex items-center gap-1 text-xs text-faint">
+                      <span className="rounded bg-surface-2 px-1.5 py-px font-medium uppercase tracking-wide">DLNA</span>
+                      <span className="ml-1">{new URL(s.location).hostname}</span>
+                    </span>
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>
@@ -418,6 +474,133 @@ export function NetworkBrowserPage() {
         </ul>
       )}
       {listing && <AddToLibraryDialog open={adding} location={listing.location} folderName={crumbs[crumbs.length - 1] ?? listing.source.name} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+/** Folders opened on the way down, as [id, title] pairs. */
+export function parseTrail(raw: string | null): [string, string][] {
+  if (!raw) return [];
+  try {
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((p): p is [string, string] => Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === "string")) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function MediaServerPage() {
+  const [params, setParams] = useSearchParams();
+  const server = params.get("server") ?? "";
+  const trail = parseTrail(params.get("trail"));
+  const id = trail.length ? trail[trail.length - 1]![0] : "0";
+  const [listing, setListing] = useState<MediaServerListing | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let live = true;
+    setError(null);
+    setListing(null);
+    backend
+      .browseMediaServer(server, id)
+      .then((l) => live && setListing(l))
+      .catch((e: Error) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
+  }, [server, id, attempt]);
+
+  const go = (t: [string, string][]) => setParams(t.length ? { server, trail: JSON.stringify(t) } : { server });
+  const playable = listing?.entries.filter((e) => e.playable && e.url) ?? [];
+
+  const playFrom = async (entryId: string) => {
+    const i = Math.max(0, playable.findIndex((e) => e.id === entryId));
+    try {
+      await backend.playLocations(
+        playable.map((e) => e.url!),
+        i,
+        playable.map((e) => e.title),
+      );
+      navigate("/player");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  const title = listing?.server.name ?? "Media server";
+
+  return (
+    <>
+      <PageHeader
+        title={title}
+        subtitle={listing ? `DLNA media server${listing.server.model ? ` · ${listing.server.model}` : ""}` : undefined}
+        actions={
+          playable.length > 0 && (
+            <Button variant="primary" icon={ListVideo} onClick={() => void playFrom(playable[0]!.id)}>
+              Play folder ({playable.length})
+            </Button>
+          )
+        }
+      />
+      <nav aria-label="Folder path" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+        <Link to="/network" className="text-muted hover:text-fg">
+          Network
+        </Link>
+        <ChevronRight size={14} className="text-faint" aria-hidden />
+        <button type="button" onClick={() => go([])} className={trail.length ? "text-muted hover:text-fg" : "font-medium"}>
+          {title}
+        </button>
+        {trail.map(([tid, t], i) => (
+          <span key={`${i}-${tid}`} className="flex items-center gap-1">
+            <ChevronRight size={14} className="text-faint" aria-hidden />
+            <button type="button" onClick={() => go(trail.slice(0, i + 1))} className={i === trail.length - 1 ? "font-medium" : "text-muted hover:text-fg"}>
+              {t}
+            </button>
+          </span>
+        ))}
+      </nav>
+
+      {error ? (
+        <EmptyState icon={Radio} title="This folder cannot be opened" action={<Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}>
+          {error}
+        </EmptyState>
+      ) : !listing ? (
+        <p className="text-sm text-muted">Connecting…</p>
+      ) : listing.entries.length === 0 ? (
+        <EmptyState icon={FolderOpen} title="This folder is empty" />
+      ) : (
+        <ul aria-label="Folder contents" className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+          {listing.entries.map((e) => {
+            const Icon = e.isDir ? Folder : e.playable ? (e.kind === "audio" ? Music : Play) : File;
+            const inner = (
+              <>
+                <Icon size={16} className={e.isDir || e.playable ? "shrink-0 text-accent" : "shrink-0 text-faint"} aria-hidden />
+                <span className="min-w-0 flex-1 truncate text-sm">{e.title}</span>
+                {e.isDir && e.childCount !== null && <span className="shrink-0 text-xs text-muted">{e.childCount} {e.childCount === 1 ? "item" : "items"}</span>}
+                {e.durationMs !== null && <span className="shrink-0 text-xs text-muted">{formatTime(e.durationMs / 1000)}</span>}
+                {e.size !== null && <span className="hidden w-20 shrink-0 text-right text-xs text-faint sm:block">{formatBytes(e.size)}</span>}
+              </>
+            );
+            return (
+              <li key={e.id}>
+                {e.isDir || e.playable ? (
+                  <button
+                    type="button"
+                    onClick={() => (e.isDir ? go([...trail, [e.id, e.title]]) : void playFrom(e.id))}
+                    className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-surface-2"
+                  >
+                    {inner}
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-4 px-5 py-3 opacity-60">{inner}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </>
   );
 }

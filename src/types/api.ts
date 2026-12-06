@@ -219,6 +219,35 @@ export interface NetworkListing {
   entries: NetworkEntry[];
 }
 
+/** A DLNA/UPnP media server found on the local network. */
+export interface MediaServer {
+  /** Device description URL; identifies the server. */
+  location: string;
+  name: string;
+  udn: string;
+  model: string | null;
+}
+
+export interface MediaServerEntry {
+  /** Object id; browse a folder by it. */
+  id: string;
+  title: string;
+  isDir: boolean;
+  kind: "video" | "audio" | "image" | null;
+  /** HTTP URL of the file (items only). */
+  url: string | null;
+  size: number | null;
+  durationMs: number | null;
+  childCount: number | null;
+  playable: boolean;
+}
+
+export interface MediaServerListing {
+  server: MediaServer;
+  id: string;
+  entries: MediaServerEntry[];
+}
+
 export interface HistoryEntry {
   id: number;
   location: string;

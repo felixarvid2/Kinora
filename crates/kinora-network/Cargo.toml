@@ -16,8 +16,9 @@ quick-xml = "0.38"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "io-util"] }
+tokio = { workspace = true, features = ["net", "io-util", "time"] }
 tracing.workspace = true
+url = "2"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util", "process"] }
