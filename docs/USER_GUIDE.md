@@ -15,12 +15,26 @@ same with your own files.*
 
 ## Installing
 
-There are no ready-made installers yet. Kinora is built from source: the
+**Ubuntu 24.04 and other Debian-based systems:** a `.deb` package. Build it
+from the source folder, then install it with apt, which also installs libmpv
+and ffmpeg:
+
+```bash
+npm install
+npx tauri build --bundles deb
+sudo apt install ./target/release/bundle/deb/Kinora_0.1.0_amd64.deb
+```
+
+Kinora then appears in the application menu (or run `kinora`). The package
+is not signed, and there is no automatic update yet.
+
+Elsewhere Kinora is built from source: the
 [README](../README.md#installing-dependencies) lists what each system needs
 (libmpv and ffmpeg, plus the usual build tools) and the commands to build
 and start it.
 
-- **Linux** is where the whole application is built and tested.
+- **Linux** is where the whole application is built and tested, including
+  the installed `.deb` (Ubuntu 24.04).
 - **macOS and Windows:** every part except playback (which needs libmpv) is
   compiled and tested there by CI. The application itself has not yet been
   run on either.
