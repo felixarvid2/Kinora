@@ -170,7 +170,9 @@ Plugins add features without changing Kinora itself. Today they can be
 *metadata plugins*: they find titles, years, descriptions, genres and posters
 from sources Kinora does not know. Their results are offered in **Fix
 match**, and they are asked during automatic matching when Kinora's own
-sources find nothing.
+sources find nothing. *Subtitle plugins* find subtitles for what is
+playing: choose **Find subtitles…** in the player's subtitle menu, check the
+title, and load one of the results.
 
 To install a plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants

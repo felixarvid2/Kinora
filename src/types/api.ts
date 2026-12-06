@@ -642,9 +642,32 @@ export interface PluginManifest {
   description: string;
   author: string;
   api: string;
-  kind: "metadata-provider";
+  kind: PluginKind;
   component: string;
   permissions: { network: string[] };
+}
+
+export type PluginKind = "metadata-provider" | "subtitle-provider";
+
+/** What is playing, as a subtitle plugin search. */
+export interface SubtitleQuery {
+  title: string;
+  year: number | null;
+  season: number | null;
+  episode: number | null;
+  languages: string[];
+  fileName: string | null;
+}
+
+/** A subtitle a plugin found. */
+export interface PluginSubtitle {
+  plugin: string;
+  pluginName: string;
+  id: string;
+  language: string;
+  name: string;
+  format: "srt" | "vtt" | "ass";
+  hearingImpaired: boolean;
 }
 
 /** A plugin folder about to be installed. */
@@ -661,7 +684,7 @@ export interface PluginView {
   version: string;
   description: string;
   author: string;
-  kind: "metadata-provider";
+  kind: PluginKind;
   enabled: boolean;
   requested: string[];
   granted: string[];

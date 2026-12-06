@@ -8,7 +8,10 @@ use std::process::Command;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use kinora_plugins::{Limits, MediaKind, Permission, PluginError, PluginHost, SearchQuery};
+use kinora_plugins::{
+    Limits, MediaKind, Permission, PluginError, PluginHost, SearchQuery, SubtitleFormat,
+    SubtitleQuery,
+};
 
 fn target_dir() -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR")
@@ -66,6 +69,11 @@ fn guest() -> &'static [u8] {
 
 /// A plugin folder with `component` and a manifest asking for `network`.
 fn plugin_dir(component: &[u8], network: &[&str]) -> tempfile::TempDir {
+    plugin_dir_of("metadata-provider", component, network)
+}
+
+/// The same, for a plugin of `kind`.
+fn plugin_dir_of(kind: &str, component: &[u8], network: &[&str]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("plugin.wasm"), component).unwrap();
     let hosts: Vec<String> = network.iter().map(|h| format!("{h:?}")).collect();
@@ -73,7 +81,7 @@ fn plugin_dir(component: &[u8], network: &[&str]) -> tempfile::TempDir {
         dir.path().join("kinora-plugin.toml"),
         format!(
             "id = \"org.kinora.test\"\nname = \"Test\"\nversion = \"1.0.0\"\napi = \"0.1\"\n\
-             kind = \"metadata-provider\"\ncomponent = \"plugin.wasm\"\n\
+             kind = \"{kind}\"\ncomponent = \"plugin.wasm\"\n\
              [permissions]\nnetwork = [{}]\n",
             hosts.join(", ")
         ),
@@ -521,4 +529,156 @@ async fn the_example_plugin_finds_a_show_on_tvmaze() {
             .as_deref()
             .is_some_and(|u| u.starts_with("https://static.tvmaze.com/"))
     );
+}
+
+fn subtitle_guest() -> &'static [u8] {
+    static GUEST: OnceLock<Vec<u8>> = OnceLock::new();
+    GUEST.get_or_init(|| {
+        build(
+            "tests/subtitle-guest",
+            "kinora_test_subtitle_guest",
+            "wasm32-unknown-unknown",
+        )
+    })
+}
+
+/// Serves the files the subtitle guest offers.
+fn subtitle_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let head = String::from_utf8_lossy(&buf).to_string();
+            let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let body: Vec<u8> = match path.as_str() {
+                "/good.srt" => "\u{feff}1\n00:00:01,000 --> 00:00:02,000\nHello\n".into(),
+                "/latin.srt" => b"1\n00:00:01,000 --> 00:00:02,000\nHej d\xe5 \x96 \x80\n".to_vec(),
+                "/good.vtt" => "WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n".into(),
+                "/page.srt" => "<html><body>Not found</body></html>".into(),
+                "/big.srt" => {
+                    let mut b = b"1\n00:00:01,000 --> 00:00:02,000\n".to_vec();
+                    b.resize(kinora_plugins::MAX_SUBTITLE_BYTES + 1, b'x');
+                    b
+                }
+                _ => {
+                    let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    continue;
+                }
+            };
+            let _ = s.write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(),
+            );
+            let _ = s.write_all(&body);
+        }
+    });
+    format!("127.0.0.1:{port}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subtitle_plugins_find_and_fetch_checked_subtitles() {
+    let addr = subtitle_server();
+    let dir = plugin_dir_of("subtitle-provider", subtitle_guest(), &[&addr]);
+    let host = PluginHost::new(Limits {
+        body_bytes: 8 << 20,
+        ..limits()
+    })
+    .unwrap();
+    let plugin = Arc::new(
+        host.load(dir.path(), &[Permission::Network(addr.clone())])
+            .unwrap(),
+    );
+    let found = plugin
+        .search_subtitles(SubtitleQuery {
+            title: format!("http://{addr}"),
+            season: Some(1),
+            episode: Some(2),
+            languages: vec!["sv".into()],
+            file_name: Some("Show S01E02.mkv".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    // The result in a format Kinora does not load is left out.
+    assert_eq!(found.len(), 6, "{found:?}");
+    assert_eq!(found[0].name, "Good S01E02 for Show S01E02.mkv");
+    assert_eq!(found[0].language, "sv");
+    assert_eq!(found[1].format, SubtitleFormat::Srt, "SubRip is srt");
+    assert_eq!(found[2].format, SubtitleFormat::Vtt);
+    assert_eq!(found[5].language, "enscript", "only letters are kept");
+
+    let get = |n: usize| plugin.download_subtitle(found[n].id.clone(), found[n].format);
+    let good = get(0).await.unwrap();
+    assert!(good.starts_with("1\n00:00:01,000 --> "), "no BOM: {good:?}");
+    let latin = get(1).await.unwrap();
+    assert!(latin.contains("Hej då – €"), "{latin:?}");
+    assert!(get(2).await.unwrap().starts_with("WEBVTT"));
+    let page = get(3).await.unwrap_err().to_string();
+    assert!(page.contains("not a srt subtitle"), "{page}");
+    let big = get(4).await.unwrap_err().to_string();
+    assert!(big.contains("larger than"), "{big}");
+    // A plugin that never returns is stopped.
+    assert!(matches!(
+        get(5).await.unwrap_err(),
+        PluginError::OutOfFuel | PluginError::Trap(_)
+    ));
+    // A file on a host the user did not grant cannot be fetched.
+    let elsewhere = plugin
+        .download_subtitle("http://127.0.0.1:9/x.srt".into(), SubtitleFormat::Srt)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        elsewhere.contains("not granted") || elsewhere.contains("not allowed"),
+        "{elsewhere}"
+    );
+    // A Vtt check: an srt file offered as vtt is refused.
+    assert!(
+        plugin
+            .download_subtitle(found[0].id.clone(), SubtitleFormat::Vtt)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plugins_are_held_to_their_kind() {
+    let host = PluginHost::new(limits()).unwrap();
+    // A subtitle component that says it is a metadata plugin does not load.
+    let wrong = plugin_dir(subtitle_guest(), &[]);
+    assert!(matches!(
+        host.load(wrong.path(), &[]).unwrap_err(),
+        PluginError::Trap(_) | PluginError::Load(_)
+    ));
+    // A metadata plugin is not asked for subtitles, nor the other way round.
+    let meta_dir = plugin_dir(guest(), &[]);
+    let meta = Arc::new(host.load(meta_dir.path(), &[]).unwrap());
+    assert!(
+        meta.search_subtitles(SubtitleQuery::default())
+            .await
+            .is_err()
+    );
+    let sub_dir = plugin_dir_of("subtitle-provider", subtitle_guest(), &[]);
+    let sub = Arc::new(host.load(sub_dir.path(), &[]).unwrap());
+    assert!(sub.search(query("Heat")).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn responses_up_to_the_body_limit_reach_the_plugin() {
+    // 2 MiB is under the default 4 MiB body limit; copying it into the
+    // plugin used to run out of host-call fuel (1 MiB) and end the call.
+    let (addr, _) = http_server("{}");
+    let dir = plugin_dir(guest(), &[&addr]);
+    let host = PluginHost::new(limits()).unwrap();
+    let plugin = Arc::new(
+        host.load(dir.path(), &[Permission::Network(addr.clone())])
+            .unwrap(),
+    );
+    let found = plugin
+        .search(query(&format!("fetch http://{addr}/huge")))
+        .await
+        .unwrap();
+    assert!(found[0].overview.as_deref().unwrap().starts_with("200 "));
 }

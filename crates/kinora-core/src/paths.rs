@@ -49,6 +49,11 @@ impl AppPaths {
         self.root.join("cache").join("artwork")
     }
 
+    /// Subtitles downloaded by subtitle plugins.
+    pub fn subtitle_cache(&self) -> PathBuf {
+        self.root.join("cache").join("subtitles")
+    }
+
     /// Thumbnails generated locally from video files.
     pub fn thumbnail_cache(&self) -> PathBuf {
         self.root.join("cache").join("thumbnails")

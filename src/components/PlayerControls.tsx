@@ -1,6 +1,7 @@
 // Transport controls and track/speed menus, shared by the Now Playing page
 // and the mini player bar.
 
+import { useState } from "react";
 import {
   AudioLines,
   Captions,
@@ -28,6 +29,7 @@ import { locale, t } from "@/i18n";
 import { usePlayer } from "@/stores/player";
 import { pickSubtitleFile } from "@/services/backend";
 import { toggleFullscreen } from "@/hooks/usePlayerShortcuts";
+import { FindSubtitlesDialog } from "./FindSubtitles";
 import { IconButton } from "./ui";
 import { MenuItem, MenuLabel, Popover } from "./Popover";
 
@@ -116,7 +118,10 @@ export function AudioMenu({ s }: { s: PlaybackSnapshot }) {
 export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
   const tracks = s.tracks.filter((track) => track.kind === "subtitle");
+  const [finding, setFinding] = useState(false);
   return (
+    <>
+    <FindSubtitlesDialog open={finding} onClose={() => setFinding(false)} />
     <Popover trigger={(open, toggle) => <IconButton icon={Captions} label={t("Subtitles")} active={open || s.subtitleTrack !== null} onClick={toggle} disabled={!s.hasVideo} />}>
       {(close) => (
         <>
@@ -139,9 +144,18 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
           >
             {t("Load subtitle file…")}
           </MenuItem>
+          <MenuItem
+            onClick={() => {
+              close();
+              setFinding(true);
+            }}
+          >
+            {t("Find subtitles…")}
+          </MenuItem>
         </>
       )}
     </Popover>
+    </>
   );
 }
 

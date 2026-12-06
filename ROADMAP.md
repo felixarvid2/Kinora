@@ -13,11 +13,11 @@ Status key:
 | 1. Foundation | ✅ |
 | 2. Playback | ✅ (embedded video surface is experimental) |
 | 3. Local library | ✅ (remaining items listed below) |
-| 4. Metadata and organisation | 🟡 (remaining items listed below) |
-| 5. Network sources | ⬜ (direct URL playback already works) |
-| 6. Media server | ⬜ |
-| 7. Plugins | ⬜ |
-| 8. Polish and release | ⬜ |
+| 4. Metadata and organisation | 🟡 (every item built; the 95 % matching target needs a TMDB key to measure) |
+| 5. Network sources | 🟡 (SMB, WebDAV and DLNA built; not yet tried against a Windows share) |
+| 6. Media server | 🟡 (hardware encoders remain) |
+| 7. Plugins | 🟡 (metadata and subtitle plugins built; item actions remain) |
+| 8. Polish and release | 🟡 (started: Swedish, accessibility, large libraries, user guide) |
 
 ## Phase 1: Foundation ✅
 
@@ -121,7 +121,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 
 - [x] wasmtime host for WebAssembly components (WIT interfaces), with no ambient access: no WASI is linked; network only through a host call limited to granted hosts ([TD-13](TECHNICAL_DECISIONS.md#td-13-plugins-phase-7-first-part-built))
 - [x] Manifest with declared permissions; an install dialog that shows them (nothing granted until ticked); permissions stored in `plugins.granted_permissions`; per-host network allow-lists
-- [ ] Extension points: metadata providers (**done**: "Fix match" and automatic matching of films and shows), subtitle providers, item actions
+- [ ] Extension points: metadata providers (**done**: "Fix match" and automatic matching of films and shows), subtitle providers (**done**: "Find subtitles…" in the player), item actions
 - [x] Resource limits (fuel, memory, requests, response size) and crash isolation (a fresh instance per call; traps end only that call)
 - [x] An example plugin (`plugins/tvmaze-example`) and plugin developer documentation ([docs/PLUGINS.md](docs/PLUGINS.md))
 - **Tests so far:** the host against a real test component (limits, sandbox, network grants), the example plugin, stored grants, and the real-app E2E run (install, "Fix match", turn off, remove).

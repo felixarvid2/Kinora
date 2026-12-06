@@ -63,3 +63,43 @@ world metadata-provider {
     import host;
     export metadata;
 }
+
+interface subtitles {
+    /// What is playing, as far as Kinora knows it.
+    record subtitle-query {
+        /// The film's title, or the show's title for an episode.
+        title: string,
+        year: option<u32>,
+        season: option<u32>,
+        episode: option<u32>,
+        /// Languages the user prefers, most preferred first (ISO 639 codes,
+        /// e.g. `sv`, `eng`). Empty when no preference is set.
+        languages: list<string>,
+        /// The file's name without its folder, e.g. `Film.2019.1080p.mkv`.
+        file-name: option<string>,
+    }
+
+    /// One subtitle a plugin found.
+    record subtitle {
+        /// The plugin's own id for it, passed back to `download`.
+        id: string,
+        /// ISO 639 code of its language.
+        language: string,
+        /// What to show the user, e.g. the release it was made for.
+        name: string,
+        /// `srt`, `vtt` or `ass`.
+        format: string,
+        hearing-impaired: bool,
+    }
+
+    /// Find subtitles for `query`, best first.
+    search: func(query: subtitle-query) -> result<list<subtitle>, string>;
+
+    /// The subtitle file itself (text in its `format`, UTF-8 preferred).
+    download: func(id: string) -> result<list<u8>, string>;
+}
+
+world subtitle-provider {
+    import host;
+    export subtitles;
+}

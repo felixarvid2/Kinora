@@ -29,4 +29,7 @@ export default {
   "Nothing: it gets no network access and no files.": "Ingenting: det får varken nätverksåtkomst eller filer.",
   "Nothing is allowed unless you tick it. Plugins never get access to your files.":
     "Inget tillåts om du inte kryssar i det. Tillägg får aldrig tillgång till dina filer.",
+  "Subtitle plugins are asked from “{item}” in the player's subtitle menu.":
+    "Undertexttillägg frågas från ”{item}” i spelarens undertextmeny.",
+  "Find subtitles…": "Hitta undertexter…",
 };

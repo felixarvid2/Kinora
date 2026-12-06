@@ -50,3 +50,23 @@ component = "plugin.wasm"
 [permissions]
 network = ["images.example.org"]
 TOML
+# A subtitle plugin (the host's subtitle test guest) allowed to reach a local
+# file server on 127.0.0.1:18691, and the files it offers.
+cargo build -q --release --target wasm32-unknown-unknown --manifest-path "$root/crates/kinora-plugins/tests/subtitle-guest/Cargo.toml" --target-dir "$root/target/plugin-guests"
+mkdir -p "$dir/subplugin" "$dir/subs"
+(cd "$root" && cargo run -q -p kinora-plugins --example pack -- target/plugin-guests/wasm32-unknown-unknown/release/kinora_test_subtitle_guest.wasm "$dir/subplugin/plugin.wasm")
+cat > "$dir/subplugin/kinora-plugin.toml" <<'TOML'
+id = "org.kinora.e2e-subs"
+name = "Test subtitles"
+version = "1.0.0"
+description = "Offers the subtitles of a local test server."
+author = "Kinora tests"
+api = "0.1"
+kind = "subtitle-provider"
+component = "plugin.wasm"
+
+[permissions]
+network = ["127.0.0.1:18691"]
+TOML
+printf '1\n00:00:00,000 --> 00:00:30,000\nKinora test subtitle\n' > "$dir/subs/good.srt"
+printf '<html><body>Not found</body></html>' > "$dir/subs/page.srt"

@@ -43,7 +43,29 @@ lines (256 KiB in all) and pass the host at most 1 MiB at a time. Going past
 any of these, or panicking, ends that call with an error and nothing else.
 "Fix match" waits at most 30 s for a plugin.
 
-Kinora tidies what a plugin returns: at most 50 candidates, text cut to a
+## Subtitle plugins
+
+A plugin with `kind = "subtitle-provider"` targets the `subtitle-provider`
+world and exports two functions:
+
+- `search(query)`: the query says what plays. For a film it holds the title
+  and year; for an episode, the show's title with season and episode. It
+  also holds the user's preferred subtitle languages (ISO 639 codes, maybe
+  empty) and the file's name without its folder. Return what you find, best
+  first: an `id` of your own, the language, a name to show (the release it
+  was made for, say), the format (`srt`, `vtt` or `ass`) and whether it is
+  for the hard of hearing.
+- `download(id)`: return the file itself, fetched with `http-get`.
+
+The user starts a search from "Find subtitles…" in the player's subtitle
+menu, can edit the title, and picks one result. Kinora keeps at most 100
+results and drops those in other formats. It loads a downloaded file only
+when it is at most 4 MiB and looks like its format; text that is not UTF-8
+is read as Windows-1252.
+
+## What Kinora does with results
+
+Kinora tidies what a metadata plugin returns: at most 50 candidates, text cut to a
 reasonable length and stripped of control characters, years outside
 1800–3000 dropped, and a poster URL kept only when it is on a host granted
 to the plugin. Kinora downloads the poster of a match with the plugin's own

@@ -13,7 +13,7 @@ use std::time::Duration;
 use kinora_metadata::{Candidate, Details, LookupKind};
 use kinora_plugins::{
     Limits, LoadedPlugin, MANIFEST_FILE, MAX_COMPONENT_BYTES, Manifest, MediaKind, Permission,
-    PluginHost, PluginKind, SearchQuery, valid_id,
+    PluginHost, PluginKind, SearchQuery, SubtitleQuery, SubtitleResult, valid_id,
 };
 use serde::Serialize;
 
@@ -65,6 +65,18 @@ pub struct PluginService {
     /// The candidates plugins offered in recent searches, by (plugin,
     /// candidate id), so the one the user picks can be applied.
     offered: Mutex<HashMap<(String, String), kinora_plugins::Candidate>>,
+    /// The subtitles plugins offered in recent searches, by (plugin, id).
+    offered_subtitles: Mutex<HashMap<(String, String), SubtitleResult>>,
+}
+
+/// A subtitle a plugin found, with the plugin it came from.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSubtitle {
+    pub plugin: String,
+    pub plugin_name: String,
+    #[serde(flatten)]
+    pub subtitle: SubtitleResult,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -353,6 +365,108 @@ impl PluginService {
             )));
         }
         self.details(provider, id).map(Ok)
+    }
+
+    /// Ask every running subtitle plugin. A plugin that fails or is slow
+    /// is logged and left out; the error of the last failing one is kept
+    /// for when nothing at all was found.
+    pub async fn search_subtitles(
+        &self,
+        query: &SubtitleQuery,
+    ) -> CommandResult<Vec<PluginSubtitle>> {
+        let plugins: Vec<Arc<LoadedPlugin>> = lock(&self.loaded)
+            .values()
+            .filter(|p| p.manifest().kind == PluginKind::SubtitleProvider)
+            .cloned()
+            .collect();
+        if plugins.is_empty() {
+            return Err(CommandError::Invalid(
+                "no subtitle plugin is installed and turned on".into(),
+            ));
+        }
+        let mut out = Vec::new();
+        let mut failed = None;
+        for plugin in plugins {
+            let id = plugin.manifest().id.clone();
+            let found =
+                match tokio::time::timeout(SEARCH_TIMEOUT, plugin.search_subtitles(query.clone()))
+                    .await
+                {
+                    Ok(Ok(found)) => found,
+                    Ok(Err(e)) => {
+                        tracing::warn!(plugin = %id, error = %e, "subtitle search failed");
+                        failed = Some(format!("{}: {e}", plugin.manifest().name));
+                        continue;
+                    }
+                    Err(_) => {
+                        tracing::warn!(plugin = %id, "subtitle search timed out");
+                        failed = Some(format!("{}: no answer in time", plugin.manifest().name));
+                        continue;
+                    }
+                };
+            let mut offered = lock(&self.offered_subtitles);
+            if offered.len() > 2000 {
+                offered.clear();
+            }
+            for s in found {
+                offered.insert((id.clone(), s.id.clone()), s.clone());
+                out.push(PluginSubtitle {
+                    plugin: id.clone(),
+                    plugin_name: plugin.manifest().name.clone(),
+                    subtitle: s,
+                });
+            }
+        }
+        match failed {
+            Some(e) if out.is_empty() => Err(CommandError::Invalid(e)),
+            _ => Ok(out),
+        }
+    }
+
+    /// Download a subtitle a plugin offered in a recent search and save it
+    /// in the subtitle cache. Returns the file's path.
+    pub async fn fetch_subtitle(
+        &self,
+        state: &AppState,
+        plugin: &str,
+        id: &str,
+    ) -> CommandResult<PathBuf> {
+        let offered = lock(&self.offered_subtitles)
+            .get(&(plugin.to_string(), id.to_string()))
+            .cloned()
+            .ok_or_else(|| {
+                CommandError::Invalid("that subtitle was not offered by a recent search".into())
+            })?;
+        let loaded = lock(&self.loaded)
+            .get(plugin)
+            .cloned()
+            .ok_or_else(|| CommandError::Invalid(format!("the plugin {plugin} is not running")))?;
+        let text = tokio::time::timeout(
+            SEARCH_TIMEOUT,
+            loaded.download_subtitle(offered.id.clone(), offered.format),
+        )
+        .await
+        .map_err(|_| CommandError::Invalid("the plugin did not answer in time".into()))?
+        .map_err(plugin_error)?;
+        let dir = state.paths.subtitle_cache();
+        tokio::fs::create_dir_all(&dir).await.map_err(io)?;
+        // The name holds only the (checked) plugin id, a hash of the
+        // plugin's own id, the language letters and a known extension.
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        offered.id.hash(&mut h);
+        let language = if offered.language.is_empty() {
+            "und"
+        } else {
+            &offered.language
+        };
+        let path = dir.join(format!(
+            "{plugin}-{:016x}.{language}.{}",
+            h.finish(),
+            offered.format.extension()
+        ));
+        tokio::fs::write(&path, text).await.map_err(io)?;
+        Ok(path)
     }
 
     /// Ask every running metadata plugin. A plugin that fails or is slow

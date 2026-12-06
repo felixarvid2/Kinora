@@ -40,6 +40,8 @@ import type {
   Download,
   RemoteLibrary,
   RemoteListing,
+  SubtitleQuery,
+  PluginSubtitle,
   RemoteServer,
   NowPlaying,
   PluginOffer,
@@ -105,6 +107,9 @@ export const backend = {
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
   listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
+  subtitleQuery: () => call<SubtitleQuery>("subtitle_query"),
+  searchPluginSubtitles: (query: SubtitleQuery) => call<PluginSubtitle[]>("search_plugin_subtitles", { query }),
+  loadPluginSubtitle: (plugin: string, id: string) => call<string>("load_plugin_subtitle", { plugin, id }),
   countItems: (query: ItemQuery) => call<number>("count_items", { query }),
   search: (text: string, perKind?: number) => call<ItemSummary[]>("search", { text, perKind }),
   person: (id: number) => call<PersonDetail>("person", { id }),

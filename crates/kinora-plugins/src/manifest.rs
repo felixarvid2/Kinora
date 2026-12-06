@@ -25,6 +25,8 @@ const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 pub enum PluginKind {
     /// Finds metadata for library items (`metadata-provider` world).
     MetadataProvider,
+    /// Finds subtitles for what is playing (`subtitle-provider` world).
+    SubtitleProvider,
 }
 
 /// Permissions a plugin asks for. Anything not listed is not available.

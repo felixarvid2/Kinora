@@ -61,6 +61,11 @@ then checks through the UI that these work:
   reopening it resumes.
 - the home page
 - the interface in Swedish, chosen in Settings, and back to English
+- subtitle plugins: the subtitle test plugin is installed with a grant for
+  a local file server (127.0.0.1:18691), a film is played and paused, and
+  "Find subtitles…" in the player must list its six results and load the
+  chosen one as a selected external track; a page offered as a subtitle and
+  an id no search offered are refused
 - accessibility: axe-core (from `node_modules`) on eleven pages with content
   in the dark and the light theme, and Tab pressed through three pages, every
   stop needing a visible focus and a name

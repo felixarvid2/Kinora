@@ -790,6 +790,49 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
   await sleep(1500);
   results.cappedPlaylistNote = await exec(`arguments[0](document.querySelector('main [role="note"]')?.innerText ?? "")`);
   results.cappedPlaylistRows = await exec(`arguments[0](document.querySelectorAll('main ol[aria-label="Playlist entries"] > li').length)`);
+  // A subtitle plugin: found from the player's subtitle menu, its file
+  // checked, saved and loaded into the player.
+  {
+    const { spawn } = await import("node:child_process");
+    const web = spawn("python3", ["-m", "http.server", "18691", "--bind", "127.0.0.1", "--directory", `${E}/subs`], { stdio: "ignore" });
+    try {
+      results.subPlugin = (await invoke("install_plugin", { path: `${E}/subplugin`, id: "org.kinora.e2e-subs", granted: ["network:127.0.0.1:18691"] })).ok;
+      const film = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour", libraryId: movies.ok.id } })).ok?.[0];
+      await invoke("play_item", { id: film?.id, resume: false });
+      await sleep(1500);
+      await invoke("player_command", { command: { type: "pause" } });
+      results.subQuery = (await invoke("subtitle_query", {})).ok;
+      results.subFilm = film && { title: film.title, year: film.year };
+      await go("#/player");
+      await exec(`document.querySelector('main button[aria-label="Subtitles"]').click(); arguments[0]()`);
+      await sleep(400);
+      await exec(`[...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="menuitem"]')].find((b) => b.innerText.trim() === "Find subtitles…").click(); arguments[0]()`);
+      await sleep(1500);
+      results.subDialogFirst = await exec(`arguments[0](document.querySelector("dialog[open]")?.innerText ?? "")`);
+      // The test plugin takes its server's address as the title.
+      await exec(`const i = document.querySelector('dialog[open] input[aria-label="Title"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "http://127.0.0.1:18691");
+        i.dispatchEvent(new Event("input", { bubbles: true }));
+        setTimeout(() => { i.form.requestSubmit(); arguments[0](); }, 100);`);
+      await sleep(2000);
+      results.subRows = await exec(`arguments[0]([...document.querySelectorAll('dialog[open] ul[aria-label="Subtitles found"] > li')].map((li) => li.innerText.replace(/\\s+/g, " ").trim()))`);
+      await exec(`[...document.querySelectorAll('dialog[open] button')].find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Load Good")).click(); arguments[0]()`);
+      await sleep(2500);
+      results.subDialogClosed = await exec(`arguments[0](!document.querySelector("dialog[open]"))`);
+      const state = (await invoke("player_state", {})).ok;
+      results.subTracks = (state?.tracks ?? []).filter((t) => t.kind === "subtitle");
+      results.subFiles = fs0.existsSync(`${E}/data/cache/subtitles`) ? fs0.readdirSync(`${E}/data/cache/subtitles`) : [];
+      // A file that is not a subtitle is refused, whatever the plugin says.
+      const found = (await invoke("search_plugin_subtitles", { query: { ...results.subQuery, title: "http://127.0.0.1:18691" } })).ok ?? [];
+      const page = found.find((x) => x.name === "Not a subtitle");
+      results.subPageRefused = (await invoke("load_plugin_subtitle", { plugin: "org.kinora.e2e-subs", id: page?.id ?? "?" })).err?.message;
+      results.subNotOffered = (await invoke("load_plugin_subtitle", { plugin: "org.kinora.e2e-subs", id: "http://127.0.0.1:18691/other.srt" })).err?.message;
+      await invoke("player_command", { command: { type: "stop" } });
+      await invoke("remove_plugin", { id: "org.kinora.e2e-subs" });
+    } finally {
+      web.kill();
+    }
+  }
   // Search shows the best 24 per kind, and says how many match in all.
   await go("#/search?q=capped");
   await sleep(800);
@@ -929,6 +972,12 @@ if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishL
 if (fs0.existsSync(SERVER_BIN_PATH) && results.remoteShowing !== `Showing 500 of ${results.remoteExpected}`) fail(`the server's grid did not show its total: ${JSON.stringify(results.remoteShowing)}`);
 if (fs0.existsSync(SERVER_BIN_PATH) && (results.remotePagedFirst !== 500 || !(results.remoteExpected > 500) || results.remotePagedAll !== results.remoteExpected || results.remoteMoreLeft)) fail(`the server's films did not page: ${results.remotePagedFirst} → ${results.remotePagedAll} of ${results.remoteExpected}, more left ${results.remoteMoreLeft}`);
 if (!(results.cappedTotal > 1000) || results.cappedSummary !== results.cappedTotal || results.cappedCards !== 1000 || !results.cappedNote.includes(`Showing the first 1000 of ${results.cappedTotal}`)) fail(`the capped smart collection did not say so: ${results.cappedSummary} of ${results.cappedTotal}, ${results.cappedCards} cards, note ${JSON.stringify(results.cappedNote)}`);
+if (results.subPlugin?.status !== "running" || results.subPlugin?.kind !== "subtitle-provider") fail(`the subtitle plugin was not installed: ${JSON.stringify(results.subPlugin)}`);
+if (!results.subFilm?.title || results.subQuery?.title !== results.subFilm.title || results.subQuery?.year !== results.subFilm.year || !/^Harbour Lights \(2019\)/.test(results.subQuery?.fileName ?? "")) fail(`the subtitle search did not describe what plays: ${JSON.stringify(results.subQuery)}`);
+if (!/Find subtitles/.test(results.subDialogFirst ?? "")) fail(`the Find subtitles dialog did not open: ${JSON.stringify(results.subDialogFirst)}`);
+if (results.subRows?.length !== 6 || !/^EN Good for Harbour Lights/i.test(results.subRows[0] ?? "") || !/Test subtitles · SRT/.test(results.subRows[0] ?? "")) fail(`the dialog did not list the plugin's subtitles: ${JSON.stringify(results.subRows)}`);
+if (!results.subDialogClosed || !results.subTracks?.some((t) => t.external && t.selected) || !results.subFiles?.some((f) => /^org\.kinora\.e2e-subs-[0-9a-f]{16}\.[a-z-]+\.srt$/.test(f))) fail(`the chosen subtitle was not loaded: closed ${results.subDialogClosed}, tracks ${JSON.stringify(results.subTracks)}, files ${JSON.stringify(results.subFiles)}`);
+if (!/not a srt subtitle/.test(results.subPageRefused ?? "") || !/not offered/.test(results.subNotOffered ?? "")) fail(`a bad subtitle was loaded: ${results.subPageRefused} / ${results.subNotOffered}`);
 if (!/\b500 matches\b/.test(results.searchCapped?.header ?? "") || results.searchCapped?.cards !== 24 || !results.searchCapped?.note.includes("The best 24 of 500")) fail(`search did not give the full count: ${JSON.stringify(results.searchCapped)}`);
 if (results.cappedPlaylistRows !== 1000 || !results.cappedPlaylistNote.includes(`first 1000 of ${results.cappedTotal} entries`)) fail(`the capped smart playlist did not say so: ${results.cappedPlaylistRows} rows, note ${JSON.stringify(results.cappedPlaylistNote)}`);
 if (!(results.pagedTotal >= 550) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== 200 || results.pagedSecond !== 400 || results.pagedAll !== results.pagedTotal || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, cards ${results.pagedFirst} → ${results.pagedSecond} → ${results.pagedAll}, more left ${results.pagedMoreLeft}`);

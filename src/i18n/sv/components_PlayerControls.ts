@@ -26,4 +26,5 @@ export default {
   "Repeat: one": "Upprepa: ett",
   "Remove {title} from the queue": "Ta bort {title} från kön",
   "Clear upcoming": "Töm kommande",
+  "Find subtitles…": "Hitta undertexter…",
 };

@@ -7,10 +7,15 @@ import { Button, EmptyState, PageHeader, Toggle } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { backend, pickFolder } from "@/services/backend";
 import { toast } from "@/stores/toasts";
-import type { PluginOffer, PluginView } from "@/types/api";
+import type { PluginKind, PluginOffer, PluginView } from "@/types/api";
 import { t } from "@/i18n";
 
 /** A permission string as a sentence for the install dialog. */
+/** What a plugin does, in a word or two. */
+function kindLabel(kind: PluginKind): string {
+  return kind === "subtitle-provider" ? t("Subtitles") : t("Metadata");
+}
+
 export function describePermission(p: string): string {
   const [kind, ...rest] = p.split(":");
   const value = rest.join(":");
@@ -65,7 +70,8 @@ export function PluginsPage() {
       <PageHeader title={t("Plugins")} subtitle={t("Extend Kinora without changing its core.")} actions={plugins?.length ? install : undefined} />
       <p className="mb-6 max-w-2xl text-sm leading-relaxed text-muted">
         {t("Plugins are sandboxed WebAssembly components. They cannot read or write your files, and they reach only the network hosts you allow when installing them.")}{" "}
-        {t("Metadata plugins add their results to “{button}”.", { button: t("Fix match") })}
+        {t("Metadata plugins add their results to “{button}”.", { button: t("Fix match") })}{" "}
+        {t("Subtitle plugins are asked from “{item}” in the player's subtitle menu.", { item: t("Find subtitles…") })}
       </p>
       {plugins && plugins.length === 0 && (
         <EmptyState icon={Puzzle} title={t("No plugins installed")} action={install}>
@@ -115,7 +121,7 @@ function PluginRow({ plugin: p, onChanged }: { plugin: PluginView; onChanged: ()
             <span className="text-xs text-faint">{p.version}</span>
           </div>
           <div className="text-xs text-muted">
-            {p.id}
+            {kindLabel(p.kind)} · {p.id}
             {p.author ? ` · ${p.author}` : ""}
           </div>
           {p.description && <p className="mt-2 text-sm text-muted">{p.description}</p>}

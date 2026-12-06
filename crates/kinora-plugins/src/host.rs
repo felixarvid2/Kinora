@@ -12,20 +12,41 @@ use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap};
 use crate::manifest::{Manifest, Permission, PluginKind};
 use crate::{PluginError, Result};
 
-wasmtime::component::bindgen!({
-    path: "wit",
-    world: "metadata-provider",
-    // Host functions can end the call, so a plugin that keeps calling them
-    // (logging in a loop, asking for refused URLs) is stopped instead of
-    // running outside the fuel meter.
-    imports: { default: trappable },
-});
+mod metadata_world {
+    wasmtime::component::bindgen!({
+        path: "wit",
+        world: "metadata-provider",
+        // Host functions can end the call, so a plugin that keeps calling
+        // them (logging in a loop, asking for refused URLs) is stopped
+        // instead of running outside the fuel meter.
+        imports: { default: trappable },
+    });
+}
 
-use kinora::plugin::host::{Level, Response};
-use kinora::plugin::types::Candidate as WitCandidate;
-use kinora::plugin::types::{MediaKind as WitKind, SearchQuery as WitQuery};
+mod subtitle_world {
+    wasmtime::component::bindgen!({
+        path: "wit",
+        world: "subtitle-provider",
+        imports: { default: trappable },
+        // The same `host` interface as metadata plugins, linked once.
+        with: { "kinora:plugin/host": super::metadata_world::kinora::plugin::host },
+    });
+}
+
+use metadata_world::MetadataProvider;
+use metadata_world::kinora;
+use metadata_world::kinora::plugin::host::{Level, Response};
+use metadata_world::kinora::plugin::types::Candidate as WitCandidate;
+use metadata_world::kinora::plugin::types::{MediaKind as WitKind, SearchQuery as WitQuery};
+use subtitle_world::SubtitleProvider;
+use subtitle_world::exports::kinora::plugin::subtitles::{
+    Subtitle as WitSubtitle, SubtitleQuery as WitSubtitleQuery,
+};
 
 const MAX_CANDIDATES: usize = 50;
+const MAX_SUBTITLES: usize = 100;
+/// The largest subtitle file Kinora accepts from a plugin.
+pub const MAX_SUBTITLE_BYTES: usize = 4 << 20;
 /// The largest component Kinora compiles.
 pub const MAX_COMPONENT_BYTES: u64 = 32 << 20;
 /// How often the engine's epoch advances; call time is counted in these.
@@ -95,6 +116,59 @@ pub struct Candidate {
     /// Kept only when it is on a host granted to the plugin.
     pub poster_url: Option<String>,
     pub genres: Vec<String>,
+}
+
+/// What is playing, for a subtitle search.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleQuery {
+    pub title: String,
+    pub year: Option<u32>,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    pub languages: Vec<String>,
+    pub file_name: Option<String>,
+}
+
+/// The formats Kinora loads from subtitle plugins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubtitleFormat {
+    Srt,
+    Vtt,
+    Ass,
+}
+
+impl SubtitleFormat {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "srt" | "subrip" => Some(Self::Srt),
+            "vtt" | "webvtt" => Some(Self::Vtt),
+            "ass" | "ssa" => Some(Self::Ass),
+            _ => None,
+        }
+    }
+
+    /// The file extension to save it with.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Srt => "srt",
+            Self::Vtt => "vtt",
+            Self::Ass => "ass",
+        }
+    }
+}
+
+/// A subtitle a plugin found, cut to sensible sizes. Results in a format
+/// Kinora does not load are dropped.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleResult {
+    pub id: String,
+    pub language: String,
+    pub name: String,
+    pub format: SubtitleFormat,
+    pub hearing_impaired: bool,
 }
 
 /// Compiles plugins. One per process is enough; it is cheap to clone.
@@ -204,7 +278,8 @@ impl LoadedPlugin {
         &self.manifest
     }
 
-    fn instantiate(&self) -> Result<(Store<State>, MetadataProvider)> {
+    /// A fresh store with this call's limits.
+    fn store(&self) -> Result<Store<State>> {
         let limits = &self.host.limits;
         let state = State {
             plugin: self.manifest.id.clone(),
@@ -230,16 +305,107 @@ impl LoadedPlugin {
         store
             .set_fuel(limits.fuel)
             .map_err(|e| PluginError::Load(e.to_string()))?;
-        store.set_hostcall_fuel(HOSTCALL_BYTES);
+        // Copying a response body into the plugin counts against this too,
+        // so it must cover the largest body `http-get` hands over.
+        store.set_hostcall_fuel(HOSTCALL_BYTES + 2 * limits.body_bytes);
         store.set_epoch_deadline(limits.call_time.as_millis().div_ceil(TICK.as_millis()) as u64);
         store.epoch_deadline_trap();
-        match self.manifest.kind {
-            PluginKind::MetadataProvider => {}
+        Ok(store)
+    }
+
+    /// Instantiate the component for the world its manifest names; fails
+    /// when it targets another world or imports what Kinora does not offer.
+    fn instantiate(&self) -> Result<()> {
+        let mut store = self.store()?;
+        let linked = match self.manifest.kind {
+            PluginKind::MetadataProvider => {
+                MetadataProvider::instantiate(&mut store, &self.component, &self.host.linker)
+                    .map(drop)
+            }
+            PluginKind::SubtitleProvider => {
+                SubtitleProvider::instantiate(&mut store, &self.component, &self.host.linker)
+                    .map(drop)
+            }
+        };
+        linked.map_err(|e| call_error(&e))
+    }
+
+    fn metadata(&self) -> Result<(Store<State>, MetadataProvider)> {
+        if self.manifest.kind != PluginKind::MetadataProvider {
+            return Err(PluginError::Plugin("this is not a metadata plugin".into()));
         }
+        let mut store = self.store()?;
         let bindings =
             MetadataProvider::instantiate(&mut store, &self.component, &self.host.linker)
                 .map_err(|e| call_error(&e))?;
         Ok((store, bindings))
+    }
+
+    fn subtitles(&self) -> Result<(Store<State>, SubtitleProvider)> {
+        if self.manifest.kind != PluginKind::SubtitleProvider {
+            return Err(PluginError::Plugin("this is not a subtitle plugin".into()));
+        }
+        let mut store = self.store()?;
+        let bindings =
+            SubtitleProvider::instantiate(&mut store, &self.component, &self.host.linker)
+                .map_err(|e| call_error(&e))?;
+        Ok((store, bindings))
+    }
+
+    /// Ask a subtitle plugin for subtitles, in a fresh instance on a
+    /// blocking thread.
+    pub async fn search_subtitles(
+        self: &Arc<Self>,
+        query: SubtitleQuery,
+    ) -> Result<Vec<SubtitleResult>> {
+        let this = Arc::clone(self);
+        tokio::task::spawn_blocking(move || this.search_subtitles_blocking(&query))
+            .await
+            .map_err(|e| PluginError::Trap(e.to_string()))?
+    }
+
+    fn search_subtitles_blocking(&self, query: &SubtitleQuery) -> Result<Vec<SubtitleResult>> {
+        let (mut store, bindings) = self.subtitles()?;
+        let wit = WitSubtitleQuery {
+            title: query.title.clone(),
+            year: query.year,
+            season: query.season,
+            episode: query.episode,
+            languages: query.languages.clone(),
+            file_name: query.file_name.clone(),
+        };
+        let found = bindings
+            .kinora_plugin_subtitles()
+            .call_search(&mut store, &wit)
+            .map_err(|e| call_error(&e))?
+            .map_err(|m| PluginError::Plugin(clip(&m, 500)))?;
+        Ok(found
+            .into_iter()
+            .filter_map(tidy_subtitle)
+            .take(MAX_SUBTITLES)
+            .collect())
+    }
+
+    /// Download a subtitle the plugin offered and check it: at most
+    /// [`MAX_SUBTITLE_BYTES`], text that looks like `format`. Returns UTF-8
+    /// text (Windows-1252 is converted, as older subtitle files often are).
+    pub async fn download_subtitle(
+        self: &Arc<Self>,
+        id: String,
+        format: SubtitleFormat,
+    ) -> Result<String> {
+        let this = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let (mut store, bindings) = this.subtitles()?;
+            let bytes = bindings
+                .kinora_plugin_subtitles()
+                .call_download(&mut store, &clip(&id, 200))
+                .map_err(|e| call_error(&e))?
+                .map_err(|m| PluginError::Plugin(clip(&m, 500)))?;
+            check_subtitle(&bytes, format).map_err(PluginError::Plugin)
+        })
+        .await
+        .map_err(|e| PluginError::Trap(e.to_string()))?
     }
 
     /// Ask a metadata plugin for matches. Runs on a blocking thread; each
@@ -252,7 +418,7 @@ impl LoadedPlugin {
     }
 
     fn search_blocking(&self, query: &SearchQuery) -> Result<Vec<Candidate>> {
-        let (mut store, bindings) = self.instantiate()?;
+        let (mut store, bindings) = self.metadata()?;
         let wit = WitQuery {
             kind: match query.kind {
                 MediaKind::Movie => WitKind::Movie,
@@ -336,6 +502,70 @@ impl LoadedPlugin {
                 .filter(|u| u.len() <= 2000 && self.may_fetch(u)),
             genres: c.genres.iter().take(20).map(|g| clip(g, 100)).collect(),
         }
+    }
+}
+
+fn tidy_subtitle(s: WitSubtitle) -> Option<SubtitleResult> {
+    let language: String = s
+        .language
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic() || *c == '-')
+        .take(16)
+        .collect();
+    Some(SubtitleResult {
+        id: clip(&s.id, 200),
+        language: language.to_ascii_lowercase(),
+        name: clip(&s.name, 300),
+        format: SubtitleFormat::parse(&s.format)?,
+        hearing_impaired: s.hearing_impaired,
+    })
+}
+
+/// Check a subtitle file's size and that it looks like `format`; return
+/// it as UTF-8 text without a byte-order mark.
+pub(crate) fn check_subtitle(
+    bytes: &[u8],
+    format: SubtitleFormat,
+) -> std::result::Result<String, String> {
+    if bytes.is_empty() {
+        return Err("the subtitle file is empty".into());
+    }
+    if bytes.len() > MAX_SUBTITLE_BYTES {
+        return Err(format!(
+            "the subtitle file is larger than {MAX_SUBTITLE_BYTES} bytes"
+        ));
+    }
+    let text = match std::str::from_utf8(bytes) {
+        Ok(t) => t.to_string(),
+        // Not UTF-8: read it as Windows-1252, where every byte is a character.
+        Err(_) => bytes.iter().map(|&b| windows_1252(b)).collect(),
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+    if text.contains('\0') {
+        return Err("the subtitle file is not text".into());
+    }
+    let head = text.trim_start();
+    let looks_right = match format {
+        SubtitleFormat::Srt => text.contains("-->"),
+        SubtitleFormat::Vtt => head.starts_with("WEBVTT"),
+        SubtitleFormat::Ass => head.starts_with("[Script Info]"),
+    };
+    if !looks_right {
+        return Err(format!("the file is not a {} subtitle", format.extension()));
+    }
+    Ok(text)
+}
+
+/// One Windows-1252 byte as a character: Latin-1, except 0x80–0x9F.
+fn windows_1252(b: u8) -> char {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
+    ];
+    match b {
+        0x80..=0x9f => HIGH[usize::from(b - 0x80)],
+        _ => char::from(b),
     }
 }
 
