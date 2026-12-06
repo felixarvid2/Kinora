@@ -8,7 +8,7 @@ import { ChevronRight, Download, KeyRound, LibraryBig, Play, Plus, RotateCcw, Se
 import { Button, Chip, EmptyState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { MenuItem, MenuLabel, Popover } from "@/components/Popover";
-import { Artwork, MediaGrid } from "@/components/Media";
+import { Artwork, VirtualMediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import { toast } from "@/stores/toasts";
 import { formatRuntime, isPlayable, subtitleOf } from "@/lib/items";
@@ -654,7 +654,7 @@ export function RemoteServerPage() {
             <EmptyState icon={LibraryBig} title={search ? t("Nothing found") : t("Nothing here yet")} />
           ) : (
             <>
-              <MediaGrid items={items} linkFor={linkFor} onPlay={(i) => (isPlayable(i.kind) ? void play(i) : navigate(linkFor(i)))} />
+              <VirtualMediaGrid items={items} linkFor={linkFor} onPlay={(i) => (isPlayable(i.kind) ? void play(i) : navigate(linkFor(i)))} />
               {more && (
                 <div className="mt-8 flex flex-col items-center gap-3 text-sm text-muted">
                   {total != null && <span>{t("Showing {n} of {total}", { n: items.length, total })}</span>}

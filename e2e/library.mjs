@@ -808,7 +808,12 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
   await go(`#/collections/${everything?.id}`);
   await sleep(1500);
   results.cappedNote = await exec(`arguments[0](document.querySelector('main [role="note"]')?.innerText ?? "")`);
+  // Windowed: few cards in the page, and scrolling brings in the end.
   results.cappedCards = await cards();
+  results.cappedFirstShown = await exec(`arguments[0](document.querySelector('main a[href^="#/item/"] [title]')?.getAttribute("title"))`);
+  await exec(`const m=document.querySelector("main"); m.scrollTop = m.scrollHeight; arguments[0]()`);
+  await sleep(600);
+  results.cappedEnd = await exec(`arguments[0]([...document.querySelectorAll('main a[href^="#/item/"] [title]')].map((e) => e.getAttribute("title")))`);
   const everyPlaylist = (await invoke("create_playlist", { name: "Every film", rules: { kinds: ["movie"], sort: "title" } })).ok;
   await go(`#/playlists/${everyPlaylist?.id}`);
   await sleep(1500);
@@ -1048,8 +1053,8 @@ if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\
 if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
 if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
 if (fs0.existsSync(SERVER_BIN_PATH) && results.remoteShowing !== `Showing 500 of ${results.remoteExpected}`) fail(`the server's grid did not show its total: ${JSON.stringify(results.remoteShowing)}`);
-if (fs0.existsSync(SERVER_BIN_PATH) && (results.remotePagedFirst !== 500 || !(results.remoteExpected > 500) || results.remotePagedAll !== results.remoteExpected || results.remoteMoreLeft)) fail(`the server's films did not page: ${results.remotePagedFirst} → ${results.remotePagedAll} of ${results.remoteExpected}, more left ${results.remoteMoreLeft}`);
-if (!(results.cappedTotal > 1000) || results.cappedSummary !== results.cappedTotal || results.cappedCards !== 1000 || !results.cappedNote.includes(`Showing the first 1000 of ${results.cappedTotal}`)) fail(`the capped smart collection did not say so: ${results.cappedSummary} of ${results.cappedTotal}, ${results.cappedCards} cards, note ${JSON.stringify(results.cappedNote)}`);
+if (fs0.existsSync(SERVER_BIN_PATH) && (!(results.remotePagedFirst > 0 && results.remotePagedFirst < 150) || !(results.remoteExpected > 500) || !(results.remotePagedAll > 0 && results.remotePagedAll < 150) || results.remoteMoreLeft)) fail(`the server's films did not page: ${results.remotePagedFirst} → ${results.remotePagedAll} of ${results.remoteExpected}, more left ${results.remoteMoreLeft}`);
+if (!(results.cappedTotal > 1000) || results.cappedSummary !== results.cappedTotal || !(results.cappedCards > 0 && results.cappedCards < 150) || !results.cappedEnd?.length || results.cappedEnd.includes(results.cappedFirstShown) || !results.cappedNote.includes(`Showing the first 1000 of ${results.cappedTotal}`)) fail(`the capped smart collection did not say so: ${results.cappedSummary} of ${results.cappedTotal}, ${results.cappedCards} cards, note ${JSON.stringify(results.cappedNote)}`);
 if (results.subPlugin?.status !== "running" || results.subPlugin?.kind !== "subtitle-provider") fail(`the subtitle plugin was not installed: ${JSON.stringify(results.subPlugin)}`);
 if (!results.subFilm?.title || results.subQuery?.title !== results.subFilm.title || results.subQuery?.year !== results.subFilm.year || !/^Harbour Lights \(2019\)/.test(results.subQuery?.fileName ?? "")) fail(`the subtitle search did not describe what plays: ${JSON.stringify(results.subQuery)}`);
 if (!/Find subtitles/.test(results.subDialogFirst ?? "")) fail(`the Find subtitles dialog did not open: ${JSON.stringify(results.subDialogFirst)}`);

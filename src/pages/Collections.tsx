@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { EyeOff, Film, FolderHeart, FolderPlus, ListPlus, Pencil, Play, Sparkles, Trash2, X } from "lucide-react";
 import { Button, EmptyState, IconButton, PageHeader } from "@/components/ui";
-import { MediaGrid } from "@/components/Media";
+import { MediaGrid, VirtualMediaGrid } from "@/components/Media";
 import { ListDialog, Mosaic, describeRules } from "@/components/Lists";
 import { backend } from "@/services/backend";
 import type { CollectionSummary, CollectionView } from "@/types/api";
@@ -176,7 +176,7 @@ export function CollectionDetailPage() {
           ))}
         </div>
       ) : (
-        <MediaGrid items={view.items} onPlay={(x) => void (isPlayable(x.kind) ? play(x) : navigate(`/item/${x.id}`))} />
+        <VirtualMediaGrid items={view.items} onPlay={(x) => void (isPlayable(x.kind) ? play(x) : navigate(`/item/${x.id}`))} />
       )}
       <ListDialog
         open={editing}
