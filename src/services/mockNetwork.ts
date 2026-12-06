@@ -19,8 +19,8 @@ let nextId = 1;
 const invalid = (message: string) => ({ kind: "invalid", message });
 
 function parse(uri: string): { server: string; share: string; path: string } {
-  const m = /^smb:\/\/([^/@]+)\/([^/]+)\/?(.*)$/i.exec(uri.trim());
-  if (!m) throw invalid(`invalid address: ${uri}: expected smb://server/share`);
+  const m = /^(?:smb|https?):\/\/([^/@]+)\/([^/]+)\/?(.*)$/i.exec(uri.trim());
+  if (!m) throw invalid(`invalid address: ${uri}: expected smb://server/share or https://server/folder`);
   return { server: m[1]!.toLowerCase(), share: m[2]!, path: m[3]!.replace(/\/+$/, "") };
 }
 
@@ -63,7 +63,7 @@ export function networkCommand(command: string, a: Record<string, unknown>): unk
       const s: NetworkSource = {
         id: nextId++,
         name,
-        kind: "smb",
+        kind: /^https?:/i.test(String(a.uri)) ? "webdav" : "smb",
         uri: String(a.uri).trim().replace(/\/+$/, ""),
         username: (a.username as string) || null,
         createdAt: Math.floor(Date.now() / 1000),

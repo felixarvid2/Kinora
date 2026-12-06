@@ -99,7 +99,12 @@ async fn the_proxy_serves_ranges_only_with_its_token() {
     let src = need_server!();
     let pool = Arc::new(SmbPool::new());
     pool.register(7, src);
-    let proxy = StreamProxy::start(pool.clone()).await.unwrap();
+    let proxy = StreamProxy::start(kinora_network::Pools {
+        smb: pool.clone(),
+        dav: std::sync::Arc::new(kinora_network::DavPool::new()),
+    })
+    .await
+    .unwrap();
     let url = proxy.url(7, MOVIE);
     assert!(proxy.owns(&url));
     let path = url.splitn(4, '/').nth(3).map(|p| format!("/{p}")).unwrap();

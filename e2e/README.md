@@ -26,9 +26,15 @@ then checks through the UI that these work:
   a new library is scanned (NFO plot, local poster, probed files) and plays,
   and removing the location deletes the keychain entry and leaves the
   library's items in place, marked missing. The share should hold the
-  fixture media (`cp -r "$E/media/." <share folder>`). Run the driver and the test inside a
-  D-Bus session with an unlocked keyring, for example
+  fixture media (`cp -r "$E/media/." <share folder>`). Run the driver and
+  the test inside a D-Bus session with an unlocked keyring, for example
   `dbus-run-session -- bash -c 'echo -n pw | gnome-keyring-daemon --unlock --components=secrets; …'`
+- WebDAV locations, when `KINORA_TEST_DAV` (and `KINORA_TEST_DAV_USER`,
+  `KINORA_TEST_DAV_PASSWORD`) point at a server such as the one
+  `scripts/webdav-test-server.sh` starts over the same fixture media: a
+  wrong password is reported, the share is browsed, a file plays and resumes
+  by its `http://` address, a folder added to a new library is scanned, the
+  password is nowhere in the data folder, and the location is removed.
 - the home page
 
 Linux only (tauri-driver has no macOS support). Screenshots of each step are

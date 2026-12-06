@@ -38,7 +38,7 @@ Kinora is built from separate subsystems that talk through narrow interfaces. It
 
 `kinora-metadata` sits beside `kinora-library`: it reads match targets from `kinora-db`, talks to TMDB, TVmaze, MusicBrainz and the Cover Art Archive over HTTPS, and writes metadata and artwork back.
 
-`kinora-network` is used by the app beside the library: an SMB2/3 client (pure-Rust `smb2`) with one session per saved location, the OS keychain for passwords, and a stream proxy on `127.0.0.1` that serves share files to mpv and ffprobe with range requests ([TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)).
+`kinora-network` is used by the app beside the library: an SMB2/3 client (pure-Rust `smb2`) with one session per saved location, a WebDAV client (`reqwest`), the OS keychain for passwords, and a stream proxy on `127.0.0.1` that serves share files to mpv and ffprobe with range requests ([TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)).
 
 Planned crates, documented in [ROADMAP.md](ROADMAP.md):
 
@@ -105,7 +105,7 @@ This crate turns folders into database rows.
   6. Optionally extract thumbnails for videos that still have none.
 
   If a folder cannot be reached at all (an unplugged drive), its files are marked missing instead of deleted. Watch state survives a drive being offline.
-- **Folders on network shares** (`smb://…`) are walked through `ScanOptions.remote`, a `RemoteFs` the app provides (`SmbFs` from `kinora-network`). ffprobe and ffmpeg read media through the stream proxy, and `remote.rs` copies NFO, image and subtitle files into a local mirror, so steps 5–6 and NFO reading work unchanged ([TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)). An offline share is handled like an unplugged drive.
+- **Folders on network shares** (`smb://…`, or `http(s)://…` inside a saved WebDAV location) are walked through `ScanOptions.remote`, a `RemoteFs` the app provides (`NetworkFs` from `kinora-network`). ffprobe and ffmpeg read media through the stream proxy, and `remote.rs` copies NFO, image and subtitle files into a local mirror, so steps 5–6 and NFO reading work unchanged ([TD-12](TECHNICAL_DECISIONS.md#td-12-network-sources)). An offline share is handled like an unplugged drive.
 - **Scans report progress** through a callback (`ScanEvent::Started/Progress/Finished`) and can be cancelled with an `AtomicBool`.
 - **`LibraryWatcher`** wraps `notify-debouncer-full`. After 5 s of quiet it reports which libraries changed, and the app rescans them. Only local paths are watched; libraries with folders on network shares are rescanned on a schedule instead.
 

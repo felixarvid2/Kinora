@@ -359,6 +359,49 @@ try {
     await waitScans();
     results.smbOffline = ((await invoke("list_items", { query: { libraryId: shareLib.id, kinds: ["movie"] } })).ok ?? []).map((i) => `${i.title}|${i.missing}|${!!i.overview || !!i.poster}`).sort();
   }
+
+  // WebDAV (when a test server is configured, see
+  // scripts/webdav-test-server.sh): save a location, play a file from the
+  // folder listing and resume it, and scan a library on it.
+  if (process.env.KINORA_TEST_DAV) {
+    const dav = process.env.KINORA_TEST_DAV.replace(/\/+$/, "");
+    const user = process.env.KINORA_TEST_DAV_USER ?? "";
+    const pass = process.env.KINORA_TEST_DAV_PASSWORD ?? "";
+    results.davWrong = (await invoke("test_network_source", { uri: dav, username: user, password: "x" + pass })).err?.message;
+    const added = await invoke("add_network_source", { name: "Test WebDAV", uri: dav, username: user, password: pass });
+    results.davSource = added.ok ?? added.err;
+    const davId = added.ok?.id;
+    await go(`#/network/${davId}?path=${encodeURIComponent("Movies/Harbour Lights (2019)")}`);
+    results.davFolderText = await text();
+    await shot("webdav-browse");
+    await exec(`const b=[...document.querySelectorAll('main [aria-label="Folder contents"] button')].find(b=>b.innerText.startsWith("Harbour Lights (2019).mkv")); if (b) b.click(); arguments[0](!!b)`);
+    for (let i = 0; i < 30; i++) {
+      results.davPlayer = (await invoke("player_state", {})).ok;
+      if (results.davPlayer?.duration && results.davPlayer.position > 0.3) break;
+      await sleep(300);
+    }
+    const davLocation = results.davPlayer?.location;
+    await invoke("player_command", { command: { type: "seek_to", seconds: (results.davPlayer?.duration ?? 8) * 0.5 } });
+    await sleep(1500);
+    await invoke("player_command", { command: { type: "stop" } });
+    await sleep(1500);
+    results.davResume = (await invoke("player_open", { location: davLocation })).ok;
+    await sleep(1200);
+    await invoke("player_command", { command: { type: "stop" } });
+    const davLib = (await invoke("create_library", { name: "WebDAV films", kind: "movies" })).ok;
+    results.davFolder = (await invoke("add_library_folder", { libraryId: davLib.id, path: `${dav}/Movies` })).ok?.path;
+    for (let i = 0; i < 60; i++) {
+      const r = await invoke("running_scans", {});
+      if (r.ok && r.ok.length === 0 && i > 2) break;
+      await sleep(500);
+    }
+    const davItems = (await invoke("list_items", { query: { libraryId: davLib.id, kinds: ["movie"] } })).ok ?? [];
+    results.davItems = davItems.map((i) => `${i.title}|${i.missing}|${(i.poster ?? "").split("/").slice(0, 3).join("/")}|${!!i.overview}`).sort();
+    const fs = await import("node:fs");
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+    results.davPasswordInFiles = walk(`${E}/data`).filter((f) => fs.readFileSync(f).includes(Buffer.from(pass)));
+    await invoke("remove_network_source", { id: davId });
+  }
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -429,5 +472,16 @@ if (process.env.KINORA_TEST_SMB) {
   if (!/smb:\/\/.+\/Movies/.test(results.smbSettingsText ?? "")) fail("settings did not list the network folder");
   if (!/^smb:\/\/.+Paper\.Satellites/.test(results.smbLibraryPlayer?.location ?? "") || !(results.smbLibraryPlayer?.position > 0)) fail("an item in the share library did not play");
   if (results.smbOffline?.length !== 2 || !results.smbOffline.every((i) => /\|true\|true$/.test(i))) fail(`an unreachable share did not keep its items as missing: ${results.smbOffline}`);
+}
+if (process.env.KINORA_TEST_DAV) {
+  const dav = process.env.KINORA_TEST_DAV.replace(/\/+$/, "");
+  if (!/refused the user name or password/.test(results.davWrong ?? "")) fail("a wrong WebDAV password was not reported as such");
+  if (results.davSource?.kind !== "webdav" || results.davSource?.uri !== dav) fail(`the WebDAV location was not saved: ${JSON.stringify(results.davSource)}`);
+  if (!/Harbour Lights \(2019\)\.mkv[\s\S]*poster\.jpg/.test(results.davFolderText ?? "")) fail("the WebDAV folder listing is wrong");
+  if (results.davPlayer?.location !== `${dav}/Movies/Harbour Lights (2019)/Harbour Lights (2019).mkv` || !(results.davPlayer?.position > 0)) fail("a WebDAV file did not play under its address");
+  if (!(results.davResume?.start > 0)) fail("reopening a WebDAV file did not resume");
+  if (results.davFolder !== `${dav}/Movies`) fail("the WebDAV folder was not added to a library");
+  if (results.davItems?.length !== 2 || !results.davItems.some((i) => /^Harbour Lights\|false\|cache\/artwork\/local\|/.test(i)) || !results.davItems.some((i) => /^Paper Satellites\|false\|.*\|true$/.test(i))) fail(`the WebDAV library is wrong: ${results.davItems}`);
+  if (results.davPasswordInFiles?.length !== 0) fail(`the WebDAV password was written to ${results.davPasswordInFiles}`);
 }
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));

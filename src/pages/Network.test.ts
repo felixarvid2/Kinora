@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { isStreamUrl, nameForAddress } from "./Network";
+import { isShareAddress, isStreamUrl, nameForAddress } from "./Network";
 import { mockCall, resetMock } from "@/services/mock";
 
 describe("network addresses", () => {
@@ -14,6 +14,16 @@ describe("network addresses", () => {
     expect(nameForAddress("smb://nas.local/media/Movies/")).toBe("Movies");
     expect(nameForAddress("\\\\server\\share\\TV")).toBe("TV");
     expect(nameForAddress("nas.local/media")).toBe("");
+    expect(nameForAddress("https://cloud.example/remote.php/dav/files/anna/Films%20HD/")).toBe("Films HD");
+    expect(nameForAddress("https://nas.local")).toBe("nas.local");
+  });
+
+  it("accepts SMB and WebDAV addresses without credentials", () => {
+    expect(isShareAddress("smb://nas/media")).toBe(true);
+    expect(isShareAddress("smb://nas")).toBe(false);
+    expect(isShareAddress("https://nas.local/dav")).toBe(true);
+    expect(isShareAddress("https://anna:pw@nas.local/dav")).toBe(false);
+    expect(isShareAddress("ftp://nas/x")).toBe(false);
   });
 });
 

@@ -11,6 +11,9 @@ kinora-core.workspace = true
 smb2 = "0.43.4"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 getrandom = "0.3"
+httpdate = "1"
+quick-xml = "0.38"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
 serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }

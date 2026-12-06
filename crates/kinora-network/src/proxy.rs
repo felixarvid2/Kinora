@@ -11,7 +11,43 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::dav::{DavPool, DavReader};
 use crate::{NetworkError, SmbPool};
+
+/// An open file on either kind of share.
+enum Reader {
+    Smb(smb2::FileReader),
+    Dav(DavReader),
+}
+
+impl Reader {
+    fn size(&self) -> u64 {
+        match self {
+            Reader::Smb(r) => r.info().size,
+            Reader::Dav(r) => r.size(),
+        }
+    }
+
+    async fn read_at(&self, pos: u64, len: u64) -> crate::Result<Vec<u8>> {
+        match self {
+            Reader::Smb(r) => Ok(r.read_at(pos, len).await?),
+            Reader::Dav(r) => r.read_at(pos, len).await,
+        }
+    }
+
+    async fn close(self) {
+        if let Reader::Smb(r) = self {
+            let _ = r.close().await;
+        }
+    }
+}
+
+/// The shares the proxy serves from.
+#[derive(Clone)]
+pub struct Pools {
+    pub smb: Arc<SmbPool>,
+    pub dav: Arc<DavPool>,
+}
 
 /// Bytes read from the share per step while streaming a response.
 const CHUNK: u64 = 1 << 20;
@@ -32,7 +68,7 @@ pub struct StreamProxy {
 
 impl StreamProxy {
     /// Bind to a free port on 127.0.0.1 and serve until the runtime stops.
-    pub async fn start(pool: Arc<SmbPool>) -> std::io::Result<Arc<Self>> {
+    pub async fn start(pool: Pools) -> std::io::Result<Arc<Self>> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let proxy = Arc::new(Self {
             addr: listener.local_addr()?,
@@ -176,7 +212,7 @@ async fn respond_status(sock: &mut TcpStream, status: &str) -> std::io::Result<(
     .await
 }
 
-async fn serve(mut sock: TcpStream, pool: &SmbPool, token: &str) -> std::io::Result<()> {
+async fn serve(mut sock: TcpStream, pool: &Pools, token: &str) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut buf = [0u8; 4096];
     while !head.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -218,7 +254,12 @@ async fn serve(mut sock: TcpStream, pool: &SmbPool, token: &str) -> std::io::Res
     if !token_ok {
         return respond_status(&mut sock, "404 Not Found").await;
     }
-    let reader = match pool.reader(source, &relative).await {
+    let opened = if pool.dav.is_registered(source) {
+        pool.dav.reader(source, &relative).await.map(Reader::Dav)
+    } else {
+        pool.smb.reader(source, &relative).await.map(Reader::Smb)
+    };
+    let reader = match opened {
         Ok(r) => r,
         Err(NetworkError::NotFound(_) | NetworkError::InvalidAddress(_)) => {
             return respond_status(&mut sock, "404 Not Found").await;
@@ -231,7 +272,7 @@ async fn serve(mut sock: TcpStream, pool: &SmbPool, token: &str) -> std::io::Res
             return respond_status(&mut sock, "502 Bad Gateway").await;
         }
     };
-    let size = reader.info().size;
+    let size = reader.size();
     let (status, start, end) = match parse_range(range_header.as_deref(), size) {
         Ok(Some((s, e))) => ("206 Partial Content", s, e),
         Ok(None) => ("200 OK", 0, size.saturating_sub(1)),
@@ -257,7 +298,7 @@ async fn serve(mut sock: TcpStream, pool: &SmbPool, token: &str) -> std::io::Res
     headers.push_str("\r\n");
     sock.write_all(headers.as_bytes()).await?;
     if method == "HEAD" || length == 0 {
-        let _ = reader.close().await;
+        reader.close().await;
         return Ok(());
     }
     // Read the next chunk while the current one is written.
@@ -287,7 +328,7 @@ async fn serve(mut sock: TcpStream, pool: &SmbPool, token: &str) -> std::io::Res
         }
     }
     if let Ok(reader) = Arc::try_unwrap(reader) {
-        let _ = reader.close().await;
+        reader.close().await;
     }
     Ok(())
 }

@@ -18,8 +18,25 @@ export function isStreamUrl(value: string): boolean {
   return /^[a-z][a-z0-9+.-]+:\/\/./i.test(value.trim());
 }
 
-/** A friendly default name for an smb:// address: its last folder, or the share. */
+/** Whether an address names an SMB share or a WebDAV folder Kinora can save. */
+export function isShareAddress(uri: string): boolean {
+  const u = uri.trim();
+  return /^(smb:\/\/|\\\\)[^/\\@]+[/\\]+[^/\\]+/i.test(u) || /^https?:\/\/[^/@\s]+(\/[^@]*)?$/i.test(u);
+}
+
+/** A friendly default name for a share address: its last folder, or the share or server. */
 export function nameForAddress(uri: string): string {
+  const web = /^https?:\/\/([^/@\s]+)\/*(.*?)\/*$/i.exec(uri.trim());
+  if (web) {
+    const parts = web[2]!.split("/").filter(Boolean).map((p) => {
+      try {
+        return decodeURIComponent(p);
+      } catch {
+        return p;
+      }
+    });
+    return parts.length ? parts[parts.length - 1]! : web[1]!;
+  }
   const m = /^(?:smb:\/\/|\\\\)([^/\\]+)[/\\]+(.+?)[/\\]*$/i.exec(uri.trim());
   if (!m) return "";
   const parts = m[2]!.split(/[/\\]+/).filter(Boolean);
@@ -94,8 +111,8 @@ export function NetworkPage() {
               </Button>
             }
           >
-            Add a shared folder from a NAS or another computer (SMB 2/3). Kinora connects to it directly, without mounting it,
-            and keeps the password in your system keychain.
+            Add a shared folder from a NAS or another computer (SMB 2/3), or a WebDAV folder (NAS web folders, Nextcloud).
+            Kinora connects to it directly, without mounting it, and keeps the password in your system keychain.
           </EmptyState>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Network locations">
@@ -109,7 +126,8 @@ export function NetworkPage() {
                     <span className="block truncate text-sm font-semibold">{s.name}</span>
                     <span className="block truncate text-xs text-muted">{s.uri}</span>
                     <span className="mt-0.5 flex items-center gap-1 text-xs text-faint">
-                      <KeyRound size={11} aria-hidden /> {s.username ? s.username : "Guest"}
+                      <span className="rounded bg-surface-2 px-1.5 py-px font-medium uppercase tracking-wide">{s.kind === "webdav" ? "WebDAV" : "SMB"}</span>
+                      <KeyRound size={11} aria-hidden className="ml-1" /> {s.username ? s.username : "Guest"}
                     </span>
                   </span>
                 </Link>
@@ -145,8 +163,8 @@ export function NetworkPage() {
           </form>
           <p className="mt-3 text-xs leading-relaxed text-muted">
             Plays HTTP(S) files, HLS (.m3u8) and MPEG-DASH (.mpd) streams, RTSP/RTMP cameras and FTP through mpv and FFmpeg.
-            Supported prefixes: {PROTOCOLS.join(" ")}. An smb:// address inside a saved network location plays through Kinora's
-            own SMB client.
+            Supported prefixes: {PROTOCOLS.join(" ")}. An address inside a saved network location (SMB or WebDAV) plays through
+            Kinora's own client, with the saved password.
           </p>
         </Card>
       </Section>
@@ -208,7 +226,7 @@ function AddLocationDialog({ open, onClose, onAdded }: { open: boolean; onClose:
     }
   }, [open]);
 
-  const valid = /^(smb:\/\/|\\\\)[^/\\]+[/\\]+[^/\\]+/i.test(uri.trim());
+  const valid = isShareAddress(uri);
   const shownName = name.trim() || nameForAddress(uri);
 
   const test = async () => {
@@ -257,7 +275,7 @@ function AddLocationDialog({ open, onClose, onAdded }: { open: boolean; onClose:
       }
     >
       <form className="space-y-4" onSubmit={save}>
-        <Labelled label="Address" hint="smb://server/share/folder">
+        <Labelled label="Address" hint="smb://server/share/folder or https://server/webdav/folder">
           <TextInput aria-label="Address" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="smb://nas.local/media" className="w-full" autoFocus />
         </Labelled>
         <Labelled label="Name">
@@ -274,7 +292,7 @@ function AddLocationDialog({ open, onClose, onAdded }: { open: boolean; onClose:
         <button type="submit" hidden />
         <p className="text-xs leading-relaxed text-muted">
           The connection is checked before the location is saved. The password goes to your system keychain, never into
-          Kinora's database.
+          Kinora's database. WebDAV uses HTTP Basic authentication; use https:// so the password is encrypted on the way.
         </p>
         {result && (
           <p role="status" className={result.ok ? "text-sm text-accent" : "text-sm text-red-400"}>

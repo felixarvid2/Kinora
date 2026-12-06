@@ -1,26 +1,47 @@
-//! [`RemoteFs`] over the SMB pool, so the library scanner can walk shares:
-//! listings and small reads go through SMB, and ffprobe/ffmpeg read media
-//! through the stream proxy. Sources must be registered in the pool first.
+//! [`RemoteFs`] over the SMB and WebDAV pools, so the library scanner can
+//! walk shares: listings and small reads go to the share, and ffprobe and
+//! ffmpeg read media through the stream proxy. Sources must be registered
+//! in their pool first.
 
 use std::sync::Arc;
 
 use kinora_core::remote::{BoxFuture, RemoteEntry, RemoteFs};
 
-use crate::{NetworkError, SmbLocation, SmbPool, StreamProxy};
+use crate::dav::DavLocation;
+use crate::proxy::Pools;
+use crate::{Entry, NetworkError, SmbLocation, StreamProxy};
 
-pub struct SmbFs {
-    pool: Arc<SmbPool>,
+pub struct NetworkFs {
+    pools: Pools,
     proxy: Arc<StreamProxy>,
 }
 
-impl SmbFs {
-    pub fn new(pool: Arc<SmbPool>, proxy: Arc<StreamProxy>) -> Self {
-        Self { pool, proxy }
+/// Which pool a location belongs to.
+enum Kind {
+    Smb,
+    Dav,
+}
+
+impl NetworkFs {
+    pub fn new(pools: Pools, proxy: Arc<StreamProxy>) -> Self {
+        Self { pools, proxy }
     }
 
-    fn resolve(&self, uri: &str) -> std::io::Result<(i64, String)> {
-        let location = SmbLocation::parse(uri).map_err(io)?;
-        self.pool.resolve(&location).ok_or_else(|| {
+    fn resolve(&self, uri: &str) -> std::io::Result<(Kind, i64, String)> {
+        let found = if crate::is_dav_address(uri) {
+            let l = DavLocation::parse(uri).map_err(io)?;
+            self.pools
+                .dav
+                .resolve(&l)
+                .map(|(id, rel)| (Kind::Dav, id, rel))
+        } else {
+            let l = SmbLocation::parse(uri).map_err(io)?;
+            self.pools
+                .smb
+                .resolve(&l)
+                .map(|(id, rel)| (Kind::Smb, id, rel))
+        };
+        found.ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("{uri} is not inside a saved network location"),
@@ -42,15 +63,16 @@ fn io(e: NetworkError) -> std::io::Error {
     std::io::Error::new(kind, e.to_string())
 }
 
-impl RemoteFs for SmbFs {
+impl RemoteFs for NetworkFs {
     fn list<'a>(&'a self, uri: &'a str) -> BoxFuture<'a, std::io::Result<Vec<RemoteEntry>>> {
         Box::pin(async move {
-            let (id, rel) = self.resolve(uri)?;
-            Ok(self
-                .pool
-                .list(id, &rel)
-                .await
-                .map_err(io)?
+            let (kind, id, rel) = self.resolve(uri)?;
+            let entries: Vec<Entry> = match kind {
+                Kind::Smb => self.pools.smb.list(id, &rel).await,
+                Kind::Dav => self.pools.dav.list(id, &rel).await,
+            }
+            .map_err(io)?;
+            Ok(entries
                 .into_iter()
                 .map(|e| RemoteEntry {
                     name: e.name,
@@ -64,34 +86,44 @@ impl RemoteFs for SmbFs {
 
     fn read<'a>(&'a self, uri: &'a str, limit: u64) -> BoxFuture<'a, std::io::Result<Vec<u8>>> {
         Box::pin(async move {
-            let (id, rel) = self.resolve(uri)?;
-            let reader = self.pool.reader(id, &rel).await.map_err(io)?;
-            let size = reader.info().size;
-            if size > limit {
-                let _ = reader.close().await;
-                return Err(std::io::Error::other(format!(
-                    "{uri} is larger than {limit} bytes"
-                )));
-            }
-            let mut out = Vec::with_capacity(size as usize);
-            while (out.len() as u64) < size {
-                let chunk = reader
-                    .read_at(out.len() as u64, (size - out.len() as u64).min(1 << 20))
-                    .await
-                    .map_err(|e| io(e.into()))?;
-                if chunk.is_empty() {
-                    break;
+            let (kind, id, rel) = self.resolve(uri)?;
+            let too_large = || std::io::Error::other(format!("{uri} is larger than {limit} bytes"));
+            match kind {
+                Kind::Smb => {
+                    let reader = self.pools.smb.reader(id, &rel).await.map_err(io)?;
+                    let size = reader.info().size;
+                    if size > limit {
+                        let _ = reader.close().await;
+                        return Err(too_large());
+                    }
+                    let mut out = Vec::with_capacity(size as usize);
+                    while (out.len() as u64) < size {
+                        let chunk = reader
+                            .read_at(out.len() as u64, (size - out.len() as u64).min(1 << 20))
+                            .await
+                            .map_err(|e| io(e.into()))?;
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        out.extend_from_slice(&chunk);
+                    }
+                    let _ = reader.close().await;
+                    Ok(out)
                 }
-                out.extend_from_slice(&chunk);
+                Kind::Dav => {
+                    let reader = self.pools.dav.reader(id, &rel).await.map_err(io)?;
+                    if reader.size() > limit {
+                        return Err(too_large());
+                    }
+                    reader.read_at(0, reader.size()).await.map_err(io)
+                }
             }
-            let _ = reader.close().await;
-            Ok(out)
         })
     }
 
     fn stream_url<'a>(&'a self, uri: &'a str) -> BoxFuture<'a, std::io::Result<String>> {
         Box::pin(async move {
-            let (id, rel) = self.resolve(uri)?;
+            let (_, id, rel) = self.resolve(uri)?;
             Ok(self.proxy.url(id, &rel))
         })
     }

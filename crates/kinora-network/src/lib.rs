@@ -4,19 +4,22 @@
 //! OS mount or `libsmbclient` is needed and the same code runs on Windows,
 //! macOS and Linux. The player gets files through [`proxy::StreamProxy`],
 //! a range-request HTTP server bound to `127.0.0.1` that only answers URLs
-//! carrying its random token. Passwords live in the OS keychain
+//! carrying its random token. WebDAV folders ([`dav`]) are read over HTTP
+//! with `PROPFIND` and ranged `GET`, through the same proxy. Passwords live in the OS keychain
 //! ([`creds`]); the database only names the keychain entry.
 
 pub mod creds;
+pub mod dav;
 pub mod fs;
 pub mod location;
 pub mod proxy;
 pub mod smb;
 
 pub use creds::{CredentialStore, KeyringStore, MemoryStore, new_reference};
-pub use fs::SmbFs;
+pub use dav::{DavLocation, DavPool, DavSource};
+pub use fs::NetworkFs;
 pub use location::SmbLocation;
-pub use proxy::StreamProxy;
+pub use proxy::{Pools, StreamProxy};
 pub use smb::{Entry, SmbPool, SmbSource};
 
 #[derive(Debug, thiserror::Error)]
@@ -52,4 +55,10 @@ impl From<smb2::Error> for NetworkError {
             _ => NetworkError::Smb(e.to_string()),
         }
     }
+}
+
+/// Whether an address is for a WebDAV share (`http(s)://`) rather than SMB.
+pub fn is_dav_address(uri: &str) -> bool {
+    let l = uri.trim_start().to_ascii_lowercase();
+    l.starts_with("http://") || l.starts_with("https://")
 }
