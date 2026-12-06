@@ -84,12 +84,28 @@ async fn accounts_and_sessions() {
     db.create_session(ada.id, b"token-hash-3", None, 3600)
         .await
         .unwrap();
+    // The last administrator who can sign in stays, or nobody could
+    // manage the server.
+    let err = db.delete_user(ada.id).await.unwrap_err();
+    assert!(err.to_string().contains("last administrator"), "{err}");
+    let grace = db
+        .create_user("grace", "$argon2id$hash-g", true)
+        .await
+        .unwrap();
     db.delete_user(ada.id).await.unwrap();
+    assert!(db.delete_user(grace.id).await.is_err());
+    assert!(
+        db.delete_user(9999)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("not found")
+    );
     assert!(
         db.session_user(b"token-hash-3").await.unwrap().is_none(),
         "sessions go with the user"
     );
-    assert_eq!(db.list_users().await.unwrap().len(), 1);
+    assert_eq!(db.list_users().await.unwrap().len(), 2);
 }
 
 #[tokio::test]

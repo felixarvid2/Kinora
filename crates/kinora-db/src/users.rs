@@ -130,12 +130,28 @@ impl Database {
         if user_id == LOCAL_USER_ID {
             return Err(DbError::Invalid("the local user cannot be deleted".into()));
         }
-        let r = sqlx::query("DELETE FROM users WHERE id = ?")
-            .bind(user_id)
-            .execute(&self.pool)
-            .await?;
+        // In one statement, so two deletions at once cannot both pass.
+        let r = sqlx::query(
+            "DELETE FROM users WHERE id = ?1 AND NOT (
+                 is_admin = 1 AND password_hash IS NOT NULL
+                 AND (SELECT COUNT(*) FROM users WHERE is_admin = 1 AND password_hash IS NOT NULL) = 1)",
+        )
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
         if r.rows_affected() == 0 {
-            return Err(DbError::not_found("user", user_id));
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = ?)")
+                    .bind(user_id)
+                    .fetch_one(&self.pool)
+                    .await?;
+            return Err(if exists {
+                DbError::Invalid(
+                    "this is the last administrator who can sign in; add another first".into(),
+                )
+            } else {
+                DbError::not_found("user", user_id)
+            });
         }
         Ok(())
     }
