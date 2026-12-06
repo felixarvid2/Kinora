@@ -591,8 +591,27 @@ async fn fix_match_is_kept_and_refresh_fetches_again() {
     m.http = fast_http(&db);
     m.tvmaze = Tvmaze::new(&base);
 
+    // An earlier match elsewhere (a plugin, say) is replaced, not kept
+    // beside the new one, or a refresh would go back to it.
+    db.apply_metadata(
+        show,
+        &kinora_db::ItemMetadata {
+            external_ids: vec![("plugin:org.example.films".into(), "7".into())],
+            ..Default::default()
+        },
+        true,
+    )
+    .await
+    .unwrap();
+
     // "NL" would never match automatically; the user picks the show.
     m.apply_candidate(show, "tvmaze", "33046").await.unwrap();
+    assert_eq!(
+        db.external_id(show, "plugin:org.example.films")
+            .await
+            .unwrap(),
+        None
+    );
     let d = db.item_detail(show).await.unwrap();
     assert_eq!(
         (d.summary.title.as_str(), d.match_status.as_str()),

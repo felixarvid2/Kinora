@@ -83,37 +83,8 @@ pub async fn apply_match(
 ) -> CommandResult<ItemDetail> {
     let matcher = metadata.matcher(&state).await?;
     if provider.starts_with(crate::plugins::PROVIDER_PREFIX) {
-        let (details, poster) = plugins.details(&provider, &provider_id)?;
-        let t = state.db.match_target(item_id).await?;
-        let kind = LookupKind::from_item_kind(&t.kind)
-            .ok_or_else(|| CommandError::Invalid(format!("{} items cannot be matched", t.kind)))?;
-        matcher
-            .apply(item_id, kind, &details)
-            .await
-            .map_err(to_command_error)?;
-        state.db.mark_manual_match(item_id).await?;
-        // The poster is fetched as the plugin would fetch it; without one
-        // the match still holds.
-        if let Some((plugin, url)) = poster {
-            let poster_kind = if kind == LookupKind::Album {
-                "cover"
-            } else {
-                "poster"
-            };
-            match plugin.fetch_image(&url).await {
-                Ok((bytes, _)) => {
-                    if let Err(e) = matcher
-                        .store_artwork_bytes(item_id, poster_kind, &provider, &url, &bytes)
-                        .await
-                    {
-                        tracing::warn!(item_id, error = %e, "plugin poster not saved");
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(item_id, plugin = %provider, error = %e, "plugin poster not fetched")
-                }
-            }
-        }
+        let found = plugins.details(&provider, &provider_id)?;
+        apply_plugin_match(&state, &matcher, item_id, &provider, found).await?;
     } else {
         matcher
             .apply_candidate(item_id, &provider, &provider_id)
@@ -125,19 +96,88 @@ pub async fn apply_match(
     Ok(detail)
 }
 
+/// Apply a candidate a plugin offered in place of the item's match, with
+/// the poster fetched as the plugin would fetch it.
+async fn apply_plugin_match(
+    state: &AppState,
+    matcher: &kinora_metadata::Matcher,
+    item_id: i64,
+    provider: &str,
+    (details, poster): (
+        kinora_metadata::Details,
+        Option<crate::plugins::PluginPoster>,
+    ),
+) -> CommandResult<()> {
+    let t = state.db.match_target(item_id).await?;
+    let kind = LookupKind::from_item_kind(&t.kind)
+        .ok_or_else(|| CommandError::Invalid(format!("{} items cannot be matched", t.kind)))?;
+    matcher
+        .replace_match(item_id, kind, &details)
+        .await
+        .map_err(to_command_error)?;
+    // Without a poster the match still holds.
+    if let Some((plugin, url)) = poster {
+        let poster_kind = if kind == LookupKind::Album {
+            "cover"
+        } else {
+            "poster"
+        };
+        match plugin.fetch_image(&url).await {
+            Ok((bytes, _)) => {
+                if let Err(e) = matcher
+                    .store_artwork_bytes(item_id, poster_kind, provider, &url, &bytes)
+                    .await
+                {
+                    tracing::warn!(item_id, error = %e, "plugin poster not saved");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(item_id, plugin = %provider, error = %e, "plugin poster not fetched")
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Fetch an item's metadata again (or match it, if it has none).
 #[tauri::command]
 pub async fn refresh_item_metadata(
     app: AppHandle,
     state: State<'_, AppState>,
     metadata: State<'_, MetadataService>,
+    plugins: State<'_, PluginService>,
     item_id: i64,
 ) -> CommandResult<MatchOutcome> {
     let matcher = metadata.matcher(&state).await?;
-    let outcome = matcher
-        .refresh_item(item_id)
-        .await
-        .map_err(to_command_error)?;
+    // A match the user took from a plugin is refreshed from that plugin;
+    // the built-in provider would replace it with its own guess.
+    let from_plugin = state
+        .db
+        .item_detail(item_id)
+        .await?
+        .external_ids
+        .into_iter()
+        .find(|e| e.provider.starts_with(crate::plugins::PROVIDER_PREFIX));
+    let outcome = if let Some(e) = from_plugin {
+        let t = state.db.match_target(item_id).await?;
+        match plugins.refresh(&t, &e.provider, &e.external_id).await? {
+            Ok(found) => {
+                let title = found.0.meta.title.clone().unwrap_or(t.title);
+                apply_plugin_match(&state, &matcher, item_id, &e.provider, found).await?;
+                MatchOutcome::Matched {
+                    provider: e.provider,
+                    id: e.external_id,
+                    title,
+                }
+            }
+            Err(reason) => MatchOutcome::Skipped { reason },
+        }
+    } else {
+        matcher
+            .refresh_item(item_id)
+            .await
+            .map_err(to_command_error)?
+    };
     let library_id = state.db.item_detail(item_id).await?.summary.library_id;
     let _ = app.emit(CHANGED_EVENT, library_id);
     Ok(outcome)

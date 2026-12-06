@@ -283,9 +283,18 @@ impl Matcher {
             .details(provider, kind, id)
             .await?
             .ok_or_else(|| MetadataError::Parse(format!("{provider} has no entry {id}")))?;
-        self.apply(item_id, kind, &details).await?;
-        self.db.mark_manual_match(item_id).await?;
+        self.replace_match(item_id, kind, &details).await?;
         Ok(details)
+    }
+
+    /// Apply the match the user chose in place of the item's current one:
+    /// ids and provider collections of the old match are dropped first, so
+    /// a refresh follows the new choice, and the match is marked manual.
+    pub async fn replace_match(&self, item_id: i64, kind: LookupKind, d: &Details) -> Result<()> {
+        self.db.clear_match(item_id).await?;
+        self.apply(item_id, kind, d).await?;
+        self.db.mark_manual_match(item_id).await?;
+        Ok(())
     }
 
     /// Refresh one item: fetch the entry it is already matched to again

@@ -327,9 +327,47 @@ impl PluginService {
         Ok(())
     }
 
+    /// Ask the plugin that offered an item's match for it again, by the
+    /// item's current title and year. `Ok(Err(reason))` when the plugin is
+    /// not running or no longer offers the same id; the match is then left
+    /// as it is.
+    pub async fn refresh(
+        &self,
+        t: &kinora_db::MatchTarget,
+        provider: &str,
+        id: &str,
+    ) -> CommandResult<Result<(Details, Option<PluginPoster>), String>> {
+        let Some(plugin) = provider.strip_prefix(PROVIDER_PREFIX) else {
+            return Err(CommandError::Invalid(format!("{provider} is not a plugin")));
+        };
+        let Some(kind) = LookupKind::from_item_kind(&t.kind) else {
+            return Ok(Err(format!("{} items are not matched", t.kind)));
+        };
+        if !lock(&self.loaded).contains_key(plugin) {
+            return Ok(Err(format!("the plugin {plugin} is not running")));
+        }
+        let found = self.search_in(Some(plugin), kind, &t.title, t.year).await;
+        if !found.iter().any(|c| c.provider == provider && c.id == id) {
+            return Ok(Err(format!(
+                "the plugin {plugin} no longer offers this match"
+            )));
+        }
+        self.details(provider, id).map(Ok)
+    }
+
     /// Ask every running metadata plugin. A plugin that fails or is slow
     /// is logged and left out.
     pub async fn search(&self, kind: LookupKind, title: &str, year: Option<i64>) -> Vec<Candidate> {
+        self.search_in(None, kind, title, year).await
+    }
+
+    async fn search_in(
+        &self,
+        only: Option<&str>,
+        kind: LookupKind,
+        title: &str,
+        year: Option<i64>,
+    ) -> Vec<Candidate> {
         let media = match kind {
             LookupKind::Movie => MediaKind::Movie,
             LookupKind::Show => MediaKind::Show,
@@ -339,6 +377,7 @@ impl PluginService {
         let plugins: Vec<Arc<LoadedPlugin>> = lock(&self.loaded)
             .values()
             .filter(|p| p.manifest().kind == PluginKind::MetadataProvider)
+            .filter(|p| only.is_none_or(|id| p.manifest().id == id))
             .cloned()
             .collect();
         let query = SearchQuery {
