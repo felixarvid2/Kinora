@@ -164,14 +164,19 @@ jobs:
           sudo apt-get install -y ./target/release/bundle/deb/*.deb gdb
           dpkg -L kinora | grep -E '^/usr/bin/kinora$|\.desktop$'
           # Started under a virtual display, the app must open its library
-          # within 30 seconds and still be running.
+          # within 60 seconds. (The runner's session bus can start
+          # xdg-desktop-portal but gets no answer from it, and GTK waits for
+          # it about 25 seconds when the app registers, as every GTK app
+          # does there.)
           start() {
             local data="$RUNNER_TEMP/$1"; shift
             env KINORA_DATA_DIR="$data" "$@" xvfb-run -a kinora > "$RUNNER_TEMP/out-$(basename "$data")" 2>&1 &
-            for _ in $(seq 30); do
+            local t=0
+            while [ "$t" -lt 60 ]; do
               grep -qs "library database ready" "$data"/logs/* && break
-              sleep 1
+              sleep 1; t=$((t + 1))
             done
+            echo "--- waited $t seconds"
             local pid; pid=$(pgrep -n -x kinora || true)
             if grep -qs "library database ready" "$data"/logs/*; then ok=yes; else ok=no; fi
             if [ "$ok" = no ] && [ -n "$pid" ]; then

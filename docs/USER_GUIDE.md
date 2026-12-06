@@ -276,3 +276,9 @@ Under **Settings → Data & backup** you can:
   the last rescan. They stay in the library and come back at the next rescan
   once the share is reachable. Test connection on the Network page shows why
   it cannot be reached.
+- **Kinora takes half a minute to open (Linux):** on a window manager
+  without a desktop portal backend (i3, sway and the like),
+  `xdg-desktop-portal` can be started but never answers, and GTK waits for
+  it at start, as it does for every GTK application. Install a backend
+  (`xdg-desktop-portal-gtk`, or `-wlr` for sway) or remove
+  `xdg-desktop-portal`.
