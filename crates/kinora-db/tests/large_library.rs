@@ -12,10 +12,24 @@ const FILMS: i64 = 50_000;
 #[tokio::test]
 async fn fifty_thousand_films_page_quickly_and_completely() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("library.db")).await.unwrap();
-    let a = db.create_library("A", LibraryKind::Movies).await.unwrap().id;
-    let b = db.create_library("B", LibraryKind::Movies).await.unwrap().id;
-    let other = db.create_library("Anime", LibraryKind::Anime).await.unwrap().id;
+    let db = Database::open(&dir.path().join("library.db"))
+        .await
+        .unwrap();
+    let a = db
+        .create_library("A", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let b = db
+        .create_library("B", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let other = db
+        .create_library("Anime", LibraryKind::Anime)
+        .await
+        .unwrap()
+        .id;
     // Titles repeat (every 1000th film shares a title) so ties are broken.
     sqlx::query(
         "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?1)
