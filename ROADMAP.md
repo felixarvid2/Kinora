@@ -135,7 +135,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] Backup restore from the UI (checked, then applied at the next start with the previous library kept in `backups/`); export of watch history (CSV or JSON)
 - [ ] Signed installers for Windows, macOS and Linux; auto-update (Tauri updater) with signature checks
 - [ ] CI that builds and tests on all three platforms
-- [ ] User documentation: **started**, [docs/USER_GUIDE.md](docs/USER_GUIDE.md) covers everyday use; screenshots and per-platform installation are still to come
+- [ ] User documentation: **started**, [docs/USER_GUIDE.md](docs/USER_GUIDE.md) covers everyday use and installing from source, with screenshots of the sample library (`scripts/doc-screenshots.cjs`); installers and per-platform guides come with the installers
 
 ## Cross-cutting rules
 

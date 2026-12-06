@@ -7,6 +7,12 @@ Kinora is in early development. Everything described here exists and has
 been tested; where something has only been tried in a limited way, the guide
 says so.
 
+![Kinora's home page: continue watching, next up and recently added films](images/home.webp)
+
+*The screenshots in this guide show the sample library of the browser
+preview (invented titles, generated title cards); the application looks the
+same with your own files.*
+
 ## Installing
 
 There are no ready-made installers yet. Kinora is built from source: the
@@ -119,6 +125,10 @@ match.
 Item pages show the cast and crew; a name leads to everything that person is
 in. An item with several files (a 4K and a 1080p copy, for example) lists
 each version, and you can choose which one plays.
+
+![A movie library: search, sort, genre and filter controls above a grid of films](images/movies.webp)
+
+![A film's page: details, actions, cast and crew, and the file with its streams](images/film.webp)
 
 ## Collections, playlists and the queue
 
