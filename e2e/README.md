@@ -123,3 +123,25 @@ hidden). Run it like `library.mjs`, under `xvfb-run` with tauri-driver:
 xvfb-run -a -s "-screen 0 1600x1000x24" tauri-driver &
 node e2e/embedded.mjs "$(mktemp -d)"
 ```
+
+The run has shown a black picture in most attempts since the afternoon of 6
+December 2026 in the development container, also on a tree without that
+day's later changes: mpv's window is there, mapped at the right place and
+size, but nothing is drawn in it. The cause has not been found yet.
+
+## Screen reader (Linux, Orca)
+
+`screen-reader/check.sh` starts Kinora under xvfb with the accessibility
+bus, runs Orca with its debug log, presses keys with xdotool and checks what
+Orca said: the names of buttons, links and the search box while tabbing
+through the home page and the sidebar, that focus stays on a sidebar link
+after it opens a page, and that a button that opens another page leaves
+focus on that page, read by name ("landmark Settings"). It needs `orca`,
+`xdotool`, `xvfb-run` and `dbus-run-session`, and a Python with the gi and
+pyatspi bindings (the system's; the script finds it). Orca's speech goes to
+speech-dispatcher's silent module.
+
+```bash
+e2e/screen-reader/check.sh                   # the debug build, with npm run dev running
+e2e/screen-reader/check.sh /usr/bin/kinora   # an installed package
+```

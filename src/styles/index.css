@@ -90,6 +90,11 @@
     outline: 2px solid var(--k-accent);
     outline-offset: 2px;
   }
+  /* The content area takes focus after a move to another page
+     (useRouteFocus) only to start Tab there; it is not a control. */
+  main[tabindex="-1"]:focus {
+    outline: none;
+  }
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--k-surface-3) transparent;

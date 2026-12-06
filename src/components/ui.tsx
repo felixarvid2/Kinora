@@ -58,11 +58,12 @@ export function IconButton({
   );
 }
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+/** `pageName` names the page for screen readers when the title does not (a greeting). */
+export function PageHeader({ title, subtitle, actions, pageName }: { title: string; subtitle?: string; actions?: ReactNode; pageName?: string }) {
   return (
     <header className="mb-8 flex items-end justify-between gap-6">
       <div>
-        <h1 className="font-display text-3xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight" data-page-name={pageName}>{title}</h1>
         {subtitle && <p className="mt-1.5 text-sm text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}

@@ -1,4 +1,5 @@
 export default {
+  Home: "Hem",
   "Good night": "God natt",
   "Good morning": "God morgon",
   "Good afternoon": "God eftermiddag",

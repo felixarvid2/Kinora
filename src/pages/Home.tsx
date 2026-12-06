@@ -47,6 +47,7 @@ export function HomePage() {
     <>
       <PageHeader
         title={greeting()}
+        pageName={t("Home")}
         subtitle={t("Play anything, straight from disk or the network.")}
         actions={
           <>
