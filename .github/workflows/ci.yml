@@ -8,6 +8,9 @@ name: ci
 # The raspberry-pi job builds and tests the media server on 64-bit ARM
 # (what Raspberry Pi OS 64-bit runs) and keeps the binary as an artifact.
 
+# The linux-package job builds the desktop app as a .deb, installs it with
+# apt, starts it once under a virtual display and keeps the package.
+
 # Every push runs it: the repository has no `main` branch, and its default
 # branch is a working branch.
 on:
@@ -130,4 +133,46 @@ jobs:
         with:
           name: kinora-server-linux-arm64
           path: target/release/kinora-server
+          retention-days: 14
+
+  linux-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out (SHA-256 repository)
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv-dev ffmpeg libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev xvfb
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tauri build --bundles deb
+      - name: Install the package and start the app
+        shell: bash
+        run: |
+          sudo apt-get install -y ./target/release/bundle/deb/*.deb
+          dpkg -L kinora | grep -E '^/usr/bin/kinora$|\.desktop$'
+          data="$RUNNER_TEMP/kinora-data"
+          # Still running after 20 seconds (timeout's 124), with its log written.
+          set +e
+          KINORA_DATA_DIR="$data" xvfb-run -a timeout 20 kinora
+          code=$?
+          set -e
+          test "$code" -eq 124
+          grep -h "library database ready" "$data"/logs/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinora-linux-amd64-deb
+          path: target/release/bundle/deb/*.deb
           retention-days: 14
