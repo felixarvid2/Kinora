@@ -9,4 +9,7 @@ export default {
   "Nothing found": "Inga träffar",
   "No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.":
     "Inga titlar eller beskrivningar matchar ”{q}”. Sökningen går igenom alla bibliotek, men inte filer som inte ligger i något.",
+
+  "The best {n} of {total}. Search inside a library to see them all.":
+    "De {n} bästa av {total}. Sök i ett bibliotek för att se alla.",
 };

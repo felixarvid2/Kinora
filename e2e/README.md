@@ -70,7 +70,8 @@ then checks through the UI that these work:
   same library is served on 127.0.0.1:18687 and its grid must reach every
   film through "Load more"; 500 more films then take a smart collection and
   a smart playlist past their 1000-item limit, and their pages must list
-  1000 and say how many match
+  1000 and say how many match; a search for those films must show the best
+  24 and say that 500 match
 
 Linux only (tauri-driver has no macOS support). Screenshots of each step are
 written to the fixture folder.

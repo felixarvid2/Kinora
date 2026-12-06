@@ -789,6 +789,10 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
   await sleep(1500);
   results.cappedPlaylistNote = await exec(`arguments[0](document.querySelector('main [role="note"]')?.innerText ?? "")`);
   results.cappedPlaylistRows = await exec(`arguments[0](document.querySelectorAll('main ol[aria-label="Playlist entries"] > li').length)`);
+  // Search shows the best 24 per kind, and says how many match in all.
+  await go("#/search?q=capped");
+  await sleep(800);
+  results.searchCapped = await exec(`arguments[0]({ header: document.querySelector("main h1")?.parentElement?.innerText ?? "", note: document.querySelector('main [role="note"]')?.innerText ?? "", cards: new Set([...document.querySelectorAll('main a[href^="#/item/"]')].map((a) => a.getAttribute("href"))).size })`);
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -923,6 +927,7 @@ if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fa
 if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
 if (fs0.existsSync(SERVER_BIN_PATH) && (results.remotePagedFirst !== 500 || !(results.remoteExpected > 500) || results.remotePagedAll !== results.remoteExpected || results.remoteMoreLeft)) fail(`the server's films did not page: ${results.remotePagedFirst} → ${results.remotePagedAll} of ${results.remoteExpected}, more left ${results.remoteMoreLeft}`);
 if (!(results.cappedTotal > 1000) || results.cappedSummary !== results.cappedTotal || results.cappedCards !== 1000 || !results.cappedNote.includes(`Showing the first 1000 of ${results.cappedTotal}`)) fail(`the capped smart collection did not say so: ${results.cappedSummary} of ${results.cappedTotal}, ${results.cappedCards} cards, note ${JSON.stringify(results.cappedNote)}`);
+if (!/\b500 matches\b/.test(results.searchCapped?.header ?? "") || results.searchCapped?.cards !== 24 || !results.searchCapped?.note.includes("The best 24 of 500")) fail(`search did not give the full count: ${JSON.stringify(results.searchCapped)}`);
 if (results.cappedPlaylistRows !== 1000 || !results.cappedPlaylistNote.includes(`first 1000 of ${results.cappedTotal} entries`)) fail(`the capped smart playlist did not say so: ${results.cappedPlaylistRows} rows, note ${JSON.stringify(results.cappedPlaylistNote)}`);
 if (!(results.pagedTotal >= 550) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== 200 || results.pagedSecond !== 400 || results.pagedAll !== results.pagedTotal || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, cards ${results.pagedFirst} → ${results.pagedSecond} → ${results.pagedAll}, more left ${results.pagedMoreLeft}`);
 for (const [page, stops] of Object.entries(results.keyboard ?? {})) {
