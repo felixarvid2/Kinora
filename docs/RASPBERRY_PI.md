@@ -16,8 +16,9 @@ starts with the Pi.
 - **Encoding is the limit.** A lower quality (for a slow connection, or a
   format the other computer cannot play) means encoding on the Pi's
   processor. The service below allows one such stream at a time, at most
-  720 lines (`--max-transcodes 1 --max-transcode-height 720`). Kinora does
-  not use the Pi 4's hardware encoder yet (the Pi 5 has none).
+  720 lines (`--max-transcodes 1 --max-transcode-height 720`). On a Pi 4
+  you can try its hardware encoder instead (see
+  [Hardware encoding](#hardware-encoding-pi-4)); the Pi 5 has none.
 - **Storage:** a USB disk, or a share on a NAS mounted by the Pi (see
   below). Avoid keeping the library on the SD card.
 
@@ -151,6 +152,33 @@ the `kinora` user, may write only to `/var/lib/kinora`, and sees the rest of
 the system read-only. It will not start until an administrator exists:
 `--allow-lan` is refused without one.
 
+### Hardware encoding (Pi 4)
+
+The Pi 4 has an H.264 encoder (V4L2) that takes the work off the processor.
+To try it, add the drop-in that lets the service reach the video devices
+and turns it on:
+
+```bash
+sudo install -D -m 0644 packaging/raspberry-pi/hardware-encoder.conf \
+    /etc/systemd/system/kinora-server.service.d/hardware-encoder.conf
+sudo systemctl daemon-reload
+sudo systemctl restart kinora-server
+journalctl -u kinora-server | grep -i encod
+```
+
+The log says `encoding video with h264_v4l2m2m (hardware)` when the
+encoder passed the server's trial at start (one second of a test picture),
+or why it was not used, and the server then encodes on the processor as
+before. If a stream fails with the hardware encoder, the server starts it
+again on the processor and keeps to the processor until it restarts.
+**This has not been tried on a real Pi yet**: only the fallback has been
+tested (on machines without the encoder).
+
+The drop-in ([hardware-encoder.conf](../packaging/raspberry-pi/hardware-encoder.conf))
+opens only the video devices to the service and adds it to the `video`
+group; everything else stays as in the main unit. Without systemd, the same
+is `--hw-encoder v4l2m2m` (or `KINORA_HW_ENCODER=v4l2m2m`).
+
 ## 4. Connect from your computers
 
 In Kinora on another computer: **Network → Kinora servers → Add server**,
@@ -185,6 +213,10 @@ the server to the internet.
 - The steps of section 3, as the `kinora` user: an administrator, a
   library, the service's exact command, a scan at start, signing in and
   streaming over the network address.
+- The hardware encoder's fallback: an encoder whose device is missing is
+  refused at start with ffmpeg's reason, and one that fails a stream is
+  replaced by the processor's for that stream and after. `systemd-analyze
+  verify` accepts the unit with the hardware-encoder drop-in.
 - **Not tested yet:** a real Raspberry Pi; the service under systemd itself
   (only `systemd-analyze verify`), so its sandbox settings have not been
-  seen working; encoding speed on a Pi.
+  seen working; encoding speed on a Pi; the Pi 4's hardware encoder.

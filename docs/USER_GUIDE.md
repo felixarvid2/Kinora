@@ -191,7 +191,8 @@ a USB disk or a mounted NAS share: it then manages and scans its libraries
 itself (`add-library`, `scan`, `serve --scan-every 60`), looks up titles,
 descriptions and artwork online (`match`, `serve --scan-every 60 --match`;
 shows through TVmaze, films only with your own TMDB key) and runs as a
-service. [RASPBERRY_PI.md](RASPBERRY_PI.md) walks through it.
+service. `--hw-encoder auto` lets a server encode with the graphics hardware
+where it works (it falls back to the processor otherwise). [RASPBERRY_PI.md](RASPBERRY_PI.md) walks through it.
 
 ## Plugins
 

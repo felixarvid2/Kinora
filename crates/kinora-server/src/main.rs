@@ -32,9 +32,9 @@ into the stream, are not affected.
 auto (try what this system may have), vaapi (Intel and AMD on Linux; or
 vaapi:/dev/dri/renderDN for another device), v4l2m2m (Raspberry Pi 4),
 nvenc (NVIDIA), qsv (Intel Quick Sync), videotoolbox (Mac), or none (the
-default: libx264). The server tries the encoder once at start and uses
-libx264 when it fails, and also falls back to libx264 if it later fails a
-stream.
+default: libx264). KINORA_HW_ENCODER sets the same when the option is not
+given. The server tries the encoder once at start and uses libx264 when it
+fails, and also falls back to libx264 if it later fails a stream.
 
 Libraries (for a server that runs on its own, such as on a Raspberry Pi):
   KIND is movies, tv, anime, music, home_videos or other. Folders must be
@@ -104,7 +104,11 @@ fn parse_args() -> anyhow::Result<Args> {
         match_after_scan: false,
         retry: false,
         language: "en-US".into(),
-        hw_encoder: hwenc::Choice::None,
+        hw_encoder: match std::env::var("KINORA_HW_ENCODER") {
+            Ok(k) if !k.is_empty() => hwenc::Choice::parse(&k)
+                .with_context(|| format!("KINORA_HW_ENCODER={k} is not a --hw-encoder value"))?,
+            _ => hwenc::Choice::None,
+        },
     };
     let mut positional = Vec::new();
     let mut it = std::env::args().skip(1);

@@ -221,6 +221,17 @@ async fn a_server_on_its_own_manages_and_scans_its_libraries() {
         "{}",
         text(&encoder)
     );
+    let from_env = Command::new(env!("CARGO_BIN_EXE_kinora-server"))
+        .args(["list-users", "--data-dir"])
+        .arg(&data)
+        .env("KINORA_HW_ENCODER", "x264")
+        .output()
+        .unwrap();
+    assert!(
+        !from_env.status.success() && text(&from_env).contains("KINORA_HW_ENCODER=x264"),
+        "{}",
+        text(&from_env)
+    );
     let tag = server(&data, &["match", "--language", "en US"]);
     assert!(
         !tag.status.success() && text(&tag).contains("language tag"),
