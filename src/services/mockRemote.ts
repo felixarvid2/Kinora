@@ -2,7 +2,7 @@
 // pretend server at studio.local:8686 with the account "demo" / "preview";
 // every other address is unreachable.
 
-import type { ItemKind, ItemQuery, ItemSummary, RemoteLibrary, RemoteServer } from "@/types/api";
+import type { Download, ItemKind, ItemQuery, ItemSummary, RemoteLibrary, RemoteServer } from "@/types/api";
 
 const HOST = "http://studio.local:8686";
 const LIBRARIES: RemoteLibrary[] = [
@@ -102,4 +102,54 @@ export function remoteCommand(command: string, a: Record<string, unknown>): unkn
 export function resetRemote() {
   servers = [];
   nextId = 1;
+  resetDownloads();
+}
+
+// Downloads in the preview finish at once: there is no real file.
+
+let downloads: Download[] = [];
+let nextDownload = 1;
+
+export function downloadCommand(command: string, a: Record<string, unknown>): unknown {
+  switch (command) {
+    case "downloads":
+      return [...downloads].reverse();
+    case "download_item": {
+      server(a.id);
+      const it = ITEMS.find((i) => i.id === Number(a.item));
+      if (!it) throw { kind: "not_found", message: "item not found" };
+      if (!["movie", "episode", "track", "video"].includes(it.kind)) throw invalid("only films, episodes, tracks and videos can be downloaded");
+      if (downloads.some((d) => d.serverId === Number(a.id) && d.itemId === it.id)) throw invalid(`${it.title} is already downloaded or downloading`);
+      const d: Download = {
+        id: nextDownload++, serverId: Number(a.id), itemId: it.id, title: it.title, subtitle: it.year ? String(it.year) : it.parentTitle,
+        kind: it.kind, poster: null, path: `downloads/${a.id}/${it.id}-${it.title}.mkv`, sizeBytes: 734_003_200, receivedBytes: 734_003_200,
+        status: "done", error: null, createdAt: Math.floor(Date.now() / 1000), completedAt: Math.floor(Date.now() / 1000),
+      };
+      downloads.push(d);
+      return d;
+    }
+    case "pause_download":
+    case "resume_download": {
+      const d = downloads.find((x) => x.id === Number(a.id));
+      if (!d) throw { kind: "not_found", message: "download not found" };
+      return d;
+    }
+    case "remove_download":
+      downloads = downloads.filter((x) => x.id !== Number(a.id));
+      return null;
+    default:
+      return undefined;
+  }
+}
+
+/** The local copy a finished download plays from, in the preview. */
+export function downloadLocation(id: unknown): { location: string; title: string } {
+  const d = downloads.find((x) => x.id === Number(id));
+  if (!d) throw { kind: "not_found", message: "download not found" };
+  return { location: `/preview/data/${d.path}`, title: d.title };
+}
+
+export function resetDownloads() {
+  downloads = [];
+  nextDownload = 1;
 }

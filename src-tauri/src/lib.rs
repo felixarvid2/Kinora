@@ -3,6 +3,7 @@
 
 mod commands;
 mod dlna;
+mod downloads;
 mod error;
 mod library;
 mod metadata;
@@ -36,6 +37,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let state = tauri::async_runtime::block_on(AppState::initialise(paths.clone()))?;
+            // Downloads cut off by the last exit wait for the user to resume them.
+            if let Err(e) = tauri::async_runtime::block_on(state.db.pause_interrupted_downloads()) {
+                tracing::warn!(error = %e, "could not mark interrupted downloads");
+            }
             // Artwork and thumbnails are served from the data directory only.
             app.asset_protocol_scope()
                 .allow_directory(paths.root(), true)?;
@@ -46,6 +51,7 @@ pub fn run() {
             app.manage(network);
             app.manage(dlna::MediaServers::default());
             app.manage(remote::RemoteService::default());
+            app.manage(downloads::DownloadService::default());
             app.manage(playback::PlaybackService::new());
             app.manage(library::LibraryService::default());
             start_library(app.handle().clone());

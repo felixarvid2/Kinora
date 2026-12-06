@@ -468,7 +468,7 @@ async fn finish(
     // A Kinora server's item: the server keeps its own resume point.
     if completed || (reason != EndReason::Error && position > 0.0) {
         app.state::<crate::remote::RemoteService>()
-            .report(db, location, position, duration, completed)
+            .report(db, &state.paths, location, position, duration, completed)
             .await;
     }
     if let Some(id) = session.and_then(|s| s.history_id) {
@@ -497,6 +497,7 @@ async fn save_position(app: &AppHandle, location: &str, snapshot: &PlaybackSnaps
     app.state::<crate::remote::RemoteService>()
         .report(
             &state.db,
+            &state.paths,
             location,
             snapshot.position,
             snapshot.duration,

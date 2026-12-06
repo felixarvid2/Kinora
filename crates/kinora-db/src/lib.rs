@@ -6,6 +6,7 @@
 
 mod backup;
 mod browse;
+mod downloads;
 mod error;
 mod libraries;
 mod lists;
@@ -34,6 +35,7 @@ pub use browse::{
     Credit, ExternalId, FileDetail, FileRow, ItemDetail, ItemEdit, ItemQuery, ItemRef, ItemSort,
     ItemSummary,
 };
+pub use downloads::{Download, NewDownload};
 pub use error::{DbError, DbResult};
 pub use lists::{CollectionSummary, LocationEntry, PlaylistEntry, PlaylistSummary};
 pub use media::{

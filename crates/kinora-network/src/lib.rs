@@ -24,7 +24,7 @@ pub use creds::{CredentialStore, KeyringStore, MemoryStore, new_reference};
 pub use dav::{DavLocation, DavPool, DavSource};
 pub use dlna::{DlnaClient, DlnaEntry, DlnaServer};
 pub use fs::NetworkFs;
-pub use kinora::{ServerClient, SignedIn};
+pub use kinora::{ServerClient, SignedIn, Transfer};
 pub use location::SmbLocation;
 pub use proxy::{Pools, StreamProxy};
 pub use shares::{SavedShare, ShareAddr, Shares};

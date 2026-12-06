@@ -45,6 +45,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | `users` | Accounts. `password_hash` is NULL for the local user (who therefore cannot sign in to the media server); media server accounts have an Argon2id PHC string. `is_admin` gates account management on the server. The desktop app reads and writes per-user state as the local user; the server uses `Database::for_user` with the signed-in account. |
 | `sessions` | Media server sign-ins (migration 0006): the SHA-256 hash of the token (never the token), the account, an optional client name, creation, last use (updated at most once a minute) and expiry. Deleting a user deletes their sessions; changing a password deletes them too. |
 | `remote_servers` | Kinora servers the desktop app is signed in to (migration 0007): a name, the address (`http(s)://host[:port]`, unique), the account's user name and the name of the keychain entry that holds the sign-in token. The token itself is never in the database. |
+| `downloads` | Offline copies of server items (migration 0008): server (deleted with it), item id, title, subtitle, kind, the copied poster and file path (relative to the data folder), total and received bytes, status (`queued`, `downloading`, `paused`, `done`, `failed`), the last error, and when it was added and finished. One copy per server item. |
 | `settings` | Key/value pairs, each value a JSON document. Application settings use one key per section (`app.interface`, `app.playback`, `app.library`, `app.metadata`, `app.subtitles`), so a corrupt or outdated section falls back to its defaults without affecting the others. Plugins will store their settings under their own keys. |
 
 ### Libraries and files
@@ -113,8 +114,9 @@ Filters (library, kinds, parent, unwatched, favourites, genre, year range, minim
 - `0005_provider_collections.sql` adds `collections.provider`, `external_id` and `hidden`.
 - `0006_sessions.sql` adds `sessions` for media server sign-ins.
 - `0007_remote_servers.sql` adds `remote_servers` for the desktop app's saved Kinora servers.
+- `0008_downloads.sql` adds `downloads` for offline copies.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
-- New schema changes go into new files (`0008_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- New schema changes go into new files (`0009_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

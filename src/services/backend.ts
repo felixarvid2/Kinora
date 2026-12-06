@@ -37,6 +37,7 @@ import type {
   PlaylistView,
   QueueCommand,
   QueueView,
+  Download,
   RemoteLibrary,
   RemoteListing,
   RemoteServer,
@@ -178,6 +179,13 @@ export const backend = {
   remoteItems: (id: number, query: ItemQuery) => call<RemoteListing>("remote_items", { id, query }),
   remoteItem: (id: number, item: number) => call<ItemSummary>("remote_item", { id, item }),
   playRemote: (id: number, items: number[], start = 0, titles?: string[]) => call<OpenResult>("play_remote", { id, items, start, titles }),
+  /** Offline copies of server items. */
+  downloads: () => call<Download[]>("downloads"),
+  downloadItem: (id: number, item: number) => call<Download>("download_item", { id, item }),
+  pauseDownload: (id: number) => call<Download>("pause_download", { id }),
+  resumeDownload: (id: number) => call<Download>("resume_download", { id }),
+  removeDownload: (id: number) => call<void>("remove_download", { id }),
+  playDownload: (id: number) => call<OpenResult>("play_download", { id }),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),

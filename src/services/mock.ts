@@ -6,7 +6,7 @@ import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, P
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
-import { remoteCommand, remoteLocations, resetRemote } from "./mockRemote";
+import { downloadCommand, downloadLocation, remoteCommand, remoteLocations, resetRemote } from "./mockRemote";
 
 type Handler = (payload: unknown) => void;
 const listeners = new Map<string, Set<Handler>>();
@@ -331,6 +331,10 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     }
     case "play_remote":
       return mockCall<T>("play_locations", { locations: remoteLocations(args.id, args.items as number[]), start: args.start, titles: args.titles });
+    case "play_download": {
+      const { location, title } = downloadLocation(args.id);
+      return mockCall<T>("play_locations", { locations: [location], start: 0, titles: [title] });
+    }
     case "play_version":
       return mockCall<T>("play_item", { id: args.id, resume: args.resume });
     case "set_preferred_file":
@@ -438,6 +442,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       let v = listCommand(command_, args);
       if (v === undefined) v = networkCommand(command_, args);
       if (v === undefined) v = remoteCommand(command_, args);
+      if (v === undefined) v = downloadCommand(command_, args);
       if (v !== undefined) return r(v);
       throw { kind: "internal", message: `mock backend has no command ${command_}` };
     }

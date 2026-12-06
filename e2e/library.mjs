@@ -475,6 +475,34 @@ try {
       results.serverAnon = await fetch(`http://127.0.0.1:18686/api/items/${item}/stream`).then((r) => r.status, (e) => String(e));
       const walk = (d) => fs0.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
       results.serverPasswordInFiles = walk(`${E}/data`).filter((f) => fs0.readFileSync(f).includes(Buffer.from(pass)));
+      // Download the film through its panel, then play the copy.
+      await go(`#/remote/${remoteId}?library=${(await invoke("remote_libraries", { id: remoteId })).ok?.[0]?.id}&item=${item}`);
+      await sleep(1200);
+      results.downloadClicked = await click("main button", "Download");
+      for (let i = 0; i < 60; i++) {
+        results.download = ((await invoke("downloads", {})).ok ?? [])[0];
+        if (results.download?.status === "done" || results.download?.status === "failed") break;
+        await sleep(250);
+      }
+      await go("#/downloads");
+      results.downloadsText = await text();
+      await shot("downloads");
+      const film = `${E}/data/${results.download?.path}`;
+      results.downloadSize = fs0.existsSync(film) ? fs0.statSync(film).size : null;
+      results.fixtureSizes = fs0.readdirSync(`${E}/media/Movies/Harbour Lights (2019)`).filter((f) => f.endsWith(".mkv")).map((f) => fs0.statSync(`${E}/media/Movies/Harbour Lights (2019)/${f}`).size);
+      await click("main button", "Play");
+      for (let i = 0; i < 30; i++) {
+        results.downloadPlayer = (await invoke("player_state", {})).ok;
+        if (results.downloadPlayer?.duration && results.downloadPlayer.position > 0.3) break;
+        await sleep(300);
+      }
+      await invoke("player_command", { command: { type: "stop" } });
+      await sleep(1000);
+      await go("#/downloads");
+      await exec(`window.confirm = () => true; const b=document.querySelector('main button[aria-label^="Remove "]'); if (b) b.click(); arguments[0]()`);
+      await sleep(1000);
+      results.downloadsAfterRemove = (await invoke("downloads", {})).ok?.length;
+      results.downloadFileLeft = fs0.existsSync(film);
       await invoke("remove_remote_server", { id: remoteId });
       results.serverAfterRemove = (await invoke("remote_servers", {})).ok?.length;
       results.serverCacheLeft = fs0.existsSync(`${E}/data/cache/remote/${remoteId}`);
@@ -626,6 +654,11 @@ if (results.serverUser !== undefined) {
   if (!(results.serverItem?.positionMs > 0)) fail(`progress did not reach the server: ${JSON.stringify(results.serverItem?.positionMs)}`);
   if (results.serverAnon !== 401) fail(`the server streamed without a token: ${results.serverAnon}`);
   if (results.serverPasswordInFiles?.length !== 0) fail(`the server password was written to ${results.serverPasswordInFiles}`);
+  if (!results.downloadClicked || results.download?.status !== "done") fail(`downloading from the server did not finish: ${JSON.stringify(results.download)}`);
+  if (!results.fixtureSizes?.includes(results.downloadSize) || results.download?.receivedBytes !== results.downloadSize) fail(`the downloaded copy is not the film: ${results.downloadSize} vs ${results.fixtureSizes}`);
+  if (!/Harbour Lights[\s\S]*E2E server/.test(results.downloadsText ?? "")) fail("the Downloads page did not list the copy");
+  if (!(results.downloadPlayer?.location ?? "").includes("/downloads/") || !(results.downloadPlayer?.position > 0)) fail(`the downloaded copy did not play: ${results.downloadPlayer?.location}`);
+  if (results.downloadsAfterRemove !== 0 || results.downloadFileLeft) fail("removing the download left it behind");
   if (results.serverAfterRemove !== 0 || results.serverCacheLeft) fail("removing the server left it or its posters behind");
 }
 if (process.env.KINORA_TEST_DLNA) {

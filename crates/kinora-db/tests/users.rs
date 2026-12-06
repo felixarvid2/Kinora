@@ -213,3 +213,51 @@ async fn remote_servers_are_saved_without_tokens() {
     assert!(db.list_remote_servers().await.unwrap().is_empty());
     assert!(db.remove_remote_server(s.id).await.is_err());
 }
+
+#[tokio::test]
+async fn downloads_track_progress_and_go_with_their_server() {
+    use kinora_db::NewDownload;
+    let db = Database::open_in_memory().await.unwrap();
+    let s = db
+        .add_remote_server("Studio", "http://10.0.0.2:8686", "ada", "ref")
+        .await
+        .unwrap();
+    let new = NewDownload {
+        server_id: s.id,
+        item_id: 42,
+        title: "Heat",
+        subtitle: Some("1995"),
+        kind: "movie",
+        poster: None,
+        path: "downloads/1/42-Heat.mkv",
+    };
+    let d = db.add_download(&new).await.unwrap();
+    assert_eq!((d.status.as_str(), d.received_bytes), ("queued", 0));
+    assert!(db.add_download(&new).await.is_err(), "one copy per item");
+
+    db.set_download_status(d.id, "downloading", None)
+        .await
+        .unwrap();
+    db.set_download_progress(d.id, 500, Some(2000))
+        .await
+        .unwrap();
+    db.set_download_progress(d.id, 900, None).await.unwrap();
+    let d = db.get_download(d.id).await.unwrap();
+    assert_eq!((d.received_bytes, d.size_bytes), (900, Some(2000)));
+    assert!(
+        db.download_at(&d.path).await.unwrap().is_none(),
+        "not finished yet"
+    );
+    assert!(db.set_download_status(d.id, "bogus", None).await.is_err());
+
+    assert_eq!(db.pause_interrupted_downloads().await.unwrap(), 1);
+    assert_eq!(db.get_download(d.id).await.unwrap().status, "paused");
+    db.set_download_status(d.id, "done", None).await.unwrap();
+    let done = db.download_at(&d.path).await.unwrap().unwrap();
+    assert!(done.completed_at.is_some());
+    assert_eq!(db.downloads_of_server(s.id).await.unwrap().len(), 1);
+
+    // Removing the server removes its downloads' rows.
+    db.remove_remote_server(s.id).await.unwrap();
+    assert!(db.list_downloads().await.unwrap().is_empty());
+}

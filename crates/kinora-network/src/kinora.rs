@@ -62,6 +62,18 @@ pub struct SignedIn {
 #[derive(Clone)]
 pub struct ServerClient {
     http: reqwest::Client,
+    /// For files: no limit on the whole transfer, only on silence.
+    long: reqwest::Client,
+}
+
+/// A file being fetched from the server.
+pub struct Transfer {
+    pub response: reqwest::Response,
+    /// The whole file's size, when the server says.
+    pub total: Option<u64>,
+    /// Whether the answer continues from the requested offset (`false`
+    /// means it starts at byte 0).
+    pub resumed: bool,
 }
 
 impl Default for ServerClient {
@@ -121,7 +133,45 @@ impl ServerClient {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("the HTTP client can be built");
-        Self { http }
+        let long = reqwest::Client::builder()
+            .user_agent(concat!("Kinora/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("the HTTP client can be built");
+        Self { http, long }
+    }
+
+    /// Start fetching `path` from byte `from` (0 for the whole file).
+    pub async fn transfer(
+        &self,
+        base: &str,
+        token: &str,
+        path: &str,
+        from: u64,
+    ) -> Result<Transfer> {
+        let mut req = self.long.get(Self::url(base, path)).bearer_auth(token);
+        if from > 0 {
+            req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
+        }
+        let response = check(req.send().await.map_err(unreachable)?).await?;
+        let resumed = response.status() == StatusCode::PARTIAL_CONTENT;
+        let total = if resumed {
+            response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit_once('/'))
+                .and_then(|(_, t)| t.parse().ok())
+        } else {
+            response.content_length()
+        };
+        Ok(Transfer {
+            response,
+            total,
+            resumed,
+        })
     }
 
     fn url(base: &str, path: &str) -> String {

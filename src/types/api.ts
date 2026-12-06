@@ -266,6 +266,25 @@ export interface RemoteLibrary {
   folders?: string[] | null;
 }
 
+/** An offline copy of an item on a Kinora server. */
+export interface Download {
+  id: number;
+  serverId: number;
+  itemId: number;
+  title: string;
+  subtitle: string | null;
+  kind: ItemKind;
+  /** Relative to the data directory. */
+  poster: string | null;
+  path: string;
+  sizeBytes: number | null;
+  receivedBytes: number;
+  status: "queued" | "downloading" | "paused" | "done" | "failed";
+  error: string | null;
+  createdAt: number;
+  completedAt: number | null;
+}
+
 export interface RemoteListing {
   server: RemoteServer;
   /** The server's items; posters point at local copies. */

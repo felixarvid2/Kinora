@@ -158,7 +158,7 @@ src/
   App.tsx              hash router (the app is served from a custom protocol, no server fallback)
   layouts/AppLayout    sidebar + page + now-playing bar; connects stores to backend events
   pages/               Home, Library (movies/tv/music), ItemDetail, Search, Collections, Playlists,
-                       Player, Network, Settings, Planned (downloads, plugins)
+                       Player, Network, RemoteServer, Downloads, Settings, Planned (plugins)
   components/          ui.tsx (buttons, inputs, empty states), Media (artwork, cards, grids, rows),
                        Lists (rules editor, add-to menu), PlayerControls (incl. the queue menu),
                        SeekBar, Popover, Dialog, Toasts, Sidebar (with the search box), NowPlayingBar

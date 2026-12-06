@@ -40,8 +40,10 @@ then checks through the UI that these work:
   127.0.0.1:18686, then signs in through the Network page (a wrong password
   first), checks the films with cached posters and the TV library, plays a
   film over HTTP with the token, checks the position reached the server and
-  that the stream refuses a request without a token, that the password is
-  nowhere in the data folder, and removes the server
+  that the stream refuses a request without a token, downloads the film
+  through its panel, checks the copy on the Downloads page and plays it,
+  removes the copy, checks that the password is nowhere in the data folder,
+  and removes the server
 - DLNA media servers, when `KINORA_TEST_DLNA` is set and a server such as
   the one `scripts/dlna-test-server.sh` starts is running over the fixture
   media: the Network page finds it, its folders open, a film plays queued

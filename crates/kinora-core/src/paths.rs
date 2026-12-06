@@ -66,6 +66,11 @@ impl AppPaths {
         self.root.join("cache").join("remote")
     }
 
+    /// Offline copies of items on Kinora servers, one folder per server.
+    pub fn downloads(&self) -> PathBuf {
+        self.root.join("downloads")
+    }
+
     /// Rolling log files.
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")

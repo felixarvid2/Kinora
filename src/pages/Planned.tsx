@@ -1,17 +1,5 @@
-import { Download, Puzzle } from "lucide-react";
+import { Puzzle } from "lucide-react";
 import { PageHeader, PhaseNotice } from "@/components/ui";
-
-export function DownloadsPage() {
-  return (
-    <>
-      <PageHeader title="Downloads" subtitle="Offline copies and transcodes." />
-      <PhaseNotice icon={Download} title="Downloads" phase={6}>
-        Downloading from your own Kinora server for offline viewing, and transcoding for other devices, arrive with the
-        media server.
-      </PhaseNotice>
-    </>
-  );
-}
 
 export function PluginsPage() {
   return (

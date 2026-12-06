@@ -4,8 +4,9 @@
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
-use kinora_db::RemoteServer;
+use kinora_db::{Download, RemoteServer};
 
+use crate::downloads::DownloadService;
 use crate::playback::{OpenResult, PlaybackService};
 use crate::remote::{RemoteListing, RemoteService};
 use crate::{AppState, CommandError, CommandResult};
@@ -43,12 +44,15 @@ pub async fn sign_in_remote_server(
     remote.sign_in_again(&state.db, id, &password).await
 }
 
+/// Sign out, delete the token, cached images and downloaded copies.
 #[tauri::command]
 pub async fn remove_remote_server(
     state: State<'_, AppState>,
     remote: State<'_, RemoteService>,
+    downloads: State<'_, DownloadService>,
     id: i64,
 ) -> CommandResult<()> {
+    downloads.remove_server(&state.db, &state.paths, id).await?;
     remote.remove(&state.db, &state.paths, id).await
 }
 
@@ -105,4 +109,68 @@ pub async fn play_remote(
             .await?
     };
     super::queue::play_locations(app, playback, locations, start, titles).await
+}
+
+#[tauri::command]
+pub async fn downloads(state: State<'_, AppState>) -> CommandResult<Vec<Download>> {
+    Ok(state.db.list_downloads().await?)
+}
+
+/// Download an item of a server for offline viewing.
+#[tauri::command]
+pub async fn download_item(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    downloads: State<'_, DownloadService>,
+    id: i64,
+    item: i64,
+) -> CommandResult<Download> {
+    downloads
+        .add(&state.db, &state.paths, &remote, id, item)
+        .await
+}
+
+#[tauri::command]
+pub async fn pause_download(
+    state: State<'_, AppState>,
+    downloads: State<'_, DownloadService>,
+    id: i64,
+) -> CommandResult<Download> {
+    downloads.pause(&state.db, &state.paths, id).await
+}
+
+#[tauri::command]
+pub async fn resume_download(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    downloads: State<'_, DownloadService>,
+    id: i64,
+) -> CommandResult<Download> {
+    downloads.resume(&state.db, &state.paths, &remote, id).await
+}
+
+#[tauri::command]
+pub async fn remove_download(
+    state: State<'_, AppState>,
+    downloads: State<'_, DownloadService>,
+    id: i64,
+) -> CommandResult<()> {
+    downloads.remove(&state.db, &state.paths, id).await
+}
+
+/// Play a finished download (resuming where the server says, when it
+/// answers).
+#[tauri::command]
+pub async fn play_download(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    id: i64,
+) -> CommandResult<OpenResult> {
+    let (location, title) = {
+        let state = app.state::<AppState>();
+        app.state::<DownloadService>()
+            .playable(&state.db, &state.paths, &app.state::<RemoteService>(), id)
+            .await?
+    };
+    super::queue::play_locations(app, playback, vec![location], Some(0), Some(vec![title])).await
 }

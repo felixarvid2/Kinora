@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { ChevronRight, KeyRound, LibraryBig, Play, Plus, RotateCcw, Search, Server, Trash2, Tv } from "lucide-react";
+import { ChevronRight, Download, KeyRound, LibraryBig, Play, Plus, RotateCcw, Search, Server, Trash2, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, IconButton, PageHeader, Section, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { Artwork, MediaGrid } from "@/components/Media";
@@ -353,6 +353,15 @@ export function RemoteServerPage() {
     }
   };
 
+  const download = async (item: ItemSummary) => {
+    try {
+      await backend.downloadItem(id, item.id);
+      toast.success(`Downloading ${item.title}; see Downloads`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
   const linkFor = (i: ItemSummary): string => {
     const p = new URLSearchParams();
     if (library) p.set("library", String(library.id));
@@ -452,6 +461,11 @@ export function RemoteServerPage() {
                   <Button variant="primary" icon={Play} onClick={() => void play(detail)}>
                     {detail.positionMs ? "Resume" : "Play"}
                   </Button>
+                  {isPlayable(detail.kind) && (
+                    <Button icon={Download} onClick={() => void download(detail)}>
+                      Download
+                    </Button>
+                  )}
                   <Button onClick={() => go({ item: null })}>Close</Button>
                 </div>
               </div>

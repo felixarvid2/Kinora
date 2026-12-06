@@ -427,17 +427,46 @@ impl RemoteService {
         }
     }
 
-    /// Send progress for a server's item; does nothing for other locations.
-    /// Failures are logged: the local resume point is kept either way.
+    /// The server item a finished download at `location` (a local path)
+    /// is a copy of.
+    async fn download_of(
+        &self,
+        db: &Database,
+        paths: &AppPaths,
+        location: &str,
+    ) -> Option<(RemoteServer, i64)> {
+        let root = paths.root().canonicalize().ok()?;
+        let relative = Path::new(location).strip_prefix(&root).ok()?;
+        let relative = relative.to_str()?.replace('\\', "/");
+        if !relative.starts_with("downloads/") {
+            return None;
+        }
+        let d = db.download_at(&relative).await.ok()??;
+        Some((db.get_remote_server(d.server_id).await.ok()?, d.item_id))
+    }
+
+    /// The server's own token and address, for a download.
+    pub fn access(&self, server: &RemoteServer) -> CommandResult<(ServerClient, String)> {
+        Ok((self.client.clone(), self.token(server)?))
+    }
+
+    /// Send progress for a server's item, played from the server or from a
+    /// download of it; does nothing for other locations. Failures are
+    /// logged: the local resume point is kept either way.
     pub async fn report(
         &self,
         db: &Database,
+        paths: &AppPaths,
         location: &str,
         position: f64,
         duration: Option<f64>,
         finished: bool,
     ) {
-        let Some((server, item)) = self.server_of(db, location).await else {
+        let found = match self.server_of(db, location).await {
+            Some(f) => Some(f),
+            None => self.download_of(db, paths, location).await,
+        };
+        let Some((server, item)) = found else {
             return;
         };
         let body = json!({
@@ -638,10 +667,10 @@ mod tests {
 
         // Progress goes back: Heat at 0:30, Ronin finished.
         service
-            .report(&db, &locations[0], 30.0, Some(600.0), false)
+            .report(&db, &paths, &locations[0], 30.0, Some(600.0), false)
             .await;
         service
-            .report(&db, &locations[1], 600.0, Some(600.0), true)
+            .report(&db, &paths, &locations[1], 600.0, Some(600.0), true)
             .await;
         let heat = service
             .item(&db, &paths, server.id, items[0])
