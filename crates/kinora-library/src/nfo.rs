@@ -312,7 +312,9 @@ mod tests {
                 .map(|f| {
                     (
                         f.item_id,
-                        f.path.file_name().unwrap().to_string_lossy().into_owned(),
+                        // Lower case: on a case-insensitive disk (macOS)
+                        // the same file is found by its expected spelling.
+                        f.path.file_name().unwrap().to_string_lossy().to_lowercase(),
                         f.expect,
                     )
                 })
@@ -321,8 +323,8 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                (1, "MOVIE.NFO".into(), NfoKind::Movie),
-                (10, "Show.S01E01.nfo".into(), NfoKind::Episode),
+                (1, "movie.nfo".into(), NfoKind::Movie),
+                (10, "show.s01e01.nfo".into(), NfoKind::Episode),
                 (12, "tvshow.nfo".into(), NfoKind::Show),
             ]
         );

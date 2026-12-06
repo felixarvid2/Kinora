@@ -7,6 +7,18 @@ Kinora is in early development. Everything described here exists and has
 been tested; where something has only been tried in a limited way, the guide
 says so.
 
+## Installing
+
+There are no ready-made installers yet. Kinora is built from source: the
+[README](../README.md#installing-dependencies) lists what each system needs
+(libmpv and ffmpeg, plus the usual build tools) and the commands to build
+and start it.
+
+- **Linux** is where the whole application is built and tested.
+- **macOS and Windows:** every part except playback (which needs libmpv) is
+  compiled and tested there by CI. The application itself has not yet been
+  run on either.
+
 ## Playing something straight away
 
 - **A file:** press **Ctrl+O**, or start Kinora with a file
@@ -172,7 +184,8 @@ from sources Kinora does not know. Their results are offered in **Fix
 match**, and they are asked during automatic matching when Kinora's own
 sources find nothing. *Subtitle plugins* find subtitles for what is
 playing: choose **Find subtitles…** in the player's subtitle menu, check the
-title, and load one of the results.
+title, and load one of the results. A subtitle you load is remembered and
+loaded again the next time that file plays.
 
 To install a plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants

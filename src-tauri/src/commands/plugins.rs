@@ -134,5 +134,9 @@ pub async fn load_plugin_subtitle(
     let path = plugins.fetch_subtitle(&state, &plugin, &id).await?;
     let path = path.to_string_lossy().into_owned();
     playback.with_player(|p| p.add_subtitle(&path))?;
+    // Loaded again whenever this plays.
+    if let Some(location) = playback.session_location() {
+        state.db.remember_subtitle(&location, &path).await?;
+    }
     Ok(path)
 }

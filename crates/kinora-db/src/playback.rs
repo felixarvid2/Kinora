@@ -17,6 +17,32 @@ pub struct PositionUpdate<'a> {
 }
 
 impl Database {
+    /// Remember a downloaded subtitle file for `location`, so it is loaded
+    /// whenever that plays.
+    pub async fn remember_subtitle(&self, location: &str, path: &str) -> DbResult<()> {
+        sqlx::query(
+            "INSERT INTO downloaded_subtitles (location, path, added_at) VALUES (?, ?, ?)
+             ON CONFLICT(location, path) DO UPDATE SET added_at = excluded.added_at",
+        )
+        .bind(location)
+        .bind(path)
+        .bind(now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Subtitle files downloaded for `location`, oldest first (the order
+    /// they were loaded in, so remembered track numbers still match).
+    pub async fn downloaded_subtitles(&self, location: &str) -> DbResult<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT path FROM downloaded_subtitles WHERE location = ? ORDER BY added_at, path",
+        )
+        .bind(location)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     pub async fn save_position(&self, u: &PositionUpdate<'_>) -> DbResult<()> {
         sqlx::query(
             "INSERT INTO playback_positions (user_id, location, file_id, position_ms, duration_ms, audio_track,

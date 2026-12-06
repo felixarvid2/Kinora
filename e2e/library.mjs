@@ -830,6 +830,12 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
       results.subPageRefused = (await invoke("load_plugin_subtitle", { plugin: "org.kinora.e2e-subs", id: page?.id ?? "?" })).err?.message;
       results.subNotOffered = (await invoke("load_plugin_subtitle", { plugin: "org.kinora.e2e-subs", id: "http://127.0.0.1:18691/other.srt" })).err?.message;
       await invoke("player_command", { command: { type: "stop" } });
+      // Played again, the downloaded subtitle is there without a search.
+      await sleep(500);
+      await invoke("play_item", { id: film?.id, resume: false });
+      await sleep(2000);
+      results.subReplayTracks = ((await invoke("player_state", {})).ok?.tracks ?? []).filter((t) => t.kind === "subtitle");
+      await invoke("player_command", { command: { type: "stop" } });
       await invoke("remove_plugin", { id: "org.kinora.e2e-subs" });
     } finally {
       web.kill();
@@ -979,6 +985,7 @@ if (!results.subFilm?.title || results.subQuery?.title !== results.subFilm.title
 if (!/Find subtitles/.test(results.subDialogFirst ?? "")) fail(`the Find subtitles dialog did not open: ${JSON.stringify(results.subDialogFirst)}`);
 if (results.subRows?.length !== 6 || !/^EN Good for Harbour Lights/i.test(results.subRows[0] ?? "") || !/Test subtitles · SRT/.test(results.subRows[0] ?? "")) fail(`the dialog did not list the plugin's subtitles: ${JSON.stringify(results.subRows)}`);
 if (!results.subDialogClosed || !results.subTracks?.some((t) => t.external && t.selected) || !results.subFiles?.some((f) => /^org\.kinora\.e2e-subs-[0-9a-f]{16}\.[a-z-]+\.srt$/.test(f))) fail(`the chosen subtitle was not loaded: closed ${results.subDialogClosed}, tracks ${JSON.stringify(results.subTracks)}, files ${JSON.stringify(results.subFiles)}`);
+if (results.subReplayTracks?.filter((t) => t.external).length !== 1) fail(`the downloaded subtitle was not loaded again: ${JSON.stringify(results.subReplayTracks)}`);
 if (!/not a srt subtitle/.test(results.subPageRefused ?? "") || !/not offered/.test(results.subNotOffered ?? "")) fail(`a bad subtitle was loaded: ${results.subPageRefused} / ${results.subNotOffered}`);
 if (!/\b500 matches\b/.test(results.searchCapped?.header ?? "") || results.searchCapped?.cards !== 24 || !results.searchCapped?.note.includes("The best 24 of 500")) fail(`search did not give the full count: ${JSON.stringify(results.searchCapped)}`);
 if (results.cappedPlaylistRows !== 1000 || !results.cappedPlaylistNote.includes(`first 1000 of ${results.cappedTotal} entries`)) fail(`the capped smart playlist did not say so: ${results.cappedPlaylistRows} rows, note ${JSON.stringify(results.cappedPlaylistNote)}`);

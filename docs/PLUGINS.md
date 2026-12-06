@@ -61,7 +61,8 @@ The user starts a search from "Find subtitles…" in the player's subtitle
 menu, can edit the title, and picks one result. Kinora keeps at most 100
 results and drops those in other formats. It loads a downloaded file only
 when it is at most 4 MiB and looks like its format; text that is not UTF-8
-is read as Windows-1252.
+is read as Windows-1252. A loaded subtitle is remembered for that file and
+loaded again whenever it plays, without asking the plugin again.
 
 ## What Kinora does with results
 

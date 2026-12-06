@@ -173,3 +173,35 @@ async fn movies_play_alone_and_missing_files_are_skipped() {
     assert_eq!(rows.len(), 1);
     assert!(db.queue_for_item(999).await.is_err());
 }
+
+#[tokio::test]
+async fn downloaded_subtitles_are_remembered_per_location() {
+    let db = kinora_db::Database::open_in_memory().await.unwrap();
+    assert!(
+        db.downloaded_subtitles("/m/a.mkv")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    db.remember_subtitle("/m/a.mkv", "/c/one.en.srt")
+        .await
+        .unwrap();
+    db.remember_subtitle("/m/b.mkv", "/c/other.srt")
+        .await
+        .unwrap();
+    db.remember_subtitle("/m/a.mkv", "/c/two.sv.srt")
+        .await
+        .unwrap();
+    // Remembering one again does not duplicate it.
+    db.remember_subtitle("/m/a.mkv", "/c/two.sv.srt")
+        .await
+        .unwrap();
+    let found = db.downloaded_subtitles("/m/a.mkv").await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(found.contains(&"/c/one.en.srt".to_string()));
+    assert!(found.contains(&"/c/two.sv.srt".to_string()));
+    assert_eq!(
+        db.downloaded_subtitles("/m/b.mkv").await.unwrap(),
+        ["/c/other.srt"]
+    );
+}

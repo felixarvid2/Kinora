@@ -94,5 +94,5 @@ jobs:
       - name: Tests of the crates without libmpv
         shell: bash
         run: |
-          cargo test -p kinora-core -p kinora-db -p kinora-media -p kinora-library \
+          cargo test --no-fail-fast -p kinora-core -p kinora-db -p kinora-media -p kinora-library \
             -p kinora-metadata -p kinora-network -p kinora-plugins -p kinora-server

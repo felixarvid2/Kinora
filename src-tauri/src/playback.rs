@@ -136,6 +136,12 @@ impl PlaybackService {
         f(player).map_err(|e| CommandError::Playback(e.to_string()))
     }
 
+    /// The location the current playback is recorded under (its resume
+    /// point and history), if something is playing.
+    pub fn session_location(&self) -> Option<String> {
+        self.lock().session.as_ref().map(|s| s.location.clone())
+    }
+
     pub fn snapshot(&self) -> Option<PlaybackSnapshot> {
         self.lock().player.as_ref().map(Player::snapshot)
     }
@@ -315,6 +321,14 @@ impl PlaybackService {
                 options.audio_delay = s.audio_delay;
             }
         }
+        // Subtitles a plugin downloaded for it before, if still there.
+        options.external_subtitles = state
+            .db
+            .downloaded_subtitles(&location)
+            .await?
+            .into_iter()
+            .filter(|p| std::path::Path::new(p).is_file())
+            .collect();
         options.stream_url = stream_url;
         options.title = title;
         let start = options.start.unwrap_or(0.0);

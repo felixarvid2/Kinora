@@ -54,10 +54,16 @@ pub fn parse(text: &str, base: &Path) -> Vec<M3uEntry> {
             line.to_string()
         } else {
             let p = Path::new(line);
-            if p.is_absolute() || line.starts_with('\\') {
+            if p.is_absolute() || line.starts_with(['/', '\\']) {
                 line.to_string()
             } else {
-                base.join(p).display().to_string()
+                // Either separator, so playlists made on Windows work
+                // elsewhere and the result uses this system's separator.
+                line.split(['/', '\\'])
+                    .filter(|c| !c.is_empty())
+                    .fold(base.to_path_buf(), |acc, c| acc.join(c))
+                    .display()
+                    .to_string()
             }
         };
         let (duration_secs, title) = pending.take().unwrap_or((None, None));
@@ -119,7 +125,11 @@ mod tests {
         assert_eq!(
             e[0],
             M3uEntry {
-                location: "/lists/music/Two.flac".into(),
+                location: Path::new("/lists")
+                    .join("music")
+                    .join("Two.flac")
+                    .display()
+                    .to_string(),
                 title: Some("The Lanterns - Two".into()),
                 duration_secs: Some(215)
             }
@@ -133,6 +143,16 @@ mod tests {
             ("/abs/Film.mkv", &None)
         );
         assert_eq!(e[3].location, "/home/me/My Film.mkv");
+    }
+
+    #[test]
+    fn reads_windows_style_relative_paths() {
+        let e = parse("Music\\Album\\01 One.flac\n", Path::new("/lists"));
+        let want = Path::new("/lists")
+            .join("Music")
+            .join("Album")
+            .join("01 One.flac");
+        assert_eq!(e[0].location, want.display().to_string());
     }
 
     #[test]
