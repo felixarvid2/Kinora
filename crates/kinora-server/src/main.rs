@@ -13,7 +13,7 @@ const USAGE: &str = "\
 Usage:
   kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan] [--allow-host NAME]...
                 [--max-transcodes N] [--max-transcode-height LINES]
-                [--scan-every MINUTES]
+                [--scan-every MINUTES [--match]] [--language TAG]
   kinora-server add-user NAME [--admin] [--password-stdin]
   kinora-server set-password NAME [--password-stdin]
   kinora-server delete-user NAME
@@ -22,6 +22,7 @@ Usage:
   kinora-server remove-library NAME
   kinora-server list-libraries
   kinora-server scan [NAME] [--no-thumbnails]
+  kinora-server match [NAME] [--retry] [--language TAG]
 
 --max-transcode-height caps the picture height of streams the server has to
 encode (720 suits a Raspberry Pi); files it can send as they are, or copy
@@ -33,6 +34,11 @@ Libraries (for a server that runs on its own, such as on a Raspberry Pi):
   `scan` scans one library, or all of them, now; `serve --scan-every 60`
   scans every hour while serving (and once at start). Libraries with folders
   on shares added by the desktop app are left to the desktop app.
+  `match` looks up titles, descriptions and posters online for items that
+  have none (TVmaze for shows, MusicBrainz for music, TMDB for films with
+  a key in the KINORA_TMDB_API_KEY environment variable); `--retry` tries
+  items that found nothing before again. `serve --scan-every N --match`
+  does it after every scan. TAG is the metadata language (default en-US).
 
 Options for every command:
   --data-dir DIR   the Kinora data folder (default: KINORA_DATA_DIR, else the
@@ -65,6 +71,9 @@ struct Args {
     scan_every: Option<u64>,
     thumbnails: bool,
     max_transcode_height: Option<u32>,
+    match_after_scan: bool,
+    retry: bool,
+    language: String,
 }
 
 fn parse_args() -> anyhow::Result<Args> {
@@ -83,6 +92,9 @@ fn parse_args() -> anyhow::Result<Args> {
         scan_every: None,
         thumbnails: true,
         max_transcode_height: None,
+        match_after_scan: false,
+        retry: false,
+        language: "en-US".into(),
     };
     let mut positional = Vec::new();
     let mut it = std::env::args().skip(1);
@@ -111,6 +123,18 @@ fn parse_args() -> anyhow::Result<Args> {
                 )
             }
             "--no-thumbnails" => args.thumbnails = false,
+            "--match" => args.match_after_scan = true,
+            "--retry" => args.retry = true,
+            "--language" => {
+                args.language = it
+                    .next()
+                    .filter(|l| {
+                        !l.is_empty()
+                            && l.len() <= 35
+                            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    })
+                    .context("--language needs a language tag such as en-US or sv-SE")?
+            }
             "--max-transcode-height" => {
                 args.max_transcode_height = Some(
                     it.next()
@@ -172,6 +196,65 @@ async fn find_user(db: &Database, name: &str) -> anyhow::Result<kinora_db::User>
         .into_iter()
         .find(|u| u.name.eq_ignore_ascii_case(name))
         .with_context(|| format!("no user named {name:?}"))
+}
+
+/// Look up metadata for one library (by name) or all, and print or log
+/// what happened. Returns false when something went wrong.
+async fn match_and_report(
+    db: &Database,
+    paths: &AppPaths,
+    name: Option<&str>,
+    language: &str,
+    retry: bool,
+    print: bool,
+) -> bool {
+    let chosen = match name {
+        Some(n) => libraries::find_library(db, n).await.map(|l| vec![l]),
+        None => db.list_libraries().await.map_err(anyhow::Error::from),
+    };
+    let result = match chosen {
+        Ok(chosen) => libraries::match_metadata(db, paths, &chosen, language, retry).await,
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok(done) => {
+            if print && std::env::var(libraries::TMDB_KEY_ENV).is_err() {
+                println!(
+                    "(films are looked up only with a TMDB key in {})",
+                    libraries::TMDB_KEY_ENV
+                );
+            }
+            for (name, r) in &done {
+                let mut line = format!(
+                    "{name}: {} matched, {} without a match, {} skipped, {} errors",
+                    r.matched,
+                    r.no_match,
+                    r.skipped,
+                    r.errors.len()
+                );
+                if let Some(why) = &r.stopped {
+                    line.push_str(&format!(" (stopped: {why})"));
+                }
+                if print {
+                    println!("{line}");
+                    for (title, error) in r.errors.iter().take(20) {
+                        println!("    {title}: {error}");
+                    }
+                } else {
+                    tracing::info!("metadata for {line}");
+                }
+            }
+            true
+        }
+        Err(e) => {
+            if print {
+                eprintln!("error: {e:#}");
+            } else {
+                tracing::warn!(error = %e, "metadata lookup failed");
+            }
+            false
+        }
+    }
 }
 
 /// Scan one library (by name) or all, and print or log what happened.
@@ -275,12 +358,19 @@ async fn main() -> anyhow::Result<()> {
                     "listening on http://{local}, reachable from the local network. Traffic is not encrypted; do not forward this port to the internet."
                 );
             }
+            if args.match_after_scan && args.scan_every.is_none() {
+                bail!("--match goes with --scan-every");
+            }
             if let Some(minutes) = args.scan_every {
                 let (db, paths, thumbnails) = (db.clone(), paths.clone(), args.thumbnails);
+                let (matching, language) = (args.match_after_scan, args.language.clone());
                 tokio::spawn(async move {
                     let every = std::time::Duration::from_secs(minutes * 60);
                     loop {
                         scan_and_report(&db, &paths, None, thumbnails, false).await;
+                        if matching {
+                            match_and_report(&db, &paths, None, &language, false, false).await;
+                        }
                         tokio::time::sleep(every).await;
                     }
                 });
@@ -372,6 +462,20 @@ async fn main() -> anyhow::Result<()> {
                 if !libraries::scannable(&l) {
                     println!("        (on a share: scanned by the desktop app)");
                 }
+            }
+        }
+        "match" => {
+            if !match_and_report(
+                &db,
+                &paths,
+                args.name.as_deref(),
+                &args.language,
+                args.retry,
+                true,
+            )
+            .await
+            {
+                std::process::exit(1);
             }
         }
         "scan" => {

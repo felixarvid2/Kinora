@@ -208,6 +208,20 @@ async fn a_server_on_its_own_manages_and_scans_its_libraries() {
     let _ = serving.wait();
     assert_eq!(found, ["Harbour Lights (2019)", "Paper Satellites (2016)"]);
 
+    // Matching needs --scan-every when serving, and a sane language tag.
+    let lone = server(&data, &["serve", "--match"]);
+    assert!(
+        !lone.status.success() && text(&lone).contains("--match goes with --scan-every"),
+        "{}",
+        text(&lone)
+    );
+    let tag = server(&data, &["match", "--language", "en US"]);
+    assert!(
+        !tag.status.success() && text(&tag).contains("language tag"),
+        "{}",
+        text(&tag)
+    );
+
     // Removing a library leaves the files.
     let removed = server(&data, &["remove-library", "Films"]);
     assert!(removed.status.success(), "{}", text(&removed));
@@ -217,4 +231,57 @@ async fn a_server_on_its_own_manages_and_scans_its_libraries() {
             .join("Harbour Lights (2019)/Harbour Lights (2019).mkv")
             .is_file()
     );
+}
+
+/// Online lookup through the real TVmaze (no key needed); opt-in, as it
+/// depends on the network and a third-party service:
+/// `cargo test -p kinora-server --test cli -- --ignored`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn match_finds_a_show_on_tvmaze() {
+    if !have("ffmpeg") || !have("ffprobe") {
+        eprintln!("skipped: ffmpeg and ffprobe are needed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let series = dir.path().join("Series");
+    clip(&series.join("Breaking Bad/Season 01/Breaking.Bad.S01E01.mkv"));
+    let added = server(
+        &data,
+        &[
+            "add-library",
+            "Series",
+            "--kind",
+            "tv",
+            series.to_str().unwrap(),
+        ],
+    );
+    assert!(added.status.success(), "{}", text(&added));
+    assert!(server(&data, &["scan", "--no-thumbnails"]).status.success());
+    let matched = server(&data, &["match"]);
+    assert!(
+        matched.status.success() && text(&matched).contains("Series: 1 matched"),
+        "{}",
+        text(&matched)
+    );
+    let db = Database::open(&AppPaths::at(&data).database())
+        .await
+        .unwrap();
+    let shows = db
+        .list_items(&ItemQuery {
+            kinds: vec!["show".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(shows[0].title, "Breaking Bad");
+    assert_eq!(shows[0].year, Some(2008));
+    assert!(
+        shows[0]
+            .overview
+            .as_deref()
+            .is_some_and(|o| o.contains("Walter White"))
+    );
+    assert!(shows[0].poster.is_some(), "a poster was stored");
 }

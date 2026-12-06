@@ -24,11 +24,15 @@ User=kinora
 Group=kinora
 Environment=KINORA_DATA_DIR=/var/lib/kinora
 Environment=RUST_LOG=info,sqlx=warn
-# One encoding at a time, at most 720 lines, and a library scan every hour.
-# Streams a device can play as they are cost almost nothing and are not
-# limited by these.
+# Optional: KINORA_TMDB_API_KEY=… (films are looked up on TMDB only with a
+# key of your own). Make the file readable by root only (chmod 600).
+EnvironmentFile=-/etc/kinora/kinora-server.env
+# One encoding at a time, at most 720 lines, and every hour a library scan
+# followed by an online lookup for new items (--match; leave it out to stay
+# offline). Streams a device can play as they are cost almost nothing and
+# are not limited by these.
 ExecStart=/usr/local/bin/kinora-server serve --bind 0.0.0.0:8686 --allow-lan \
-    --max-transcodes 1 --max-transcode-height 720 --scan-every 60
+    --max-transcodes 1 --max-transcode-height 720 --scan-every 60 --match
 Restart=on-failure
 RestartSec=15
 

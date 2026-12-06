@@ -89,3 +89,40 @@ pub async fn scan(
     }
     Ok((done, skipped))
 }
+
+/// Where the server reads a TMDB key from (TMDB is the film source; shows
+/// and music need no key). Never a command-line argument, which every user
+/// of the machine can read in the process list.
+pub const TMDB_KEY_ENV: &str = "KINORA_TMDB_API_KEY";
+
+/// Look up online metadata (titles, descriptions, posters) for the items of
+/// `libraries` that have none yet, as the desktop app does after a scan:
+/// TVmaze for shows, MusicBrainz for music, TMDB for films when a key is
+/// set. Providers are asked at their published rates. Libraries on shares
+/// are left to the desktop app, like their scans. With `retry`, items that
+/// found no match before are tried again.
+pub async fn match_metadata(
+    db: &Database,
+    paths: &AppPaths,
+    libraries: &[Library],
+    language: &str,
+    retry: bool,
+) -> anyhow::Result<Vec<(String, kinora_metadata::MatchReport)>> {
+    let config = kinora_metadata::ProviderConfig {
+        tmdb_api_key: std::env::var(TMDB_KEY_ENV)
+            .ok()
+            .filter(|k| !k.trim().is_empty()),
+        language: language.to_string(),
+        enabled: Vec::new(),
+    };
+    let matcher = kinora_metadata::Matcher::new(db.clone(), paths.clone(), config)?;
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut out = Vec::new();
+    for library in libraries.iter().filter(|l| scannable(l)) {
+        let report = matcher
+            .match_library(library.id, retry, &cancel, &|_, _, _| {})
+            .await?;
+        out.push((library.name.clone(), report));
+    }
+    Ok(out)
+}

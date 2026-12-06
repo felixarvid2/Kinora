@@ -107,6 +107,31 @@ The kind is one of `movies`, `tv`, `anime`, `music`, `home_videos` and
 `other`. `list-libraries`, `remove-library NAME` and `scan NAME` manage them
 later.
 
+Titles, descriptions and posters come from NFO files and images next to
+your media, and online:
+
+```bash
+kinora match                           # look up what has no metadata yet
+kinora match --retry --language sv-SE  # try again what found nothing, in Swedish
+```
+
+Shows are looked up on TVmaze and music on MusicBrainz, without a key.
+Films are looked up on TMDB only with an API key of your own (free for
+personal use, from themoviedb.org). Keep it out of the command line, where
+every user of the Pi can read it: put it in a file only root can read, which
+the service loads:
+
+```bash
+sudo install -d -m 0755 /etc/kinora
+sudo install -m 0600 /dev/null /etc/kinora/kinora-server.env
+sudoedit /etc/kinora/kinora-server.env    # KINORA_TMDB_API_KEY=your key
+```
+
+(For a single `kinora match` by hand, pass it the same way:
+`sudo -u kinora env KINORA_DATA_DIR=/var/lib/kinora KINORA_TMDB_API_KEY=… kinora-server match`.)
+The data stays under each source's terms: TVmaze's is CC BY-SA, and the
+Kinora app shows the sources' attribution.
+
 Then start the service, which also starts with the Pi:
 
 ```bash
@@ -119,7 +144,9 @@ journalctl -u kinora-server -f         # its log
 
 The service ([packaging/raspberry-pi/kinora-server.service](../packaging/raspberry-pi/kinora-server.service))
 listens on the local network, scans the libraries at start and then every
-hour (`--scan-every 60`), and limits encoding as described above. It runs as
+hour (`--scan-every 60`), looks up metadata for new items after each scan
+(`--match`; remove it to keep the Pi offline), and limits encoding as
+described above. It runs as
 the `kinora` user, may write only to `/var/lib/kinora`, and sees the rest of
 the system read-only. It will not start until an administrator exists:
 `--allow-lan` is refused without one.
@@ -151,6 +178,9 @@ the server to the internet.
 - The server, database, library and media crates, built for 64-bit ARM and
   run under emulation (qemu), and built and tested on GitHub's 64-bit ARM
   machines on every push.
+- `kinora-server match` against the real TVmaze: a show, its season and
+  episode get titles, descriptions and a poster (an opt-in test, as it
+  depends on the service).
 - The steps of section 3, as the `kinora` user: an administrator, a
   library, the service's exact command, a scan at start, signing in and
   streaming over the network address.

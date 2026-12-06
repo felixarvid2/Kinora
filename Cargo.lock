@@ -3030,6 +3030,7 @@ dependencies = [
  "kinora-db",
  "kinora-library",
  "kinora-media",
+ "kinora-metadata",
  "kinora-network",
  "reqwest",
  "rpassword",
