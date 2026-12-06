@@ -54,7 +54,7 @@ fn parse_args() -> anyhow::Result<Args> {
         admin: false,
         password_stdin: false,
         data_dir: None,
-        max_transcodes: 2,
+        max_transcodes: 3,
         allowed_hosts: Vec::new(),
     };
     let mut positional = Vec::new();

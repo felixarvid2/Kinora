@@ -169,7 +169,14 @@ impl AppState {
             Ok(None) => Err(ApiError::Upstream(
                 "no saved network location holds this file".into(),
             )),
-            Err(e) => Err(ApiError::Upstream(e.to_string())),
+            Err(e) => {
+                // The error names the location and its address, which
+                // only an administrator should see: it goes to the log.
+                tracing::warn!(error = %e, "a file on a network location could not be read");
+                Err(ApiError::Upstream(
+                    "the network location holding this file could not be read (the server's log says why)".into(),
+                ))
+            }
         }
     }
 

@@ -8,8 +8,10 @@
 //!   otherwise encoded to stereo AAC. Subtitles are not carried (yet).
 //! - A session ends when its owner deletes it, when nobody has fetched from
 //!   it for [`IDLE`], or when the server stops (ffmpeg is killed with it).
-//! - At most [`PER_USER`] sessions per account and `max_jobs` in total run
-//!   at once, so one client cannot load the machine with encoders.
+//! - At most `max_jobs` sessions run at once, so clients cannot load the
+//!   machine with encoders, and one account may hold at most [`PER_USER`]
+//!   of them and never all (unless there is only one), so another account
+//!   can still start one.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,6 +23,10 @@ use serde::{Deserialize, Serialize};
 
 pub const IDLE: Duration = Duration::from_secs(5 * 60);
 pub const PER_USER: usize = 2;
+
+fn per_user(max_jobs: usize) -> usize {
+    PER_USER.min(max_jobs.saturating_sub(1)).max(1)
+}
 const PLAYLIST: &str = "index.m3u8";
 const SEGMENT_SECS: u32 = 4;
 
@@ -299,6 +305,17 @@ impl Transcoder {
         }
     }
 
+    /// Sessions one account may hold: [`PER_USER`], but always leaving one
+    /// slot for someone else when there is more than one.
+    fn per_user(&self) -> usize {
+        per_user(self.max_jobs)
+    }
+
+    fn full(&self, jobs: &HashMap<String, Job>, user_id: i64) -> bool {
+        jobs.len() >= self.max_jobs
+            || jobs.values().filter(|j| j.user_id == user_id).count() >= self.per_user()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Job>> {
         self.jobs.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -318,9 +335,7 @@ impl Transcoder {
         let dir = self.root.join(&id);
         {
             let jobs = self.lock();
-            if jobs.len() >= self.max_jobs
-                || jobs.values().filter(|j| j.user_id == user_id).count() >= PER_USER
-            {
+            if self.full(&jobs, user_id) {
                 return Err(TranscodeError::Busy);
             }
         }
@@ -349,9 +364,7 @@ impl Transcoder {
         {
             let mut jobs = self.lock();
             // Checked again: another request may have started meanwhile.
-            if jobs.len() >= self.max_jobs
-                || jobs.values().filter(|j| j.user_id == user_id).count() >= PER_USER
-            {
+            if self.full(&jobs, user_id) {
                 drop(jobs);
                 let _ = std::fs::remove_dir_all(&dir);
                 return Err(TranscodeError::Busy);
@@ -477,6 +490,15 @@ async fn end(mut job: Job) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn one_account_never_holds_every_slot() {
+        assert_eq!(per_user(1), 1, "a single slot is first come, first served");
+        assert_eq!(per_user(2), 1);
+        assert_eq!(per_user(3), 2);
+        assert_eq!(per_user(32), PER_USER);
+    }
+
     use super::*;
 
     fn src(codec: &str, profile: &str, height: u32, audio: &str) -> Source {
