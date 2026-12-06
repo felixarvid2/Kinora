@@ -503,7 +503,11 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
             }
         }
         if dirty && (urgent || last_emit.elapsed() >= STATE_INTERVAL) {
-            sink(PlayerEvent::State(lock(&shared.snapshot).clone()));
+            // Clone first: a guard in the argument would be held while the
+            // sink runs, and the sink takes the service's own lock, which
+            // other threads hold while asking for a snapshot.
+            let snapshot = lock(&shared.snapshot).clone();
+            sink(PlayerEvent::State(snapshot));
             dirty = false;
             urgent = false;
             last_emit = Instant::now();
