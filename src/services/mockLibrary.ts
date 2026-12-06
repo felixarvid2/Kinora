@@ -73,9 +73,18 @@ export function removeLibrary(libraryId: number) {
 }
 
 export function listItems(q: ItemQuery): ItemSummary[] {
+  return matching(q).slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 500));
+}
+
+export function countItems(q: ItemQuery): number {
+  return matching(q).length;
+}
+
+function matching(q: ItemQuery): ItemSummary[] {
   let out = items.filter(
     (i) =>
       (q.libraryId === undefined || i.libraryId === q.libraryId) &&
+      (!q.libraryIds?.length || q.libraryIds.includes(i.libraryId)) &&
       (!q.kinds?.length || q.kinds.includes(i.kind)) &&
       (q.parentId === undefined || i.parentId === q.parentId) &&
       (!q.unwatchedOnly || !i.watched) &&
@@ -94,7 +103,7 @@ export function listItems(q: ItemQuery): ItemSummary[] {
       : i.title.replace(/^the /i, "").toLowerCase();
   out = [...out].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
   if (q.descending) out.reverse();
-  return out.slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 500));
+  return out;
 }
 
 export function detail(id: number): ItemDetail {

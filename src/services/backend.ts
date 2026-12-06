@@ -105,6 +105,7 @@ export const backend = {
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
   listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
+  countItems: (query: ItemQuery) => call<number>("count_items", { query }),
   search: (text: string, perKind?: number) => call<ItemSummary[]>("search", { text, perKind }),
   person: (id: number) => call<PersonDetail>("person", { id }),
   itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),

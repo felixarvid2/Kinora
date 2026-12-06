@@ -12,6 +12,12 @@ pub async fn list_items(
     Ok(state.db.list_items(&query).await?)
 }
 
+/// How many items `list_items` would list without its limit and offset.
+#[tauri::command]
+pub async fn count_items(state: State<'_, AppState>, query: ItemQuery) -> CommandResult<i64> {
+    Ok(state.db.count_items(&query).await?)
+}
+
 /// Search every library: titles, original titles and descriptions.
 #[tauri::command]
 pub async fn search(

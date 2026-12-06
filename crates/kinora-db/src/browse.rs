@@ -60,6 +60,8 @@ pub enum ItemSort {
 #[serde(rename_all = "camelCase", default)]
 pub struct ItemQuery {
     pub library_id: Option<i64>,
+    /// Only items in these libraries (with `library_id`, both apply).
+    pub library_ids: Vec<i64>,
     pub kinds: Vec<String>,
     pub parent_id: Option<i64>,
     pub sort: ItemSort,
@@ -134,81 +136,104 @@ pub(crate) fn fts_query(text: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
+/// The `WHERE` clause of an item query.
+fn push_filters(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery) {
+    b.push(" WHERE 1 = 1");
+    if let Some(lib) = q.library_id {
+        b.push(" AND i.library_id = ").push_bind(lib);
+    }
+    if !q.kinds.is_empty() {
+        b.push(" AND i.kind IN (");
+        let mut sep = b.separated(", ");
+        for k in &q.kinds {
+            sep.push_bind(k.clone());
+        }
+        b.push(")");
+    }
+    if let Some(parent) = q.parent_id {
+        b.push(" AND i.parent_id = ").push_bind(parent);
+    }
+    if !q.ids.is_empty() {
+        b.push(" AND i.id IN (");
+        let mut sep = b.separated(", ");
+        for id in &q.ids {
+            sep.push_bind(*id);
+        }
+        b.push(")");
+    }
+    if q.unwatched_only {
+        b.push(" AND COALESCE(u.watched, 0) = 0");
+    }
+    if q.favorites_only {
+        b.push(" AND COALESCE(u.favorite, 0) = 1");
+    }
+    if let Some(p) = q.person_id {
+        b.push(" AND EXISTS (SELECT 1 FROM credits c WHERE c.item_id = i.id AND c.person_id = ")
+            .push_bind(p)
+            .push(")");
+    }
+    if let Some(g) = &q.genre {
+        b.push(" AND EXISTS (SELECT 1 FROM item_genres ig JOIN genres g ON g.id = ig.genre_id WHERE ig.item_id = i.id AND g.name = ")
+            .push_bind(g.clone())
+            .push(")");
+    }
+    if let Some(y) = q.min_year {
+        b.push(" AND i.year >= ").push_bind(y);
+    }
+    if let Some(y) = q.max_year {
+        b.push(" AND i.year <= ").push_bind(y);
+    }
+    if let Some(h) = q.min_height {
+        b.push(" AND (SELECT MAX(f.height) FROM media_item_files m JOIN media_files f ON f.id = m.file_id WHERE m.item_id = i.id) >= ")
+            .push_bind(h);
+    }
+    if let Some(fts) = q.search.as_deref().and_then(fts_query) {
+        b.push(" AND i.id IN (SELECT rowid FROM media_items_fts WHERE media_items_fts MATCH ")
+            .push_bind(fts)
+            .push(")");
+    }
+    if !q.library_ids.is_empty() {
+        b.push(" AND i.library_id IN (");
+        let mut sep = b.separated(", ");
+        for id in &q.library_ids {
+            sep.push_bind(*id);
+        }
+        b.push(")");
+    }
+}
+
 impl Database {
     pub async fn list_items(&self, q: &ItemQuery) -> DbResult<Vec<ItemSummary>> {
         let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(summary_select(self.user_id));
-        b.push(" WHERE 1 = 1");
-        if let Some(lib) = q.library_id {
-            b.push(" AND i.library_id = ").push_bind(lib);
-        }
-        if !q.kinds.is_empty() {
-            b.push(" AND i.kind IN (");
-            let mut sep = b.separated(", ");
-            for k in &q.kinds {
-                sep.push_bind(k.clone());
-            }
-            b.push(")");
-        }
-        if let Some(parent) = q.parent_id {
-            b.push(" AND i.parent_id = ").push_bind(parent);
-        }
-        if !q.ids.is_empty() {
-            b.push(" AND i.id IN (");
-            let mut sep = b.separated(", ");
-            for id in &q.ids {
-                sep.push_bind(*id);
-            }
-            b.push(")");
-        }
-        if q.unwatched_only {
-            b.push(" AND COALESCE(u.watched, 0) = 0");
-        }
-        if q.favorites_only {
-            b.push(" AND COALESCE(u.favorite, 0) = 1");
-        }
-        if let Some(p) = q.person_id {
-            b.push(
-                " AND EXISTS (SELECT 1 FROM credits c WHERE c.item_id = i.id AND c.person_id = ",
-            )
-            .push_bind(p)
-            .push(")");
-        }
-        if let Some(g) = &q.genre {
-            b.push(" AND EXISTS (SELECT 1 FROM item_genres ig JOIN genres g ON g.id = ig.genre_id WHERE ig.item_id = i.id AND g.name = ")
-                .push_bind(g.clone())
-                .push(")");
-        }
-        if let Some(y) = q.min_year {
-            b.push(" AND i.year >= ").push_bind(y);
-        }
-        if let Some(y) = q.max_year {
-            b.push(" AND i.year <= ").push_bind(y);
-        }
-        if let Some(h) = q.min_height {
-            b.push(" AND (SELECT MAX(f.height) FROM media_item_files m JOIN media_files f ON f.id = m.file_id WHERE m.item_id = i.id) >= ")
-                .push_bind(h);
-        }
-        if let Some(fts) = q.search.as_deref().and_then(fts_query) {
-            b.push(" AND i.id IN (SELECT rowid FROM media_items_fts WHERE media_items_fts MATCH ")
-                .push_bind(fts)
-                .push(")");
-        }
+        push_filters(&mut b, q);
         let dir = if q.descending { "DESC" } else { "ASC" };
         let order = match q.sort {
-            ItemSort::Title => format!("i.sort_title {dir}, i.year"),
+            ItemSort::Title => format!("i.sort_title {dir}, i.year, i.id"),
             ItemSort::Added => format!("i.added_at {dir}, i.id {dir}"),
-            ItemSort::Year => format!("i.year {dir}, i.sort_title"),
-            ItemSort::Rating => format!("i.rating {dir}, i.sort_title"),
+            ItemSort::Year => format!("i.year {dir}, i.sort_title, i.id"),
+            ItemSort::Rating => format!("i.rating {dir}, i.sort_title, i.id"),
             ItemSort::Number => format!(
-                "i.season_number {dir}, COALESCE(i.disc_number, 1) {dir}, i.episode_number {dir}, i.track_number {dir}, i.sort_title"
+                "i.season_number {dir}, COALESCE(i.disc_number, 1) {dir}, i.episode_number {dir}, i.track_number {dir}, i.sort_title, i.id"
             ),
-            ItemSort::LastPlayed => format!("u.last_played_at {dir}, i.sort_title"),
+            ItemSort::LastPlayed => format!("u.last_played_at {dir}, i.sort_title, i.id"),
         };
         b.push(" ORDER BY ").push(order);
         b.push(" LIMIT ")
             .push_bind(q.limit.unwrap_or(500).clamp(1, 5000));
         b.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
         Ok(b.build_query_as().fetch_all(&self.pool).await?)
+    }
+
+    /// How many items [`Database::list_items`] would list without its
+    /// limit and offset, so a page of them can say how many there are.
+    pub async fn count_items(&self, q: &ItemQuery) -> DbResult<i64> {
+        let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+            "SELECT COUNT(*) FROM media_items i
+             LEFT JOIN user_item_data u ON u.item_id = i.id AND u.user_id = {}",
+            self.user_id
+        ));
+        push_filters(&mut b, q);
+        Ok(b.build_query_scalar().fetch_one(&self.pool).await?)
     }
 
     pub async fn item_summary(&self, id: i64) -> DbResult<ItemSummary> {

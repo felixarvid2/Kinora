@@ -131,7 +131,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware
 - [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion): **started**, see TD-18: axe-core finds nothing on the main pages in either theme and every Tab stop has a visible focus and a name (both checked in the real-app E2E run); reduced motion follows the setting and the system; trying it with real screen readers and the primary buttons' contrast are still to do
 - [x] Localisation (English and Swedish first): the whole interface in Swedish, chosen in Settings → Interface; kept complete by a test (TD-17)
-- [ ] Performance with large libraries (50k+ items: virtualised grids, query plans)
+- [ ] Performance with large libraries (50k+ items: virtualised grids, query plans): **started**: library grids load 200 items at a time as you scroll, with the real count (they used to stop silently at 2000 per library); a test with 50 000 films checks pages and counts (64 ms for the first page, 0.6 s for the last, in a debug build). Grids are not virtualised yet, so a grid scrolled to its end holds every card
 - [x] Backup restore from the UI (checked, then applied at the next start with the previous library kept in `backups/`); export of watch history (CSV or JSON)
 - [ ] Signed installers for Windows, macOS and Linux; auto-update (Tauri updater) with signature checks
 - [ ] CI that builds and tests on all three platforms

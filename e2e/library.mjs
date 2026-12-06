@@ -720,6 +720,29 @@ try {
     }
     results.keyboard[route] = stops;
   }
+  // A large library comes in pages: 450 more films, written straight into
+  // the database, then the grid shows 200, more as it scrolls, and the count.
+  const movieLibs = ((await invoke("list_libraries", {})).ok ?? []).filter((l) => l.kind === "movies").map((l) => l.id);
+  (await import("node:child_process")).execFileSync("python3", ["-c", `
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=30)
+db.executemany("INSERT INTO media_items (library_id, kind, title, sort_title, added_at, updated_at) VALUES (?, 'movie', ?, ?, 1, 1)",
+               [(int(sys.argv[2]), f"Extra film {n:03}", f"extra film {n:03}") for n in range(450)])
+db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
+  results.pagedTotal = (await invoke("count_items", { query: { kinds: ["movie"], libraryIds: movieLibs } })).ok;
+  await go("#/settings");
+  await go("#/movies");
+  await sleep(800);
+  const cards = () => exec(`arguments[0](new Set([...document.querySelectorAll('main a[href^="#/item/"]')].map((a) => a.getAttribute("href"))).size)`);
+  results.pagedHeader = await exec(`arguments[0](document.querySelector("main header, main h1")?.parentElement?.innerText ?? "")`);
+  results.pagedFirst = await cards();
+  const scrollToEnd = () => exec(`const b=[...document.querySelectorAll('main button')].find((b)=>b.innerText.trim()==="Load more"); if (b) b.scrollIntoView(); arguments[0](!!b)`);
+  await scrollToEnd();
+  await sleep(1500);
+  results.pagedSecond = await cards();
+  for (let i = 0; i < 3; i++) { await scrollToEnd(); await sleep(1500); }
+  results.pagedAll = await cards();
+  results.pagedMoreLeft = await exec(`arguments[0]([...document.querySelectorAll('main button')].some((b)=>b.innerText.trim()==="Load more"))`);
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -852,6 +875,7 @@ if (!results.restoreJunk || !(results.restoreStaged > 0) || results.restorePendi
 if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\S]*Cancel restore[\s\S]*Restart now[\s\S]*Export watch history/.test(results.dataText ?? "")) fail(`the data settings are wrong: ${results.dataText}`);
 if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
 if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
+if (!(results.pagedTotal >= 450) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== 200 || results.pagedSecond !== 400 || results.pagedAll !== results.pagedTotal || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, cards ${results.pagedFirst} → ${results.pagedSecond} → ${results.pagedAll}, more left ${results.pagedMoreLeft}`);
 for (const [page, stops] of Object.entries(results.keyboard ?? {})) {
   const real = (stops ?? []).filter(Boolean);
   if (real.length < 5) fail(`Tab reached too little on ${page}: ${JSON.stringify(stops)}`);

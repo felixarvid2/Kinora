@@ -369,6 +369,8 @@ export interface ItemSummary {
 
 export interface ItemQuery {
   libraryId?: number;
+  /** Only items in these libraries. */
+  libraryIds?: number[];
   kinds?: ItemKind[];
   parentId?: number;
   sort?: ItemSort;

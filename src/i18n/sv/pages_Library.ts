@@ -37,4 +37,6 @@ export default {
   "This library is empty": "Biblioteket är tomt",
   "Manage folders": "Hantera mappar",
   "No playable files were found in its folders.": "Inga spelbara filer hittades i dess mappar.",
+  "Showing {n} of {total}": "Visar {n} av {total}",
+  "Load more": "Visa fler",
 };

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
@@ -109,6 +109,11 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   const [genres, setGenres] = useState<string[]>([]);
   const debounced = useDebounced(search.trim(), 200);
   const [items, setItems] = useState<ItemSummary[] | null>(null);
+  // Items come in pages; `total` is how many match, `query` the current filter.
+  const [total, setTotal] = useState(0);
+  const [query, setQuery] = useState<ItemQuery | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const generation = useRef(0);
 
   // Reset per-section state when switching between sections.
   useEffect(() => {
@@ -130,10 +135,11 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
 
   useEffect(() => {
     if (!libraries.length) return;
-    let stale = false;
+    const run = ++generation.current;
     const ids = libraryId === "all" ? libraries.map((l) => l.id) : [libraryId];
-    const query: ItemQuery = {
+    const q: ItemQuery = {
       kinds,
+      libraryIds: ids,
       sort,
       descending,
       unwatchedOnly: unwatched || undefined,
@@ -141,23 +147,38 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
       minHeight: uhd ? 2000 : undefined,
       genre: genre || undefined,
       search: debounced || undefined,
-      limit: 2000,
     };
-    void Promise.all(ids.map((id) => backend.listItems({ ...query, libraryId: id })))
-      .then((lists) => {
-        if (stale) return;
-        // Results from several libraries are merged client-side; a single query keeps server order.
-        const merged = lists.flat();
-        if (lists.length > 1) merged.sort((a, b) => compare(a, b, sort, descending));
-        setItems(merged);
+    void Promise.all([backend.listItems({ ...q, limit: PAGE, offset: 0 }), backend.countItems(q)])
+      .then(([page, count]) => {
+        if (run !== generation.current) return;
+        setQuery(q);
+        setItems(page);
+        setTotal(count);
       })
-      .catch(() => !stale && setItems([]));
-    return () => {
-      stale = true;
-    };
+      .catch(() => {
+        if (run !== generation.current) return;
+        setItems([]);
+        setTotal(0);
+      });
     // `kinds` is derived from `view`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [libraries, libraryId, view, sort, descending, unwatched, favorites, uhd, genre, debounced, revision]);
+
+  const loadMore = useCallback(() => {
+    if (!query || !items || loadingMore || items.length >= total) return;
+    const run = generation.current;
+    setLoadingMore(true);
+    void backend
+      .listItems({ ...query, limit: PAGE, offset: items.length })
+      .then((page) => {
+        if (run !== generation.current) return;
+        // A page shorter than asked means the library changed meanwhile.
+        if (page.length < PAGE) setTotal(items.length + page.length);
+        setItems([...items, ...page]);
+      })
+      .catch(() => {})
+      .finally(() => setLoadingMore(false));
+  }, [query, items, loadingMore, total]);
 
   if (loaded && libraries.length === 0) {
     return (
@@ -181,7 +202,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     <>
       <PageHeader
         title={t(meta.title)}
-        subtitle={items ? tn(items.length, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
+        subtitle={items ? tn(total, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
         actions={
           <>
             {libraries.length > 1 && (
@@ -261,17 +282,36 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
           </EmptyState>
         )
       ) : (
-        <MediaGrid items={items} onPlay={kinds.some((k) => ["movie", "video", "track"].includes(k)) ? (i) => void play(i) : undefined} />
+        <>
+          <MediaGrid items={items} onPlay={kinds.some((k) => ["movie", "video", "track"].includes(k)) ? (i) => void play(i) : undefined} />
+          {items.length < total && <MorePages shown={items.length} total={total} loading={loadingMore} onMore={loadMore} />}
+        </>
       )}
     </>
   );
 }
 
-function compare(a: ItemSummary, b: ItemSummary, sort: ItemSort, descending: boolean): number {
-  const key = (i: ItemSummary): string | number =>
-    sort === "added" ? i.addedAt : sort === "year" ? (i.year ?? 0) : sort === "rating" ? (i.rating ?? 0) : i.title.toLowerCase();
-  const r = key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
-  return descending ? -r : r;
+const PAGE = 200;
+
+/** The end of a partly loaded grid: more load as it scrolls into view, or
+ *  with the button (keyboard users, or no IntersectionObserver). */
+function MorePages({ shown, total, loading, onMore }: { shown: number; total: number; loading: boolean; onMore: () => void }) {
+  const marker = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = marker.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const seen = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && onMore(), { rootMargin: "800px" });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [onMore]);
+  return (
+    <div ref={marker} className="mt-8 flex flex-col items-center gap-3 text-sm text-muted">
+      <span>{t("Showing {n} of {total}", { n: shown, total })}</span>
+      <Button onClick={onMore} disabled={loading} icon={loading ? LoaderCircle : undefined}>
+        {t("Load more")}
+      </Button>
+    </div>
+  );
 }
 
 function SkeletonGrid() {
