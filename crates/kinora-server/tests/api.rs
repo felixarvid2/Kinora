@@ -580,3 +580,176 @@ async fn accounts_need_an_administrator() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[tokio::test]
+async fn a_burst_of_guesses_gets_no_further_than_one_at_a_time() {
+    let f = start().await;
+    // 30 at once: more would meet the per-address connection limit.
+    let guesses = (0..30).map(|i| {
+        let http = f.http.clone();
+        let url = format!("{}/api/auth/login", f.base);
+        async move {
+            http.post(url)
+                .json(&json!({ "name": "Bea", "password": format!("guess {i}") }))
+                .send()
+                .await
+                .unwrap()
+                .status()
+        }
+    });
+    let answers = futures_join_all(guesses).await;
+    let wrong = answers
+        .iter()
+        .filter(|s| **s == StatusCode::UNAUTHORIZED)
+        .count();
+    assert!(
+        wrong <= auth::MAX_FAILURES as usize,
+        "{wrong} guesses were checked: {answers:?}"
+    );
+    assert!(
+        answers.iter().all(|s| [
+            StatusCode::UNAUTHORIZED,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::SERVICE_UNAVAILABLE
+        ]
+        .contains(s)),
+        "{answers:?}"
+    );
+    // Once the failures are in, even the right password waits.
+    while f.login("Bea", "guess again").await.status() == StatusCode::UNAUTHORIZED {}
+    assert_eq!(
+        f.login("Bea", "bea password").await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Over-long names are refused without work or a throttle entry.
+    assert_eq!(
+        f.login(&"x".repeat(5000), "whatever1").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn guessing_the_current_password_is_throttled() {
+    let f = start().await;
+    let token = f.token("Bea", "bea password").await;
+    let mut statuses = Vec::new();
+    for i in 0..auth::MAX_FAILURES + 1 {
+        let r = f
+            .send(
+                reqwest::Method::POST,
+                &token,
+                "/api/me/password",
+                json!({ "current": format!("guess {i}"), "new": "a new password" }),
+            )
+            .send()
+            .await
+            .unwrap();
+        statuses.push(r.status());
+    }
+    assert_eq!(
+        statuses.last(),
+        Some(&StatusCode::TOO_MANY_REQUESTS),
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|s| **s == StatusCode::BAD_REQUEST)
+            .count(),
+        auth::MAX_FAILURES as usize
+    );
+}
+
+/// Run futures at once (avoids a dependency for one test).
+async fn futures_join_all<F: std::future::Future + Send + 'static>(
+    futures: impl IntoIterator<Item = F>,
+) -> Vec<F::Output>
+where
+    F::Output: Send + 'static,
+{
+    let handles: Vec<_> = futures.into_iter().map(tokio::spawn).collect();
+    let mut out = Vec::new();
+    for h in handles {
+        out.push(h.await.unwrap());
+    }
+    out
+}
+
+#[tokio::test]
+async fn idle_and_excess_connections_are_closed() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::at(dir.path().join("data"));
+    paths.ensure().unwrap();
+    let db = Database::open(&paths.database()).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let state = Arc::new(AppState::new(db, paths, 1));
+    tokio::spawn(kinora_server::serve_with(
+        state,
+        listener,
+        std::future::pending(),
+        kinora_server::Limits {
+            header_timeout: std::time::Duration::from_secs(1),
+            max_connections_per_address: 3,
+            ..Default::default()
+        },
+    ));
+    let ask = |host: &'static str| async move {
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(
+            format!("GET /api/health HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+        let mut out = String::new();
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            s.read_to_string(&mut out),
+        )
+        .await;
+        out
+    };
+    let health = || ask("127.0.0.1");
+    assert!(health().await.starts_with("HTTP/1.1 200"));
+    // A name a web page could point at the server (DNS rebinding).
+    let rebound = ask("attacker.example.com:8686").await;
+    assert!(rebound.starts_with("HTTP/1.1 421"), "{rebound}");
+    assert!(
+        rebound.contains("--allow-host attacker.example.com"),
+        "{rebound}"
+    );
+    assert!(ask("nas.local").await.starts_with("HTTP/1.1 200"));
+
+    // Three half-sent requests fill this address's share of connections.
+    let mut idle = Vec::new();
+    for _ in 0..3 {
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+            .await
+            .unwrap();
+        idle.push(s);
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(health().await, "", "a fourth connection is closed at once");
+
+    // Within the header timeout the slow ones are dropped, freeing room.
+    let started = std::time::Instant::now();
+    for s in &mut idle {
+        let mut buf = Vec::new();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), s.read_to_end(&mut buf))
+            .await
+            .expect("the server closes a connection that sends no headers");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(health().await.starts_with("HTTP/1.1 200"));
+
+    // A kept-alive connection that goes quiet is closed too.
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut buf = Vec::new();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), s.read_to_end(&mut buf))
+        .await
+        .expect("a silent connection is closed");
+}

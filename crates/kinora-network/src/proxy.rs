@@ -136,7 +136,7 @@ fn percent_encode(segment: &str) -> String {
     out
 }
 
-fn percent_decode(s: &str) -> Option<String> {
+pub(crate) fn percent_decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -205,35 +205,74 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-async fn respond_status(sock: &mut TcpStream, status: &str) -> std::io::Result<()> {
+pub(crate) async fn respond_status(sock: &mut TcpStream, status: &str) -> std::io::Result<()> {
     sock.write_all(
         format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
     )
     .await
 }
 
-async fn serve(mut sock: TcpStream, pool: &Pools, token: &str) -> std::io::Result<()> {
+/// A request's method, target and `Range` header.
+pub(crate) struct Head {
+    pub method: String,
+    pub target: String,
+    pub range: Option<String>,
+}
+
+/// Read a request head; `None` when the client went away or sent too much
+/// (already answered).
+pub(crate) async fn read_head(sock: &mut TcpStream) -> std::io::Result<Option<Head>> {
     let mut head = Vec::new();
     let mut buf = [0u8; 4096];
     while !head.windows(4).any(|w| w == b"\r\n\r\n") {
         let n = sock.read(&mut buf).await?;
         if n == 0 {
-            return Ok(());
+            return Ok(None);
         }
         head.extend_from_slice(&buf[..n]);
         if head.len() > MAX_HEAD {
-            return respond_status(&mut sock, "431 Request Header Fields Too Large").await;
+            respond_status(sock, "431 Request Header Fields Too Large").await?;
+            return Ok(None);
         }
     }
     let text = String::from_utf8_lossy(&head).into_owned();
     let mut lines = text.split("\r\n");
     let mut request = lines.next().unwrap_or("").split(' ');
-    let (method, target) = (request.next().unwrap_or(""), request.next().unwrap_or(""));
-    let range_header = lines
+    let (method, target) = (
+        request.next().unwrap_or("").to_string(),
+        request.next().unwrap_or("").to_string(),
+    );
+    let range = lines
         .take_while(|l| !l.is_empty())
         .filter_map(|l| l.split_once(':'))
         .find(|(k, _)| k.trim().eq_ignore_ascii_case("range"))
         .map(|(_, v)| v.trim().to_string());
+    Ok(Some(Head {
+        method,
+        target,
+        range,
+    }))
+}
+
+/// Compare secrets without an early exit.
+pub(crate) fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+async fn serve(mut sock: TcpStream, pool: &Pools, token: &str) -> std::io::Result<()> {
+    let Some(Head {
+        method,
+        target,
+        range: range_header,
+    }) = read_head(&mut sock).await?
+    else {
+        return Ok(());
+    };
+    let method = method.as_str();
     if method != "GET" && method != "HEAD" {
         return respond_status(&mut sock, "405 Method Not Allowed").await;
     }
@@ -243,11 +282,7 @@ async fn serve(mut sock: TcpStream, pool: &Pools, token: &str) -> std::io::Resul
     let (Some(t), Some(source), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
         return respond_status(&mut sock, "404 Not Found").await;
     };
-    let token_ok = t.len() == token.len()
-        && t.bytes()
-            .zip(token.bytes())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0;
+    let token_ok = same_secret(t, token);
     let (Ok(source), Some(relative)) = (source.parse::<i64>(), percent_decode(rest)) else {
         return respond_status(&mut sock, "404 Not Found").await;
     };

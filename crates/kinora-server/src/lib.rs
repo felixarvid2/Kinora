@@ -17,6 +17,7 @@
 pub mod auth;
 pub mod transcode;
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,6 +53,10 @@ pub struct AppState {
     credentials: Arc<dyn CredentialStore>,
     /// Reads files on shares from the local stream proxy.
     proxy_client: reqwest::Client,
+    /// Argon2 runs allowed at once (19 MiB and a core each).
+    hashing: Arc<tokio::sync::Semaphore>,
+    /// Host names accepted besides the ones [`host_allowed`] always takes.
+    allowed_hosts: Vec<String>,
 }
 
 impl AppState {
@@ -75,7 +80,37 @@ impl AppState {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("the HTTP client can be built"),
+            hashing: Arc::new(tokio::sync::Semaphore::new(
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(2)
+                    .clamp(1, 8),
+            )),
+            allowed_hosts: Vec::new(),
         }
+    }
+
+    /// Also accept requests that name the server `hosts`.
+    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+        self.allowed_hosts = hosts
+            .into_iter()
+            .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .collect();
+        self
+    }
+
+    /// A turn to run Argon2. Waits a little for one, then answers that the
+    /// server is busy rather than queueing without end.
+    async fn hashing(&self) -> ApiResult<tokio::sync::OwnedSemaphorePermit> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.hashing.clone().acquire_owned(),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| ApiError::Busy("the server is busy; try again in a moment".into()))
     }
 
     /// Read share passwords from `store` instead of the OS keychain.
@@ -276,26 +311,32 @@ async fn login(
 ) -> ApiResult<Json<LoginReply>> {
     let ip = peer.ip();
     let name = body.name.trim().to_string();
-    if let Some(wait) = state.throttle.retry_after(ip, &name) {
-        return Err(ApiError::TooMany(wait.as_secs()));
+    if name.chars().count() > auth::MAX_NAME_CHARS {
+        // No account has such a name.
+        return Err(ApiError::BadCredentials);
     }
+    let attempt = state.throttle.begin(ip, &name).map_err(refused)?;
     let found = state.db.user_for_sign_in(&name).await?;
     let password = body.password;
-    let user = blocking(move || match found {
-        Some((user, hash)) if auth::verify_password(&password, &hash) => Some(user),
-        Some(_) => None,
-        None => {
-            auth::verify_nothing(&password);
-            None
+    let permit = state.hashing().await?;
+    let user = blocking(move || {
+        let _permit = permit;
+        match found {
+            Some((user, hash)) if auth::verify_password(&password, &hash) => Some(user),
+            Some(_) => None,
+            None => {
+                auth::verify_nothing(&password);
+                None
+            }
         }
     })
     .await?;
     let Some(user) = user else {
-        state.throttle.failed(ip, &name);
+        attempt.failed();
         tracing::info!(%ip, "failed sign-in");
         return Err(ApiError::BadCredentials);
     };
-    state.throttle.succeeded(ip, &name);
+    attempt.succeeded();
     let token = auth::new_token();
     state
         .db
@@ -313,6 +354,13 @@ async fn login(
         user,
         expires_in: auth::SESSION_SECS,
     }))
+}
+
+fn refused(r: auth::Refused) -> ApiError {
+    match r {
+        auth::Refused::Wait(wait) => ApiError::TooMany(wait.as_secs().max(1)),
+        auth::Refused::Full => ApiError::Busy("too many sign-in attempts; try again later".into()),
+    }
 }
 
 async fn logout(State(state): State<Shared>, s: Session) -> ApiResult<StatusCode> {
@@ -334,10 +382,17 @@ struct PasswordBody {
 /// Change one's own password; every session of the account ends.
 async fn change_password(
     State(state): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     s: Session,
     Json(b): Json<PasswordBody>,
 ) -> ApiResult<StatusCode> {
     auth::check_new_password(&b.new).map_err(ApiError::Invalid)?;
+    // Guessing the current password with a stolen token is throttled like
+    // signing in.
+    let attempt = state
+        .throttle
+        .begin(peer.ip(), &s.user.name)
+        .map_err(refused)?;
     let (_, hash) = state
         .db
         .user_for_sign_in(&s.user.name)
@@ -345,7 +400,9 @@ async fn change_password(
         .ok_or(ApiError::Unauthorized)?;
     let new = b.new;
     let current = b.current;
+    let permit = state.hashing().await?;
     let new_hash = blocking(move || {
+        let _permit = permit;
         if auth::verify_password(&current, &hash) {
             auth::hash_password(&new).map(Some)
         } else {
@@ -353,8 +410,12 @@ async fn change_password(
         }
     })
     .await?
-    .map_err(|e| ApiError::Internal(e.to_string()))?
-    .ok_or_else(|| ApiError::Invalid("the current password is wrong".into()))?;
+    .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let Some(new_hash) = new_hash else {
+        attempt.failed();
+        return Err(ApiError::Invalid("the current password is wrong".into()));
+    };
+    attempt.succeeded();
     state.db.set_password_hash(s.user.id, &new_hash).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -379,9 +440,13 @@ async fn create_user(
 ) -> ApiResult<(StatusCode, Json<User>)> {
     auth::check_new_password(&b.password).map_err(ApiError::Invalid)?;
     let password = b.password;
-    let hash = blocking(move || auth::hash_password(&password))
-        .await?
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let permit = state.hashing().await?;
+    let hash = blocking(move || {
+        let _permit = permit;
+        auth::hash_password(&password)
+    })
+    .await?
+    .map_err(|e| ApiError::Internal(e.to_string()))?;
     let user = state.db.create_user(&b.name, &hash, b.is_admin).await?;
     Ok((StatusCode::CREATED, Json(user)))
 }
@@ -702,8 +767,16 @@ async fn start_transcode(
     if !req.start.is_finite() || req.start < 0.0 {
         req.start = 0.0;
     }
-    if req.max_height.is_some_and(|h| h < 144) {
-        return Err(ApiError::Invalid("maxHeight is at least 144".into()));
+    if req.max_height.is_some_and(|h| !(144..=4320).contains(&h)) {
+        return Err(ApiError::Invalid("maxHeight is from 144 to 4320".into()));
+    }
+    if req
+        .max_video_kbps
+        .is_some_and(|k| !(100..=200_000).contains(&k))
+    {
+        return Err(ApiError::Invalid(
+            "maxVideoKbps is from 100 to 200000".into(),
+        ));
     }
     let (input, source) = local_source(&state, &s, id).await?;
     let plan = transcode::plan(&source, &req);
@@ -798,7 +871,75 @@ pub fn router(state: Shared) -> Router {
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
         ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            check_host,
+        ))
         .with_state(state)
+}
+
+/// Whether a request's Host header names this server in a way a web page
+/// elsewhere could not arrange (DNS rebinding points a public name the
+/// attacker controls at the server, so such names are refused): IP
+/// addresses, localhost, names without dots and names under the private
+/// suffixes, plus names the administrator allowed.
+pub fn host_allowed(host: &str, extra: &[String]) -> bool {
+    let host = host.trim();
+    if let Some(rest) = host.strip_prefix('[') {
+        // [IPv6]:port
+        return rest
+            .split_once(']')
+            .is_some_and(|(ip, _)| ip.parse::<std::net::Ipv6Addr>().is_ok());
+    }
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        Some(_) => return false,
+        None => host,
+    };
+    if name.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    if name == "localhost" || !name.contains('.') {
+        return true;
+    }
+    [".localhost", ".local", ".home.arpa", ".lan", ".internal"]
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+        || extra.contains(&name)
+}
+
+async fn check_host(
+    State(state): State<Shared>,
+    req: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .or_else(|| req.uri().authority().map(|a| a.as_str()));
+    match host {
+        Some(h) if host_allowed(h, &state.allowed_hosts) => next.run(req).await,
+        Some(h) => {
+            let name = h.rsplit_once(':').map_or(h, |(n, _)| n).to_string();
+            (
+                StatusCode::MISDIRECTED_REQUEST,
+                Json(json!({ "error": format!(
+                    "this server does not answer to the name {name}; start it with --allow-host {name} to allow it"
+                ) })),
+            )
+                .into_response()
+        }
+        None => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "the request names no host" })),
+        )
+            .into_response(),
+    }
 }
 
 // ---------------------------------------------------------------- binding
@@ -823,12 +964,94 @@ pub fn check_bind(addr: IpAddr, allow_lan: bool, has_admin: bool) -> Result<(), 
     Ok(())
 }
 
+/// Limits on connections, so idle or slow clients cannot use up the
+/// server's sockets.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Time a client has to send a request's headers, including the wait
+    /// for the next request on a kept-alive connection.
+    pub header_timeout: std::time::Duration,
+    /// Time a request has until its response starts (a slowly sent body
+    /// counts); a streamed body may then take as long as it needs.
+    pub request_timeout: std::time::Duration,
+    pub max_connections: usize,
+    /// Per client address (IPv6: per /64).
+    pub max_connections_per_address: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            header_timeout: std::time::Duration::from_secs(15),
+            request_timeout: std::time::Duration::from_secs(60),
+            max_connections: 512,
+            max_connections_per_address: 32,
+        }
+    }
+}
+
 /// Listen on `addr` until `shutdown` resolves.
 pub async fn serve(
     state: Shared,
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    serve_with(state, listener, shutdown, Limits::default()).await
+}
+
+/// Counts open connections in total and per address.
+#[derive(Default)]
+struct Connections {
+    total: usize,
+    by_address: HashMap<IpAddr, usize>,
+}
+
+struct ConnectionSlot {
+    connections: Arc<std::sync::Mutex<Connections>>,
+    address: IpAddr,
+}
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        let mut c = self.connections.lock().unwrap_or_else(|e| e.into_inner());
+        c.total -= 1;
+        if let Some(n) = c.by_address.get_mut(&self.address) {
+            *n -= 1;
+            if *n == 0 {
+                c.by_address.remove(&self.address);
+            }
+        }
+    }
+}
+
+fn take_slot(
+    connections: &Arc<std::sync::Mutex<Connections>>,
+    peer: IpAddr,
+    limits: &Limits,
+) -> Option<ConnectionSlot> {
+    let address = auth::address_key(peer);
+    let mut c = connections.lock().unwrap_or_else(|e| e.into_inner());
+    let mine = c.by_address.get(&address).copied().unwrap_or(0);
+    if c.total >= limits.max_connections || mine >= limits.max_connections_per_address {
+        return None;
+    }
+    c.total += 1;
+    *c.by_address.entry(address).or_insert(0) += 1;
+    Some(ConnectionSlot {
+        connections: connections.clone(),
+        address,
+    })
+}
+
+/// [`serve`] with explicit connection limits.
+pub async fn serve_with(
+    state: Shared,
+    listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+    limits: Limits,
+) -> std::io::Result<()> {
+    use hyper_util::rt::{TokioIo, TokioTimer};
+
     // End HLS sessions nobody fetches from any more.
     let reaper = {
         let state = state.clone();
@@ -840,11 +1063,52 @@ pub async fn serve(
             }
         })
     };
-    let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
     let _stop_reaper = AbortOnDrop(reaper);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await
+    let app = router(state).layer(tower_http::timeout::TimeoutLayer::with_status_code(
+        StatusCode::REQUEST_TIMEOUT,
+        limits.request_timeout,
+    ));
+    let connections = Arc::new(std::sync::Mutex::new(Connections::default()));
+    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+    let mut http = hyper::server::conn::http1::Builder::new();
+    http.timer(TokioTimer::new())
+        .header_read_timeout(limits.header_timeout);
+    tokio::pin!(shutdown);
+    loop {
+        let (stream, peer) = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok(a) => a,
+                Err(e) => {
+                    // Out of file descriptors, most likely: wait for some
+                    // connections to end.
+                    tracing::warn!(error = %e, "cannot accept a connection");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    continue;
+                }
+            },
+            () = &mut shutdown => break,
+        };
+        let Some(slot) = take_slot(&connections, peer.ip(), &limits) else {
+            // Closed straight away: too many connections.
+            continue;
+        };
+        let app = app.clone();
+        let service =
+            hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+                req.extensions_mut().insert(ConnectInfo(peer));
+                app.clone().oneshot(req.map(Body::new))
+            });
+        let connection = graceful.watch(http.serve_connection(TokioIo::new(stream), service));
+        tokio::spawn(async move {
+            let _slot = slot;
+            let _ = connection.await;
+        });
+    }
+    tokio::select! {
+        () = graceful.shutdown() => {}
+        () = tokio::time::sleep(std::time::Duration::from_secs(10)) => {}
+    }
+    Ok(())
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -869,6 +1133,38 @@ mod tests {
         assert!(check_bind(any, false, true).is_err());
         assert!(check_bind(lan, true, false).is_err());
         assert!(check_bind(any, true, true).is_ok());
+    }
+
+    #[test]
+    fn only_names_a_web_page_cannot_point_here() {
+        let extra = vec!["media.example.org".to_string()];
+        for ok in [
+            "127.0.0.1:8686",
+            "192.168.1.5",
+            "[::1]:8686",
+            "[fe80::1]",
+            "localhost:8686",
+            "nas",
+            "NAS:8686",
+            "nas.local",
+            "kinora.home.arpa.",
+            "box.lan:80",
+            "media.example.org:8686",
+        ] {
+            assert!(host_allowed(ok, &extra), "{ok}");
+        }
+        for bad in [
+            "evil.example.com",
+            "evil.example.com:8686",
+            "127.0.0.1.evil.com",
+            "localhost.evil.com",
+            "[not-an-ip]",
+            "nas:port",
+            "",
+            ":8686",
+        ] {
+            assert!(!host_allowed(bad, &extra), "{bad}");
+        }
     }
 
     #[test]

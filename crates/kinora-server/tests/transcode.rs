@@ -349,8 +349,17 @@ async fn hls_sessions_encode_copy_and_belong_to_their_user() {
     assert_eq!(f.state.transcoder.reap(std::time::Duration::ZERO).await, 3);
     assert!(f.state.transcoder.sessions().is_empty());
 
-    assert_eq!(
-        f.transcode(&ada, json!({ "maxHeight": 10 })).await.status(),
-        StatusCode::BAD_REQUEST
-    );
+    for bad in [
+        json!({ "maxHeight": 10 }),
+        json!({ "maxHeight": 8000 }),
+        json!({ "maxVideoKbps": 4_000_000_000u32 }),
+        json!({ "maxVideoKbps": 5 }),
+    ] {
+        assert_eq!(
+            f.transcode(&ada, bad.clone()).await.status(),
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+    assert!(f.state.transcoder.sessions().is_empty());
 }

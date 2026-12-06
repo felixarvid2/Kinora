@@ -174,6 +174,22 @@ impl ServerClient {
         })
     }
 
+    /// Fetch `path` with the token, passing a `Range` header on, and return
+    /// the answer as it is (redirects are not followed).
+    pub async fn fetch(
+        &self,
+        base: &str,
+        token: &str,
+        path: &str,
+        range: Option<&str>,
+    ) -> Result<reqwest::Response> {
+        let mut req = self.long.get(Self::url(base, path)).bearer_auth(token);
+        if let Some(range) = range {
+            req = req.header(reqwest::header::RANGE, range);
+        }
+        req.send().await.map_err(unreachable)
+    }
+
     fn url(base: &str, path: &str) -> String {
         format!("{}{path}", base.trim_end_matches('/'))
     }

@@ -1,12 +1,12 @@
 //! Kinora servers the desktop app is signed in to: their libraries are
 //! browsed over the server's API, posters are cached locally, and files
-//! play from the server's direct-play URL with the sign-in token in an
-//! `Authorization` header. Progress goes back to the server, so another
-//! device continues where this one stopped.
+//! play from the server's direct-play URL through a local proxy that adds
+//! the sign-in token. Progress goes back to the server, so another device
+//! continues where this one stopped.
 //!
 //! The token lives in the OS keychain; the database keeps only the
 //! keychain entry's name. The token is sent only to the server it came
-//! from, and to mpv only for that server's own `/api/` URLs.
+//! from, and never to mpv (see `kinora_network::server_proxy`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -16,7 +16,9 @@ use std::time::{Duration, SystemTime};
 use kinora_core::AppPaths;
 use kinora_db::{Database, PositionUpdate, RemoteServer};
 use kinora_network::kinora::normalize_url;
-use kinora_network::{CredentialStore, KeyringStore, NetworkError, ServerClient, new_reference};
+use kinora_network::{
+    CredentialStore, KeyringStore, NetworkError, ServerClient, ServerProxy, new_reference,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
@@ -43,6 +45,8 @@ pub struct RemoteService {
     creds: Arc<dyn CredentialStore>,
     /// Tokens read from the keychain, by server id.
     tokens: Mutex<HashMap<i64, String>>,
+    /// Streams to the player with the token added, started on first use.
+    proxy: tokio::sync::OnceCell<Arc<ServerProxy>>,
 }
 
 impl Default for RemoteService {
@@ -91,6 +95,7 @@ impl RemoteService {
             client: ServerClient::new(),
             creds,
             tokens: Mutex::new(HashMap::new()),
+            proxy: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -220,6 +225,9 @@ impl RemoteService {
         }
         db.remove_remote_server(id).await?;
         self.cached_tokens().remove(&id);
+        if let Some(proxy) = self.proxy.get() {
+            proxy.forget(id);
+        }
         if let Err(e) = self.creds.delete(&server.credential_ref) {
             tracing::warn!(error = %e, "could not delete the server's token from the keychain");
         }
@@ -415,16 +423,26 @@ impl RemoteService {
             .find_map(|s| item_of(&s.url, location).map(|item| (s, item)))
     }
 
-    /// HTTP headers for mpv: the server's token, for its own stream URLs
-    /// only.
-    pub async fn headers_for(&self, db: &Database, location: &str) -> CommandResult<Vec<String>> {
-        match self.server_of(db, location).await {
-            Some((server, _)) => Ok(vec![format!(
-                "Authorization: Bearer {}",
-                self.token(&server)?
-            )]),
-            None => Ok(Vec::new()),
-        }
+    /// The local proxy, started the first time.
+    async fn proxy(&self) -> CommandResult<&Arc<ServerProxy>> {
+        self.proxy
+            .get_or_try_init(|| ServerProxy::start(self.client.clone()))
+            .await
+            .map_err(|e| CommandError::Internal(format!("the stream proxy could not start: {e}")))
+    }
+
+    /// What the player opens for a server's stream URL: a local proxy URL
+    /// that adds the token, so mpv never holds it (FFmpeg would send a
+    /// header it was given to any host a redirect or playlist names).
+    /// `None` for other locations.
+    pub async fn player_url(&self, db: &Database, location: &str) -> CommandResult<Option<String>> {
+        let Some((server, item)) = self.server_of(db, location).await else {
+            return Ok(None);
+        };
+        let token = self.token(&server)?;
+        let proxy = self.proxy().await?;
+        proxy.register(server.id, &server.url, &token);
+        Ok(Some(proxy.item_url(server.id, item)))
     }
 
     /// The server item a finished download at `location` (a local path)
@@ -649,18 +667,31 @@ mod tests {
         assert_eq!(local.position_ms, 120_000);
         assert!(db.get_position(&locations[0]).await.unwrap().is_none());
 
-        // The header goes to this server's stream URLs only.
-        assert_eq!(
-            service.headers_for(&db, &locations[0]).await.unwrap(),
-            vec![format!("Authorization: Bearer {token}")]
+        // The player gets a local proxy URL, never the token; the proxy
+        // adds it for this server's stream URLs only.
+        let url = service
+            .player_url(&db, &locations[0])
+            .await
+            .unwrap()
+            .expect("a proxy URL for the server's stream");
+        assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+        assert!(!url.contains(&token), "{url}");
+        let part = get_local(&url, "bytes=2-5").await;
+        assert!(
+            part.starts_with(b"HTTP/1.1 206"),
+            "{}",
+            String::from_utf8_lossy(&part)
         );
+        let text = String::from_utf8_lossy(&part).to_ascii_lowercase();
+        assert!(text.contains("content-range: bytes 2-5/1000"), "{text}");
+        assert!(part.ends_with(b"\r\n\r\n\0\0\0\0"), "{text}");
         for other in [
             format!("http://{addr}/elsewhere"),
             "http://example.invalid/api/items/1/stream".to_string(),
             "/home/ada/film.mkv".to_string(),
         ] {
             assert!(
-                service.headers_for(&db, &other).await.unwrap().is_empty(),
+                service.player_url(&db, &other).await.unwrap().is_none(),
                 "{other}"
             );
         }
@@ -731,5 +762,21 @@ mod tests {
             fingerprint("cache/artwork/1-poster.jpg"),
             fingerprint("cache/artwork/1-poster.png")
         );
+    }
+
+    /// A raw GET of a loopback URL with a Range header; the whole answer.
+    async fn get_local(url: &str, range: &str) -> Vec<u8> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let rest = url.strip_prefix("http://").unwrap();
+        let (host, path) = rest.split_once('/').unwrap();
+        let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
+        s.write_all(
+            format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nRange: {range}\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).await.unwrap();
+        out
     }
 }

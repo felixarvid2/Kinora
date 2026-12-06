@@ -17,6 +17,7 @@ pub mod fs;
 pub mod kinora;
 pub mod location;
 pub mod proxy;
+pub mod server_proxy;
 pub mod shares;
 pub mod smb;
 
@@ -27,6 +28,7 @@ pub use fs::NetworkFs;
 pub use kinora::{ServerClient, SignedIn, Transfer};
 pub use location::SmbLocation;
 pub use proxy::{Pools, StreamProxy};
+pub use server_proxy::ServerProxy;
 pub use shares::{SavedShare, ShareAddr, Shares};
 pub use smb::{Entry, SmbPool, SmbSource};
 

@@ -2692,6 +2692,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "hyper",
+ "hyper-util",
  "kinora-core",
  "kinora-db",
  "kinora-media",

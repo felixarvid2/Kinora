@@ -233,10 +233,13 @@ impl PlaybackService {
         }
         options.stream_url = stream_url;
         options.title = title;
-        options.http_headers = app
+        if let Some(url) = app
             .state::<crate::remote::RemoteService>()
-            .headers_for(&state.db, &location)
-            .await?;
+            .player_url(&state.db, &location)
+            .await?
+        {
+            options.stream_url = Some(url);
+        }
         let start = options.start.unwrap_or(0.0);
 
         let dead = {

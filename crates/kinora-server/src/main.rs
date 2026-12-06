@@ -11,7 +11,8 @@ use kinora_server::{AppState, auth, check_bind};
 
 const USAGE: &str = "\
 Usage:
-  kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan] [--max-transcodes N]
+  kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan] [--allow-host NAME]...
+                [--max-transcodes N]
   kinora-server add-user NAME [--admin] [--password-stdin]
   kinora-server set-password NAME [--password-stdin]
   kinora-server delete-user NAME
@@ -24,7 +25,11 @@ Options for every command:
 The server listens on 127.0.0.1:8686 by default, reachable from this computer
 only. To listen on the local network, create an administrator first and pass
 --allow-lan with --bind 0.0.0.0:8686 (or a LAN address). Never forward the port
-to the internet: the server does not speak HTTPS.";
+to the internet: the server does not speak HTTPS.
+
+Requests must name the server by an IP address, localhost, a name without
+dots (\"nas\") or a name ending in .local, .home.arpa, .lan or .internal;
+other names (which a web page could point at the server) need --allow-host.";
 
 const DEFAULT_BIND: &str = "127.0.0.1:8686";
 
@@ -37,6 +42,7 @@ struct Args {
     password_stdin: bool,
     data_dir: Option<String>,
     max_transcodes: usize,
+    allowed_hosts: Vec<String>,
 }
 
 fn parse_args() -> anyhow::Result<Args> {
@@ -49,6 +55,7 @@ fn parse_args() -> anyhow::Result<Args> {
         password_stdin: false,
         data_dir: None,
         max_transcodes: 2,
+        allowed_hosts: Vec::new(),
     };
     let mut positional = Vec::new();
     let mut it = std::env::args().skip(1);
@@ -57,6 +64,9 @@ fn parse_args() -> anyhow::Result<Args> {
             "--bind" => args.bind = it.next().context("--bind needs ADDRESS:PORT")?,
             "--data-dir" => args.data_dir = Some(it.next().context("--data-dir needs a folder")?),
             "--allow-lan" => args.allow_lan = true,
+            "--allow-host" => args
+                .allowed_hosts
+                .push(it.next().context("--allow-host needs a NAME")?),
             "--max-transcodes" => {
                 args.max_transcodes = it
                     .next()
@@ -156,7 +166,10 @@ async fn main() -> anyhow::Result<()> {
                     "listening on http://{local}, reachable from the local network. Traffic is not encrypted; do not forward this port to the internet."
                 );
             }
-            let state = Arc::new(AppState::new(db.clone(), paths, args.max_transcodes));
+            let state = Arc::new(
+                AppState::new(db.clone(), paths, args.max_transcodes)
+                    .with_allowed_hosts(args.allowed_hosts),
+            );
             kinora_server::serve(state, listener, async {
                 let _ = tokio::signal::ctrl_c().await;
                 tracing::info!("stopping");

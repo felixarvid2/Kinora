@@ -129,11 +129,12 @@ pub fn ffmpeg_args(input: &Path, dir: &Path, plan: &Plan, req: &Request) -> Vec<
                 "-maxrate".into(),
                 format!("{kbps}k"),
                 "-bufsize".into(),
-                format!("{}k", kbps * 2),
+                format!("{}k", kbps.saturating_mul(2)),
             ]);
         }
         if let Some(h) = plan.scale_to {
-            a.extend(["-vf".into(), format!("scale=-2:{h}")]);
+            // Never larger than the source, whose height may be unknown.
+            a.extend(["-vf".into(), format!("scale=-2:'trunc(min({h},ih)/2)*2'")]);
         }
     }
     if plan.copy_audio {
@@ -466,7 +467,7 @@ mod tests {
         assert!(a.contains("-ss 12.500 -i /m/Heat.mkv"), "{a}");
         assert!(
             a.contains("-c:v libx264")
-                && a.contains("scale=-2:360")
+                && a.contains("scale=-2:'trunc(min(360,ih)/2)*2'")
                 && a.contains("-maxrate 1500k"),
             "{a}"
         );
