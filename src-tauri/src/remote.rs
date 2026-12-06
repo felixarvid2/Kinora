@@ -493,7 +493,11 @@ impl RemoteService {
             .ok_or_else(|| CommandError::Internal("the server did not start a stream".into()))?
             .to_string();
         let url = proxy.hls_url(server.id, &session);
-        self.lock_streams().insert(server.id, session);
+        let previous = self.lock_streams().insert(server.id, session);
+        if let Some(previous) = previous {
+            // Two items started at once: end the one that lost.
+            self.end_session(&server, &previous).await;
+        }
         Ok(Some(PlayerSource {
             url,
             transcoded: true,
@@ -511,13 +515,17 @@ impl RemoteService {
         let Some(session) = self.lock_streams().remove(&server.id) else {
             return;
         };
+        self.end_session(server, &session).await;
+    }
+
+    async fn end_session(&self, server: &RemoteServer, session: &str) {
         if let Ok(token) = self.token(server)
             && let Err(e) = self
                 .client
                 .delete(&server.url, &token, &format!("/api/transcode/{session}"))
                 .await
         {
-            tracing::debug!(error = %e, "could not end a stream on the server");
+            tracing::warn!(error = %e, "could not end a stream on the server");
         }
     }
 

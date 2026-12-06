@@ -57,6 +57,92 @@ impl Database {
     }
 }
 
+/// The file a restore waits in until the next start, beside the database.
+pub fn pending_restore_path(db_path: &Path) -> std::path::PathBuf {
+    let mut name = db_path.as_os_str().to_owned();
+    name.push(".restore");
+    std::path::PathBuf::from(name)
+}
+
+/// The database's companion files that move with it.
+fn with_suffix(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    std::path::PathBuf::from(name)
+}
+
+impl Database {
+    /// Check `backup` and copy it beside the database at `db_path`, to
+    /// replace it at the next start ([`Database::apply_pending_restore`]).
+    /// The running database is not touched. Returns the backup's schema.
+    pub async fn stage_restore(backup: &Path, db_path: &Path) -> DbResult<i64> {
+        Database::verify_backup(backup).await?;
+        let staged = pending_restore_path(db_path);
+        let partial = with_suffix(&staged, ".part");
+        tokio::fs::copy(backup, &partial)
+            .await
+            .map_err(|e| DbError::Invalid(format!("cannot copy the backup: {e}")))?;
+        // Check the copy, not only the original.
+        let version = match Database::verify_backup(&partial).await {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&partial).await;
+                return Err(e);
+            }
+        };
+        tokio::fs::rename(&partial, &staged)
+            .await
+            .map_err(|e| DbError::Invalid(format!("cannot stage the backup: {e}")))?;
+        Ok(version)
+    }
+
+    /// Cancel a restore staged with [`Database::stage_restore`].
+    pub async fn cancel_restore(db_path: &Path) -> DbResult<bool> {
+        match tokio::fs::remove_file(pending_restore_path(db_path)).await {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(DbError::Invalid(format!("cannot cancel the restore: {e}"))),
+        }
+    }
+
+    /// Run before the database is opened. If a restore is staged and still
+    /// passes the checks, the current database (with its WAL files) is
+    /// moved to `keep_dir` as `library-before-restore-<stamp>.db` and the
+    /// backup takes its place. A staged file that fails the checks is
+    /// renamed `.restore.failed` and the current database is kept.
+    /// Returns where the previous database was kept, when a restore ran.
+    pub async fn apply_pending_restore(
+        db_path: &Path,
+        keep_dir: &Path,
+    ) -> DbResult<Option<std::path::PathBuf>> {
+        let staged = pending_restore_path(db_path);
+        if !staged.exists() {
+            return Ok(None);
+        }
+        if let Err(e) = Database::verify_backup(&staged).await {
+            let _ = tokio::fs::rename(&staged, with_suffix(&staged, ".failed")).await;
+            return Err(e);
+        }
+        let io = |e: std::io::Error| DbError::Invalid(format!("cannot restore the backup: {e}"));
+        tokio::fs::create_dir_all(keep_dir).await.map_err(io)?;
+        let stamp = crate::now();
+        let kept = keep_dir.join(format!("library-before-restore-{stamp}.db"));
+        if db_path.exists() {
+            tokio::fs::rename(db_path, &kept).await.map_err(io)?;
+            for suffix in ["-wal", "-shm"] {
+                let companion = with_suffix(db_path, suffix);
+                if companion.exists() {
+                    tokio::fs::rename(&companion, with_suffix(&kept, suffix))
+                        .await
+                        .map_err(io)?;
+                }
+            }
+        }
+        tokio::fs::rename(&staged, db_path).await.map_err(io)?;
+        Ok(Some(kept))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +163,62 @@ mod tests {
         let restored = Database::open(&dest).await.unwrap();
         assert_eq!(restored.list_libraries().await.unwrap().len(), 1);
         assert!(db.backup_to(&dest).await.is_err(), "refuses to overwrite");
+    }
+
+    #[tokio::test]
+    async fn a_staged_restore_replaces_the_database_at_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("library.db");
+        let keep = dir.path().join("backups");
+        let db = Database::open(&live).await.unwrap();
+        db.create_library("Films", kinora_core::LibraryKind::Movies)
+            .await
+            .unwrap();
+        let backup = dir.path().join("backup.db");
+        db.backup_to(&backup).await.unwrap();
+        db.create_library("Music", kinora_core::LibraryKind::Music)
+            .await
+            .unwrap();
+
+        // Junk is refused before anything is staged.
+        let junk = dir.path().join("junk.db");
+        std::fs::write(&junk, b"not a database").unwrap();
+        assert!(Database::stage_restore(&junk, &live).await.is_err());
+        assert!(!pending_restore_path(&live).exists());
+
+        Database::stage_restore(&backup, &live).await.unwrap();
+        // The running database is untouched until the next start.
+        assert_eq!(db.list_libraries().await.unwrap().len(), 2);
+        db.close().await;
+
+        let kept = Database::apply_pending_restore(&live, &keep)
+            .await
+            .unwrap()
+            .expect("a restore ran");
+        let restored = Database::open(&live).await.unwrap();
+        assert_eq!(restored.list_libraries().await.unwrap().len(), 1);
+        restored.close().await;
+        // The previous database is kept, whole.
+        let before = Database::open(&kept).await.unwrap();
+        assert_eq!(before.list_libraries().await.unwrap().len(), 2);
+        before.close().await;
+        assert!(
+            Database::apply_pending_restore(&live, &keep)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Cancelling removes the staged copy.
+        Database::stage_restore(&backup, &live).await.unwrap();
+        assert!(Database::cancel_restore(&live).await.unwrap());
+        assert!(!pending_restore_path(&live).exists());
+
+        // A staged file damaged meanwhile is set aside and the database kept.
+        std::fs::write(pending_restore_path(&live), b"damaged").unwrap();
+        assert!(Database::apply_pending_restore(&live, &keep).await.is_err());
+        assert!(dir.path().join("library.db.restore.failed").exists());
+        let still = Database::open(&live).await.unwrap();
+        assert_eq!(still.list_libraries().await.unwrap().len(), 1);
     }
 }

@@ -46,7 +46,15 @@ struct Inner {
     transcoded: Option<Transcoded>,
     /// The playing file is being reopened at another point; its end and
     /// the reload are one play, not two.
-    restarting: Option<String>,
+    restarting: Option<Restart>,
+}
+
+#[derive(Debug, Clone)]
+struct Restart {
+    location: String,
+    /// The new stream has been handed to the player: an error from now on
+    /// is the new stream's, not the old one's.
+    loaded: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -242,7 +250,10 @@ impl PlaybackService {
         match restart {
             Some((location, title, target)) => {
                 tracing::info!(%location, target, "seek outside the encoded part; restarting the stream");
-                self.lock().restarting = Some(location.clone());
+                self.lock().restarting = Some(Restart {
+                    location: location.clone(),
+                    loaded: false,
+                });
                 let result = self
                     .open_inner(app, location, title, false, true, Some(target))
                     .await;
@@ -339,6 +350,11 @@ impl PlaybackService {
                 .load(&location, options)
                 .map_err(|e| CommandError::Playback(e.to_string()))?;
             inner.transcoded = transcoded;
+            if let Some(r) = inner.restarting.as_mut()
+                && r.location == location
+            {
+                r.loaded = true;
+            }
             if from_queue {
                 // Same file, canonical spelling, so later lookups match.
                 if let Some(i) = inner.queue.current_index() {
@@ -432,7 +448,10 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
         PlayerEvent::FileLoaded { location } => {
             let (title, restarted) = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                let restarted = guard.restarting.take_if(|l| *l == location).is_some()
+                let restarted = guard
+                    .restarting
+                    .take_if(|r| r.location == location)
+                    .is_some()
                     && guard
                         .session
                         .as_ref()
@@ -471,10 +490,12 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
         } => {
             let session = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.restarting.as_deref() == Some(location.as_str()) {
-                    if reason == EndReason::Stopped {
-                        // Replaced by the same file at a seek target:
-                        // nothing ended, and the history entry carries on.
+                if let Some(r) = guard.restarting.as_ref().filter(|r| r.location == location) {
+                    if !(r.loaded && reason == EndReason::Error) {
+                        // The old stream ended (replaced, or it reached the
+                        // end of what was encoded while the new one was
+                        // being started): nothing ended for the viewer, the
+                        // queue stays put and the history entry carries on.
                         return;
                     }
                     // The new stream failed: this play ends here.

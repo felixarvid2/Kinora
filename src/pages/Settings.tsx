@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
-import { backend, pickFolder } from "@/services/backend";
+import { backend, pickBackupFile, pickFolder, pickHistoryDestination } from "@/services/backend";
 import { toast } from "@/stores/toasts";
 import { SHORTCUTS, keyLabel } from "@/lib/shortcuts";
-import type { AppInfo, AppSettings, LibraryKind, ScanReport } from "@/types/api";
+import type { AppInfo, AppSettings, LibraryKind, RestoreStatus, ScanReport } from "@/types/api";
 import { summarise, useScans, type ScanProgress } from "@/stores/scans";
 import { summariseMatch, useMetadata } from "@/stores/metadata";
 import { relativeTime } from "@/lib/format";
@@ -450,7 +450,72 @@ function DataTab() {
           Back up now
         </Button>
       </Field>
+      <RestoreField />
+      <Field label="Export watch history" description="Everything you have played, with dates and positions, as CSV (for spreadsheets) or JSON.">
+        <Button
+          onClick={async () => {
+            const dest = await pickHistoryDestination();
+            if (!dest) return;
+            try {
+              const n = await backend.exportHistory(dest);
+              toast.success(`${n} ${n === 1 ? "entry" : "entries"} exported to ${dest}`);
+            } catch (e) {
+              toast.error((e as Error).message);
+            }
+          }}
+        >
+          Export…
+        </Button>
+      </Field>
     </Group>
+  );
+}
+
+function RestoreField() {
+  const [status, setStatus] = useState<RestoreStatus | null>(null);
+  const refresh = useCallback(() => void backend.restoreStatus().then(setStatus).catch(() => undefined), []);
+  useEffect(refresh, [refresh]);
+  const choose = async () => {
+    const path = await pickBackupFile();
+    if (!path) return;
+    if (!window.confirm("Replace your library with this backup when Kinora restarts? Your current library is kept in the backups folder.")) return;
+    try {
+      await backend.restoreDatabase(path);
+      toast.success("The backup is checked and will be restored when Kinora restarts");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+    refresh();
+  };
+  return (
+    <Field
+      label="Restore from a backup"
+      description={
+        status?.pending
+          ? "A checked backup replaces your library when Kinora restarts."
+          : status?.previousKeptAt
+            ? `A backup was restored at this start. Your previous library is kept at ${status.previousKeptAt}.`
+            : "Checks the backup first, then replaces your library at the next start. Your current library is kept in the backups folder."
+      }
+    >
+      {status?.pending ? (
+        <div className="flex gap-2">
+          <Button
+            onClick={async () => {
+              await backend.cancelRestore().catch((e: Error) => toast.error(e.message));
+              refresh();
+            }}
+          >
+            Cancel restore
+          </Button>
+          <Button variant="primary" onClick={() => void backend.restartApp()}>
+            Restart now
+          </Button>
+        </div>
+      ) : (
+        <Button onClick={() => void choose()}>Restore…</Button>
+      )}
+    </Field>
   );
 }
 

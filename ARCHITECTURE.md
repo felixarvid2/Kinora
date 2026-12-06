@@ -147,6 +147,7 @@ This is the desktop app. It contains no business logic.
 - **The queue** lives in `PlaybackService`. Playing an episode, a track or a playlist replaces it; when mpv reports end of file (and only then) the next entry is opened. Changes are sent as `player://queue`.
 - **`MetadataService`** runs one matching run per library at a time, after each successful scan when online lookups are on, and on request. It emits `library://metadata` (progress, finished, failed).
 - **`LibraryService`** runs one scan per library at a time. A request for a library that is already scanning is queued and runs once afterwards. Scans emit `library://scan`, and changes emit `library://changed`.
+- **Restoring a backup** is staged: the chosen file is checked and copied to `library.db.restore`, and `AppState::initialise` swaps it in before the database is opened at the next start (the previous database and its WAL files go to `backups/library-before-restore-<time>.db`).
 - **`commands/`** contains about 60 `#[tauri::command]` functions. Errors are serialised as `{kind, message}`, where `kind` is `not_found`, `invalid`, `playback` or `internal`.
 
 ## Frontend

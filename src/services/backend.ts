@@ -43,6 +43,7 @@ import type {
   RemoteServer,
   NowPlaying,
   PluginOffer,
+  RestoreStatus,
   PluginView,
 } from "@/types/api";
 import { mockCall, mockListen } from "./mock";
@@ -86,6 +87,11 @@ export const QUEUE_EVENT = "player://queue";
 export const backend = {
   appInfo: () => call<AppInfo>("app_info"),
   backupDatabase: (destination?: string) => call<string>("backup_database", { destination }),
+  restoreStatus: () => call<RestoreStatus>("restore_status"),
+  restoreDatabase: (path: string) => call<number>("restore_database", { path }),
+  cancelRestore: () => call<boolean>("cancel_restore"),
+  restartApp: () => call<void>("restart_app"),
+  exportHistory: (destination: string) => call<number>("export_history", { destination }),
 
   getSettings: () => call<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) => call<AppSettings>("save_settings", { settings }),
@@ -280,4 +286,25 @@ export function artUrl(relative: string | null | undefined): string | null {
 /** Load the data directory once at start-up so `artUrl` can build paths. */
 export async function initArt(): Promise<void> {
   dataDir = (await backend.appInfo()).dataDir;
+}
+
+/** Ask for a library backup (.db) to restore. */
+export async function pickBackupFile(): Promise<string | null> {
+  if (!inTauri()) return window.prompt("Backup file (.db)") || null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ multiple: false, filters: [{ name: "Kinora backups", extensions: ["db"] }] });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Ask where to save the exported watch history (.csv or .json). */
+export async function pickHistoryDestination(): Promise<string | null> {
+  if (!inTauri()) return window.prompt("Save watch history as", "watch-history.csv") || null;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return save({
+    defaultPath: "watch-history.csv",
+    filters: [
+      { name: "CSV (spreadsheets)", extensions: ["csv"] },
+      { name: "JSON", extensions: ["json"] },
+    ],
+  });
 }

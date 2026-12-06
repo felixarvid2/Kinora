@@ -9,6 +9,9 @@ import { networkCommand, resetNetwork } from "./mockNetwork";
 import { pluginCommand } from "./mockPlugins";
 import { downloadCommand, downloadLocation, remoteCommand, remoteLocations, resetRemote } from "./mockRemote";
 
+/** A restore staged in the browser preview (lost on reload). */
+let mockRestorePending = false;
+
 type Handler = (payload: unknown) => void;
 const listeners = new Map<string, Set<Handler>>();
 let queue: QueueView = { entries: [], current: null, repeat: "off", hasNext: false, hasPrevious: false };
@@ -215,6 +218,21 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r({ name: "Kinora", version: "0.1.0", dataDir: "(browser preview)", schemaVersion: 1, os: "browser", arch: "wasm" });
     case "backup_database":
       return r("(browser preview)/backups/library.db");
+    case "restore_status":
+      return r({ pending: mockRestorePending, previousKeptAt: null });
+    case "restore_database":
+      mockRestorePending = true;
+      return r(10);
+    case "cancel_restore": {
+      const was = mockRestorePending;
+      mockRestorePending = false;
+      return r(was);
+    }
+    case "restart_app":
+      window.location.reload();
+      return r(null);
+    case "export_history":
+      return r(db.history?.length ?? 0);
     case "get_settings":
       return r(db.settings);
     case "save_settings":

@@ -17,6 +17,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
     tauri::generate_handler![
         app::app_info,
         app::backup_database,
+        app::restore_status,
+        app::restore_database,
+        app::cancel_restore,
+        app::restart_app,
+        app::export_history,
         settings::get_settings,
         settings::save_settings,
         library::list_libraries,

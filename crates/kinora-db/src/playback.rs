@@ -145,6 +145,17 @@ impl Database {
     }
 
     /// Most recent playback sessions, newest first.
+    /// The whole watch history, oldest first, for exporting.
+    pub async fn all_history(&self) -> DbResult<Vec<HistoryEntry>> {
+        Ok(sqlx::query_as(
+            "SELECT id, location, title, file_id, item_id, started_at, ended_at, position_ms, duration_ms, completed
+             FROM watch_history WHERE user_id = ? ORDER BY started_at, id",
+        )
+        .bind(self.user_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     pub async fn recent_history(&self, limit: i64) -> DbResult<Vec<HistoryEntry>> {
         Ok(sqlx::query_as(
             "SELECT id, location, title, file_id, item_id, started_at, ended_at, position_ms, duration_ms, completed

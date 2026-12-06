@@ -132,7 +132,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion)
 - [ ] Localisation (English and Swedish first)
 - [ ] Performance with large libraries (50k+ items: virtualised grids, query plans)
-- [ ] Backup restore from the UI (verification already exists); export of watch history
+- [x] Backup restore from the UI (checked, then applied at the next start with the previous library kept in `backups/`); export of watch history (CSV or JSON)
 - [ ] Signed installers for Windows, macOS and Linux; auto-update (Tauri updater) with signature checks
 - [ ] CI that builds and tests on all three platforms
 - [ ] User documentation

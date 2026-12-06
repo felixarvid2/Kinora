@@ -32,6 +32,7 @@ use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
 };
 
+pub use backup::pending_restore_path;
 pub use browse::{
     Credit, ExternalId, FileDetail, FileRow, ItemDetail, ItemEdit, ItemQuery, ItemRef, ItemSort,
     ItemSummary,

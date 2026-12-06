@@ -662,3 +662,10 @@ export interface PluginView {
   status: "running" | "disabled" | "failed";
   error: string | null;
 }
+
+export interface RestoreStatus {
+  /** A backup replaces the library at the next start. */
+  pending: boolean;
+  /** Set when a backup was restored at this start: where the previous library was kept. */
+  previousKeptAt: string | null;
+}

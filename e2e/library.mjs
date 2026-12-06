@@ -643,6 +643,24 @@ try {
   results.pluginSearchOff = ((await invoke("search_metadata", { itemId: paperItem?.id, query: "Harbour Lights Redux", year: 2016 })).ok ?? []).filter((c) => c.provider.startsWith("plugin:")).length;
   results.pluginRemoved = await invoke("remove_plugin", { id: "org.kinora.e2e" });
   results.pluginFolderLeft = fs0.existsSync(`${E}/data/plugins/org.kinora.e2e`);
+  // Watch history exported as CSV and JSON; a backup staged for restore
+  // and cancelled (restoring itself happens at the next start).
+  results.historyCsvCount = (await invoke("export_history", { destination: `${E}/history.csv` })).ok;
+  results.historyCsv = fs0.existsSync(`${E}/history.csv`) ? fs0.readFileSync(`${E}/history.csv`, "utf8").split("\r\n") : [];
+  results.historyJsonCount = (await invoke("export_history", { destination: `${E}/history.json` })).ok;
+  results.historyJson = fs0.existsSync(`${E}/history.json`) ? JSON.parse(fs0.readFileSync(`${E}/history.json`, "utf8")) : null;
+  const backupPath = (await invoke("backup_database", {})).ok;
+  results.restoreJunk = (await invoke("restore_database", { path: `${E}/history.csv` })).err?.message;
+  results.restoreStaged = (await invoke("restore_database", { path: backupPath })).ok;
+  results.restorePending = (await invoke("restore_status", {})).ok;
+  await go("#/settings/data");
+  await sleep(800);
+  results.dataText = await text();
+  await shot("settings-data");
+  await exec(`const b=[...document.querySelectorAll('main button')].find(b=>b.innerText.trim()==="Cancel restore"); if (b) b.click(); arguments[0](!!b)`);
+  await sleep(500);
+  results.restoreAfterCancel = (await invoke("restore_status", {})).ok;
+  results.restoreFileLeft = fs0.existsSync(`${E}/data/library.db.restore`);
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -769,6 +787,11 @@ if (process.env.KINORA_TEST_DLNA) {
   if (!(results.dlnaResume?.start > 0)) fail("reopening a DLNA file did not resume");
   if (!results.dlnaMissing) fail("an unreachable media server did not report an error");
 }
+if (!(results.historyCsvCount > 3) || results.historyCsv[0] !== "started,ended,title,location,position_seconds,duration_seconds,completed" || results.historyCsv.filter((l) => l).length !== results.historyCsvCount + 1 || !results.historyCsv.some((l) => /"Harbour Lights/.test(l))) fail(`the history CSV is wrong: ${results.historyCsvCount} ${results.historyCsv.slice(0, 3)}`);
+if (results.historyJsonCount !== results.historyCsvCount || results.historyJson?.length !== results.historyJsonCount) fail(`the history JSON is wrong: ${results.historyJsonCount}`);
+if (!results.restoreJunk || !(results.restoreStaged > 0) || results.restorePending?.pending !== true) fail(`staging a restore failed: ${results.restoreJunk} ${results.restoreStaged} ${JSON.stringify(results.restorePending)}`);
+if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\S]*Cancel restore[\s\S]*Restart now[\s\S]*Export watch history/.test(results.dataText ?? "")) fail(`the data settings are wrong: ${results.dataText}`);
+if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
 if (!/No plugins installed/.test(results.pluginsEmpty ?? "")) fail("the plugins page did not say none are installed");
 if (results.pluginOffer?.manifest?.name !== "Echo films" || results.pluginOffer?.requested?.join() !== "network:images.example.org") fail(`the plugin's manifest was not read: ${JSON.stringify(results.pluginOffer)}`);
 if (!/does not ask for it/.test(results.pluginBadGrant ?? "")) fail(`a permission the plugin did not ask for was granted: ${results.pluginBadGrant}`);
