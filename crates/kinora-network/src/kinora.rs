@@ -244,12 +244,30 @@ impl ServerClient {
             .map_err(|e| NetworkError::Unreachable(e.to_string()))
     }
 
+    /// A text answer, such as an HLS playlist.
+    pub async fn get_text(&self, base: &str, token: &str, path: &str) -> Result<String> {
+        let r = self
+            .http
+            .get(Self::url(base, path))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(unreachable)?;
+        let bytes = read_limited(check(r).await?, MAX_JSON).await?;
+        String::from_utf8(bytes)
+            .map_err(|_| NetworkError::Unreachable("the server's answer is not text".into()))
+    }
+
     pub async fn get(&self, base: &str, token: &str, path: &str) -> Result<Value> {
         self.call(base, token, Method::GET, path, None).await
     }
 
     pub async fn post(&self, base: &str, token: &str, path: &str, body: &Value) -> Result<Value> {
         self.call(base, token, Method::POST, path, Some(body)).await
+    }
+
+    pub async fn delete(&self, base: &str, token: &str, path: &str) -> Result<Value> {
+        self.call(base, token, Method::DELETE, path, None).await
     }
 
     /// End the session on the server (errors are ignored: the token is

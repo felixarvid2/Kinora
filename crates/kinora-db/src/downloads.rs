@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::{Database, DbError, DbResult, now};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Download {
     pub id: i64,
@@ -24,6 +24,10 @@ pub struct Download {
     pub error: Option<String>,
     pub created_at: i64,
     pub completed_at: Option<i64>,
+    /// The height of a smaller copy; `None` for the original file.
+    pub max_height: Option<i64>,
+    /// 0..1 for smaller copies (their size is not known in advance).
+    pub progress: Option<f64>,
 }
 
 /// What a new download records.
@@ -36,10 +40,11 @@ pub struct NewDownload<'a> {
     pub kind: &'a str,
     pub poster: Option<&'a str>,
     pub path: &'a str,
+    pub max_height: Option<i64>,
 }
 
 const COLUMNS: &str = "id, server_id, item_id, title, subtitle, kind, poster, path, size_bytes, \
-    received_bytes, status, error, created_at, completed_at";
+    received_bytes, status, error, created_at, completed_at, max_height, progress";
 
 impl Database {
     pub async fn add_download(&self, d: &NewDownload<'_>) -> DbResult<Download> {
@@ -56,8 +61,8 @@ impl Database {
             )));
         }
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO downloads (server_id, item_id, title, subtitle, kind, poster, path, status, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?) RETURNING id",
+            "INSERT INTO downloads (server_id, item_id, title, subtitle, kind, poster, path, max_height, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?) RETURNING id",
         )
         .bind(d.server_id)
         .bind(d.item_id)
@@ -66,6 +71,7 @@ impl Database {
         .bind(d.kind)
         .bind(d.poster)
         .bind(d.path)
+        .bind(d.max_height)
         .bind(now())
         .fetch_one(&self.pool)
         .await?;
@@ -124,6 +130,22 @@ impl Database {
         .bind(id)
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    /// Record progress of a smaller copy (0..1) and the bytes written.
+    pub async fn set_download_fraction(
+        &self,
+        id: i64,
+        fraction: f64,
+        written: i64,
+    ) -> DbResult<()> {
+        sqlx::query("UPDATE downloads SET progress = ?, received_bytes = ? WHERE id = ?")
+            .bind(fraction.clamp(0.0, 1.0))
+            .bind(written)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

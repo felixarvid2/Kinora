@@ -479,6 +479,9 @@ try {
       await go(`#/remote/${remoteId}?library=${(await invoke("remote_libraries", { id: remoteId })).ok?.[0]?.id}&item=${item}`);
       await sleep(1200);
       results.downloadClicked = await click("main button", "Download");
+      await sleep(300);
+      results.downloadMenu = await exec(`const m=[...document.querySelectorAll('main [role="menuitemradio"]')].map(b=>b.innerText.split("\\n")[0]); arguments[0](m)`);
+      await exec(`const b=[...document.querySelectorAll('main [role="menuitemradio"]')].find(b=>b.innerText.startsWith("Original file")); if (b) b.click(); arguments[0]()`);
       for (let i = 0; i < 60; i++) {
         results.download = ((await invoke("downloads", {})).ok ?? [])[0];
         if (results.download?.status === "done" || results.download?.status === "failed") break;
@@ -503,6 +506,23 @@ try {
       await sleep(1000);
       results.downloadsAfterRemove = (await invoke("downloads", {})).ok?.length;
       results.downloadFileLeft = fs0.existsSync(film);
+      // A smaller copy, transcoded by the server.
+      await go(`#/remote/${remoteId}?library=${(await invoke("remote_libraries", { id: remoteId })).ok?.[0]?.id}&item=${item}`);
+      await sleep(1200);
+      await click("main button", "Download");
+      await sleep(300);
+      await exec(`const b=[...document.querySelectorAll('main [role="menuitemradio"]')].find(b=>b.innerText.startsWith("480p")); if (b) b.click(); arguments[0]()`);
+      for (let i = 0; i < 240; i++) {
+        results.smallDownload = ((await invoke("downloads", {})).ok ?? [])[0];
+        if (results.smallDownload?.status === "done" || results.smallDownload?.status === "failed") break;
+        await sleep(250);
+      }
+      const small = `${E}/data/${results.smallDownload?.path}`;
+      if (fs0.existsSync(small)) {
+        const { spawnSync: run } = await import("node:child_process");
+        results.smallProbe = run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height:format=format_name", "-of", "csv=p=0", small]).stdout.toString().trim().split("\n");
+      }
+      await invoke("remove_download", { id: results.smallDownload?.id });
       await invoke("remove_remote_server", { id: remoteId });
       results.serverAfterRemove = (await invoke("remote_servers", {})).ok?.length;
       results.serverCacheLeft = fs0.existsSync(`${E}/data/cache/remote/${remoteId}`);
@@ -659,6 +679,9 @@ if (results.serverUser !== undefined) {
   if (!/Harbour Lights[\s\S]*E2E server/.test(results.downloadsText ?? "")) fail("the Downloads page did not list the copy");
   if (!(results.downloadPlayer?.location ?? "").includes("/downloads/") || !(results.downloadPlayer?.position > 0)) fail(`the downloaded copy did not play: ${results.downloadPlayer?.location}`);
   if (results.downloadsAfterRemove !== 0 || results.downloadFileLeft) fail("removing the download left it behind");
+  if (results.downloadMenu?.join() !== "Original file,1080p,720p,480p") fail(`the download menu is wrong: ${results.downloadMenu}`);
+  if (results.smallDownload?.status !== "done" || results.smallDownload?.maxHeight !== 480 || !/-480p\.mp4$/.test(results.smallDownload?.path ?? "")) fail(`the 480p download did not finish: ${JSON.stringify(results.smallDownload)}`);
+  if (!results.smallProbe?.some((l) => /^480/.test(l)) || !results.smallProbe?.some((l) => /mp4/.test(l))) fail(`the 480p copy is not a 480p MP4: ${results.smallProbe}`);
   if (results.serverAfterRemove !== 0 || results.serverCacheLeft) fail("removing the server left it or its posters behind");
 }
 if (process.env.KINORA_TEST_DLNA) {

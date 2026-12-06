@@ -230,6 +230,7 @@ async fn downloads_track_progress_and_go_with_their_server() {
         kind: "movie",
         poster: None,
         path: "downloads/1/42-Heat.mkv",
+        max_height: None,
     };
     let d = db.add_download(&new).await.unwrap();
     assert_eq!((d.status.as_str(), d.received_bytes), ("queued", 0));
@@ -249,6 +250,9 @@ async fn downloads_track_progress_and_go_with_their_server() {
         "not finished yet"
     );
     assert!(db.set_download_status(d.id, "bogus", None).await.is_err());
+    db.set_download_fraction(d.id, 1.7, 1234).await.unwrap();
+    let f = db.get_download(d.id).await.unwrap();
+    assert_eq!((f.progress, f.received_bytes), (Some(1.0), 1234));
 
     assert_eq!(db.pause_interrupted_downloads().await.unwrap(), 1);
     assert_eq!(db.get_download(d.id).await.unwrap().status, "paused");

@@ -112,7 +112,8 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] Binds to localhost by default; LAN access only with `--allow-lan` after an admin password exists; never exposed publicly by default
 - [x] The desktop app as a client of a remote server: sign-in with the token in the keychain, browsing with cached posters, direct play with the token in a header, progress back to the server
 - [x] Downloads page: offline copies of server items, resumable with HTTP ranges, played without the server, progress reported back when it is reachable
-- [ ] Transcoded (HLS) playback and smaller transcoded downloads from the desktop client (it plays and downloads the original file only)
+- [x] Smaller downloads (1080p/720p/480p): the server transcodes, the app remuxes the HLS stream into MP4
+- [ ] Transcoded (HLS) playback from the desktop client when a file does not play directly or the network is slow
 - **Tests so far:** `kinora-server` API and transcoding tests over HTTP (see TD-14), `kinora-db` tests for accounts, sessions and per-user state, the desktop client against a real server, and the real app signing in, browsing and playing from a server.
 - **Acceptance:** API tests (**done for the parts built**); transcoding tests on generated media (**done**: encode, copy, a real HLS client); a security review of the auth flows before LAN mode is enabled (**only the author's own review so far**).
 

@@ -2550,6 +2550,7 @@ dependencies = [
  "kinora-core",
  "kinora-db",
  "kinora-library",
+ "kinora-media",
  "kinora-metadata",
  "kinora-network",
  "kinora-playback",

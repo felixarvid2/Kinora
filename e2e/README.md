@@ -42,7 +42,8 @@ then checks through the UI that these work:
   film over HTTP with the token, checks the position reached the server and
   that the stream refuses a request without a token, downloads the film
   through its panel, checks the copy on the Downloads page and plays it,
-  removes the copy, checks that the password is nowhere in the data folder,
+  removes the copy, downloads a 480p copy the server converts and checks it
+  with ffprobe, checks that the password is nowhere in the data folder,
   and removes the server
 - DLNA media servers, when `KINORA_TEST_DLNA` is set and a server such as
   the one `scripts/dlna-test-server.sh` starts is running over the fixture

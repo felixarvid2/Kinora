@@ -101,7 +101,13 @@ impl DownloadService {
         remote: &RemoteService,
         server_id: i64,
         item_id: i64,
+        max_height: Option<u32>,
     ) -> CommandResult<Download> {
+        if max_height.is_some_and(|h| !(144..=4320).contains(&h)) {
+            return Err(CommandError::Invalid(
+                "choose a height between 144 and 4320".into(),
+            ));
+        }
         let detail = remote.item(db, paths, server_id, item_id).await?;
         let kind = detail["kind"].as_str().unwrap_or("video").to_string();
         if !matches!(kind.as_str(), "movie" | "episode" | "track" | "video") {
@@ -110,11 +116,18 @@ impl DownloadService {
             ));
         }
         let title = detail["title"].as_str().unwrap_or("Untitled").to_string();
-        let path = format!(
-            "downloads/{server_id}/{item_id}-{}.{}",
-            safe_name(&title),
-            extension_of(&detail)
-        );
+        // A smaller copy is remuxed into MP4 from the server's HLS stream.
+        let path = match max_height {
+            Some(h) => format!(
+                "downloads/{server_id}/{item_id}-{}-{h}p.mp4",
+                safe_name(&title)
+            ),
+            None => format!(
+                "downloads/{server_id}/{item_id}-{}.{}",
+                safe_name(&title),
+                extension_of(&detail)
+            ),
+        };
         // Keep the poster with the copy: the server's image cache is
         // refreshed and may be cleared.
         let poster = match detail["poster"].as_str() {
@@ -138,6 +151,7 @@ impl DownloadService {
                 kind: &kind,
                 poster: poster.as_deref(),
                 path: &path,
+                max_height: max_height.map(i64::from),
             })
             .await?;
         self.resume(db, paths, remote, d.id).await
@@ -166,6 +180,7 @@ impl DownloadService {
             token,
             item: d.item_id,
             id,
+            max_height: d.max_height,
         };
         let running = self.running.clone();
         // Hold the lock while spawning, so the task cannot finish and
@@ -294,10 +309,45 @@ struct Job {
     token: String,
     item: i64,
     id: i64,
+    max_height: Option<i64>,
+}
+
+/// A segment name the server may list: letters, digits, `.`, `_`, `-`.
+fn segment_name(line: &str) -> Option<&str> {
+    let ok = !line.is_empty()
+        && line.len() <= 64
+        && !line.starts_with('.')
+        && line
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    ok.then_some(line)
+}
+
+/// The segments of an HLS media playlist with their durations, and
+/// whether it is complete.
+fn parse_playlist(text: &str) -> (Vec<(String, f64)>, bool) {
+    let mut out = Vec::new();
+    let mut duration = None;
+    let mut complete = false;
+    for line in text.lines().map(str::trim) {
+        if let Some(d) = line.strip_prefix("#EXTINF:") {
+            duration = d.split(',').next().and_then(|d| d.parse::<f64>().ok());
+        } else if line == "#EXT-X-ENDLIST" {
+            complete = true;
+        } else if !line.starts_with('#')
+            && let Some(name) = segment_name(line)
+        {
+            out.push((name.to_string(), duration.take().unwrap_or(0.0)));
+        }
+    }
+    (out, complete)
 }
 
 impl Job {
     async fn run(&self) -> Result<(), String> {
+        if let Some(h) = self.max_height {
+            return self.run_transcoded(h).await;
+        }
         let part = part_of(&self.file);
         if let Some(dir) = self.file.parent() {
             tokio::fs::create_dir_all(dir)
@@ -363,6 +413,139 @@ impl Job {
                 "the server sent {received} of {total} bytes; resume to fetch the rest"
             ));
         }
+        tokio::fs::rename(&part, &self.file)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    /// A smaller copy: the server encodes an HLS stream; its playlist and
+    /// segments are fetched here (the token stays in this process, never
+    /// on a command line) and fed to a local ffmpeg that remuxes them into
+    /// MP4. Starts over when resumed.
+    async fn run_transcoded(&self, height: i64) -> Result<(), String> {
+        use std::process::Stdio;
+        let part = part_of(&self.file);
+        if let Some(dir) = self.file.parent() {
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let _ = tokio::fs::remove_file(&part).await;
+        let runtime_ms = self
+            .client
+            .get(
+                &self.base,
+                &self.token,
+                &format!("/api/items/{}", self.item),
+            )
+            .await
+            .ok()
+            .and_then(|d| d["runtimeMs"].as_i64())
+            .filter(|ms| *ms > 0);
+        let session = self
+            .client
+            .post(
+                &self.base,
+                &self.token,
+                &format!("/api/items/{}/transcode", self.item),
+                &serde_json::json!({ "maxHeight": height }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let (Some(playlist), Some(sid)) =
+            (session["playlist"].as_str(), session["session"].as_str())
+        else {
+            return Err("the server did not start a transcode".into());
+        };
+        let dir = playlist.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+        let stop = format!("/api/transcode/{sid}");
+
+        let mut ffmpeg = tokio::process::Command::new(kinora_media::tool_path("ffmpeg"))
+            .args([
+                "-v", "error", "-y", "-f", "mpegts", "-i", "pipe:0", "-map", "0", "-c", "copy",
+            ])
+            .args(["-movflags", "+faststart", "-f", "mp4"])
+            .arg(&part)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("ffmpeg could not be started: {e}"))?;
+        let mut input = ffmpeg.stdin.take().expect("stdin is piped");
+
+        let result: Result<(), String> = async {
+            let mut fetched = 0usize;
+            let mut seconds = 0.0f64;
+            let mut written = 0i64;
+            let mut idle = Instant::now();
+            loop {
+                let text = self
+                    .client
+                    .get_text(&self.base, &self.token, playlist)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let (segments, complete) = parse_playlist(&text);
+                let fresh = segments.len() > fetched;
+                for (name, duration) in segments.iter().skip(fetched) {
+                    let mut t = self
+                        .client
+                        .transfer(&self.base, &self.token, &format!("{dir}/{name}"), 0)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    while let Some(chunk) = t
+                        .response
+                        .chunk()
+                        .await
+                        .map_err(|e| e.without_url().to_string())?
+                    {
+                        input
+                            .write_all(&chunk)
+                            .await
+                            .map_err(|e| format!("ffmpeg stopped: {e}"))?;
+                        written += chunk.len() as i64;
+                    }
+                    fetched += 1;
+                    seconds += duration;
+                    let fraction = runtime_ms.map_or(0.0, |ms| seconds * 1000.0 / ms as f64);
+                    let _ = self
+                        .db
+                        .set_download_fraction(self.id, fraction.min(0.99), written)
+                        .await;
+                }
+                if complete && fetched >= segments.len() {
+                    return Ok(());
+                }
+                if fresh {
+                    idle = Instant::now();
+                } else if idle.elapsed() > Duration::from_secs(120) {
+                    return Err("the server stopped sending the stream".into());
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+        .await;
+        drop(input);
+        // The session is ended either way, so it does not keep encoding.
+        let _ = self.client.delete(&self.base, &self.token, &stop).await;
+        result?;
+        let out = ffmpeg.wait_with_output().await.map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "ffmpeg could not write the copy: {}",
+                err.lines().last().unwrap_or("unknown error")
+            ));
+        }
+        let size = tokio::fs::metadata(&part)
+            .await
+            .map(|m| m.len() as i64)
+            .map_err(|e| e.to_string())?;
+        let _ = self
+            .db
+            .set_download_progress(self.id, size, Some(size))
+            .await;
+        let _ = self.db.set_download_fraction(self.id, 1.0, size).await;
         tokio::fs::rename(&part, &self.file)
             .await
             .map_err(|e| e.to_string())?;
@@ -463,7 +646,7 @@ mod tests {
 
         // A whole download.
         let d = service
-            .add(&db, &paths, &remote, server.id, item)
+            .add(&db, &paths, &remote, server.id, item, None)
             .await
             .unwrap();
         assert_eq!(d.path, format!("downloads/{}/{item}-Heat.mp4", server.id));
@@ -483,7 +666,7 @@ mod tests {
         assert!(!service.is_running(d.id));
         assert!(
             service
-                .add(&db, &paths, &remote, server.id, item)
+                .add(&db, &paths, &remote, server.id, item, None)
                 .await
                 .is_err(),
             "one copy per item"
@@ -522,6 +705,7 @@ mod tests {
                 kind: "movie",
                 poster: None,
                 path: &d.path,
+                max_height: None,
             })
             .await
             .unwrap();
@@ -548,7 +732,7 @@ mod tests {
         // Pausing a running download keeps what arrived.
         service.remove(&db, &paths, again.id).await.unwrap();
         let third = service
-            .add(&db, &paths, &remote, server.id, item)
+            .add(&db, &paths, &remote, server.id, item, None)
             .await
             .unwrap();
         let paused = service.pause(&db, &paths, third.id).await.unwrap();
@@ -574,6 +758,214 @@ mod tests {
         assert!(db.list_downloads().await.unwrap().is_empty());
         assert!(!paths.downloads().join(server.id.to_string()).exists());
         let _ = server_db;
+    }
+
+    #[test]
+    fn playlists_are_read_safely() {
+        let text = "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.000000,\nseg00000.ts\n#EXTINF:3.5,\nseg00001.ts\n#EXTINF:4,\n../library.db\n";
+        let (segments, complete) = parse_playlist(text);
+        assert_eq!(
+            segments,
+            vec![
+                ("seg00000.ts".to_string(), 4.0),
+                ("seg00001.ts".to_string(), 3.5)
+            ]
+        );
+        assert!(!complete);
+        let (_, complete) = parse_playlist(&format!("{text}#EXT-X-ENDLIST\n"));
+        assert!(complete);
+        assert_eq!(segment_name("https://elsewhere/x.ts"), None);
+    }
+
+    /// A smaller copy: the server encodes a 720p clip down to 240p and the
+    /// app remuxes the HLS stream into an MP4 file.
+    #[tokio::test]
+    async fn smaller_copies_are_transcoded_by_the_server() {
+        use kinora_core::LibraryKind;
+        use kinora_db::{FileRecord, ItemPlacement, StreamRecord};
+        use kinora_network::MemoryStore;
+        use kinora_server::{AppState, auth};
+        let have = |t: &str| {
+            std::process::Command::new(t)
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        if !have("ffmpeg") || !have("ffprobe") {
+            eprintln!("skipped: ffmpeg and ffprobe are needed");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let spaths = AppPaths::at(dir.path().join("server"));
+        spaths.ensure().unwrap();
+        let sdb = Database::open(&spaths.database()).await.unwrap();
+        let clip = dir.path().join("Clip.mkv");
+        let ok = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=1280x720:rate=24:duration=9",
+            ])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=9"])
+            .args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "48",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
+            .arg(&clip)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let lib = sdb
+            .create_library("Films", LibraryKind::Movies)
+            .await
+            .unwrap()
+            .id;
+        let file = sdb
+            .upsert_file(&FileRecord {
+                library_id: lib,
+                path: clip.to_str().unwrap().into(),
+                size_bytes: std::fs::metadata(&clip).unwrap().len() as i64,
+                modified_at: 1,
+                kind: "video".into(),
+                duration_ms: Some(9_000),
+                height: Some(720),
+                streams: vec![
+                    StreamRecord {
+                        stream_index: 0,
+                        kind: "video".into(),
+                        codec: Some("h264".into()),
+                        height: Some(720),
+                        ..Default::default()
+                    },
+                    StreamRecord {
+                        stream_index: 1,
+                        kind: "audio".into(),
+                        codec: Some("aac".into()),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let item = sdb
+            .place_file(
+                lib,
+                file,
+                &ItemPlacement::Movie {
+                    title: "Clip".into(),
+                    year: None,
+                },
+            )
+            .await
+            .unwrap();
+        sdb.create_user("Ada", &auth::hash_password("ada password").unwrap(), false)
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let state = Arc::new(AppState::new(sdb.clone(), spaths, 2));
+        tokio::spawn(kinora_server::serve(
+            state.clone(),
+            listener,
+            std::future::pending(),
+        ));
+
+        let paths = AppPaths::at(dir.path().join("app"));
+        paths.ensure().unwrap();
+        let db = Database::open(&paths.database()).await.unwrap();
+        let remote = RemoteService::with_store(Arc::new(MemoryStore::default()));
+        let server = remote
+            .add(&db, "Studio", &addr, "Ada", "ada password")
+            .await
+            .unwrap();
+        let service = DownloadService::default();
+        assert!(
+            service
+                .add(&db, &paths, &remote, server.id, item, Some(100))
+                .await
+                .is_err()
+        );
+        let d = service
+            .add(&db, &paths, &remote, server.id, item, Some(240))
+            .await
+            .unwrap();
+        assert_eq!(
+            d.path,
+            format!("downloads/{}/{item}-Clip-240p.mp4", server.id)
+        );
+        assert_eq!(d.max_height, Some(240));
+        let mut d = d;
+        for _ in 0..1200 {
+            d = db.get_download(d.id).await.unwrap();
+            if d.status != "downloading" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(d.status, "done", "{:?}", d.error);
+        assert_eq!(d.progress, Some(1.0));
+        let file = paths.root().join(&d.path);
+        assert_eq!(
+            d.size_bytes,
+            Some(std::fs::metadata(&file).unwrap().len() as i64)
+        );
+        let out = tokio::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,height:format=format_name,duration",
+                "-of",
+                "json",
+            ])
+            .arg(&file)
+            .output()
+            .await
+            .unwrap();
+        let probe: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            probe["format"]["format_name"]
+                .as_str()
+                .unwrap_or("")
+                .contains("mp4"),
+            "{probe}"
+        );
+        let duration: f64 = probe["format"]["duration"]
+            .as_str()
+            .unwrap_or("0")
+            .parse()
+            .unwrap();
+        assert!((duration - 9.0).abs() < 1.0, "the whole clip: {duration}");
+        let streams = probe["streams"].as_array().unwrap();
+        assert!(
+            streams
+                .iter()
+                .any(|s| s["codec_type"] == "video" && s["height"] == 240),
+            "{probe}"
+        );
+        assert!(
+            streams.iter().any(|s| s["codec_type"] == "audio"),
+            "{probe}"
+        );
+        assert!(
+            state.transcoder.sessions().is_empty(),
+            "the server session was ended"
+        );
     }
 
     #[test]

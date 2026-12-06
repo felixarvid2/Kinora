@@ -181,7 +181,8 @@ export const backend = {
   playRemote: (id: number, items: number[], start = 0, titles?: string[]) => call<OpenResult>("play_remote", { id, items, start, titles }),
   /** Offline copies of server items. */
   downloads: () => call<Download[]>("downloads"),
-  downloadItem: (id: number, item: number) => call<Download>("download_item", { id, item }),
+  /** `maxHeight` asks the server for a smaller copy; `null` keeps the original file. */
+  downloadItem: (id: number, item: number, maxHeight: number | null = null) => call<Download>("download_item", { id, item, maxHeight }),
   pauseDownload: (id: number) => call<Download>("pause_download", { id }),
   resumeDownload: (id: number) => call<Download>("resume_download", { id }),
   removeDownload: (id: number) => call<void>("remove_download", { id }),

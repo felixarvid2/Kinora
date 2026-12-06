@@ -97,12 +97,16 @@ describe("downloads", () => {
 
   it("describes progress", async () => {
     const { describeDownload, progressOfDownload } = await import("./Downloads");
-    const base = { id: 1, serverId: 1, itemId: 2, title: "Heat", subtitle: null, kind: "movie" as const, poster: null, path: "x", error: null, createdAt: 0, completedAt: null };
+    const base = { id: 1, serverId: 1, itemId: 2, title: "Heat", subtitle: null, kind: "movie" as const, poster: null, path: "x", error: null, createdAt: 0, completedAt: null, maxHeight: null, progress: null };
     expect(progressOfDownload({ receivedBytes: 50, sizeBytes: 200, status: "downloading" })).toBe(0.25);
     expect(progressOfDownload({ receivedBytes: 50, sizeBytes: null, status: "downloading" })).toBeNull();
     expect(progressOfDownload({ receivedBytes: 0, sizeBytes: null, status: "done" })).toBe(1);
     expect(describeDownload({ ...base, sizeBytes: 2 * 1024 ** 3, receivedBytes: 1024 ** 3, status: "paused" })).toMatch(/^Paused · 1(\.0)? GB of 2(\.0)? GB$/);
     expect(describeDownload({ ...base, sizeBytes: null, receivedBytes: 0, status: "failed", error: "the server answered 502" })).toBe("Failed · the server answered 502");
+    const small = { ...base, maxHeight: 720, progress: 0.4, sizeBytes: null, receivedBytes: 9_000_000, status: "downloading" as const };
+    expect(progressOfDownload(small)).toBe(0.4);
+    expect(describeDownload(small)).toBe("720p · The server is converting it · 40 %");
+    expect(describeDownload({ ...small, status: "paused" })).toBe("720p · Paused · starts over when resumed");
   });
 
   it("downloads, plays and removes a copy in the mock", async () => {
@@ -111,10 +115,14 @@ describe("downloads", () => {
     const d = await mockCall<{ id: number; status: string }>("download_item", { id: s.id, item: 101 });
     expect(d.status).toBe("done");
     await expect(mockCall("download_item", { id: s.id, item: 101 })).rejects.toMatchObject({ kind: "invalid" });
+    const small = await mockCall<{ path: string; maxHeight: number }>("download_item", { id: s.id, item: 102, maxHeight: 480 });
+    expect(small).toMatchObject({ maxHeight: 480 });
+    expect(small.path).toMatch(/-480p\.mp4$/);
     await mockCall("play_download", { id: d.id });
     const queue = await mockCall<{ entries: { location: string; title: string }[] }>("queue_state");
     expect(queue.entries[0]).toMatchObject({ title: "Lanterns at Low Tide" });
     await mockCall("remove_download", { id: d.id });
+    await mockCall("remove_download", { id: 2 });
     expect(await mockCall("downloads")).toEqual([]);
   });
 });

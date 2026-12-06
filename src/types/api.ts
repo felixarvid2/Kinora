@@ -283,6 +283,10 @@ export interface Download {
   error: string | null;
   createdAt: number;
   completedAt: number | null;
+  /** Height of a smaller copy; null for the original file. */
+  maxHeight: number | null;
+  /** 0..1 for smaller copies, whose size is not known in advance. */
+  progress: number | null;
 }
 
 export interface RemoteListing {

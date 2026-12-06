@@ -18,6 +18,7 @@ kinora-core.workspace = true
 kinora-db.workspace = true
 kinora-playback.workspace = true
 kinora-library.workspace = true
+kinora-media.workspace = true
 kinora-metadata.workspace = true
 kinora-network.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }

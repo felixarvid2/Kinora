@@ -12,22 +12,26 @@ import { formatBytes } from "@/lib/items";
 import type { Download, ItemSummary, RemoteServer } from "@/types/api";
 
 /** Share of the file received, 0..1, when the size is known. */
-export function progressOfDownload(d: Pick<Download, "receivedBytes" | "sizeBytes" | "status">): number | null {
+export function progressOfDownload(d: Pick<Download, "receivedBytes" | "sizeBytes" | "status"> & Partial<Pick<Download, "maxHeight" | "progress">>): number | null {
   if (d.status === "done") return 1;
+  if (d.maxHeight != null) return d.progress ?? 0;
   if (!d.sizeBytes) return null;
   return Math.min(1, d.receivedBytes / d.sizeBytes);
 }
 
 export function describeDownload(d: Download): string {
-  const size = d.sizeBytes ? ` of ${formatBytes(d.sizeBytes)}` : "";
+  const size = d.sizeBytes && d.maxHeight == null ? ` of ${formatBytes(d.sizeBytes)}` : "";
+  const quality = d.maxHeight != null ? `${d.maxHeight}p · ` : "";
   switch (d.status) {
     case "done":
-      return d.sizeBytes ? formatBytes(d.sizeBytes) : "Downloaded";
+      return `${quality}${d.sizeBytes ? formatBytes(d.sizeBytes) : "Downloaded"}`;
     case "downloading":
     case "queued":
-      return `Downloading · ${formatBytes(d.receivedBytes)}${size}`;
+      return d.maxHeight != null
+        ? `${quality}The server is converting it · ${Math.round((d.progress ?? 0) * 100)} %`
+        : `Downloading · ${formatBytes(d.receivedBytes)}${size}`;
     case "paused":
-      return `Paused · ${formatBytes(d.receivedBytes)}${size}`;
+      return d.maxHeight != null ? `${quality}Paused · starts over when resumed` : `Paused · ${formatBytes(d.receivedBytes)}${size}`;
     case "failed":
       return `Failed · ${d.error ?? "unknown error"}`;
   }

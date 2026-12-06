@@ -116,7 +116,8 @@ pub async fn downloads(state: State<'_, AppState>) -> CommandResult<Vec<Download
     Ok(state.db.list_downloads().await?)
 }
 
-/// Download an item of a server for offline viewing.
+/// Download an item of a server for offline viewing: the original file,
+/// or a copy the server transcodes down to `max_height`.
 #[tauri::command]
 pub async fn download_item(
     state: State<'_, AppState>,
@@ -124,9 +125,10 @@ pub async fn download_item(
     downloads: State<'_, DownloadService>,
     id: i64,
     item: i64,
+    max_height: Option<u32>,
 ) -> CommandResult<Download> {
     downloads
-        .add(&state.db, &state.paths, &remote, id, item)
+        .add(&state.db, &state.paths, &remote, id, item, max_height)
         .await
 }
 

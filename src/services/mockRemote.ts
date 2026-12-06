@@ -124,7 +124,9 @@ export function downloadCommand(command: string, a: Record<string, unknown>): un
         id: nextDownload++, serverId: Number(a.id), itemId: it.id, title: it.title, subtitle: it.year ? String(it.year) : it.parentTitle,
         kind: it.kind, poster: null, path: `downloads/${a.id}/${it.id}-${it.title}.mkv`, sizeBytes: 734_003_200, receivedBytes: 734_003_200,
         status: "done", error: null, createdAt: Math.floor(Date.now() / 1000), completedAt: Math.floor(Date.now() / 1000),
+        maxHeight: a.maxHeight == null ? null : Number(a.maxHeight), progress: a.maxHeight == null ? null : 1,
       };
+      if (d.maxHeight != null) d.path = d.path.replace(/\.mkv$/, `-${d.maxHeight}p.mp4`);
       downloads.push(d);
       return d;
     }

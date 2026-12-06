@@ -7,6 +7,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ChevronRight, Download, KeyRound, LibraryBig, Play, Plus, RotateCcw, Search, Server, Trash2, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, IconButton, PageHeader, Section, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
+import { MenuItem, MenuLabel, Popover } from "@/components/Popover";
 import { Artwork, MediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import { toast } from "@/stores/toasts";
@@ -35,6 +36,14 @@ export function remoteQuery(library: RemoteLibrary | null, parent: { id: number;
   }
   return q;
 }
+
+/** Download choices: the original file, or a copy the server transcodes. */
+export const DOWNLOAD_QUALITIES: { label: string; height: number | null; hint: string }[] = [
+  { label: "Original file", height: null, hint: "as on the server" },
+  { label: "1080p", height: 1080, hint: "H.264" },
+  { label: "720p", height: 720, hint: "H.264, smaller" },
+  { label: "480p", height: 480, hint: "H.264, smallest" },
+];
 
 /** An error that a new sign-in fixes. */
 export const needsSignIn = (message: string | null): boolean => !!message && /sign in again/i.test(message);
@@ -353,9 +362,9 @@ export function RemoteServerPage() {
     }
   };
 
-  const download = async (item: ItemSummary) => {
+  const download = async (item: ItemSummary, height: number | null) => {
     try {
-      await backend.downloadItem(id, item.id);
+      await backend.downloadItem(id, item.id, height);
       toast.success(`Downloading ${item.title}; see Downloads`);
     } catch (e) {
       toast.error((e as Error).message);
@@ -462,9 +471,33 @@ export function RemoteServerPage() {
                     {detail.positionMs ? "Resume" : "Play"}
                   </Button>
                   {isPlayable(detail.kind) && (
-                    <Button icon={Download} onClick={() => void download(detail)}>
-                      Download
-                    </Button>
+                    <Popover
+                      side="bottom"
+                      align="left"
+                      trigger={(_, toggle) => (
+                        <Button icon={Download} onClick={toggle}>
+                          Download
+                        </Button>
+                      )}
+                    >
+                      {(close) => (
+                        <>
+                          <MenuLabel>Keep a copy on this computer</MenuLabel>
+                          {DOWNLOAD_QUALITIES.filter((q) => q.height == null || detail.kind !== "track").map((q) => (
+                            <MenuItem
+                              key={q.label}
+                              hint={q.hint}
+                              onClick={() => {
+                                close();
+                                void download(detail, q.height);
+                              }}
+                            >
+                              {q.label}
+                            </MenuItem>
+                          ))}
+                        </>
+                      )}
+                    </Popover>
                   )}
                   <Button onClick={() => go({ item: null })}>Close</Button>
                 </div>
