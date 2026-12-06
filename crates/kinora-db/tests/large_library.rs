@@ -83,10 +83,23 @@ async fn fifty_thousand_films_page_quickly_and_completely() {
     let started = Instant::now();
     let count = db.count_items(&query).await.unwrap();
     let count_took = started.elapsed();
-    println!("first page {first_took:?}, last page {deep_took:?}, count {count_took:?}");
+    // One library's grid, the usual case, reads its pages off an index.
+    let (one, one_took) = timed(ItemQuery {
+        library_ids: vec![a],
+        limit: Some(200),
+        offset: Some(FILMS / 2 - 200),
+        ..query.clone()
+    })
+    .await;
+    println!(
+        "first page {first_took:?}, last page {deep_took:?}, count {count_took:?}, \
+         last page of one library {one_took:?}"
+    );
     assert_eq!((first.len(), deep.len(), count), (200, 200, FILMS));
+    assert_eq!(one.len(), 200);
+    assert!(one.iter().all(|i| i.library_id == a));
     // Generous bounds for an unoptimised test build on a slow machine.
-    for took in [first_took, deep_took, count_took] {
+    for took in [first_took, deep_took, count_took, one_took] {
         assert!(took < Duration::from_secs(5), "{took:?}");
     }
 

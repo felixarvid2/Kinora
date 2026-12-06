@@ -204,7 +204,15 @@ fn push_filters(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery) {
 
 impl Database {
     pub async fn list_items(&self, q: &ItemQuery) -> DbResult<Vec<ItemSummary>> {
+        // The page's ids are chosen first, from the bare table, and only
+        // they get the summary's subqueries (posters, counts, progress).
+        // Otherwise SQLite works those out for every row it sorts or skips.
         let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(summary_select(self.user_id));
+        b.push(format!(
+            " WHERE i.id IN (SELECT i.id FROM media_items i
+              LEFT JOIN user_item_data u ON u.item_id = i.id AND u.user_id = {}",
+            self.user_id
+        ));
         push_filters(&mut b, q);
         let dir = if q.descending { "DESC" } else { "ASC" };
         let order = match q.sort {
@@ -217,10 +225,11 @@ impl Database {
             ),
             ItemSort::LastPlayed => format!("u.last_played_at {dir}, i.sort_title, i.id"),
         };
-        b.push(" ORDER BY ").push(order);
+        b.push(" ORDER BY ").push(&order);
         b.push(" LIMIT ")
             .push_bind(q.limit.unwrap_or(500).clamp(1, 5000));
         b.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
+        b.push(") ORDER BY ").push(order);
         Ok(b.build_query_as().fetch_all(&self.pool).await?)
     }
 
