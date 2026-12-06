@@ -51,7 +51,7 @@ async function look(name) {
   const web = Buffer.from(await req("GET", S("/screenshot")), "base64");
   fs.writeFileSync(`${E}/${name}-web.png`, web);
   grab(`${E}/${name}-root.png`);
-  // Inset a little, past the rounded corners.
+  // Inset a little, past the edges.
   const k = area.dpr;
   const g = (ox, oy) => `${Math.round((area.w - 16) * k)}x${Math.round((area.h - 16) * k)}+${Math.round(ox + (area.x + 8) * k)}+${Math.round(oy + (area.y + 8) * k)}`;
   im([`${E}/${name}-web.png`, "-crop", g(0, 0), "+repage", `${E}/${name}-web-area.png`]);

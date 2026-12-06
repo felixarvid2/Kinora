@@ -56,7 +56,7 @@ export function VideoArea({ aspect }: { aspect: number }) {
       ref={ref}
       data-video-area
       aria-hidden
-      className="mx-auto w-full overflow-hidden rounded-2xl bg-black"
+      className="mx-auto w-full bg-black"
       style={{ aspectRatio: String(aspect), maxHeight: "65vh" }}
     />
   );
