@@ -180,7 +180,8 @@ the server to the internet.
   machines on every push.
 - `kinora-server match` against the real TVmaze: a show, its season and
   episode get titles, descriptions and a poster (an opt-in test, as it
-  depends on the service).
+  depends on the service), both as a PC build and as the 64-bit ARM build
+  under emulation.
 - The steps of section 3, as the `kinora` user: an administrator, a
   library, the service's exact command, a scan at start, signing in and
   streaming over the network address.
