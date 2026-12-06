@@ -169,6 +169,9 @@ jobs:
           KINORA_DATA_DIR="$data" xvfb-run -a timeout 20 kinora
           code=$?
           set -e
+          echo "exit code $code"
+          ls -la "$data" "$data/logs" || true
+          cat "$data"/logs/* || true
           test "$code" -eq 124
           grep -h "library database ready" "$data"/logs/*
       - uses: actions/upload-artifact@v4

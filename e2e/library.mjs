@@ -692,7 +692,9 @@ try {
   results.englishSidebar = await exec(`arguments[0](document.querySelector('nav').innerText)`);
   // Accessibility: axe-core on pages with real content, in both themes.
   const axeSource = fs0.readFileSync(new URL("../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
-  results.axeLoaded = await exec(`try { (0, eval)(arguments[0]); arguments[1](typeof axe === "object") } catch (e) { arguments[1](String(e)) }`, [axeSource]);
+  // Sent as the WebDriver script itself, not eval'd in the page: a release
+  // build's CSP forbids eval (the dev server sends no CSP).
+  results.axeLoaded = await exec(`try { ${axeSource}\n; arguments[0](typeof window.axe === "object") } catch (e) { arguments[0](String(e)) }`);
   // The film with two versions, so its page has the version list and its
   // accent-coloured badges.
   const someMovie = ((await invoke("list_items", { query: { kinds: ["movie"], libraryId: movies.ok.id } })).ok ?? []).find((i) => i.id === movie.id) ?? ((await invoke("list_items", { query: { kinds: ["movie"] } })).ok ?? [])[0];
