@@ -551,6 +551,11 @@ async fn query_items(
     Ok(Json(s.db.list_items(&q).await?))
 }
 
+/// How many items `/api/items/query` would list for `q` over all pages.
+async fn count_items(s: Session, Json(q): Json<ItemQuery>) -> ApiResult<Json<i64>> {
+    Ok(Json(s.db.count_items(&q).await?))
+}
+
 /// The file name of a path or URL, for users who may not see paths.
 fn file_name(path: &str) -> String {
     path.rsplit(['/', '\\'])
@@ -976,6 +981,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/playing", get(now_playing))
         .route("/api/libraries", get(libraries))
         .route("/api/items/query", post(query_items))
+        .route("/api/items/count", post(count_items))
         .route("/api/items/continue", get(continue_watching))
         .route("/api/items/next-up", get(next_up))
         .route("/api/items/{id}", get(item_detail))

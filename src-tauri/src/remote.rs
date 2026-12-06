@@ -38,6 +38,9 @@ pub struct RemoteListing {
     /// The server's `ItemSummary` objects, with `poster` (and `backdrop`)
     /// pointing at local copies below the data directory.
     pub items: Vec<Value>,
+    /// How many items match over all pages, for a first page; None for later
+    /// pages and from servers too old to count.
+    pub total: Option<i64>,
 }
 
 pub struct RemoteService {
@@ -348,9 +351,23 @@ impl RemoteService {
             Value::Array(items) => items,
             _ => return Err(CommandError::Invalid("the server sent no item list".into())),
         };
+        let first_page = query["offset"].as_i64().unwrap_or(0) == 0;
+        let total = if first_page {
+            // Servers before the count endpoint answer 404: no total then.
+            self.post(&server, "/api/items/count", &query)
+                .await
+                .ok()
+                .and_then(|n| n.as_i64())
+        } else {
+            None
+        };
         self.localise_images(&server, paths, &mut items, &["poster"])
             .await;
-        Ok(RemoteListing { server, items })
+        Ok(RemoteListing {
+            server,
+            items,
+            total,
+        })
     }
 
     /// One item's details, with its poster and backdrop cached.

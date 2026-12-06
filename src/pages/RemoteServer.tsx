@@ -364,6 +364,7 @@ export function RemoteServerPage() {
   // The server sends pages of at most 500 and no total: a full page means
   // there may be more.
   const [more, setMore] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [detail, setDetail] = useState<ItemSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -403,13 +404,15 @@ export function RemoteServerPage() {
     let live = true;
     setItems(null);
     setMore(false);
+    setTotal(null);
     const q = remoteQuery(library, parent, search);
     backend
       .remoteItems(id, q)
       .then((r) => {
         if (!live) return;
         setItems(r.items);
-        setMore(r.items.length >= (q.limit ?? 0));
+        setTotal(r.total ?? null);
+        setMore(r.total != null ? r.items.length < r.total : r.items.length >= (q.limit ?? 0));
       })
       .catch((e: Error) => {
         if (!live) return;
@@ -458,8 +461,9 @@ export function RemoteServerPage() {
       .remoteItems(id, { ...q, offset: shown.length })
       .then((r) => {
         const known = new Set(shown.map((i) => i.id));
-        setItems([...shown, ...r.items.filter((i) => !known.has(i.id))]);
-        setMore(r.items.length >= (q.limit ?? 0));
+        const next = [...shown, ...r.items.filter((i) => !known.has(i.id))];
+        setItems(next);
+        setMore(total != null ? next.length < total && r.items.length > 0 : r.items.length >= (q.limit ?? 0));
       })
       .catch((e: Error) => toast.error(e.message))
       .finally(() => setLoadingMore(false));
@@ -652,7 +656,8 @@ export function RemoteServerPage() {
             <>
               <MediaGrid items={items} linkFor={linkFor} onPlay={(i) => (isPlayable(i.kind) ? void play(i) : navigate(linkFor(i)))} />
               {more && (
-                <div className="mt-8 flex justify-center">
+                <div className="mt-8 flex flex-col items-center gap-3 text-sm text-muted">
+                  {total != null && <span>{t("Showing {n} of {total}", { n: items.length, total })}</span>}
                   <Button onClick={loadMore} disabled={loadingMore}>{t("Load more")}</Button>
                 </div>
               )}

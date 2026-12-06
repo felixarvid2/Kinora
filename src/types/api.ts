@@ -311,6 +311,8 @@ export interface RemoteListing {
   server: RemoteServer;
   /** The server's items; posters point at local copies. */
   items: ItemSummary[];
+  /** How many match over all pages (first pages from newer servers only). */
+  total: number | null;
 }
 
 export interface HistoryEntry {

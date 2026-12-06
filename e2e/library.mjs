@@ -760,6 +760,7 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
       await sleep(1500);
       const remoteCards = () => exec(`arguments[0](new Set([...document.querySelectorAll('main a[href*="item="]')].map((a) => a.getAttribute("href"))).size)`);
       results.remotePagedFirst = await remoteCards();
+      results.remoteShowing = await exec(`arguments[0]([...document.querySelectorAll('main span')].map((e) => e.innerText).find((x) => /^Showing \\d+ of \\d+$/.test(x)) ?? "")`);
       await exec(`const b=[...document.querySelectorAll('main button')].find((b)=>b.innerText.trim()==="Load more"); if (b) b.click(); arguments[0](!!b)`);
       await sleep(2000);
       results.remotePagedAll = await remoteCards();
@@ -925,6 +926,7 @@ if (!results.restoreJunk || !(results.restoreStaged > 0) || results.restorePendi
 if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\S]*Cancel restore[\s\S]*Restart now[\s\S]*Export watch history/.test(results.dataText ?? "")) fail(`the data settings are wrong: ${results.dataText}`);
 if (results.restoreAfterCancel?.pending !== false || results.restoreFileLeft) fail("cancelling the restore left it staged");
 if (!results.languageChosen || results.swedishSaved !== "sv" || results.swedishLang !== "sv" || !/Filmer[\s\S]*Tv-serier[\s\S]*Samlingar[\s\S]*Inställningar/.test(results.swedishSidebar ?? "")) fail(`the interface did not switch to Swedish: ${JSON.stringify({ saved: results.swedishSaved, lang: results.swedishLang, nav: results.swedishSidebar })}`);
+if (fs0.existsSync(SERVER_BIN_PATH) && results.remoteShowing !== `Showing 500 of ${results.remoteExpected}`) fail(`the server's grid did not show its total: ${JSON.stringify(results.remoteShowing)}`);
 if (fs0.existsSync(SERVER_BIN_PATH) && (results.remotePagedFirst !== 500 || !(results.remoteExpected > 500) || results.remotePagedAll !== results.remoteExpected || results.remoteMoreLeft)) fail(`the server's films did not page: ${results.remotePagedFirst} → ${results.remotePagedAll} of ${results.remoteExpected}, more left ${results.remoteMoreLeft}`);
 if (!(results.cappedTotal > 1000) || results.cappedSummary !== results.cappedTotal || results.cappedCards !== 1000 || !results.cappedNote.includes(`Showing the first 1000 of ${results.cappedTotal}`)) fail(`the capped smart collection did not say so: ${results.cappedSummary} of ${results.cappedTotal}, ${results.cappedCards} cards, note ${JSON.stringify(results.cappedNote)}`);
 if (!/\b500 matches\b/.test(results.searchCapped?.header ?? "") || results.searchCapped?.cards !== 24 || !results.searchCapped?.note.includes("The best 24 of 500")) fail(`search did not give the full count: ${JSON.stringify(results.searchCapped)}`);

@@ -101,7 +101,7 @@ export function remoteCommand(command: string, a: Record<string, unknown>): unkn
       server(a.id);
       return LIBRARIES;
     case "remote_items":
-      return { server: server(a.id), items: query((a.query ?? {}) as ItemQuery) };
+      return { server: server(a.id), items: query((a.query ?? {}) as ItemQuery), total: null };
     case "remote_item": {
       server(a.id);
       const found = ITEMS.find((i) => i.id === Number(a.item));

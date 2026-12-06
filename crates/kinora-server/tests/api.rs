@@ -290,6 +290,21 @@ async fn browsing_streaming_and_per_user_state() {
         .await
         .unwrap();
     assert_eq!(items[0]["title"], "Heat");
+    // The count covers every page of the same query.
+    let count: Value = f
+        .send(
+            reqwest::Method::POST,
+            &bea,
+            "/api/items/count",
+            json!({ "kinds": ["movie"], "limit": 1 }),
+        )
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(count.as_u64(), Some(items.as_array().unwrap().len() as u64));
 
     // The detail shows a file name, not the server's path, to users.
     let detail: Value = f
