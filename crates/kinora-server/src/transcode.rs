@@ -589,10 +589,13 @@ mod tests {
             "{a}"
         );
         assert!(a.contains("-c:a aac") && a.contains("-f hls"), "{a}");
-        assert!(
-            a.ends_with("-hls_segment_filename /t/abc/seg%05d.ts /t/abc/index.m3u8"),
-            "{a}"
+        let dir = Path::new("/t/abc");
+        let tail = format!(
+            "-hls_segment_filename {} {}",
+            dir.join("seg%05d.ts").display(),
+            dir.join("index.m3u8").display()
         );
+        assert!(a.ends_with(&tail), "{a}");
         let copy = ffmpeg_args(
             Path::new("/m/a.mkv"),
             Path::new("/t"),

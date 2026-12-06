@@ -335,11 +335,12 @@ mod tests {
                 (
                     f.item_id,
                     f.kind,
+                    // With `/` on every system, so one expectation fits.
                     f.path
                         .strip_prefix(root)
                         .unwrap()
                         .to_string_lossy()
-                        .into_owned(),
+                        .replace('\\', "/"),
                 )
             })
             .collect();

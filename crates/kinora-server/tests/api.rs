@@ -324,12 +324,8 @@ async fn browsing_streaming_and_per_user_state() {
         .json()
         .await
         .unwrap();
-    assert!(
-        detail["files"][0]["path"]
-            .as_str()
-            .unwrap()
-            .starts_with('/')
-    );
+    // An administrator sees the whole path (`/…`, or `C:\…` on Windows).
+    assert!(std::path::Path::new(detail["files"][0]["path"].as_str().unwrap()).is_absolute());
     assert_eq!(
         f.get(&bea, "/api/items/999999")
             .send()
