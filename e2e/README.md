@@ -17,6 +17,11 @@ then checks through the UI that these work:
   reordering, M3U export and re-import, a smart playlist, and playing a
   playlist through the queue
 - global search from the sidebar box
+- plugins: the fixtures build the plugin host's test plugin (needs the
+  `wasm32-unknown-unknown` Rust target); the test reads its manifest,
+  refuses a grant it did not ask for, installs it with nothing granted,
+  checks the Plugins page, applies its "Fix match" result, turns it off and
+  removes it
 - network locations, when `KINORA_TEST_SMB` (and `KINORA_TEST_SMB_USER`,
   `KINORA_TEST_SMB_PASSWORD`) point at a test share such as the one
   `scripts/samba-test-server.sh` starts: a wrong password is reported, the

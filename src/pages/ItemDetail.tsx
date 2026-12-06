@@ -568,7 +568,7 @@ function EditDialog({ item, open, onClose, onSaved }: { item: ItemDetail; open: 
 const MATCHABLE = ["movie", "show", "album", "artist"];
 
 const PROVIDERS: Record<string, string> = { tmdb: "TMDB", tvmaze: "TVmaze", musicbrainz: "MusicBrainz" };
-const providerName = (p: string) => PROVIDERS[p] ?? p;
+const providerName = (p: string) => (p.startsWith("plugin:") ? "Plugin" : (PROVIDERS[p] ?? p));
 
 /** Search the online source and pick the right entry for an item. */
 function MatchDialog({ item, open, onClose, onApplied }: { item: ItemDetail; open: boolean; onClose: () => void; onApplied: (d: ItemDetail) => void }) {

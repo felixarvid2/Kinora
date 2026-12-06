@@ -1,0 +1,135 @@
+# Writing a Kinora plugin
+
+A plugin is a folder with two files:
+
+- `kinora-plugin.toml`, the manifest: who the plugin is and what it asks to
+  be allowed;
+- a WebAssembly **component** (named in the manifest, usually
+  `plugin.wasm`) that implements one of the worlds in
+  [`crates/kinora-plugins/wit/plugin.wit`](../crates/kinora-plugins/wit/plugin.wit).
+
+Users install it from the Plugins page by choosing the folder. Kinora shows
+the manifest and the permissions it asks for; nothing is allowed until the
+user ticks it. Kinora copies the two files into `plugins/<id>/` in its data
+folder, compiles the component and checks that it loads before anything is
+recorded.
+
+The only kind of plugin so far is a **metadata provider**: it is asked for
+matches when the user uses "Fix match" on an item, and its results are
+listed after the built-in provider's.
+
+## What a plugin can do
+
+Nothing, except what the `host` interface offers:
+
+- `log(level, message)`: write to Kinora's log, tagged with the plugin's id.
+- `http-get(url)`: fetch an `http` or `https` URL **whose host the user
+  granted** (`api.example.org`, or `host:port` for a port other than 80 and
+  443). URLs with a user name or password are refused, redirects are not
+  followed (you get the 3xx response), bodies are limited to 4 MiB, a call
+  may make at most 20 requests, and each request times out after 15 s.
+
+There is no WASI: no files, no clock, no environment variables, no random
+numbers, no sockets. A component that imports anything Kinora does not
+offer (a build for `wasm32-wasip2` that uses `std::fs`, for instance) is
+refused when it is installed.
+
+Each call runs in a new instance, so nothing is kept between calls. A call
+has a fuel budget (roughly two billion WebAssembly instructions) and 64 MiB
+of memory; running out of either, or panicking, ends that call with an error
+and nothing else. "Fix match" waits at most 30 s for a plugin.
+
+Kinora tidies what a plugin returns: at most 50 candidates, text cut to a
+reasonable length and stripped of control characters, years outside
+1800–3000 dropped, and a poster URL kept only when it is on a host granted
+to the plugin (Kinora downloads the poster, so it must not fetch from hosts
+the user did not allow).
+
+## The manifest
+
+```toml
+id = "org.example.films"        # reverse-DNS: lowercase letters, digits, hyphens
+name = "Example films"          # up to 64 characters
+version = "0.1.0"
+description = "Finds films on example.org."   # up to 500 characters
+author = "You"                  # up to 100 characters
+api = "0.1"                     # the WIT package version this targets
+kind = "metadata-provider"
+component = "plugin.wasm"       # a .wasm file name beside the manifest
+
+[permissions]
+# Exact host names (or host:port). No schemes, paths or wildcards.
+network = ["api.example.org", "images.example.org"]
+```
+
+Ask only for what the plugin needs; users see every entry and may allow
+none of them. If the plugin needs a host to work at all, say so in the
+description and return a clear error from `search` when the request is
+refused.
+
+## Building one in Rust
+
+The example in [`plugins/tvmaze-example`](../plugins/tvmaze-example) is a
+complete plugin that searches TVmaze for TV shows. Start from a copy of it.
+
+1. A `cdylib` crate depending on `wit-bindgen`, generating bindings for the
+   world:
+
+   ```rust
+   wit_bindgen::generate!({
+       path: "path/to/kinora/crates/kinora-plugins/wit",
+       world: "metadata-provider",
+   });
+
+   use exports::kinora::plugin::metadata::Guest;
+   use kinora::plugin::host;
+   use kinora::plugin::types::{Candidate, SearchQuery};
+
+   struct Plugin;
+
+   impl Guest for Plugin {
+       fn search(query: SearchQuery) -> Result<Vec<Candidate>, String> {
+           let response = host::http_get("https://api.example.org/search?q=...")?;
+           // parse response.body ...
+           Ok(Vec::new())
+       }
+   }
+
+   export!(Plugin);
+   ```
+
+2. Build it for `wasm32-unknown-unknown` (not WASI):
+
+   ```sh
+   rustup target add wasm32-unknown-unknown
+   cargo build --release --target wasm32-unknown-unknown
+   ```
+
+3. Wrap the module as a component. From a Kinora checkout:
+
+   ```sh
+   cargo run -p kinora-plugins --example pack -- \
+       target/wasm32-unknown-unknown/release/my_plugin.wasm plugin.wasm
+   ```
+
+   (`wasm-tools component new` does the same.)
+
+4. Put `plugin.wasm` beside `kinora-plugin.toml` and install the folder from
+   the Plugins page.
+
+Other languages work as long as they produce a component for the world
+without WASI imports.
+
+## Respecting the services you use
+
+A plugin speaks for Kinora to someone else's service. Follow its terms:
+send at most the requests it allows (each "Fix match" search is one call to
+`search`), show the attribution it asks for in your description, and do not
+ship API keys that are not yours to share.
+
+## Testing
+
+`crates/kinora-plugins/tests/host.rs` builds a test plugin and the example
+for wasm32 and runs them through the host; it is a good model for testing a
+plugin of your own against the real host. `cargo test -p kinora-plugins --
+--ignored` also runs the example against the real TVmaze.

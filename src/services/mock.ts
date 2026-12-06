@@ -6,6 +6,7 @@ import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, P
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
+import { pluginCommand } from "./mockPlugins";
 import { downloadCommand, downloadLocation, remoteCommand, remoteLocations, resetRemote } from "./mockRemote";
 
 type Handler = (payload: unknown) => void;
@@ -443,6 +444,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       if (v === undefined) v = networkCommand(command_, args);
       if (v === undefined) v = remoteCommand(command_, args);
       if (v === undefined) v = downloadCommand(command_, args);
+      if (v === undefined) v = pluginCommand(command_, args);
       if (v !== undefined) return r(v);
       throw { kind: "internal", message: `mock backend has no command ${command_}` };
     }

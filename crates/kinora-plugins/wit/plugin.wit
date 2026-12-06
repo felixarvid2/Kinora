@@ -1,0 +1,65 @@
+// The interfaces between Kinora and its plugins. A plugin is a WebAssembly
+// component that targets one of the worlds below. It gets nothing but the
+// imports listed here: no filesystem, no clock, no sockets.
+package kinora:plugin@0.1.0;
+
+interface types {
+    enum media-kind {
+        movie,
+        show,
+        album,
+    }
+
+    /// What the library knows about an item it wants metadata for.
+    record search-query {
+        kind: media-kind,
+        title: string,
+        year: option<u32>,
+    }
+
+    /// One possible match, as a plugin found it.
+    record candidate {
+        /// The plugin's own id for the item, passed back to `details`.
+        id: string,
+        title: string,
+        year: option<u32>,
+        overview: option<string>,
+        poster-url: option<string>,
+        genres: list<string>,
+    }
+}
+
+/// What Kinora offers every plugin.
+interface host {
+    enum level {
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    /// Write to Kinora's log, tagged with the plugin's id.
+    log: func(level: level, message: string);
+
+    record response {
+        status: u16,
+        content-type: option<string>,
+        body: list<u8>,
+    }
+
+    /// GET an http(s) URL. Only hosts the user granted to this plugin are
+    /// reachable; redirects are not followed; bodies are capped.
+    http-get: func(url: string) -> result<response, string>;
+}
+
+interface metadata {
+    use types.{search-query, candidate};
+
+    /// Find items matching `query`, best first.
+    search: func(query: search-query) -> result<list<candidate>, string>;
+}
+
+world metadata-provider {
+    import host;
+    export metadata;
+}

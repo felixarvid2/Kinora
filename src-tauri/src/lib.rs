@@ -9,6 +9,7 @@ mod library;
 mod metadata;
 mod network;
 mod playback;
+mod plugins;
 mod remote;
 mod state;
 
@@ -54,6 +55,8 @@ pub fn run() {
             app.manage(downloads::DownloadService::default());
             app.manage(playback::PlaybackService::new());
             app.manage(library::LibraryService::default());
+            app.manage(plugins::PluginService::default());
+            start_plugins(app.handle().clone());
             start_library(app.handle().clone());
             library::LibraryService::start_network_rescans(app.handle().clone());
             open_from_command_line(app.handle().clone());
@@ -94,6 +97,16 @@ fn open_from_command_line(app: tauri::AppHandle) {
 }
 
 /// Start folder watching and, if enabled, scan every library.
+/// Load the enabled plugins in the background.
+fn start_plugins(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        app.state::<plugins::PluginService>()
+            .load_installed(&state)
+            .await;
+    });
+}
+
 fn start_library(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let service = app.state::<library::LibraryService>();

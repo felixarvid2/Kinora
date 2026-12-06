@@ -8,3 +8,4 @@ src-tauri/gen/schemas/
 /test-results/
 /playwright-report/
 *.tsbuildinfo
+plugins/*/plugin.wasm

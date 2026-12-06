@@ -9,8 +9,11 @@ members = [
     "crates/kinora-playback",
     "crates/kinora-network",
     "crates/kinora-server",
+    "crates/kinora-plugins",
     "src-tauri",
 ]
+# Plugins are built for wasm32 on their own.
+exclude = ["plugins", "crates/kinora-plugins/tests/guest"]
 
 [workspace.package]
 version = "0.1.0"
@@ -28,6 +31,7 @@ kinora-metadata = { path = "crates/kinora-metadata" }
 kinora-playback = { path = "crates/kinora-playback" }
 kinora-network = { path = "crates/kinora-network" }
 kinora-server = { path = "crates/kinora-server" }
+kinora-plugins = { path = "crates/kinora-plugins" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

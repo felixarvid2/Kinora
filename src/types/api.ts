@@ -627,3 +627,38 @@ export interface PersonDetail {
   /** Newest first. Roles of one item are joined, e.g. "director, writer". */
   credits: { item: ItemSummary; role: string; character: string | null }[];
 }
+
+/** A plugin's manifest (`kinora-plugin.toml`). */
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  api: string;
+  kind: "metadata-provider";
+  component: string;
+  permissions: { network: string[] };
+}
+
+/** A plugin folder about to be installed. */
+export interface PluginOffer {
+  path: string;
+  manifest: PluginManifest;
+  requested: string[];
+  installedVersion: string | null;
+}
+
+export interface PluginView {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  kind: "metadata-provider";
+  enabled: boolean;
+  requested: string[];
+  granted: string[];
+  status: "running" | "disabled" | "failed";
+  error: string | null;
+}

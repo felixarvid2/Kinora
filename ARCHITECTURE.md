@@ -42,9 +42,7 @@ Kinora is built from separate subsystems that talk through narrow interfaces. It
 
 `kinora-server` is a second binary over the same database: an `axum` REST API with accounts and sessions, per-user state through `Database::for_user`, direct play and HLS transcoding ([TD-14](TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built)). The desktop app is also its client: `src-tauri/src/remote.rs` signs in with `kinora-network::ServerClient`, keeps the token in the keychain, caches posters, and plays the server's stream URLs through mpv with an `Authorization` header set for that file only; progress is posted back from the same places that save local resume points.
 
-Planned crates, documented in [ROADMAP.md](ROADMAP.md):
-
-- `kinora-plugins`: WASM host with a permission system
+`kinora-plugins` is the WebAssembly plugin host: manifests and permissions, and wasmtime running components with only Kinora's own `host` interface linked (no WASI), a fresh instance per call with fuel, memory and request limits ([TD-13](TECHNICAL_DECISIONS.md#td-13-plugins-phase-7-first-part-built)). The app's `PluginService` (`src-tauri/src/plugins.rs`) installs plugins into `plugins/<id>/`, loads the enabled ones at start and asks metadata plugins during "Fix match".
 
 ## Crates
 
@@ -158,7 +156,7 @@ src/
   App.tsx              hash router (the app is served from a custom protocol, no server fallback)
   layouts/AppLayout    sidebar + page + now-playing bar; connects stores to backend events
   pages/               Home, Library (movies/tv/music), ItemDetail, Search, Collections, Playlists,
-                       Player, Network, RemoteServer, Downloads, Settings, Planned (plugins)
+                       Player, Network, RemoteServer, Downloads, Plugins, Settings
   components/          ui.tsx (buttons, inputs, empty states), Media (artwork, cards, grids, rows),
                        Lists (rules editor, add-to menu), PlayerControls (incl. the queue menu),
                        SeekBar, Popover, Dialog, Toasts, Sidebar (with the search box), NowPlayingBar

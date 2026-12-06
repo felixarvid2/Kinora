@@ -9,7 +9,7 @@ import { LibraryPage } from "@/pages/Library";
 import { ItemDetailPage } from "@/pages/ItemDetail";
 import { SearchPage } from "@/pages/Search";
 import { PersonPage } from "@/pages/Person";
-import { PluginsPage } from "@/pages/Planned";
+import { PluginsPage } from "@/pages/Plugins";
 import { DownloadsPage } from "@/pages/Downloads";
 import { CollectionDetailPage, CollectionsPage } from "@/pages/Collections";
 import { PlaylistDetailPage, PlaylistsPage } from "@/pages/Playlists";

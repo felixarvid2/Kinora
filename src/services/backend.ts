@@ -42,6 +42,8 @@ import type {
   RemoteListing,
   RemoteServer,
   NowPlaying,
+  PluginOffer,
+  PluginView,
 } from "@/types/api";
 import { mockCall, mockListen } from "./mock";
 
@@ -177,6 +179,11 @@ export const backend = {
   signInRemoteServer: (id: number, password: string) => call<RemoteServer>("sign_in_remote_server", { id, password }),
   removeRemoteServer: (id: number) => call<void>("remove_remote_server", { id }),
   remoteNowPlaying: (id: number) => call<NowPlaying[] | null>("remote_now_playing", { id }),
+  inspectPlugin: (path: string) => call<PluginOffer>("inspect_plugin", { path }),
+  installPlugin: (path: string, granted: string[]) => call<PluginView>("install_plugin", { path, granted }),
+  listPlugins: () => call<PluginView[]>("list_plugins"),
+  setPluginEnabled: (id: string, enabled: boolean) => call<PluginView>("set_plugin_enabled", { id, enabled }),
+  removePlugin: (id: string) => call<void>("remove_plugin", { id }),
   setRemoteStreamQuality: (id: number, maxHeight: number | null) =>
     call<RemoteServer>("set_remote_stream_quality", { id, maxHeight }),
   remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),

@@ -202,28 +202,6 @@ export function TextInput({
   );
 }
 
-/** Explains that a screen belongs to a later roadmap phase. */
-export function PhaseNotice({
-  icon,
-  title,
-  phase,
-  children,
-}: {
-  icon: LucideIcon;
-  title: string;
-  phase: number;
-  children: ReactNode;
-}) {
-  return (
-    <EmptyState icon={icon} title={title}>
-      <p>{children}</p>
-      <p className="mt-3 inline-flex rounded-full bg-surface-2 px-3 py-1 text-xs font-medium text-muted">
-        Planned for roadmap phase {phase} · see ROADMAP.md
-      </p>
-    </EmptyState>
-  );
-}
-
 /** A pill that toggles a filter on and off. */
 export function Chip({ active, onClick, children, icon: Icon }: { active: boolean; onClick: () => void; children: ReactNode; icon?: LucideIcon }) {
   return (

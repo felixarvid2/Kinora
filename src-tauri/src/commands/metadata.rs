@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::library::CHANGED_EVENT;
 use crate::metadata::{MetadataService, to_command_error};
+use crate::plugins::PluginService;
 use crate::{AppState, CommandError, CommandResult};
 
 /// Match a library's pending items now. `retry` also retries items that
@@ -37,6 +38,7 @@ pub fn running_matches(metadata: State<'_, MetadataService>) -> Vec<i64> {
 pub async fn search_metadata(
     state: State<'_, AppState>,
     metadata: State<'_, MetadataService>,
+    plugins: State<'_, PluginService>,
     item_id: i64,
     query: Option<String>,
     year: Option<i64>,
@@ -52,10 +54,20 @@ pub async fn search_metadata(
     let artist = (kind == LookupKind::Album)
         .then_some(t.parent_title.as_deref())
         .flatten();
-    matcher
-        .search(kind, &query, year.or(t.year), artist)
-        .await
-        .map_err(to_command_error)
+    let year = year.or(t.year);
+    let built_in = matcher.search(kind, &query, year, artist).await;
+    // Installed metadata plugins are asked as well; their results follow.
+    let from_plugins = plugins.search(kind, &query, year).await;
+    match built_in {
+        Ok(mut found) => {
+            found.extend(from_plugins);
+            Ok(found)
+        }
+        // No built-in provider for this kind (a film without a TMDB key)
+        // or it failed: plugins may still have answers.
+        Err(_) if !from_plugins.is_empty() => Ok(from_plugins),
+        Err(e) => Err(to_command_error(e)),
+    }
 }
 
 /// Apply a candidate the user chose.
@@ -64,15 +76,28 @@ pub async fn apply_match(
     app: AppHandle,
     state: State<'_, AppState>,
     metadata: State<'_, MetadataService>,
+    plugins: State<'_, PluginService>,
     item_id: i64,
     provider: String,
     provider_id: String,
 ) -> CommandResult<ItemDetail> {
     let matcher = metadata.matcher(&state).await?;
-    matcher
-        .apply_candidate(item_id, &provider, &provider_id)
-        .await
-        .map_err(to_command_error)?;
+    if provider.starts_with(crate::plugins::PROVIDER_PREFIX) {
+        let details = plugins.details(&provider, &provider_id)?;
+        let t = state.db.match_target(item_id).await?;
+        let kind = LookupKind::from_item_kind(&t.kind)
+            .ok_or_else(|| CommandError::Invalid(format!("{} items cannot be matched", t.kind)))?;
+        matcher
+            .apply(item_id, kind, &details)
+            .await
+            .map_err(to_command_error)?;
+        state.db.mark_manual_match(item_id).await?;
+    } else {
+        matcher
+            .apply_candidate(item_id, &provider, &provider_id)
+            .await
+            .map_err(to_command_error)?;
+    }
     let detail = state.db.item_detail(item_id).await?;
     let _ = app.emit(CHANGED_EVENT, detail.summary.library_id);
     Ok(detail)

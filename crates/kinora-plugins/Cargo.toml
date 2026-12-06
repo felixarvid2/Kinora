@@ -1,0 +1,24 @@
+[package]
+name = "kinora-plugins"
+description = "WebAssembly plugin host: manifests, permissions and sandboxed calls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+toml = "1"
+url = "2"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
+# Components only, compiled with Cranelift; no WASI is linked.
+wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "parallel-compilation", "cache", "addr2line"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+wit-component = "0.264"

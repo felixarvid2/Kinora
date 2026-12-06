@@ -1,0 +1,12 @@
+id = "org.kinora.example.tvmaze"
+name = "TVmaze search (example)"
+version = "0.1.0"
+description = "An example plugin: searches TVmaze for TV shows. TVmaze data is licensed CC BY-SA 4.0 (tvmaze.com)."
+author = "Kinora contributors"
+api = "0.1"
+kind = "metadata-provider"
+component = "plugin.wasm"
+
+[permissions]
+# The API and the host of its images.
+network = ["api.tvmaze.com", "static.tvmaze.com"]

@@ -8,6 +8,7 @@ mod lists;
 mod metadata;
 mod network;
 mod playback;
+mod plugins;
 mod queue;
 mod remote;
 mod settings;
@@ -84,6 +85,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         remote::remove_remote_server,
         remote::set_remote_stream_quality,
         remote::remote_now_playing,
+        plugins::inspect_plugin,
+        plugins::install_plugin,
+        plugins::list_plugins,
+        plugins::set_plugin_enabled,
+        plugins::remove_plugin,
         remote::remote_libraries,
         remote::remote_items,
         remote::remote_item,

@@ -21,6 +21,7 @@ kinora-library.workspace = true
 kinora-media.workspace = true
 kinora-metadata.workspace = true
 kinora-network.workspace = true
+kinora-plugins.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 raw-window-handle = "0.6"

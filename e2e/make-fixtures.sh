@@ -31,3 +31,22 @@ cat > "$dir/media/Movies/Harbour Lights (2019)/movie.nfo" <<'NFO'
 <movie><set><name>Sky Stories</name></set></movie>
 NFO
 mkdir -p "$dir/data"
+# A plugin: the host's test guest (answers a search with the title it was
+# given), wrapped as a component, asking for one network host.
+root=$(cd "$(dirname "$0")/.." && pwd)
+cargo build -q --release --target wasm32-unknown-unknown --manifest-path "$root/crates/kinora-plugins/tests/guest/Cargo.toml" --target-dir "$root/target/plugin-guests"
+mkdir -p "$dir/plugin"
+(cd "$root" && cargo run -q -p kinora-plugins --example pack -- target/plugin-guests/wasm32-unknown-unknown/release/kinora_test_guest.wasm "$dir/plugin/plugin.wasm")
+cat > "$dir/plugin/kinora-plugin.toml" <<'TOML'
+id = "org.kinora.e2e"
+name = "Echo films"
+version = "1.0.0"
+description = "Answers with the title it was asked for."
+author = "Kinora tests"
+api = "0.1"
+kind = "metadata-provider"
+component = "plugin.wasm"
+
+[permissions]
+network = ["images.example.org"]
+TOML

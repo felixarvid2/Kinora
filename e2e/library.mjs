@@ -618,6 +618,31 @@ try {
     await invoke("player_command", { command: { type: "stop" } });
     results.dlnaMissing = (await invoke("browse_media_server", { location: "http://127.0.0.1:1/rootDesc.xml", id: "0" })).err?.message;
   }
+  // Plugins: the manifest is shown before anything runs, the plugin is
+  // installed with nothing granted, and its answers join "Fix match".
+  await go("#/plugins");
+  await sleep(800);
+  results.pluginsEmpty = await text();
+  results.pluginOffer = (await invoke("inspect_plugin", { path: `${E}/plugin` })).ok;
+  results.pluginBadGrant = (await invoke("install_plugin", { path: `${E}/plugin`, granted: ["network:elsewhere.example.org"] })).err?.message;
+  results.pluginInstalled = (await invoke("install_plugin", { path: `${E}/plugin`, granted: [] })).ok;
+  results.pluginFiles = fs0.readdirSync(`${E}/data/plugins/org.kinora.e2e`).sort();
+  await go("#/");
+  await go("#/plugins");
+  await sleep(800);
+  results.pluginsText = await text();
+  await shot("plugins");
+  const paperItem = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok?.[0];
+  const found = (await invoke("search_metadata", { itemId: paperItem?.id, query: "Harbour Lights Redux", year: 2016 })).ok ?? [];
+  results.pluginCandidate = found.find((c) => c.provider === "plugin:org.kinora.e2e");
+  results.pluginApplied = (await invoke("apply_match", { itemId: paperItem?.id, provider: "plugin:org.kinora.e2e", providerId: results.pluginCandidate?.id ?? "?" })).ok;
+  // Turned off, it is not asked; removed, its folder is gone.
+  await exec(`const b=document.querySelector('li[aria-label="Echo films"] [role="switch"]'); if (b) b.click(); arguments[0](!!b)`);
+  await sleep(800);
+  results.pluginAfterOff = ((await invoke("list_plugins", {})).ok ?? [])[0];
+  results.pluginSearchOff = ((await invoke("search_metadata", { itemId: paperItem?.id, query: "Harbour Lights Redux", year: 2016 })).ok ?? []).filter((c) => c.provider.startsWith("plugin:")).length;
+  results.pluginRemoved = await invoke("remove_plugin", { id: "org.kinora.e2e" });
+  results.pluginFolderLeft = fs0.existsSync(`${E}/data/plugins/org.kinora.e2e`);
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -744,4 +769,14 @@ if (process.env.KINORA_TEST_DLNA) {
   if (!(results.dlnaResume?.start > 0)) fail("reopening a DLNA file did not resume");
   if (!results.dlnaMissing) fail("an unreachable media server did not report an error");
 }
+if (!/No plugins installed/.test(results.pluginsEmpty ?? "")) fail("the plugins page did not say none are installed");
+if (results.pluginOffer?.manifest?.name !== "Echo films" || results.pluginOffer?.requested?.join() !== "network:images.example.org") fail(`the plugin's manifest was not read: ${JSON.stringify(results.pluginOffer)}`);
+if (!/does not ask for it/.test(results.pluginBadGrant ?? "")) fail(`a permission the plugin did not ask for was granted: ${results.pluginBadGrant}`);
+if (results.pluginInstalled?.status !== "running" || results.pluginInstalled?.granted?.length !== 0) fail(`the plugin was not installed: ${JSON.stringify(results.pluginInstalled)}`);
+if (results.pluginFiles?.join() !== "kinora-plugin.toml,plugin.wasm") fail(`the installed plugin folder is wrong: ${results.pluginFiles}`);
+if (!/Echo films[\s\S]*Running[\s\S]*Send requests to images\.example\.org · not allowed/.test(results.pluginsText ?? "")) fail(`the plugin list is wrong: ${results.pluginsText}`);
+if (results.pluginCandidate?.title !== "Harbour Lights Redux" || results.pluginCandidate?.subtitle !== "Echo films" || results.pluginCandidate?.year !== 2016) fail(`the plugin did not answer "Fix match": ${JSON.stringify(results.pluginCandidate)}`);
+if (results.pluginApplied?.title !== "Harbour Lights Redux" || !results.pluginApplied?.genres?.includes("Drama") || !results.pluginApplied?.externalIds?.some((x) => x.provider === "plugin:org.kinora.e2e")) fail(`the plugin's match was not applied: ${JSON.stringify(results.pluginApplied && { title: results.pluginApplied.title, genres: results.pluginApplied.genres, ids: results.pluginApplied.externalIds })}`);
+if (results.pluginAfterOff?.status !== "disabled" || results.pluginSearchOff !== 0) fail(`turning the plugin off did not stop it: ${JSON.stringify(results.pluginAfterOff)} ${results.pluginSearchOff}`);
+if (results.pluginRemoved?.err || results.pluginFolderLeft) fail("removing the plugin left its folder");
 console.log(JSON.stringify(results, (k, v) => (k === "tracks" || k === "audioDevices" ? undefined : v), 1));
