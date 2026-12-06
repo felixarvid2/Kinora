@@ -188,7 +188,9 @@ manage it. Other commands: `set-password`, `delete-user`, `list-users`.
 
 The server can also run on its own, for instance on a **Raspberry Pi** with
 a USB disk or a mounted NAS share: it then manages and scans its libraries
-itself (`add-library`, `scan`, `serve --scan-every 60`) and runs as a
+itself (`add-library`, `scan`, `serve --scan-every 60`), looks up titles,
+descriptions and artwork online (`match`, `serve --scan-every 60 --match`;
+shows through TVmaze, films only with your own TMDB key) and runs as a
 service. [RASPBERRY_PI.md](RASPBERRY_PI.md) walks through it.
 
 ## Plugins
