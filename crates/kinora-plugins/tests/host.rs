@@ -90,6 +90,23 @@ fn plugin_dir_of(kind: &str, component: &[u8], network: &[&str]) -> tempfile::Te
     dir
 }
 
+/// The request line and headers, read to the blank line that ends them, so
+/// the socket is never closed with part of a request unread (which resets
+/// the connection before the client has the answer). The servers answer one
+/// request per connection and say so (`Connection: close`), or the client
+/// would send its next request on a connection they have closed.
+fn read_head(s: &mut std::net::TcpStream) -> String {
+    let mut head = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < 64 * 1024 {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => head.extend_from_slice(&buf[..n]),
+        }
+    }
+    String::from_utf8_lossy(&head).into_owned()
+}
+
 fn query(title: &str) -> SearchQuery {
     SearchQuery {
         kind: MediaKind::Movie,
@@ -116,23 +133,21 @@ fn http_server(body: &'static str) -> (String, Arc<std::sync::atomic::AtomicUsiz
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let mut buf = [0u8; 4096];
-            let _ = s.read(&mut buf);
-            let head = String::from_utf8_lossy(&buf);
+            let head = read_head(&mut s);
             let reply = if head.starts_with("GET /redirect") {
-                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere\r\nContent-Length: 0\r\n\r\n".to_string()
+                "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: http://127.0.0.1:9/elsewhere\r\nContent-Length: 0\r\n\r\n".to_string()
             } else if head.starts_with("GET /poster.png") {
-                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 4\r\n\r\nPNG!"
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: image/png\r\nContent-Length: 4\r\n\r\nPNG!"
                     .to_string()
             } else if head.starts_with("GET /huge") {
                 let big = "x".repeat(2 << 20);
                 format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{big}",
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{big}",
                     big.len()
                 )
             } else {
                 format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                     body.len()
                 )
             };
@@ -549,9 +564,7 @@ fn subtitle_server() -> String {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
-            let mut buf = [0u8; 4096];
-            let _ = s.read(&mut buf);
-            let head = String::from_utf8_lossy(&buf).to_string();
+            let head = read_head(&mut s);
             let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
             let body: Vec<u8> = match path.as_str() {
                 "/good.srt" => "\u{feff}1\n00:00:01,000 --> 00:00:02,000\nHello\n".into(),
@@ -564,12 +577,18 @@ fn subtitle_server() -> String {
                     b
                 }
                 _ => {
-                    let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    let _ = s.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    );
                     continue;
                 }
             };
             let _ = s.write_all(
-                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(),
+                format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
             );
             let _ = s.write_all(&body);
         }
