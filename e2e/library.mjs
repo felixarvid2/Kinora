@@ -496,6 +496,22 @@ try {
         await sleep(250);
       }
       await shot("server-hls");
+      // Seeking back before the point the stream started at restarts it
+      // there; the play stays one history entry.
+      const hlsLocation = results.hlsPlayer?.location;
+      const historyBefore = ((await invoke("playback_history", {})).ok ?? []).filter((h) => h.location === hlsLocation).length;
+      results.hlsSeek = await invoke("player_command", { command: { type: "seek_to", seconds: 1.0 } });
+      results.hlsAfterSeek = null;
+      for (let i = 0; i < 60; i++) {
+        await sleep(250);
+        const st = (await invoke("player_state", {})).ok;
+        if (st?.location === hlsLocation && st?.height && st.position > 0 && st.position < (results.hlsFirst?.position ?? 0) - 0.5) {
+          results.hlsAfterSeek = st;
+          break;
+        }
+      }
+      await sleep(1500);
+      results.hlsHistoryAdded = ((await invoke("playback_history", {})).ok ?? []).filter((h) => h.location === hlsLocation).length - historyBefore;
       await invoke("player_command", { command: { type: "stop" } });
       await sleep(1000);
       await invoke("set_remote_stream_quality", { id: remoteId, maxHeight: null });
@@ -702,6 +718,8 @@ if (results.serverUser !== undefined) {
   if (results.nowPlayingForUser !== null || results.nowPlayingShown !== false) fail(`what is playing was shown to an account that is not an administrator: ${JSON.stringify(results.nowPlayingForUser)} ${results.nowPlayingShown}`);
   if (results.qualitySaved !== 480) fail(`the streaming quality was not saved: ${results.qualitySaved}`);
   if (results.hlsPlayer?.height !== 480 || !/^http:\/\/127\.0\.0\.1:18686\/api\/items\/\d+\/stream$/.test(results.hlsPlayer?.location ?? "")) fail(`the film did not stream at 480p: ${JSON.stringify(results.hlsPlayer)}`);
+  if (results.hlsSeek?.err || !(results.hlsAfterSeek?.position >= 0.5 && results.hlsAfterSeek.position < 3.5) || results.hlsAfterSeek?.height !== 480 || results.hlsAfterSeek?.duration < 7) fail(`seeking back before the stream's start did not restart it: ${JSON.stringify({ seek: results.hlsSeek, st: results.hlsAfterSeek && { position: results.hlsAfterSeek.position, height: results.hlsAfterSeek.height, duration: results.hlsAfterSeek.duration } })}`);
+  if (results.hlsHistoryAdded !== 0) fail(`restarting the stream added history entries: ${results.hlsHistoryAdded}`);
   if (!(results.hlsFirst?.position >= results.serverResumeMs / 1000 - 4.5) || !(results.hlsFirst?.position > 1)) fail(`the stream did not start at the resume point in film time: ${results.hlsFirst?.position} vs ${results.serverResumeMs} ms`);
   if (!(Math.abs((results.hlsPlayer?.duration ?? 0) - 8) < 1)) fail(`the stream did not report the film's length: ${results.hlsPlayer?.duration}`);
   if (!results.downloadClicked || results.download?.status !== "done") fail(`downloading from the server did not finish: ${JSON.stringify(results.download)}`);

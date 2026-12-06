@@ -41,7 +41,23 @@ struct Inner {
     player: Option<Player>,
     session: Option<Session>,
     queue: Queue,
+    /// The playing file is a server's HLS stream that starts this far
+    /// into the film: only the part it has encoded can be seeked in.
+    transcoded: Option<Transcoded>,
+    /// The playing file is being reopened at another point; its end and
+    /// the reload are one play, not two.
+    restarting: Option<String>,
 }
+
+#[derive(Debug, Clone)]
+struct Transcoded {
+    location: String,
+    start: f64,
+}
+
+/// Seconds short of the encoded part's end beyond which a seek restarts
+/// the stream instead: the last segment may still be being written.
+const ENCODED_MARGIN: f64 = 4.0;
 
 /// The queue as the frontend sees it.
 #[derive(Debug, Clone, Serialize)]
@@ -159,7 +175,7 @@ impl PlaybackService {
             .edit_queue(app, |q| q.replace(entries, start).cloned())
             .ok_or_else(|| CommandError::Invalid("nothing to play".into()))?;
         let title = entry.given_title();
-        self.open_inner(app, entry.location, title, resume, true)
+        self.open_inner(app, entry.location, title, resume, true, None)
             .await
     }
 
@@ -177,7 +193,8 @@ impl PlaybackService {
             Some(e) => {
                 let title = e.given_title();
                 Ok(Some(
-                    self.open_inner(app, e.location, title, true, true).await?,
+                    self.open_inner(app, e.location, title, true, true, None)
+                        .await?,
                 ))
             }
             None => Ok(None),
@@ -192,9 +209,54 @@ impl PlaybackService {
         location: String,
         resume: bool,
     ) -> CommandResult<OpenResult> {
-        self.open_inner(app, location, None, resume, false).await
+        self.open_inner(app, location, None, resume, false, None)
+            .await
     }
 
+    /// Seek to `target` seconds. A server's transcoded stream holds only
+    /// the part it has encoded so far, from where it started; a seek
+    /// outside that part starts a new stream at the target.
+    pub async fn seek(&self, app: &AppHandle, target: f64) -> CommandResult<()> {
+        let restart = {
+            let inner = self.lock();
+            let player = inner
+                .player
+                .as_ref()
+                .filter(|p| p.is_alive())
+                .ok_or_else(|| CommandError::Playback("nothing is playing".into()))?;
+            let snapshot = player.snapshot();
+            // A stream started at the very end would hold nothing.
+            let target = match snapshot.duration {
+                Some(d) if d > 2.0 => target.clamp(0.0, d - 2.0),
+                _ => target.max(0.0),
+            };
+            match (&inner.transcoded, snapshot.location) {
+                (Some(t), Some(location)) if t.location == location => {
+                    let end = t.start + player.stream_length().unwrap_or(0.0);
+                    let inside = target >= t.start - 0.5 && target <= end - ENCODED_MARGIN;
+                    (!inside).then_some((location, snapshot.media_title, target))
+                }
+                _ => None,
+            }
+        };
+        match restart {
+            Some((location, title, target)) => {
+                tracing::info!(%location, target, "seek outside the encoded part; restarting the stream");
+                self.lock().restarting = Some(location.clone());
+                let result = self
+                    .open_inner(app, location, title, false, true, Some(target))
+                    .await;
+                if result.is_err() {
+                    self.lock().restarting = None;
+                }
+                result.map(|_| ())
+            }
+            None => self.with_player(|p| p.seek_to(target)),
+        }
+    }
+
+    /// Open `location`. `start_at` overrides the resume point and keeps the
+    /// current file's track choices (a stream restarted at a seek target).
     async fn open_inner(
         &self,
         app: &AppHandle,
@@ -202,6 +264,7 @@ impl PlaybackService {
         title: Option<String>,
         resume: bool,
         from_queue: bool,
+        start_at: Option<f64>,
     ) -> CommandResult<OpenResult> {
         let state = app.state::<AppState>();
         let settings = state.settings.read().await.clone();
@@ -231,9 +294,20 @@ impl PlaybackService {
             options.subtitle_delay = p.subtitle_delay_ms as f64 / 1000.0;
             options.audio_delay = p.audio_delay_ms as f64 / 1000.0;
         }
+        if let Some(at) = start_at {
+            options.start = Some(at);
+            if let Some(s) = self.snapshot() {
+                options.paused = s.paused;
+                options.audio_track = Some(s.audio_track);
+                options.subtitle_track = Some(s.subtitle_track);
+                options.subtitle_delay = s.subtitle_delay;
+                options.audio_delay = s.audio_delay;
+            }
+        }
         options.stream_url = stream_url;
         options.title = title;
         let start = options.start.unwrap_or(0.0);
+        let mut transcoded = None;
         if let Some(source) = app
             .state::<crate::remote::RemoteService>()
             .player_source(&state.db, &location, start)
@@ -246,6 +320,10 @@ impl PlaybackService {
                 options.start = None;
                 options.absolute_time = true;
                 options.duration = source.duration;
+                transcoded = Some(Transcoded {
+                    location: location.clone(),
+                    start,
+                });
             }
         }
 
@@ -260,6 +338,7 @@ impl PlaybackService {
             player
                 .load(&location, options)
                 .map_err(|e| CommandError::Playback(e.to_string()))?;
+            inner.transcoded = transcoded;
             if from_queue {
                 // Same file, canonical spelling, so later lookups match.
                 if let Some(i) = inner.queue.current_index() {
@@ -351,12 +430,20 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             }
         }
         PlayerEvent::FileLoaded { location } => {
-            let title = inner
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .player
-                .as_ref()
-                .and_then(|p| p.snapshot().media_title);
+            let (title, restarted) = {
+                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                let restarted = guard.restarting.take_if(|l| *l == location).is_some()
+                    && guard
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.location == location);
+                let title = guard.player.as_ref().and_then(|p| p.snapshot().media_title);
+                (title, restarted)
+            };
+            if restarted {
+                // The same play goes on from another point.
+                return;
+            }
             let app = app.clone();
             let inner = Arc::clone(inner);
             tauri::async_runtime::spawn(async move {
@@ -384,6 +471,22 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
         } => {
             let session = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.restarting.as_deref() == Some(location.as_str()) {
+                    if reason == EndReason::Stopped {
+                        // Replaced by the same file at a seek target:
+                        // nothing ended, and the history entry carries on.
+                        return;
+                    }
+                    // The new stream failed: this play ends here.
+                    guard.restarting = None;
+                }
+                if guard
+                    .transcoded
+                    .as_ref()
+                    .is_some_and(|t| t.location == location)
+                {
+                    guard.transcoded = None;
+                }
                 let snapshot = guard.player.as_ref().map(Player::snapshot);
                 let session = guard.session.take().filter(|s| s.location == location);
                 (session, snapshot)
@@ -424,6 +527,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                                 entry.given_title(),
                                 true,
                                 true,
+                                None,
                             )
                             .await
                     {

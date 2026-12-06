@@ -554,6 +554,12 @@ fn a_stream_started_part_way_reports_film_time() {
         "the known length, not the stream's 3 s"
     );
     assert!(s.position < 6.0, "{}", s.position);
+    // How much the stream itself holds, so a seek past it can restart it.
+    assert!(
+        p.stream_length().is_some_and(|l| (l - 3.0).abs() < 0.5),
+        "{:?}",
+        p.stream_length()
+    );
 
     // The next file counts from its first frame again.
     p.load(

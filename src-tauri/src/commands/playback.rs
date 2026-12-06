@@ -62,18 +62,27 @@ pub enum PlayerCommand {
 }
 
 #[tauri::command]
-pub fn player_command(
+pub async fn player_command(
+    app: AppHandle,
     playback: State<'_, PlaybackService>,
     command: PlayerCommand,
 ) -> CommandResult<()> {
     use PlayerCommand as C;
+    // Seeks may need a new stream from a server, which is async.
+    match &command {
+        C::SeekTo { seconds } => return playback.seek(&app, *seconds).await,
+        C::SeekBy { seconds } => {
+            let position = playback.snapshot().map(|s| s.position).unwrap_or(0.0);
+            return playback.seek(&app, position + *seconds).await;
+        }
+        _ => {}
+    }
     playback.with_player(|p| match &command {
         C::Play => p.play(),
         C::Pause => p.pause(),
         C::TogglePause => p.toggle_pause(),
         C::Stop => p.stop(),
-        C::SeekTo { seconds } => p.seek_to(*seconds),
-        C::SeekBy { seconds } => p.seek_by(*seconds),
+        C::SeekTo { .. } | C::SeekBy { .. } => unreachable!("handled above"),
         C::FrameStep => p.frame_step(),
         C::FrameBackStep => p.frame_back_step(),
         C::SetVolume { volume } => p.set_volume(*volume),

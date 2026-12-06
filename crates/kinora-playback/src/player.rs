@@ -74,6 +74,10 @@ struct Pending {
 }
 
 struct Shared {
+    /// The length mpv itself reports for the current file (for a stream
+    /// still being encoded, the part encoded so far), whatever length
+    /// `LoadOptions::duration` shows instead.
+    stream_length: Mutex<Option<f64>>,
     stop: AtomicBool,
     alive: AtomicBool,
     snapshot: Mutex<PlaybackSnapshot>,
@@ -123,6 +127,7 @@ impl Player {
 
         let mpv = Arc::new(mpv);
         let shared = Arc::new(Shared {
+            stream_length: Mutex::new(None),
             stop: AtomicBool::new(false),
             alive: AtomicBool::new(true),
             snapshot: Mutex::new(PlaybackSnapshot {
@@ -161,6 +166,12 @@ impl Player {
     /// False once the mpv core has shut down; create a new player then.
     pub fn is_alive(&self) -> bool {
         self.shared.alive.load(Ordering::Acquire)
+    }
+
+    /// The length mpv reports for the current file itself; for a stream
+    /// still being encoded, how much of it exists so far.
+    pub fn stream_length(&self) -> Option<f64> {
+        *lock(&self.shared.stream_length)
     }
 
     /// The latest known state.
@@ -484,6 +495,12 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
         match events::wait(mpv, 0.05) {
             None | Some(RawEvent::Other) => {}
             Some(RawEvent::Property { name, value }) => {
+                if name == "duration" {
+                    *lock(&shared.stream_length) = match value {
+                        Value::Double(v) => Some(v),
+                        _ => None,
+                    };
+                }
                 let mut s = lock(&shared.snapshot);
                 urgent |= apply_property(&mut s, name, value);
                 if name == "duration"
