@@ -25,8 +25,10 @@ npx tauri build --bundles deb
 sudo apt install ./target/release/bundle/deb/Kinora_0.1.0_amd64.deb
 ```
 
-Kinora then appears in the application menu (or run `kinora`). The package
-is not signed, and there is no automatic update yet.
+Kinora then appears in the application menu (or run `kinora`). Every build
+of the repository also makes this package (Actions → the run → Artifacts →
+`kinora-linux-amd64-deb`); unzip it and install the `.deb` the same way. The
+package is not signed, and there is no automatic update yet.
 
 Elsewhere Kinora is built from source: the
 [README](../README.md#installing-dependencies) lists what each system needs
