@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
-import { MediaGrid } from "@/components/Media";
+import { VirtualMediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import type { ItemKind, ItemQuery, ItemSort, ItemSummary, LibraryKind } from "@/types/api";
 import { useLibraries } from "@/stores/libraries";
@@ -283,7 +283,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         )
       ) : (
         <>
-          <MediaGrid items={items} onPlay={kinds.some((k) => ["movie", "video", "track"].includes(k)) ? (i) => void play(i) : undefined} />
+          <VirtualMediaGrid items={items} onPlay={kinds.some((k) => ["movie", "video", "track"].includes(k)) ? (i) => void play(i) : undefined} />
           {items.length < total && <MorePages shown={items.length} total={total} loading={loadingMore} onMore={loadMore} />}
         </>
       )}

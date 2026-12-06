@@ -1,7 +1,7 @@
 // Artwork, cards, rows and grids for library items.
 
 import clsx from "clsx";
-import { useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Check, Disc3, Heart, Mic2, Play, TriangleAlert } from "lucide-react";
 import type { ItemSummary } from "@/types/api";
@@ -120,6 +120,104 @@ export function MediaGrid({ items, shape, onPlay, linkFor }: { items: ItemSummar
       {items.map((i) => (
         <PosterCard key={i.id} item={i} shape={s} onPlay={onPlay} linkFor={linkFor} />
       ))}
+    </div>
+  );
+}
+
+/** Rows rendered above and below the visible ones. */
+const OVERSCAN_ROWS = 4;
+
+/** The nearest scrolling ancestor (the app's `main`), or the window. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
+  }
+  return null;
+}
+
+/**
+ * A grid for long lists: the same layout as {@link MediaGrid}, but only the
+ * rows near the viewport are in the page, so a library of tens of thousands
+ * of items scrolls as lightly as a short one. Column count follows the same
+ * `auto-fill` rule; the row height is measured from a rendered card. Tabbing
+ * works because the browser scrolls the focused card into view, which
+ * renders the rows after it.
+ */
+export function VirtualMediaGrid({ items, shape, onPlay, linkFor }: { items: ItemSummary[]; shape?: ArtShape; onPlay?: (item: ItemSummary) => void; linkFor?: LinkFor }) {
+  const s = shape ?? (items[0] ? artShape(items[0].kind) : "poster");
+  const outer = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ width: 0, gapX: 20, gapY: 28, rowHeight: 0 });
+  const [view, setView] = useState({ top: 0, height: typeof window === "undefined" ? 800 : window.innerHeight });
+
+  const minWidth = parseFloat(MIN_WIDTH[s]);
+  const columns = box.width > 0 ? Math.max(1, Math.floor((box.width + box.gapX) / (minWidth + box.gapX))) : 1;
+  // Until a card is measured, guess from the artwork's shape.
+  const cardWidth = box.width > 0 ? (box.width - box.gapX * (columns - 1)) / columns : minWidth;
+  const ratio = s === "poster" ? 1.5 : s === "square" ? 1 : 9 / 16;
+  const rowHeight = box.rowHeight || cardWidth * ratio + 48;
+  const stride = rowHeight + box.gapY;
+  const rows = Math.ceil(items.length / columns);
+  const first = Math.max(0, Math.floor(view.top / stride) - OVERSCAN_ROWS);
+  const last = Math.min(rows, Math.ceil((view.top + view.height) / stride) + OVERSCAN_ROWS);
+
+  // Width and gaps of the grid, and the height of its first card.
+  useLayoutEffect(() => {
+    const el = outer.current;
+    const g = grid.current;
+    if (!el || !g) return;
+    const measure = () => {
+      const style = getComputedStyle(g);
+      const card = g.firstElementChild as HTMLElement | null;
+      const next = {
+        width: el.clientWidth,
+        gapX: parseFloat(style.columnGap) || 0,
+        gapY: parseFloat(style.rowGap) || 0,
+        rowHeight: card ? card.getBoundingClientRect().height : 0,
+      };
+      setBox((b) => (b.width === next.width && b.gapX === next.gapX && b.gapY === next.gapY && Math.abs(b.rowHeight - next.rowHeight) < 0.5 ? b : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    if (g.firstElementChild) seen.observe(g.firstElementChild);
+    return () => seen.disconnect();
+  }, [items.length > 0, first]);
+
+  // Which part of the grid the scroller shows.
+  useEffect(() => {
+    const el = outer.current;
+    if (!el) return;
+    const scroller = scrollParent(el);
+    const update = () => {
+      const top = el.getBoundingClientRect().top;
+      const viewTop = scroller ? scroller.getBoundingClientRect().top : 0;
+      const height = scroller ? scroller.clientHeight : window.innerHeight;
+      const next = { top: Math.max(0, viewTop - top), height };
+      setView((v) => (Math.abs(v.top - next.top) < 1 && v.height === next.height ? v : next));
+    };
+    update();
+    const target: HTMLElement | Window = scroller ?? window;
+    target.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      target.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
+  return (
+    <div ref={outer} style={{ height: rows > 0 ? rows * stride - box.gapY : 0, position: "relative" }}>
+      <div
+        ref={grid}
+        className="grid gap-x-5 gap-y-7"
+        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, transform: `translateY(${first * stride}px)` }}
+      >
+        {items.slice(first * columns, last * columns).map((i) => (
+          <PosterCard key={i.id} item={i} shape={s} onPlay={onPlay} linkFor={linkFor} />
+        ))}
+      </div>
     </div>
   );
 }

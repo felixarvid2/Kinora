@@ -737,15 +737,37 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
   await go("#/movies");
   await sleep(800);
   const cards = () => exec(`arguments[0](new Set([...document.querySelectorAll('main a[href^="#/item/"]')].map((a) => a.getAttribute("href"))).size)`);
+  // The grid is windowed: only the rows near the viewport are in the page,
+  // so the number of cards stays small however far it is scrolled.
+  const showing = () => exec(`arguments[0]([...document.querySelectorAll('main span')].map((e) => e.innerText).find((x) => /^Showing \\d+ of \\d+$/.test(x)) ?? "")`);
+  const shownTitles = () => exec(`arguments[0]([...document.querySelectorAll('main a[href^="#/item/"] [title]')].map((e) => e.getAttribute("title")))`);
   results.pagedHeader = await exec(`arguments[0](document.querySelector("main header, main h1")?.parentElement?.innerText ?? "")`);
-  results.pagedFirst = await cards();
+  results.pagedFirst = await showing();
+  results.pagedCards = [await cards()];
   const scrollToEnd = () => exec(`const b=[...document.querySelectorAll('main button')].find((b)=>b.innerText.trim()==="Load more"); if (b) b.scrollIntoView(); arguments[0](!!b)`);
   await scrollToEnd();
   await sleep(1500);
-  results.pagedSecond = await cards();
-  for (let i = 0; i < 3; i++) { await scrollToEnd(); await sleep(1500); }
-  results.pagedAll = await cards();
+  results.pagedSecond = await showing();
+  results.pagedCards.push(await cards());
+  for (let i = 0; i < 3; i++) { await scrollToEnd(); await sleep(1500); results.pagedCards.push(await cards()); }
   results.pagedMoreLeft = await exec(`arguments[0]([...document.querySelectorAll('main button')].some((b)=>b.innerText.trim()==="Load more"))`);
+  await exec(`const m=document.querySelector("main"); m.scrollTop = m.scrollHeight; arguments[0]()`);
+  await sleep(600);
+  const byTitle = { kinds: ["movie"], libraryIds: movieLibs, sort: "title", limit: 1 };
+  results.pagedLastTitle = (await invoke("list_items", { query: { ...byTitle, offset: results.pagedTotal - 1 } })).ok?.[0]?.title;
+  results.pagedFirstTitle = (await invoke("list_items", { query: { ...byTitle, offset: 0 } })).ok?.[0]?.title;
+  results.pagedAtEnd = await shownTitles();
+  results.pagedCards.push(await cards());
+  // Focusing the last card in the page (as Tab does) brings in the next rows.
+  await exec(`const m=document.querySelector("main"); m.scrollTop = 0; arguments[0]()`);
+  await sleep(600);
+  results.pagedAtTop = await shownTitles();
+  const lastBefore = results.pagedAtTop.at(-1);
+  await exec(`[...document.querySelectorAll('main a[href^="#/item/"]')].at(-1).focus(); arguments[0]()`);
+  await sleep(600);
+  results.pagedAfterFocus = await shownTitles();
+  results.pagedFocusKept = await exec(`arguments[0](document.activeElement?.querySelector("[title]")?.getAttribute("title") ?? "")`);
+  results.pagedFocusLast = lastBefore;
   // The same films through a Kinora server, which sends pages of 500.
   if (fs0.existsSync(SERVER_BIN_PATH)) {
     const { spawn } = await import("node:child_process");
@@ -989,7 +1011,9 @@ if (results.subReplayTracks?.filter((t) => t.external).length !== 1) fail(`the d
 if (!/not a srt subtitle/.test(results.subPageRefused ?? "") || !/not offered/.test(results.subNotOffered ?? "")) fail(`a bad subtitle was loaded: ${results.subPageRefused} / ${results.subNotOffered}`);
 if (!/\b500 matches\b/.test(results.searchCapped?.header ?? "") || results.searchCapped?.cards !== 24 || !results.searchCapped?.note.includes("The best 24 of 500")) fail(`search did not give the full count: ${JSON.stringify(results.searchCapped)}`);
 if (results.cappedPlaylistRows !== 1000 || !results.cappedPlaylistNote.includes(`first 1000 of ${results.cappedTotal} entries`)) fail(`the capped smart playlist did not say so: ${results.cappedPlaylistRows} rows, note ${JSON.stringify(results.cappedPlaylistNote)}`);
-if (!(results.pagedTotal >= 550) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== 200 || results.pagedSecond !== 400 || results.pagedAll !== results.pagedTotal || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, cards ${results.pagedFirst} → ${results.pagedSecond} → ${results.pagedAll}, more left ${results.pagedMoreLeft}`);
+if (!(results.pagedTotal >= 550) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== `Showing 200 of ${results.pagedTotal}` || results.pagedSecond !== `Showing 400 of ${results.pagedTotal}` || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, ${results.pagedFirst} → ${results.pagedSecond}, more left ${results.pagedMoreLeft}`);
+if (!results.pagedCards?.every((n) => n > 0 && n < 150) || !results.pagedAtEnd?.includes(results.pagedLastTitle) || results.pagedAtEnd?.includes(results.pagedFirstTitle) || !results.pagedAtTop?.includes(results.pagedFirstTitle)) fail(`the movie grid is not windowed: cards ${JSON.stringify(results.pagedCards)}, last ${results.pagedLastTitle} at the end ${JSON.stringify(results.pagedAtEnd?.slice(-3))}, first ${results.pagedFirstTitle} at the top ${JSON.stringify(results.pagedAtTop?.slice(0, 3))}`);
+if (results.pagedFocusKept !== results.pagedFocusLast || (results.pagedAfterFocus?.at(-1) === results.pagedFocusLast)) fail(`focusing the last card did not bring in the next rows: focus ${results.pagedFocusKept} / ${results.pagedFocusLast}, now last ${results.pagedAfterFocus?.at(-1)}`);
 for (const [page, stops] of Object.entries(results.keyboard ?? {})) {
   const real = (stops ?? []).filter(Boolean);
   if (real.length < 5) fail(`Tab reached too little on ${page}: ${JSON.stringify(stops)}`);
