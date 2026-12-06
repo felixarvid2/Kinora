@@ -60,6 +60,21 @@ pub struct Plan {
     pub scale_to: Option<u32>,
 }
 
+impl Plan {
+    /// Never encode taller than `cap`, a small server's limit (on a
+    /// Raspberry Pi, 720 keeps one stream in real time). A stream that is
+    /// copied is left as it is: copying costs the server almost nothing.
+    pub fn capped(mut self, src: &Source, cap: Option<u32>) -> Self {
+        if let Some(cap) = cap
+            && !self.copy_video
+            && self.scale_to.or(src.height).is_none_or(|h| h > cap)
+        {
+            self.scale_to = Some(cap.max(144) & !1);
+        }
+        self
+    }
+}
+
 /// Decide what to copy and what to encode.
 pub fn plan(src: &Source, req: &Request) -> Plan {
     let codec = src
@@ -500,6 +515,40 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_height_cap_limits_encoding_only() {
+        let src = |codec: &str, h| Source {
+            video_codec: Some(codec.into()),
+            height: Some(h),
+            audio_codec: Some("aac".into()),
+            ..Default::default()
+        };
+        let any = Request::default();
+        // H.264 at 1080p is copied, cap or not.
+        let h264 = src("h264", 1080);
+        let copied = plan(&h264, &any).capped(&h264, Some(720));
+        assert!(copied.copy_video && copied.scale_to.is_none());
+        // HEVC at 2160p must be encoded: at most 720 lines.
+        let hevc = src("hevc", 2160);
+        assert_eq!(
+            plan(&hevc, &any).capped(&hevc, Some(720)).scale_to,
+            Some(720)
+        );
+        // A smaller request stays smaller; a smaller source is not enlarged.
+        let small = Request {
+            max_height: Some(480),
+            ..Default::default()
+        };
+        assert_eq!(
+            plan(&hevc, &small).capped(&hevc, Some(720)).scale_to,
+            Some(480)
+        );
+        let sd = src("mpeg4", 576);
+        assert_eq!(plan(&sd, &any).capped(&sd, Some(720)).scale_to, None);
+        // Without a cap nothing changes.
+        assert_eq!(plan(&hevc, &any).capped(&hevc, None).scale_to, None);
+    }
 
     fn src(codec: &str, profile: &str, height: u32, audio: &str) -> Source {
         Source {

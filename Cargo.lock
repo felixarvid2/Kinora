@@ -3028,6 +3028,7 @@ dependencies = [
  "hyper-util",
  "kinora-core",
  "kinora-db",
+ "kinora-library",
  "kinora-media",
  "kinora-network",
  "reqwest",

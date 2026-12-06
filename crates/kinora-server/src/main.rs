@@ -7,16 +7,32 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use kinora_core::AppPaths;
 use kinora_db::Database;
-use kinora_server::{AppState, auth, check_bind};
+use kinora_server::{AppState, auth, check_bind, libraries};
 
 const USAGE: &str = "\
 Usage:
   kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan] [--allow-host NAME]...
-                [--max-transcodes N]
+                [--max-transcodes N] [--max-transcode-height LINES]
+                [--scan-every MINUTES]
   kinora-server add-user NAME [--admin] [--password-stdin]
   kinora-server set-password NAME [--password-stdin]
   kinora-server delete-user NAME
   kinora-server list-users
+  kinora-server add-library NAME --kind KIND FOLDER...
+  kinora-server remove-library NAME
+  kinora-server list-libraries
+  kinora-server scan [NAME] [--no-thumbnails]
+
+--max-transcode-height caps the picture height of streams the server has to
+encode (720 suits a Raspberry Pi); files it can send as they are, or copy
+into the stream, are not affected.
+
+Libraries (for a server that runs on its own, such as on a Raspberry Pi):
+  KIND is movies, tv, anime, music, home_videos or other. Folders must be
+  local: mount a share (for example in /etc/fstab) and add its mount point.
+  `scan` scans one library, or all of them, now; `serve --scan-every 60`
+  scans every hour while serving (and once at start). Libraries with folders
+  on shares added by the desktop app are left to the desktop app.
 
 Options for every command:
   --data-dir DIR   the Kinora data folder (default: KINORA_DATA_DIR, else the
@@ -43,6 +59,12 @@ struct Args {
     data_dir: Option<String>,
     max_transcodes: usize,
     allowed_hosts: Vec<String>,
+    /// Arguments after the command's first (more folders for add-library).
+    rest: Vec<String>,
+    kind: Option<String>,
+    scan_every: Option<u64>,
+    thumbnails: bool,
+    max_transcode_height: Option<u32>,
 }
 
 fn parse_args() -> anyhow::Result<Args> {
@@ -56,6 +78,11 @@ fn parse_args() -> anyhow::Result<Args> {
         data_dir: None,
         max_transcodes: 3,
         allowed_hosts: Vec::new(),
+        rest: Vec::new(),
+        kind: None,
+        scan_every: None,
+        thumbnails: true,
+        max_transcode_height: None,
     };
     let mut positional = Vec::new();
     let mut it = std::env::args().skip(1);
@@ -74,6 +101,26 @@ fn parse_args() -> anyhow::Result<Args> {
                     .filter(|n| (1..=32).contains(n))
                     .context("--max-transcodes needs a number from 1 to 32")?
             }
+            "--kind" => args.kind = Some(it.next().context("--kind needs a KIND")?),
+            "--scan-every" => {
+                args.scan_every = Some(
+                    it.next()
+                        .and_then(|n| n.parse().ok())
+                        .filter(|n| (1..=10_080).contains(n))
+                        .context("--scan-every needs a number of minutes from 1 to 10080")?,
+                )
+            }
+            "--no-thumbnails" => args.thumbnails = false,
+            "--max-transcode-height" => {
+                args.max_transcode_height = Some(
+                    it.next()
+                        .and_then(|n| n.parse().ok())
+                        .filter(|n| (144..=4320).contains(n))
+                        .context(
+                            "--max-transcode-height needs a number of lines from 144 to 4320",
+                        )?,
+                )
+            }
             "--admin" => args.admin = true,
             "--password-stdin" => args.password_stdin = true,
             "-h" | "--help" => {
@@ -89,7 +136,10 @@ fn parse_args() -> anyhow::Result<Args> {
         args.command = c;
     }
     args.name = positional.next();
-    if let Some(extra) = positional.next() {
+    args.rest = positional.collect();
+    if args.command != "add-library"
+        && let Some(extra) = args.rest.first()
+    {
         bail!("unexpected argument {extra}\n\n{USAGE}");
     }
     Ok(args)
@@ -122,6 +172,65 @@ async fn find_user(db: &Database, name: &str) -> anyhow::Result<kinora_db::User>
         .into_iter()
         .find(|u| u.name.eq_ignore_ascii_case(name))
         .with_context(|| format!("no user named {name:?}"))
+}
+
+/// Scan one library (by name) or all, and print or log what happened.
+/// Returns false when something went wrong.
+async fn scan_and_report(
+    db: &Database,
+    paths: &AppPaths,
+    name: Option<&str>,
+    thumbnails: bool,
+    print: bool,
+) -> bool {
+    let chosen = match name {
+        Some(n) => libraries::find_library(db, n).await.map(|l| vec![l]),
+        None => db.list_libraries().await.map_err(anyhow::Error::from),
+    };
+    let result = match chosen {
+        Ok(chosen) => libraries::scan(db, paths, &chosen, thumbnails).await,
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok((done, skipped)) => {
+            for (name, r) in &done {
+                let line = format!(
+                    "{name}: {} added, {} updated, {} unchanged, {} missing, {} unreadable ({} ms)",
+                    r.added,
+                    r.updated,
+                    r.unchanged,
+                    r.missing,
+                    r.errors.len(),
+                    r.duration_ms
+                );
+                if print {
+                    println!("{line}");
+                    for (path, error) in r.errors.iter().take(20) {
+                        println!("    {path}: {error}");
+                    }
+                } else {
+                    tracing::info!("scanned {line}");
+                }
+            }
+            for name in &skipped {
+                let line = format!("{name}: skipped, it has folders on a share");
+                if print {
+                    println!("{line}");
+                } else {
+                    tracing::info!("{line}");
+                }
+            }
+            true
+        }
+        Err(e) => {
+            if print {
+                eprintln!("error: {e:#}");
+            } else {
+                tracing::warn!(error = %e, "scan failed");
+            }
+            false
+        }
+    }
 }
 
 #[tokio::main]
@@ -166,9 +275,20 @@ async fn main() -> anyhow::Result<()> {
                     "listening on http://{local}, reachable from the local network. Traffic is not encrypted; do not forward this port to the internet."
                 );
             }
+            if let Some(minutes) = args.scan_every {
+                let (db, paths, thumbnails) = (db.clone(), paths.clone(), args.thumbnails);
+                tokio::spawn(async move {
+                    let every = std::time::Duration::from_secs(minutes * 60);
+                    loop {
+                        scan_and_report(&db, &paths, None, thumbnails, false).await;
+                        tokio::time::sleep(every).await;
+                    }
+                });
+            }
             let state = Arc::new(
                 AppState::new(db.clone(), paths, args.max_transcodes)
-                    .with_allowed_hosts(args.allowed_hosts),
+                    .with_allowed_hosts(args.allowed_hosts)
+                    .with_max_transcode_height(args.max_transcode_height),
             );
             kinora_server::serve(state, listener, async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -219,6 +339,44 @@ async fn main() -> anyhow::Result<()> {
                         "  (cannot sign in)"
                     }
                 );
+            }
+        }
+        "add-library" => {
+            let name = args.name.context("add-library needs a NAME")?;
+            let kind = args.kind.context("add-library needs --kind KIND")?;
+            let library = libraries::add_library(&db, &name, &kind, &args.rest).await?;
+            println!(
+                "created {} ({}, {} folder{}); run `kinora-server scan {:?}` or serve with --scan-every",
+                library.name,
+                library.kind.as_str(),
+                library.folders.len(),
+                if library.folders.len() == 1 { "" } else { "s" },
+                library.name
+            );
+        }
+        "remove-library" => {
+            let name = args.name.context("remove-library needs a NAME")?;
+            let library = libraries::find_library(&db, &name).await?;
+            db.delete_library(library.id).await?;
+            println!(
+                "removed {} (the files themselves are untouched)",
+                library.name
+            );
+        }
+        "list-libraries" => {
+            for l in db.list_libraries().await? {
+                println!("{:>4}  {}  ({})", l.id, l.name, l.kind.as_str());
+                for f in &l.folders {
+                    println!("        {}", f.path);
+                }
+                if !libraries::scannable(&l) {
+                    println!("        (on a share: scanned by the desktop app)");
+                }
+            }
+        }
+        "scan" => {
+            if !scan_and_report(&db, &paths, args.name.as_deref(), args.thumbnails, true).await {
+                std::process::exit(1);
             }
         }
         other => bail!("unknown command {other}\n\n{USAGE}"),

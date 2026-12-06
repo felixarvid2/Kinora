@@ -15,6 +15,7 @@
 //! - Non-administrators never see paths on the server's disk.
 
 pub mod auth;
+pub mod libraries;
 pub mod transcode;
 
 use std::collections::HashMap;
@@ -57,6 +58,8 @@ pub struct AppState {
     hashing: Arc<tokio::sync::Semaphore>,
     /// Host names accepted besides the ones [`host_allowed`] always takes.
     allowed_hosts: Vec<String>,
+    /// The tallest picture the server encodes (`--max-transcode-height`).
+    max_transcode_height: Option<u32>,
     /// What each signed-in device is playing, by session (token hash), from
     /// its progress reports.
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
@@ -105,12 +108,20 @@ impl AppState {
                     .clamp(1, 8),
             )),
             allowed_hosts: Vec::new(),
+            max_transcode_height: None,
             playing: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
     fn lock_playing(&self) -> std::sync::MutexGuard<'_, HashMap<Vec<u8>, NowPlaying>> {
         self.playing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Encode no taller than `height` lines (streams that are copied are
+    /// not affected).
+    pub fn with_max_transcode_height(mut self, height: Option<u32>) -> Self {
+        self.max_transcode_height = height;
+        self
     }
 
     /// Also accept requests that name the server `hosts`.
@@ -913,7 +924,7 @@ async fn start_transcode(
         ));
     }
     let (input, source, ticket) = local_source(&state, &s, id).await?;
-    let plan = transcode::plan(&source, &req);
+    let plan = transcode::plan(&source, &req).capped(&source, state.max_transcode_height);
     let session = state
         .transcoder
         .start(s.user.id, id, &input, &plan, &req, ticket)

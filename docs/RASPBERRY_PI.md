@@ -1,0 +1,159 @@
+# Kinora's media server on a Raspberry Pi
+
+A Raspberry Pi can hold your library and serve it to Kinora on your other
+computers. The Pi runs only `kinora-server`, with no screen and no desktop
+app. It finds and scans its libraries itself, and runs as a service that
+starts with the Pi.
+
+## What to expect
+
+- **Which Pi:** a Raspberry Pi 4 or 5 with 2 GB of memory or more, running
+  **Raspberry Pi OS (64-bit)**, Lite is enough. A Pi 3 with the 64-bit OS
+  works for files your computers can play as they are. Only 64-bit ARM
+  (`aarch64`) is built and tested; the 32-bit OS is not supported.
+- **Playing directly costs the Pi almost nothing.** When a computer can play
+  a file as it is, the Pi only sends it, at full quality.
+- **Encoding is the limit.** A lower quality (for a slow connection, or a
+  format the other computer cannot play) means encoding on the Pi's
+  processor. The service below allows one such stream at a time, at most
+  720 lines (`--max-transcodes 1 --max-transcode-height 720`). Kinora does
+  not use the Pi 4's hardware encoder yet (the Pi 5 has none).
+- **Storage:** a USB disk, or a share on a NAS mounted by the Pi (see
+  below). Avoid keeping the library on the SD card.
+
+## 1. Get `kinora-server` for the Pi
+
+There are no installers yet. Use one of these:
+
+- **From CI:** every build of the repository makes a
+  `kinora-server-linux-arm64` artifact (Actions → the run → Artifacts). It
+  is the binary; unzip it and copy it to the Pi.
+- **Build on the Pi** (takes a while on a Pi 4):
+
+  ```bash
+  sudo apt install build-essential pkg-config libssl-dev libdbus-1-dev
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+  git clone https://github.com/felixarvid2/Kinora && cd Kinora
+  cargo build --release -p kinora-server   # target/release/kinora-server
+  ```
+
+- **Cross-compile on an x86-64 Ubuntu or Debian computer:**
+
+  ```bash
+  sudo dpkg --add-architecture arm64      # then add an arm64 package source
+  sudo apt install gcc-aarch64-linux-gnu libssl-dev:arm64 libdbus-1-dev:arm64
+  rustup target add aarch64-unknown-linux-gnu
+  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+  PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig \
+    cargo build --release -p kinora-server --target aarch64-unknown-linux-gnu
+  ```
+
+  On Ubuntu, arm64 packages come from `ports.ubuntu.com`, not the usual
+  mirror.
+
+The Pi also needs ffmpeg, which reads your files and does the encoding:
+
+```bash
+sudo apt install ffmpeg
+```
+
+## 2. Make the media reachable
+
+A USB disk, mounted at the same place on every start. Find its UUID with
+`lsblk -f` and add a line to `/etc/fstab`:
+
+```
+UUID=1234-ABCD  /mnt/media  exfat  defaults,nofail,uid=0,gid=0,umask=022  0  0
+```
+
+A share on a NAS (SMB/CIFS), read-only. Put the account in a file only root
+can read:
+
+```bash
+sudo apt install cifs-utils
+sudo install -m 0600 /dev/null /etc/kinora-nas.cred
+sudoedit /etc/kinora-nas.cred     # username=… and password=… lines
+```
+
+```
+//nas.local/media  /mnt/nas  cifs  ro,credentials=/etc/kinora-nas.cred,nofail,_netdev,x-systemd.automount  0  0
+```
+
+Then run `sudo mount -a`. The server only reads your media and never
+changes it. (Unlike the desktop app, the server does not reach shares
+itself: on a Pi without a desktop there is no keychain to keep the password
+in, so the system mounts the share.)
+
+## 3. Install the service
+
+```bash
+sudo install -m 0755 kinora-server /usr/local/bin/
+sudo useradd --system --home-dir /var/lib/kinora --shell /usr/sbin/nologin kinora
+sudo install -d -o kinora -g kinora -m 0750 /var/lib/kinora
+```
+
+Every command below runs as that user, on its data folder:
+
+```bash
+alias kinora='sudo -u kinora KINORA_DATA_DIR=/var/lib/kinora kinora-server'
+kinora add-user Ada --admin            # asks for a password (8+ characters)
+kinora add-library Films --kind movies /mnt/media/Films
+kinora add-library Series --kind tv /mnt/media/Series /mnt/nas/TV
+kinora add-library Music --kind music /mnt/media/Music
+kinora scan                            # the first scan; can take a while
+```
+
+The kind is one of `movies`, `tv`, `anime`, `music`, `home_videos` and
+`other`. `list-libraries`, `remove-library NAME` and `scan NAME` manage them
+later.
+
+Then start the service, which also starts with the Pi:
+
+```bash
+sudo cp packaging/raspberry-pi/kinora-server.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now kinora-server
+systemctl status kinora-server         # "listening on http://0.0.0.0:8686"
+journalctl -u kinora-server -f         # its log
+```
+
+The service ([packaging/raspberry-pi/kinora-server.service](../packaging/raspberry-pi/kinora-server.service))
+listens on the local network, scans the libraries at start and then every
+hour (`--scan-every 60`), and limits encoding as described above. It runs as
+the `kinora` user, may write only to `/var/lib/kinora`, and sees the rest of
+the system read-only. It will not start until an administrator exists:
+`--allow-lan` is refused without one.
+
+## 4. Connect from your computers
+
+In Kinora on another computer: **Network → Kinora servers → Add server**,
+with the address `http://raspberrypi.local:8686` (or the Pi's IP address)
+and the account you made. The [user guide](USER_GUIDE.md#kinora-on-other-devices-the-media-server)
+describes what you can do from there. Add more accounts with
+`kinora add-user NAME`; each has their own progress and favourites.
+
+## Keep it on your home network
+
+The server does not use HTTPS. Do not forward port 8686 on your router, and
+do not put the Pi in the router's DMZ. To reach your library from outside,
+use a VPN to your home network (WireGuard, for instance) rather than opening
+the server to the internet.
+
+## Updating and backing up
+
+- **Update:** replace `/usr/local/bin/kinora-server` and run
+  `sudo systemctl restart kinora-server`. The database is upgraded on start.
+- **Back up** `/var/lib/kinora/library.db` (libraries, accounts, progress),
+  best with the service stopped.
+
+## What has been tested
+
+- The server, database, library and media crates, built for 64-bit ARM and
+  run under emulation (qemu), and built and tested on GitHub's 64-bit ARM
+  machines on every push.
+- The steps of section 3, as the `kinora` user: an administrator, a
+  library, the service's exact command, a scan at start, signing in and
+  streaming over the network address.
+- **Not tested yet:** a real Raspberry Pi; the service under systemd itself
+  (only `systemd-analyze verify`), so its sandbox settings have not been
+  seen working; encoding speed on a Pi.

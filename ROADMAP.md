@@ -108,7 +108,8 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] Playback sessions: what each signed-in device is playing (from its progress reports, with direct play or transcoding), for administrators (`GET /api/playing`, "Playing now" on the server's page in the app)
 - [x] Direct play with HTTP ranges, for local files and files on saved SMB/WebDAV locations (through the stream proxy); transcoding reads shares the same way
 - [x] FFmpeg HLS sessions per account: copy when the source fits (H.264/AAC within the height), else libx264/AAC scaled down; idle sessions ended; limits per account and in total
-- [ ] Hardware encoders (VAAPI, NVENC, QSV, VideoToolbox) where available
+- [ ] Hardware encoders (VAAPI, NVENC, QSV, VideoToolbox, and the Raspberry Pi 4's V4L2 encoder) where available
+- [x] Runs on its own, e.g. on a Raspberry Pi (64-bit ARM): library commands (`add-library`, `remove-library`, `list-libraries`, `scan`) and scheduled scans (`serve --scan-every`) for local and mounted folders, an encoding height cap (`--max-transcode-height`), a hardened systemd service and a guide ([docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md)); built and tested for ARM64 under qemu and in CI. Not yet tried on a real Pi
 - [x] Binds to localhost by default; LAN access only with `--allow-lan` after an admin password exists; never exposed publicly by default; header timeout, connection limits and a Host check against DNS rebinding
 - [x] The desktop app as a client of a remote server: sign-in with the token in the keychain, browsing with cached posters, direct play through a local proxy that adds the token (the player never holds it), progress back to the server
 - [x] Downloads page: offline copies of server items, resumable with HTTP ranges, played without the server, progress reported back when it is reachable
@@ -134,7 +135,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [ ] Performance with large libraries (50k+ items: virtualised grids, query plans): **started**: library grids load 200 items at a time as you scroll, with the real count (they used to stop silently at 2000 per library); a test with 50 000 films checks pages and counts (45 ms for the first page, 90 ms for the last, in a debug build); pages pick their ids first and single-library sorts use indexes; smart lists count every match and say when they are capped; library, collection and server grids are windowed (only the rows near the view are in the page, checked in the real app with 556 and 1056 films). Still open: keyset pagination for deep pages
 - [x] Backup restore from the UI (checked, then applied at the next start with the previous library kept in `backups/`); export of watch history (CSV or JSON)
 - [ ] Signed installers for Windows, macOS and Linux; auto-update (Tauri updater) with signature checks
-- [ ] CI that builds and tests on all three platforms
+- [ ] CI that builds and tests on all three platforms: **mostly done**: Linux runs everything; Windows and macOS compile the whole workspace and run the tests of every crate except playback (green since the path fixes); the media server is built and tested on 64-bit ARM. Still open: running the application itself (libmpv) on Windows and macOS
 - [ ] User documentation: **started**, [docs/USER_GUIDE.md](docs/USER_GUIDE.md) covers everyday use and installing from source, with screenshots of the sample library (`scripts/doc-screenshots.cjs`); installers and per-platform guides come with the installers
 
 ## Cross-cutting rules

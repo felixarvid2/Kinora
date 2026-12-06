@@ -75,6 +75,11 @@ struct Fixture {
 }
 
 async fn start() -> Option<Fixture> {
+    start_with(None).await
+}
+
+/// A server that encodes no taller than `cap` lines.
+async fn start_with(cap: Option<u32>) -> Option<Fixture> {
     if !have("ffmpeg") || !have("ffprobe") {
         eprintln!("skipped: ffmpeg and ffprobe are needed");
         return None;
@@ -177,7 +182,7 @@ async fn start() -> Option<Fixture> {
         .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let state = Arc::new(AppState::new(db, paths, 3));
+    let state = Arc::new(AppState::new(db, paths, 3).with_max_transcode_height(cap));
     tokio::spawn(kinora_server::serve(
         state.clone(),
         listener,
@@ -249,6 +254,34 @@ impl Fixture {
         std::fs::write(&local, &bytes).unwrap();
         (video_of(&local), text)
     }
+}
+
+#[tokio::test]
+async fn a_small_server_encodes_no_taller_than_its_cap() {
+    // As on a Raspberry Pi with --max-transcode-height 480.
+    let Some(f) = start_with(Some(480)).await else {
+        return;
+    };
+    let ada = f.token("Ada", "ada password").await;
+    // A bitrate cap forces encoding: 720 lines become 480.
+    let r = f.transcode(&ada, json!({ "maxVideoKbps": 1500 })).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let encoded: Value = r.json().await.unwrap();
+    assert_eq!(
+        encoded["plan"],
+        json!({ "copyVideo": false, "copyAudio": true, "scaleTo": 480 })
+    );
+    let playlist = encoded["playlist"].as_str().unwrap().to_string();
+    let ((height, codec), _) = f.first_segment(&ada, &playlist).await;
+    assert_eq!((height, codec.as_str()), (480, "h264"));
+    // H.264 the client can take as it is is still copied at 720.
+    let r = f.transcode(&ada, json!({})).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let copied: Value = r.json().await.unwrap();
+    assert_eq!(copied["plan"]["copyVideo"], json!(true));
+    let playlist = copied["playlist"].as_str().unwrap().to_string();
+    let ((height, _), _) = f.first_segment(&ada, &playlist).await;
+    assert_eq!(height, 720);
 }
 
 #[tokio::test]

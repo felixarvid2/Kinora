@@ -186,6 +186,11 @@ your home network and never forward its port to the internet. The last
 administrator cannot be deleted, so the server always has someone who can
 manage it. Other commands: `set-password`, `delete-user`, `list-users`.
 
+The server can also run on its own, for instance on a **Raspberry Pi** with
+a USB disk or a mounted NAS share: it then manages and scans its libraries
+itself (`add-library`, `scan`, `serve --scan-every 60`) and runs as a
+service. [RASPBERRY_PI.md](RASPBERRY_PI.md) walks through it.
+
 ## Plugins
 
 Plugins add features without changing Kinora itself. Today they can be

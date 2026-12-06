@@ -5,6 +5,9 @@ name: ci
 # check does not link libmpv) and run the tests of every crate that does not
 # need libmpv, with ffmpeg installed.
 
+# The raspberry-pi job builds and tests the media server on 64-bit ARM
+# (what Raspberry Pi OS 64-bit runs) and keeps the binary as an artifact.
+
 # Every push runs it: the repository has no `main` branch, and its default
 # branch is a working branch.
 on:
@@ -96,3 +99,30 @@ jobs:
         run: |
           cargo test --no-fail-fast -p kinora-core -p kinora-db -p kinora-media -p kinora-library \
             -p kinora-metadata -p kinora-network -p kinora-plugins -p kinora-server
+
+  raspberry-pi:
+    # 64-bit ARM Linux, as on a Raspberry Pi 3, 4 or 5 with the 64-bit OS.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Check out (SHA-256 repository)
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libdbus-1-dev libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests of the media server and what it uses
+        run: cargo test --no-fail-fast -p kinora-core -p kinora-db -p kinora-media -p kinora-library -p kinora-server
+      - run: cargo build --release -p kinora-server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinora-server-linux-arm64
+          path: target/release/kinora-server
+          retention-days: 14
