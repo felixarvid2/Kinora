@@ -2694,6 +2694,7 @@ dependencies = [
  "kinora-core",
  "kinora-db",
  "kinora-media",
+ "kinora-network",
  "reqwest",
  "rpassword",
  "serde",

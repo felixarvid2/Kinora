@@ -17,6 +17,7 @@ pub mod fs;
 pub mod kinora;
 pub mod location;
 pub mod proxy;
+pub mod shares;
 pub mod smb;
 
 pub use creds::{CredentialStore, KeyringStore, MemoryStore, new_reference};
@@ -26,6 +27,7 @@ pub use fs::NetworkFs;
 pub use kinora::{ServerClient, SignedIn};
 pub use location::SmbLocation;
 pub use proxy::{Pools, StreamProxy};
+pub use shares::{SavedShare, ShareAddr, Shares};
 pub use smb::{Entry, SmbPool, SmbSource};
 
 #[derive(Debug, thiserror::Error)]

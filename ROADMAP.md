@@ -106,7 +106,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] Accounts (Argon2id), sessions (tokens stored hashed), sign-in throttling, an admin role; per-user watch state (`Database::for_user`)
 - [x] REST API for browsing (libraries, item queries, details, continue watching, next up), progress reporting, watched and favourite flags, and images
 - [ ] Playback sessions (what each account is playing, for an admin view)
-- [x] Direct play with HTTP ranges (local files; files on network shares not yet)
+- [x] Direct play with HTTP ranges, for local files and files on saved SMB/WebDAV locations (through the stream proxy); transcoding reads shares the same way
 - [x] FFmpeg HLS sessions per account: copy when the source fits (H.264/AAC within the height), else libx264/AAC scaled down; idle sessions ended; limits per account and in total
 - [ ] Hardware encoders (VAAPI, NVENC, QSV, VideoToolbox) where available
 - [x] Binds to localhost by default; LAN access only with `--allow-lan` after an admin password exists; never exposed publicly by default

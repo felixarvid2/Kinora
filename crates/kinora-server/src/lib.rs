@@ -21,6 +21,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axum::body::Body;
 use axum::extract::{
     ConnectInfo, DefaultBodyLimit, FromRequestParts, Path as UrlPath, Query, Request, State,
 };
@@ -31,6 +32,7 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use kinora_core::AppPaths;
 use kinora_db::{Database, DbError, ItemDetail, ItemQuery, ItemSummary, PositionUpdate, User};
+use kinora_network::{CredentialStore, KeyringStore, SavedShare, Shares};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower::ServiceExt;
@@ -44,6 +46,12 @@ pub struct AppState {
     pub paths: AppPaths,
     pub throttle: Throttle,
     pub transcoder: transcode::Transcoder,
+    /// Saved network locations, connected when a file on one is first
+    /// streamed; passwords come from `credentials`.
+    shares: tokio::sync::OnceCell<Shares>,
+    credentials: Arc<dyn CredentialStore>,
+    /// Reads files on shares from the local stream proxy.
+    proxy_client: reqwest::Client,
 }
 
 impl AppState {
@@ -60,6 +68,47 @@ impl AppState {
             paths,
             throttle: Throttle::default(),
             transcoder,
+            shares: tokio::sync::OnceCell::new(),
+            credentials: Arc::new(KeyringStore),
+            proxy_client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("the HTTP client can be built"),
+        }
+    }
+
+    /// Read share passwords from `store` instead of the OS keychain.
+    pub fn with_credentials(mut self, store: Arc<dyn CredentialStore>) -> Self {
+        self.credentials = store;
+        self
+    }
+
+    /// The proxy URL of a file on a saved network location.
+    async fn share_url(&self, location: &str) -> ApiResult<String> {
+        let shares = self
+            .shares
+            .get_or_try_init(|| Shares::with_store(self.credentials.clone()))
+            .await
+            .map_err(|e| ApiError::Internal(format!("the stream proxy could not start: {e}")))?;
+        let sources = self.db.list_network_sources().await?;
+        let saved: Vec<SavedShare<'_>> = sources
+            .iter()
+            .map(|s| SavedShare {
+                id: s.id,
+                name: &s.name,
+                kind: &s.kind,
+                uri: &s.uri,
+                username: s.username.as_deref(),
+                credential_ref: s.credential_ref.as_deref(),
+            })
+            .collect();
+        match shares.stream_url(&saved, location) {
+            Ok(Some((_, url))) => Ok(url),
+            Ok(None) => Err(ApiError::Upstream(
+                "no saved network location holds this file".into(),
+            )),
+            Err(e) => Err(ApiError::Upstream(e.to_string())),
         }
     }
 }
@@ -77,7 +126,8 @@ pub enum ApiError {
     NotFound(String),
     Invalid(String),
     TooMany(u64),
-    NotImplemented(&'static str),
+    /// A network share the file is on could not be read.
+    Upstream(String),
     /// The server has no capacity for this now.
     Busy(String),
     Internal(String),
@@ -104,7 +154,7 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, m.to_string()),
             ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             ApiError::Invalid(m) => (StatusCode::BAD_REQUEST, m),
-            ApiError::NotImplemented(m) => (StatusCode::NOT_IMPLEMENTED, m.to_string()),
+            ApiError::Upstream(m) => (StatusCode::BAD_GATEWAY, m),
             ApiError::Busy(m) => (StatusCode::SERVICE_UNAVAILABLE, m),
             ApiError::TooMany(secs) => {
                 let mut r = (
@@ -528,12 +578,16 @@ async fn item_image(
 
 /// Direct play: the item's file (the user's chosen version, else the best
 /// one), with range requests.
-async fn stream_item(s: Session, UrlPath(id): UrlPath<i64>, req: Request) -> ApiResult<Response> {
+async fn stream_item(
+    State(state): State<Shared>,
+    s: Session,
+    UrlPath(id): UrlPath<i64>,
+    req: Request,
+) -> ApiResult<Response> {
     let (_, path) = s.db.playable_file(id).await?;
     if kinora_core::remote::is_remote(&path) {
-        return Err(ApiError::NotImplemented(
-            "files on network shares are not streamed by the server yet",
-        ));
+        let range = req.headers().get(header::RANGE).cloned();
+        return stream_from_share(&state, &path, range).await;
     }
     let file = PathBuf::from(&path);
     let Some(dir) = file.parent() else {
@@ -544,14 +598,67 @@ async fn stream_item(s: Session, UrlPath(id): UrlPath<i64>, req: Request) -> Api
     serve_below(dir, &file, req).await
 }
 
-/// The local file of an item's playable version and its streams.
-async fn local_source(s: &Session, id: i64) -> ApiResult<(PathBuf, transcode::Source)> {
-    let (file_id, path) = s.db.playable_file(id).await?;
-    if kinora_core::remote::is_remote(&path) {
-        return Err(ApiError::NotImplemented(
-            "files on network shares are not streamed by the server yet",
+/// Pass a request for a file on a network share through the local stream
+/// proxy, keeping its range and the proxy's answer headers.
+async fn stream_from_share(
+    state: &AppState,
+    location: &str,
+    range: Option<HeaderValue>,
+) -> ApiResult<Response> {
+    let url = state.share_url(location).await?;
+    let mut upstream = state.proxy_client.get(&url);
+    if let Some(range) = range {
+        upstream = upstream.header(header::RANGE, range);
+    }
+    let answer = upstream
+        .send()
+        .await
+        .map_err(|e| ApiError::Upstream(e.without_url().to_string()))?;
+    let status = answer.status();
+    if status == StatusCode::NOT_FOUND {
+        return Err(ApiError::NotFound("file not found on the share".into()));
+    }
+    if status == StatusCode::FORBIDDEN {
+        // What the proxy answers when the share refuses the saved login.
+        return Err(ApiError::Upstream(
+            "the share refused the saved user name or password, or this file".into(),
         ));
     }
+    if !(status.is_success() || status == StatusCode::RANGE_NOT_SATISFIABLE) {
+        return Err(ApiError::Upstream(format!("the share answered {status}")));
+    }
+    let mut response = Response::builder().status(status);
+    for name in [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        header::CONTENT_RANGE,
+        header::ACCEPT_RANGES,
+        header::LAST_MODIFIED,
+    ] {
+        if let Some(v) = answer.headers().get(&name) {
+            response = response.header(name, v.clone());
+        }
+    }
+    response
+        .body(Body::from_stream(answer.bytes_stream()))
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+/// The local file of an item's playable version and its streams.
+/// A file on a share is read through the local stream proxy.
+async fn local_source(
+    state: &AppState,
+    s: &Session,
+    id: i64,
+) -> ApiResult<(PathBuf, transcode::Source)> {
+    let (file_id, path) = s.db.playable_file(id).await?;
+    let input = if kinora_core::remote::is_remote(&path) {
+        state.share_url(&path).await?
+    } else if std::path::Path::new(&path).is_file() {
+        path
+    } else {
+        return Err(ApiError::NotFound("the file is missing".into()));
+    };
     let detail = s.db.item_detail(id).await?;
     let streams = detail
         .files
@@ -562,7 +669,7 @@ async fn local_source(s: &Session, id: i64) -> ApiResult<(PathBuf, transcode::So
     let video = streams.iter().find(|st| st.kind == "video");
     let audio = streams.iter().find(|st| st.kind == "audio");
     Ok((
-        PathBuf::from(path),
+        PathBuf::from(input),
         transcode::Source {
             video_codec: video.and_then(|v| v.codec.clone()),
             video_profile: video.and_then(|v| v.profile.clone()),
@@ -598,10 +705,7 @@ async fn start_transcode(
     if req.max_height.is_some_and(|h| h < 144) {
         return Err(ApiError::Invalid("maxHeight is at least 144".into()));
     }
-    let (input, source) = local_source(&s, id).await?;
-    if !input.is_file() {
-        return Err(ApiError::NotFound("the file is missing".into()));
-    }
+    let (input, source) = local_source(&state, &s, id).await?;
     let plan = transcode::plan(&source, &req);
     let session = state
         .transcoder

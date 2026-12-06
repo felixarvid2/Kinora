@@ -249,6 +249,10 @@ impl Transcoder {
         let log = std::fs::File::create(dir.join("ffmpeg.log"))?;
         let child = tokio::process::Command::new(&self.ffmpeg)
             .args(ffmpeg_args(input, &dir, plan, req))
+            // A file on a share is read from the local stream proxy, which
+            // a system HTTP proxy must not intercept.
+            .env("no_proxy", "127.0.0.1,localhost")
+            .env("NO_PROXY", "127.0.0.1,localhost")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(log))

@@ -10,8 +10,8 @@ use kinora_core::MediaKind;
 use kinora_core::remote::{RemoteFs, is_remote};
 use kinora_db::{Database, LibraryFolder, NetworkSource};
 use kinora_network::{
-    CredentialStore, DavLocation, DavPool, DavSource, Entry, KeyringStore, NetworkError, NetworkFs,
-    Pools, SmbLocation, SmbPool, SmbSource, StreamProxy, is_dav_address, new_reference,
+    Entry, NetworkError, NetworkFs, SavedShare, ShareAddr as Addr, Shares, is_dav_address,
+    new_reference,
 };
 use serde::Serialize;
 
@@ -56,9 +56,19 @@ pub struct NetworkListing {
 }
 
 pub struct NetworkService {
-    pools: Pools,
-    proxy: Arc<StreamProxy>,
-    creds: Arc<dyn CredentialStore>,
+    shares: Shares,
+}
+
+/// The database row as the share code takes it.
+fn saved(s: &NetworkSource) -> SavedShare<'_> {
+    SavedShare {
+        id: s.id,
+        name: &s.name,
+        kind: &s.kind,
+        uri: &s.uri,
+        username: s.username.as_deref(),
+        credential_ref: s.credential_ref.as_deref(),
+    }
 }
 
 fn playable(name: &str) -> bool {
@@ -68,137 +78,11 @@ fn playable(name: &str) -> bool {
     })
 }
 
-/// An address on either kind of share.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Addr {
-    Smb(SmbLocation),
-    Dav(DavLocation),
-}
-
-impl Addr {
-    fn parse(uri: &str) -> Result<Self, NetworkError> {
-        if is_dav_address(uri) {
-            DavLocation::parse(uri).map(Addr::Dav)
-        } else {
-            SmbLocation::parse(uri).map(Addr::Smb)
-        }
-    }
-
-    /// The `network_sources.kind` for this address.
-    fn kind(&self) -> &'static str {
-        match self {
-            Addr::Smb(_) => "smb",
-            Addr::Dav(_) => "webdav",
-        }
-    }
-
-    fn uri(&self) -> String {
-        match self {
-            Addr::Smb(l) => l.uri(),
-            Addr::Dav(l) => l.uri(),
-        }
-    }
-
-    fn depth(&self) -> usize {
-        match self {
-            Addr::Smb(l) => l.path.len(),
-            Addr::Dav(l) => l.path.len(),
-        }
-    }
-
-    fn join(&self, relative: &str) -> Result<Self, NetworkError> {
-        Ok(match self {
-            Addr::Smb(l) => Addr::Smb(l.join(relative)?),
-            Addr::Dav(l) => Addr::Dav(l.join(relative)?),
-        })
-    }
-
-    fn relative(&self, other: &Addr) -> Option<String> {
-        match (self, other) {
-            (Addr::Smb(a), Addr::Smb(b)) => a.relative(b),
-            (Addr::Dav(a), Addr::Dav(b)) => a.relative(b),
-            _ => None,
-        }
-    }
-}
-
 impl NetworkService {
     /// Start the streaming proxy. Sources are connected when first used.
     pub async fn start() -> std::io::Result<Self> {
-        Self::with_store(Arc::new(KeyringStore)).await
-    }
-
-    pub async fn with_store(creds: Arc<dyn CredentialStore>) -> std::io::Result<Self> {
-        let pools = Pools {
-            smb: Arc::new(SmbPool::new()),
-            dav: Arc::new(DavPool::new()),
-        };
-        let proxy = StreamProxy::start(pools.clone()).await?;
         Ok(Self {
-            pools,
-            proxy,
-            creds,
-        })
-    }
-
-    async fn connect_test(
-        &self,
-        addr: &Addr,
-        username: &str,
-        password: &str,
-    ) -> CommandResult<usize> {
-        Ok(match addr {
-            Addr::Smb(l) => {
-                SmbPool::test(&SmbSource {
-                    location: l.clone(),
-                    username: username.into(),
-                    password: password.into(),
-                })
-                .await?
-            }
-            Addr::Dav(l) => {
-                self.pools
-                    .dav
-                    .test(&DavSource {
-                        location: l.clone(),
-                        username: username.into(),
-                        password: password.into(),
-                    })
-                    .await?
-            }
-        })
-    }
-
-    fn register(&self, id: i64, addr: Addr, username: &str, password: &str) {
-        match addr {
-            Addr::Smb(location) => self.pools.smb.register(
-                id,
-                SmbSource {
-                    location,
-                    username: username.into(),
-                    password: password.into(),
-                },
-            ),
-            Addr::Dav(location) => self.pools.dav.register(
-                id,
-                DavSource {
-                    location,
-                    username: username.into(),
-                    password: password.into(),
-                },
-            ),
-        }
-    }
-
-    fn is_registered(&self, id: i64) -> bool {
-        self.pools.smb.is_registered(id) || self.pools.dav.is_registered(id)
-    }
-
-    async fn list(&self, id: i64, relative: &str) -> CommandResult<Vec<Entry>> {
-        Ok(if self.pools.dav.is_registered(id) {
-            self.pools.dav.list(id, relative).await?
-        } else {
-            self.pools.smb.list(id, relative).await?
+            shares: Shares::start().await?,
         })
     }
 
@@ -211,8 +95,10 @@ impl NetworkService {
         password: Option<&str>,
     ) -> CommandResult<usize> {
         let addr = Addr::parse(uri)?;
-        self.connect_test(&addr, username.unwrap_or("").trim(), password.unwrap_or(""))
-            .await
+        Ok(self
+            .shares
+            .test(&addr, username.unwrap_or("").trim(), password.unwrap_or(""))
+            .await?)
     }
 
     /// Check the details, then save the location and its password.
@@ -232,12 +118,12 @@ impl NetworkService {
                 "a network location needs a name".into(),
             ));
         }
-        self.connect_test(&addr, username, password).await?;
+        self.shares.test(&addr, username, password).await?;
         let reference = if password.is_empty() {
             None
         } else {
             let r = new_reference();
-            self.creds.set(&r, password)?;
+            self.shares.creds.set(&r, password)?;
             Some(r)
         };
         let user = (!username.is_empty()).then_some(username);
@@ -248,12 +134,12 @@ impl NetworkService {
             Ok(s) => s,
             Err(e) => {
                 if let Some(r) = &reference {
-                    let _ = self.creds.delete(r);
+                    let _ = self.shares.creds.delete(r);
                 }
                 return Err(e.into());
             }
         };
-        self.register(saved.id, addr, username, password);
+        self.shares.register(saved.id, addr, username, password);
         tracing::info!(id = saved.id, uri = %saved.uri, kind = %saved.kind, "network location added");
         Ok(saved)
     }
@@ -261,10 +147,9 @@ impl NetworkService {
     /// Delete the location and its keychain entry.
     pub async fn remove(&self, db: &Database, id: i64) -> CommandResult<()> {
         let removed = db.remove_network_source(id).await?;
-        self.pools.smb.forget(id);
-        self.pools.dav.forget(id);
+        self.shares.forget(id);
         if let Some(r) = removed.credential_ref
-            && let Err(e) = self.creds.delete(&r)
+            && let Err(e) = self.shares.creds.delete(&r)
         {
             tracing::warn!(id, error = %e, "could not delete a keychain entry");
         }
@@ -274,27 +159,9 @@ impl NetworkService {
     /// Make sure a pool knows the source, reading its password from the
     /// keychain the first time.
     async fn ensure(&self, db: &Database, id: i64) -> CommandResult<NetworkSource> {
-        let saved = db.get_network_source(id).await?;
-        if saved.kind != "smb" && saved.kind != "webdav" {
-            return Err(CommandError::Invalid(format!(
-                "{} locations are not supported yet",
-                saved.kind
-            )));
-        }
-        if !self.is_registered(id) {
-            let password = match &saved.credential_ref {
-                Some(r) => self.creds.get(r)?.ok_or_else(|| {
-                    CommandError::Invalid(format!(
-                        "the password for {} is missing from the system keychain; remove the location and add it again",
-                        saved.name
-                    ))
-                })?,
-                None => String::new(),
-            };
-            let addr = Addr::parse(&saved.uri)?;
-            self.register(id, addr, saved.username.as_deref().unwrap_or(""), &password);
-        }
-        Ok(saved)
+        let source = db.get_network_source(id).await?;
+        self.shares.connect(&saved(&source))?;
+        Ok(source)
     }
 
     /// The folder `path` below source `id`.
@@ -309,6 +176,7 @@ impl NetworkService {
         let here = base.join(path)?;
         let path = base.relative(&here).unwrap_or_default();
         let entries = self
+            .shares
             .list(id, &path)
             .await?
             .into_iter()
@@ -332,18 +200,9 @@ impl NetworkService {
     /// The saved source that contains `target` (the deepest one when
     /// several do) and the path below it.
     async fn covering(&self, db: &Database, target: &Addr) -> CommandResult<Option<(i64, String)>> {
-        Ok(db
-            .list_network_sources()
-            .await?
-            .into_iter()
-            .filter(|s| s.kind == target.kind())
-            .filter_map(|s| {
-                let base = Addr::parse(&s.uri).ok()?;
-                let relative = base.relative(target)?;
-                Some((base.depth(), s.id, relative))
-            })
-            .max_by_key(|(len, id, _)| (*len, -*id))
-            .map(|(_, id, rel)| (id, rel)))
+        let sources = db.list_network_sources().await?;
+        let list: Vec<SavedShare<'_>> = sources.iter().map(saved).collect();
+        Ok(Shares::covering(&list, target))
     }
 
     /// Check a share folder before it is added to a library: it must lie in
@@ -357,7 +216,7 @@ impl NetworkService {
             )));
         };
         self.ensure(db, id).await?;
-        self.list(id, &relative).await?;
+        self.shares.list(id, &relative).await?;
         Ok(target.uri())
     }
 
@@ -390,7 +249,10 @@ impl NetworkService {
             }
         }
         any.then(|| {
-            Arc::new(NetworkFs::new(self.pools.clone(), self.proxy.clone())) as Arc<dyn RemoteFs>
+            Arc::new(NetworkFs::new(
+                self.shares.pools.clone(),
+                self.shares.proxy.clone(),
+            )) as Arc<dyn RemoteFs>
         })
     }
 
@@ -422,27 +284,13 @@ impl NetworkService {
             return Ok((location.to_string(), None));
         };
         self.ensure(db, id).await?;
-        Ok((target.uri(), Some(self.proxy.url(id, &relative))))
+        Ok((target.uri(), Some(self.shares.proxy.url(id, &relative))))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn addresses_of_both_kinds() {
-        let smb = Addr::parse("smb://nas/media").unwrap();
-        let dav = Addr::parse("https://nas/dav").unwrap();
-        assert_eq!((smb.kind(), dav.kind()), ("smb", "webdav"));
-        let film = dav.join("Movies/Heat (1995).mkv").unwrap();
-        assert_eq!(film.uri(), "https://nas/dav/Movies/Heat (1995).mkv");
-        assert_eq!(
-            dav.relative(&film).as_deref(),
-            Some("Movies/Heat (1995).mkv")
-        );
-        assert_eq!(smb.relative(&film), None);
-    }
 
     #[test]
     fn playable_by_extension() {

@@ -441,7 +441,8 @@ try {
       results.serverHash = await exec(`arguments[0](location.hash)`);
       for (let i = 0; i < 30; i++) {
         results.serverText = await text();
-        if (/Harbour Lights/.test(results.serverText)) break;
+        // The Network page's recent streams also name the film: wait for the server page.
+        if (/signed in as e2e[\s\S]*Harbour Lights/.test(results.serverText)) break;
         await sleep(400);
       }
       await sleep(800);
