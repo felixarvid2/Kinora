@@ -99,6 +99,11 @@ jobs:
         run: |
           cargo test --no-fail-fast -p kinora-core -p kinora-db -p kinora-media -p kinora-library \
             -p kinora-metadata -p kinora-network -p kinora-plugins -p kinora-server
+      - name: Hardware video encoder (VideoToolbox)
+        if: runner.os == 'macOS'
+        env:
+          KINORA_TEST_HW_ENCODER: videotoolbox
+        run: cargo test -p kinora-server --test transcode -- --nocapture hardware
 
   raspberry-pi:
     # 64-bit ARM Linux, as on a Raspberry Pi 3, 4 or 5 with the 64-bit OS.

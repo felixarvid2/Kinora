@@ -7,12 +7,12 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use kinora_core::AppPaths;
 use kinora_db::Database;
-use kinora_server::{AppState, auth, check_bind, libraries};
+use kinora_server::{AppState, auth, check_bind, hwenc, libraries};
 
 const USAGE: &str = "\
 Usage:
   kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan] [--allow-host NAME]...
-                [--max-transcodes N] [--max-transcode-height LINES]
+                [--max-transcodes N] [--max-transcode-height LINES] [--hw-encoder KIND]
                 [--scan-every MINUTES [--match]] [--language TAG]
   kinora-server add-user NAME [--admin] [--password-stdin]
   kinora-server set-password NAME [--password-stdin]
@@ -27,6 +27,14 @@ Usage:
 --max-transcode-height caps the picture height of streams the server has to
 encode (720 suits a Raspberry Pi); files it can send as they are, or copy
 into the stream, are not affected.
+
+--hw-encoder encodes with the graphics hardware instead of the processor:
+auto (try what this system may have), vaapi (Intel and AMD on Linux; or
+vaapi:/dev/dri/renderDN for another device), v4l2m2m (Raspberry Pi 4),
+nvenc (NVIDIA), qsv (Intel Quick Sync), videotoolbox (Mac), or none (the
+default: libx264). The server tries the encoder once at start and uses
+libx264 when it fails, and also falls back to libx264 if it later fails a
+stream.
 
 Libraries (for a server that runs on its own, such as on a Raspberry Pi):
   KIND is movies, tv, anime, music, home_videos or other. Folders must be
@@ -74,6 +82,7 @@ struct Args {
     match_after_scan: bool,
     retry: bool,
     language: String,
+    hw_encoder: hwenc::Choice,
 }
 
 fn parse_args() -> anyhow::Result<Args> {
@@ -95,6 +104,7 @@ fn parse_args() -> anyhow::Result<Args> {
         match_after_scan: false,
         retry: false,
         language: "en-US".into(),
+        hw_encoder: hwenc::Choice::None,
     };
     let mut positional = Vec::new();
     let mut it = std::env::args().skip(1);
@@ -144,6 +154,12 @@ fn parse_args() -> anyhow::Result<Args> {
                             "--max-transcode-height needs a number of lines from 144 to 4320",
                         )?,
                 )
+            }
+            "--hw-encoder" => {
+                args.hw_encoder = it.next().and_then(|k| hwenc::Choice::parse(&k)).context(
+                    "--hw-encoder needs auto, none, vaapi, vaapi:/dev/dri/renderDN, v4l2m2m, \
+                     nvenc, qsv or videotoolbox",
+                )?
             }
             "--admin" => args.admin = true,
             "--password-stdin" => args.password_stdin = true,
@@ -375,10 +391,21 @@ async fn main() -> anyhow::Result<()> {
                     }
                 });
             }
+            let ffmpeg = kinora_media::tool_path("ffmpeg");
+            let (encoder, notes) = hwenc::choose(&ffmpeg, &args.hw_encoder).await;
+            for note in &notes {
+                tracing::warn!("hardware encoder not used: {note}");
+            }
+            if encoder.is_hardware() {
+                tracing::info!("encoding video with {} (hardware)", encoder.codec());
+            } else if args.hw_encoder != hwenc::Choice::None {
+                tracing::info!("no hardware encoder works here; encoding video with libx264");
+            }
             let state = Arc::new(
                 AppState::new(db.clone(), paths, args.max_transcodes)
                     .with_allowed_hosts(args.allowed_hosts)
-                    .with_max_transcode_height(args.max_transcode_height),
+                    .with_max_transcode_height(args.max_transcode_height)
+                    .with_video_encoder(encoder),
             );
             kinora_server::serve(state, listener, async {
                 let _ = tokio::signal::ctrl_c().await;

@@ -3,8 +3,9 @@
 //! and the server hands them out to the account that started the session.
 //!
 //! - Video is copied when it is already H.264 (8-bit) within the requested
-//!   height and bitrate, otherwise encoded with libx264 (`veryfast`), scaled
-//!   down to the requested height. Audio is copied when it is AAC or MP3,
+//!   height and bitrate, otherwise encoded with libx264 (`veryfast`) or the
+//!   hardware encoder chosen at start (see [`crate::hwenc`]), scaled down
+//!   to the requested height. Audio is copied when it is AAC or MP3,
 //!   otherwise encoded to stereo AAC. Subtitles are not carried (yet).
 //! - A session ends when its owner deletes it, when nobody has fetched from
 //!   it for [`IDLE`], or when the server stops (ffmpeg is killed with it).
@@ -16,10 +17,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+
+use crate::hwenc::Encoder;
 
 pub const IDLE: Duration = Duration::from_secs(5 * 60);
 pub const PER_USER: usize = 2;
@@ -163,6 +166,7 @@ pub fn ffmpeg_args(
     plan: &Plan,
     req: &Request,
     formats: Option<&str>,
+    encoder: &Encoder,
 ) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
         .map(String::from)
@@ -178,6 +182,9 @@ pub fn ffmpeg_args(
     if let Some(formats) = formats {
         a.extend(["-format_whitelist".into(), formats.to_string()]);
     }
+    if !plan.copy_video {
+        a.extend(encoder.input_args());
+    }
     if req.start > 0.0 {
         a.extend(["-ss".into(), format!("{:.3}", req.start)]);
     }
@@ -190,21 +197,7 @@ pub fn ffmpeg_args(
     if plan.copy_video {
         a.extend(["-c:v", "copy"].map(String::from));
     } else {
-        a.extend(
-            [
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "23",
-                "-pix_fmt",
-                "yuv420p",
-                "-profile:v",
-                "high",
-            ]
-            .map(String::from),
-        );
+        a.extend(encoder.video_args(plan.scale_to, req.max_video_kbps));
         // A keyframe at every segment boundary, so segments start cleanly.
         a.extend([
             "-force_key_frames".into(),
@@ -213,18 +206,6 @@ pub fn ffmpeg_args(
                 req.start.max(0.0)
             ),
         ]);
-        if let Some(kbps) = req.max_video_kbps {
-            a.extend([
-                "-maxrate".into(),
-                format!("{kbps}k"),
-                "-bufsize".into(),
-                format!("{}k", kbps.saturating_mul(2)),
-            ]);
-        }
-        if let Some(h) = plan.scale_to {
-            // Never larger than the source, whose height may be unknown.
-            a.extend(["-vf".into(), format!("scale=-2:'trunc(min({h},ih)/2)*2'")]);
-        }
     }
     if plan.copy_audio {
         a.extend(["-c:a", "copy"].map(String::from));
@@ -276,7 +257,7 @@ struct Job {
     child: tokio::process::Child,
     last_access: Instant,
     /// Keeps the URL of a file on a share working while ffmpeg reads it.
-    _ticket: Option<kinora_network::Ticket>,
+    _ticket: Option<Arc<kinora_network::Ticket>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -298,6 +279,9 @@ pub struct Transcoder {
     formats: std::sync::OnceLock<Option<String>>,
     max_jobs: usize,
     jobs: Mutex<HashMap<String, Job>>,
+    /// The video encoder; back to libx264 for good after a hardware
+    /// encoder fails a stream.
+    encoder: Mutex<Encoder>,
 }
 
 fn new_id() -> String {
@@ -317,7 +301,26 @@ impl Transcoder {
             formats: std::sync::OnceLock::new(),
             max_jobs: max_jobs.max(1),
             jobs: Mutex::new(HashMap::new()),
+            encoder: Mutex::new(Encoder::Software),
         }
+    }
+
+    /// Encode video with `encoder` (chosen by [`crate::hwenc::choose`]).
+    pub fn set_encoder(&self, encoder: Encoder) {
+        *self.encoder.lock().unwrap_or_else(|e| e.into_inner()) = encoder;
+    }
+
+    /// The video encoder in use.
+    pub fn encoder(&self) -> Encoder {
+        self.encoder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The ffmpeg this server runs.
+    pub fn ffmpeg(&self) -> &Path {
+        &self.ffmpeg
     }
 
     /// Sessions one account may hold: [`PER_USER`], but always leaving one
@@ -336,7 +339,8 @@ impl Transcoder {
     }
 
     /// Start ffmpeg and wait until the first segment is listed. Returns the
-    /// session id.
+    /// session id. When a hardware encoder fails, the session is started
+    /// again with libx264, which the server then keeps to.
     pub async fn start(
         &self,
         user_id: i64,
@@ -345,6 +349,49 @@ impl Transcoder {
         plan: &Plan,
         req: &Request,
         ticket: Option<kinora_network::Ticket>,
+    ) -> Result<String, TranscodeError> {
+        let encoder = self.encoder();
+        let ticket = ticket.map(Arc::new);
+        if plan.copy_video || !encoder.is_hardware() {
+            return self
+                .run(user_id, item_id, input, plan, req, ticket, &encoder)
+                .await;
+        }
+        match self
+            .run(user_id, item_id, input, plan, req, ticket.clone(), &encoder)
+            .await
+        {
+            Err(TranscodeError::Failed(why)) => {
+                tracing::warn!(
+                    "{} failed a stream ({why}); encoding with libx264 from now on",
+                    encoder.codec()
+                );
+                self.set_encoder(Encoder::Software);
+                self.run(
+                    user_id,
+                    item_id,
+                    input,
+                    plan,
+                    req,
+                    ticket,
+                    &Encoder::Software,
+                )
+                .await
+            }
+            other => other,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run(
+        &self,
+        user_id: i64,
+        item_id: i64,
+        input: &Path,
+        plan: &Plan,
+        req: &Request,
+        ticket: Option<Arc<kinora_network::Ticket>>,
+        encoder: &Encoder,
     ) -> Result<String, TranscodeError> {
         let id = new_id();
         let dir = self.root.join(&id);
@@ -365,6 +412,7 @@ impl Transcoder {
                 self.formats
                     .get_or_init(|| demuxer_list(&self.ffmpeg))
                     .as_deref(),
+                encoder,
             ))
             // A file on a share is read from the local stream proxy, which
             // a system HTTP proxy must not intercept.
@@ -627,6 +675,7 @@ mod tests {
             &p,
             &req,
             None,
+            &Encoder::Software,
         )
         .join(" ");
         assert!(a.contains("-ss 12.500 -copyts -i /m/Heat.mkv"), "{a}");
@@ -655,8 +704,11 @@ mod tests {
             },
             &Request::default(),
             Some("matroska,mov"),
+            &Encoder::Vaapi("/dev/dri/renderD128".into()),
         )
         .join(" ");
+        // Copying needs no encoder, nor its device.
+        assert!(!copy.contains("vaapi"), "{copy}");
         assert!(
             copy.contains("-c:v copy") && copy.contains("-c:a copy") && !copy.contains("-ss"),
             "{copy}"
@@ -673,9 +725,26 @@ mod tests {
             &Plan::default(),
             &Request::default(),
             None,
+            &Encoder::Software,
         )
         .join(" ");
         assert!(share.contains("-protocol_whitelist http,tcp"), "{share}");
+        let hw = ffmpeg_args(
+            Path::new("/m/Heat.mkv"),
+            Path::new("/t"),
+            &p,
+            &req,
+            None,
+            &Encoder::Vaapi("/dev/dri/renderD128".into()),
+        )
+        .join(" ");
+        assert!(
+            hw.contains("-vaapi_device /dev/dri/renderD128 -ss 12.500 -copyts -i /m/Heat.mkv")
+                && hw.contains("-c:v h264_vaapi")
+                && hw.contains("format=nv12,hwupload")
+                && hw.contains("expr:gte(t,12.500+n_forced*4)"),
+            "{hw}"
+        );
     }
 
     #[test]

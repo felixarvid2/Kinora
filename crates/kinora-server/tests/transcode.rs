@@ -488,3 +488,88 @@ async fn a_playlist_file_cannot_make_ffmpeg_fetch_elsewhere() {
         "ffmpeg fetched another host"
     );
 }
+
+#[tokio::test]
+async fn a_failing_hardware_encoder_falls_back_to_libx264() {
+    use kinora_server::hwenc::Encoder;
+    let Some(f) = start().await else { return };
+    // As when the trial passed but the device then fails (or vanishes).
+    f.state
+        .transcoder
+        .set_encoder(Encoder::Vaapi("/nonexistent/renderD128".into()));
+    let ada = f.token("Ada", "ada password").await;
+    let r = f.transcode(&ada, json!({ "maxHeight": 360 })).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let body: Value = r.json().await.unwrap();
+    assert_eq!(body["plan"]["copyVideo"], json!(false));
+    let playlist = body["playlist"].as_str().unwrap().to_string();
+    let ((height, codec), _) = f.first_segment(&ada, &playlist).await;
+    assert_eq!((height, codec.as_str()), (360, "h264"));
+    // And the server keeps to libx264.
+    assert_eq!(f.state.transcoder.encoder(), Encoder::Software);
+}
+
+#[tokio::test]
+async fn hardware_encoders_are_used_only_after_a_trial() {
+    use kinora_server::hwenc::{self, Choice, Encoder};
+    if !have("ffmpeg") {
+        eprintln!("skipped: ffmpeg is needed");
+        return;
+    }
+    let ffmpeg = Path::new("ffmpeg");
+    hwenc::trial(ffmpeg, &Encoder::Software)
+        .await
+        .expect("libx264 passes the trial");
+    let missing = Encoder::Vaapi("/nonexistent/renderD128".into());
+    assert!(hwenc::trial(ffmpeg, &missing).await.is_err());
+    assert_eq!(
+        hwenc::choose(ffmpeg, &Choice::Only(missing)).await.0,
+        Encoder::Software
+    );
+    assert_eq!(
+        hwenc::choose(ffmpeg, &Choice::None).await,
+        (Encoder::Software, Vec::new())
+    );
+    // Whatever `auto` picks on this machine has passed the trial, and
+    // every hardware encoder it passed over says why.
+    let (picked, notes) = hwenc::choose(ffmpeg, &Choice::Auto).await;
+    eprintln!("auto picked {} ({notes:?})", picked.codec());
+    assert!(hwenc::trial(ffmpeg, &picked).await.is_ok());
+    if !picked.is_hardware() {
+        assert!(notes.iter().all(|n| n.contains(": ")), "{notes:?}");
+    }
+}
+
+/// A real hardware encoder, on a machine that has one: set
+/// KINORA_TEST_HW_ENCODER to what `--hw-encoder` takes (videotoolbox on a
+/// Mac, vaapi on Linux with Intel or AMD graphics, v4l2m2m on a Raspberry
+/// Pi 4). It must pass the trial and make a stream without falling back.
+#[tokio::test]
+async fn a_hardware_encoder_makes_a_stream() {
+    use kinora_server::hwenc::{self, Choice};
+    let Ok(kind) = std::env::var("KINORA_TEST_HW_ENCODER") else {
+        eprintln!("skipped: set KINORA_TEST_HW_ENCODER to test a hardware encoder");
+        return;
+    };
+    let choice = Choice::parse(&kind).expect("a --hw-encoder value");
+    let Some(f) = start().await else { return };
+    let (encoder, notes) = hwenc::choose(f.state.transcoder.ffmpeg(), &choice).await;
+    assert!(encoder.is_hardware(), "{kind} was not usable: {notes:?}");
+    f.state.transcoder.set_encoder(encoder.clone());
+    let ada = f.token("Ada", "ada password").await;
+    let r = f
+        .transcode(&ada, json!({ "maxHeight": 360, "maxVideoKbps": 1200 }))
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let body: Value = r.json().await.unwrap();
+    assert_eq!(body["plan"]["copyVideo"], json!(false));
+    let playlist = body["playlist"].as_str().unwrap().to_string();
+    let ((height, codec), _) = f.first_segment(&ada, &playlist).await;
+    assert_eq!((height, codec.as_str()), (360, "h264"));
+    assert_eq!(
+        f.state.transcoder.encoder(),
+        encoder,
+        "it fell back to libx264"
+    );
+    eprintln!("{} made a 360-line H.264 stream", encoder.codec());
+}

@@ -215,6 +215,12 @@ async fn a_server_on_its_own_manages_and_scans_its_libraries() {
         "{}",
         text(&lone)
     );
+    let encoder = server(&data, &["serve", "--hw-encoder", "x264"]);
+    assert!(
+        !encoder.status.success() && text(&encoder).contains("--hw-encoder needs auto"),
+        "{}",
+        text(&encoder)
+    );
     let tag = server(&data, &["match", "--language", "en US"]);
     assert!(
         !tag.status.success() && text(&tag).contains("language tag"),

@@ -15,6 +15,7 @@
 //! - Non-administrators never see paths on the server's disk.
 
 pub mod auth;
+pub mod hwenc;
 pub mod libraries;
 pub mod transcode;
 
@@ -115,6 +116,12 @@ impl AppState {
 
     fn lock_playing(&self) -> std::sync::MutexGuard<'_, HashMap<Vec<u8>, NowPlaying>> {
         self.playing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Encode video with `encoder` (see [`hwenc::choose`]).
+    pub fn with_video_encoder(self, encoder: hwenc::Encoder) -> Self {
+        self.transcoder.set_encoder(encoder);
+        self
     }
 
     /// Encode no taller than `height` lines (streams that are copied are
