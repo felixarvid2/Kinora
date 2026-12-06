@@ -27,7 +27,9 @@ Nothing, except what the `host` interface offers:
   granted** (`api.example.org`, or `host:port` for a port other than 80 and
   443). URLs with a user name or password are refused, redirects are not
   followed (you get the 3xx response), bodies are limited to 4 MiB, a call
-  may make at most 20 requests, and each request times out after 15 s.
+  may make at most 20 requests (refused ones count), and each request times
+  out after 15 s. A host name must resolve to a public address; requests
+  never go through a proxy.
 
 There is no WASI: no files, no clock, no environment variables, no random
 numbers, no sockets. A component that imports anything Kinora does not
@@ -35,15 +37,18 @@ offer (a build for `wasm32-wasip2` that uses `std::fs`, for instance) is
 refused when it is installed.
 
 Each call runs in a new instance, so nothing is kept between calls. A call
-has a fuel budget (roughly two billion WebAssembly instructions) and 64 MiB
-of memory; running out of either, or panicking, ends that call with an error
-and nothing else. "Fix match" waits at most 30 s for a plugin.
+has a fuel budget (roughly two billion WebAssembly instructions), one linear
+memory of at most 64 MiB and 30 s of wall-clock time. It may write 500 log
+lines (256 KiB in all) and pass the host at most 1 MiB at a time. Going past
+any of these, or panicking, ends that call with an error and nothing else.
+"Fix match" waits at most 30 s for a plugin.
 
 Kinora tidies what a plugin returns: at most 50 candidates, text cut to a
 reasonable length and stripped of control characters, years outside
 1800–3000 dropped, and a poster URL kept only when it is on a host granted
-to the plugin (Kinora downloads the poster, so it must not fetch from hosts
-the user did not allow).
+to the plugin. Kinora downloads the poster of a match with the plugin's own
+permissions: from a granted host, no redirects, at most 20 MiB, and it must
+be an image.
 
 ## The manifest
 

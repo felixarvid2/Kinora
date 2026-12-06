@@ -1,5 +1,7 @@
 //! Compiling plugins and calling them in a sandbox.
 
+use std::io::Read;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +15,10 @@ use crate::{PluginError, Result};
 wasmtime::component::bindgen!({
     path: "wit",
     world: "metadata-provider",
+    // Host functions can end the call, so a plugin that keeps calling them
+    // (logging in a loop, asking for refused URLs) is stopped instead of
+    // running outside the fuel meter.
+    imports: { default: trappable },
 });
 
 use kinora::plugin::host::{Level, Response};
@@ -20,6 +26,14 @@ use kinora::plugin::types::Candidate as WitCandidate;
 use kinora::plugin::types::{MediaKind as WitKind, SearchQuery as WitQuery};
 
 const MAX_CANDIDATES: usize = 50;
+/// The largest component Kinora compiles.
+pub const MAX_COMPONENT_BYTES: u64 = 32 << 20;
+/// How often the engine's epoch advances; call time is counted in these.
+const TICK: Duration = Duration::from_millis(100);
+/// Most bytes a plugin can hand the host in one call (a URL, a log line).
+const HOSTCALL_BYTES: usize = 1 << 20;
+const MAX_LOG_CALLS: u32 = 500;
+const MAX_LOG_BYTES: usize = 256 << 10;
 
 /// What a plugin may use in one call.
 #[derive(Debug, Clone)]
@@ -34,8 +48,11 @@ pub struct Limits {
     pub body_bytes: usize,
     /// One request's timeout.
     pub request_timeout: Duration,
-    /// After this, further requests in the same call are refused.
+    /// Wall-clock time for one call. The plugin's own code is interrupted
+    /// when it runs out; a request in flight ends at its own timeout.
     pub call_time: Duration,
+    /// Bytes of one image a plugin points at.
+    pub image_bytes: usize,
 }
 
 impl Default for Limits {
@@ -46,7 +63,8 @@ impl Default for Limits {
             requests: 20,
             body_bytes: 4 << 20,
             request_timeout: Duration::from_secs(15),
-            call_time: Duration::from_secs(60),
+            call_time: Duration::from_secs(30),
+            image_bytes: 20 << 20,
         }
     }
 }
@@ -93,7 +111,21 @@ impl PluginHost {
         let mut config = Config::new();
         config.wasm_component_model(true);
         config.consume_fuel(true);
+        config.epoch_interruption(true);
         let engine = Engine::new(&config).map_err(|e| PluginError::Load(e.to_string()))?;
+        // Advance the epoch while the engine lives, so a call that spends
+        // its wall-clock time is interrupted even where fuel lasts.
+        let weak = engine.weak();
+        std::thread::Builder::new()
+            .name("plugin-epoch".into())
+            .spawn(move || {
+                while let Some(engine) = weak.upgrade() {
+                    engine.increment_epoch();
+                    drop(engine);
+                    std::thread::sleep(TICK);
+                }
+            })
+            .map_err(|e| PluginError::Load(e.to_string()))?;
         let mut linker = Linker::new(&engine);
         // Kinora's host interface and nothing else: a component that
         // imports WASI or anything unknown fails to instantiate.
@@ -101,6 +133,10 @@ impl PluginHost {
             .map_err(|e| PluginError::Load(e.to_string()))?;
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            // Names resolve to public addresses only (see `PublicOnly`), and
+            // nothing goes through a proxy, which would resolve them itself.
+            .dns_resolver(Arc::new(PublicOnly))
+            .no_proxy()
             .user_agent(concat!("Kinora/", env!("CARGO_PKG_VERSION"), " (plugin)"))
             .timeout(limits.request_timeout)
             .build()
@@ -125,8 +161,7 @@ impl PluginHost {
             )));
         }
         let path: PathBuf = dir.join(&manifest.component);
-        let bytes = std::fs::read(&path)
-            .map_err(|e| PluginError::Load(format!("cannot read {}: {e}", path.display())))?;
+        let bytes = read_file(&path, MAX_COMPONENT_BYTES).map_err(PluginError::Load)?;
         let component = Component::new(&self.engine, &bytes)
             .map_err(|e| PluginError::Load(format!("{e:#}")))?;
         let plugin = LoadedPlugin {
@@ -177,14 +212,17 @@ impl LoadedPlugin {
             client: self.host.client.clone(),
             runtime: tokio::runtime::Handle::try_current().ok(),
             requests_left: limits.requests,
+            log_calls_left: MAX_LOG_CALLS,
+            log_bytes_left: MAX_LOG_BYTES,
             body_bytes: limits.body_bytes,
             deadline: Instant::now() + limits.call_time,
+            // One linear memory, so `memory_bytes` is the whole budget.
             limits: StoreLimitsBuilder::new()
                 .memory_size(limits.memory_bytes)
                 .instances(16)
-                .tables(16)
-                .memories(4)
-                .table_elements(1 << 20)
+                .tables(8)
+                .memories(1)
+                .table_elements(100_000)
                 .build(),
         };
         let mut store = Store::new(&self.host.engine, state);
@@ -192,6 +230,9 @@ impl LoadedPlugin {
         store
             .set_fuel(limits.fuel)
             .map_err(|e| PluginError::Load(e.to_string()))?;
+        store.set_hostcall_fuel(HOSTCALL_BYTES);
+        store.set_epoch_deadline(limits.call_time.as_millis().div_ceil(TICK.as_millis()) as u64);
+        store.epoch_deadline_trap();
         match self.manifest.kind {
             PluginKind::MetadataProvider => {}
         }
@@ -240,6 +281,50 @@ impl LoadedPlugin {
         url::Url::parse(url).is_ok_and(|u| granted(&self.hosts, &u).is_ok())
     }
 
+    /// Download an image a plugin pointed at, as the plugin itself would
+    /// fetch: only from a granted host, no redirects, public addresses
+    /// only and at most [`Limits::image_bytes`]. Returns the bytes and the
+    /// content type.
+    pub async fn fetch_image(&self, url: &str) -> Result<(Vec<u8>, Option<String>)> {
+        let parsed = url::Url::parse(url).map_err(|e| PluginError::Permission(e.to_string()))?;
+        granted(&self.hosts, &parsed).map_err(PluginError::Permission)?;
+        let cap = self.host.limits.image_bytes;
+        let fail = |m: String| PluginError::Plugin(m);
+        let mut resp = self
+            .host
+            .client
+            .get(parsed)
+            .send()
+            .await
+            .map_err(|e| fail(format!("image request failed: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(fail(format!("the image server answered {}", resp.status())));
+        }
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| clip(s, 200));
+        if content_type
+            .as_deref()
+            .is_some_and(|t| !t.starts_with("image/"))
+        {
+            return Err(fail("the poster is not an image".into()));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| fail(format!("reading the image failed: {e}")))?
+        {
+            if body.len() + chunk.len() > cap {
+                return Err(fail(format!("the image is larger than {cap} bytes")));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok((body, content_type))
+    }
+
     fn tidy(&self, c: WitCandidate) -> Candidate {
         Candidate {
             id: clip(&c.id, 200),
@@ -254,11 +339,112 @@ impl LoadedPlugin {
     }
 }
 
+/// The host ended a call because the plugin went past a limit.
+#[derive(Debug)]
+struct Stopped(String);
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Stopped {}
+
+fn stop(message: &str) -> wasmtime::Error {
+    wasmtime::Error::new(Stopped(message.to_string()))
+}
+
 fn call_error(e: &wasmtime::Error) -> PluginError {
+    if let Some(Stopped(m)) = e.downcast_ref::<Stopped>() {
+        return PluginError::Trap(m.clone());
+    }
     match e.downcast_ref::<Trap>() {
         Some(Trap::OutOfFuel) => PluginError::OutOfFuel,
+        Some(Trap::Interrupt) => PluginError::Trap("the call ran out of time".into()),
         Some(trap) => PluginError::Trap(trap.to_string()),
         None => PluginError::Trap(format!("{e:#}")),
+    }
+}
+
+/// Read a regular file (not a link, device or pipe) of at most `max` bytes.
+pub(crate) fn read_file(path: &Path, max: u64) -> std::result::Result<Vec<u8>, String> {
+    let shown = path.display();
+    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{shown} is not a regular file"));
+    }
+    if meta.len() > max {
+        return Err(format!("{shown} is larger than {max} bytes"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read {shown}: {e}"))?;
+    if bytes.len() as u64 > max {
+        return Err(format!("{shown} is larger than {max} bytes"));
+    }
+    Ok(bytes)
+}
+
+/// Resolves host names to public addresses only, so a granted name that
+/// points at loopback or the local network does not reach it. Hosts given
+/// as IP addresses are not resolved and so not filtered: granting one is
+/// the user's explicit choice. `localhost` is allowed for the same reason.
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let name = name.as_str().to_string();
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let public = keep_public(&name, found);
+            if public.is_empty() {
+                return Err(format!("{name} does not resolve to a public address").into());
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+fn keep_public(name: &str, found: impl Iterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let local_ok = name == "localhost";
+    found.filter(|a| local_ok || is_public(a.ip())).collect()
+}
+
+/// False for loopback, private, link-local, shared (CGNAT), unspecified,
+/// broadcast, multicast and unique-local addresses, including IPv4
+/// addresses wrapped in IPv6.
+pub(crate) fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || a == 0
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 198 && (b == 18 || b == 19)))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            // NAT64 (64:ff9b::/96) carries an IPv4 address too.
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let o = v6.octets();
+                return is_public(IpAddr::V4([o[12], o[13], o[14], o[15]].into()));
+            }
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80)
+        }
     }
 }
 
@@ -276,6 +462,8 @@ struct State {
     client: reqwest::Client,
     runtime: Option<tokio::runtime::Handle>,
     requests_left: u32,
+    log_calls_left: u32,
+    log_bytes_left: usize,
     body_bytes: usize,
     deadline: Instant,
     limits: StoreLimits,
@@ -306,7 +494,12 @@ fn granted(hosts: &[String], url: &url::Url) -> std::result::Result<(), String> 
 impl kinora::plugin::types::Host for State {}
 
 impl kinora::plugin::host::Host for State {
-    fn log(&mut self, level: Level, message: String) {
+    fn log(&mut self, level: Level, message: String) -> wasmtime::Result<()> {
+        if self.log_calls_left == 0 || self.log_bytes_left < message.len() {
+            return Err(stop("the plugin logged too much in one call"));
+        }
+        self.log_calls_left -= 1;
+        self.log_bytes_left -= message.len();
         let message = clip(&message, 2000);
         let plugin = &self.plugin;
         match level {
@@ -315,21 +508,30 @@ impl kinora::plugin::host::Host for State {
             Level::Warn => tracing::warn!(plugin, "{message}"),
             Level::Error => tracing::error!(plugin, "{message}"),
         }
+        Ok(())
     }
 
-    fn http_get(&mut self, url: String) -> std::result::Result<Response, String> {
-        let parsed = url::Url::parse(&url).map_err(|e| format!("not a URL: {e}"))?;
+    fn http_get(&mut self, url: String) -> wasmtime::Result<std::result::Result<Response, String>> {
+        // Every attempt counts, refused ones too, so asking again and
+        // again for a forbidden URL ends the call rather than looping.
+        if self.requests_left == 0 {
+            return Err(stop("the plugin made too many requests in one call"));
+        }
+        if Instant::now() >= self.deadline {
+            return Err(stop("the call ran out of time"));
+        }
+        self.requests_left -= 1;
+        Ok(self.fetch(&url))
+    }
+}
+
+impl State {
+    fn fetch(&mut self, url: &str) -> std::result::Result<Response, String> {
+        let parsed = url::Url::parse(url).map_err(|e| format!("not a URL: {e}"))?;
         if let Err(e) = granted(&self.hosts, &parsed) {
             tracing::warn!(plugin = %self.plugin, url = %parsed.origin().ascii_serialization(), "refused a request: {e}");
             return Err(e);
         }
-        if self.requests_left == 0 {
-            return Err("too many requests in one call".into());
-        }
-        if Instant::now() >= self.deadline {
-            return Err("the call has run out of time".into());
-        }
-        self.requests_left -= 1;
         let runtime = self
             .runtime
             .clone()
@@ -365,5 +567,71 @@ impl kinora::plugin::host::Host for State {
                 body,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_resolve_to_public_addresses_only() {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.30",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:192.168.1.1",
+            "64:ff9b::7f00:1",
+        ] {
+            assert!(!is_public(ip.parse().unwrap()), "{ip} is not public");
+        }
+        for ip in [
+            "93.184.215.14",
+            "1.1.1.1",
+            "2606:4700::1111",
+            "::ffff:1.1.1.1",
+        ] {
+            assert!(is_public(ip.parse().unwrap()), "{ip} is public");
+        }
+        let addrs = || {
+            ["127.0.0.1:0", "192.168.1.2:0", "1.1.1.1:0"]
+                .map(|a| a.parse::<SocketAddr>().unwrap())
+                .into_iter()
+        };
+        assert_eq!(
+            keep_public("intranet.example.org", addrs()),
+            ["1.1.1.1:0".parse::<SocketAddr>().unwrap()]
+        );
+        assert_eq!(keep_public("localhost", addrs()).len(), 3);
+    }
+
+    #[test]
+    fn only_small_regular_files_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, b"12345").unwrap();
+        assert_eq!(read_file(&file, 5).unwrap(), b"12345");
+        assert!(read_file(&file, 4).unwrap_err().contains("larger"));
+        assert!(read_file(dir.path(), 100).is_err(), "a folder");
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(
+                read_file(&link, 100)
+                    .unwrap_err()
+                    .contains("not a regular file")
+            );
+        }
     }
 }

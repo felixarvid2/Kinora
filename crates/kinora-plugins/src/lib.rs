@@ -12,8 +12,12 @@
 mod host;
 mod manifest;
 
-pub use host::{Candidate, Limits, LoadedPlugin, MediaKind, PluginHost, SearchQuery};
-pub use manifest::{API_VERSION, MANIFEST_FILE, Manifest, Permission, PluginKind, Requested};
+pub use host::{
+    Candidate, Limits, LoadedPlugin, MAX_COMPONENT_BYTES, MediaKind, PluginHost, SearchQuery,
+};
+pub use manifest::{
+    API_VERSION, MANIFEST_FILE, Manifest, Permission, PluginKind, Requested, valid_id,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {

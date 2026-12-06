@@ -113,6 +113,9 @@ fn http_server(body: &'static str) -> (String, Arc<std::sync::atomic::AtomicUsiz
             let head = String::from_utf8_lossy(&buf);
             let reply = if head.starts_with("GET /redirect") {
                 "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere\r\nContent-Length: 0\r\n\r\n".to_string()
+            } else if head.starts_with("GET /poster.png") {
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 4\r\n\r\nPNG!"
+                    .to_string()
             } else if head.starts_with("GET /huge") {
                 let big = "x".repeat(2 << 20);
                 format!(
@@ -200,6 +203,120 @@ async fn runaway_plugins_end_only_their_own_call() {
 
     // The same plugin still works: every call has its own instance.
     assert_eq!(plugin.search(query("Heat")).await.unwrap()[0].title, "Heat");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn host_calls_cannot_keep_a_plugin_running() {
+    let (addr, hits) = http_server("ok");
+    let dir = plugin_dir(guest(), &[&addr]);
+    // Plenty of fuel, so only the host's own limits can end these calls.
+    let generous = Limits {
+        fuel: u64::MAX / 2,
+        call_time: Duration::from_secs(2),
+        ..limits()
+    };
+    let host = PluginHost::new(generous).unwrap();
+    let plugin = Arc::new(host.load(dir.path(), &[]).unwrap());
+
+    let err = plugin.search(query("chatter")).await.unwrap_err();
+    assert!(
+        matches!(&err, PluginError::Trap(m) if m.contains("logged too much")),
+        "{err}"
+    );
+
+    // Refused requests count against the limit too.
+    let started = Instant::now();
+    let err = plugin
+        .search(query(&format!("hammer http://{addr}/")))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, PluginError::Trap(m) if m.contains("too many requests")),
+        "{err}"
+    );
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // Wasm that never calls the host stops at the wall-clock limit.
+    let started = Instant::now();
+    let err = plugin.search(query("loop")).await.unwrap_err();
+    assert!(
+        matches!(&err, PluginError::Trap(m) if m.contains("ran out of time")),
+        "{err}"
+    );
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_millis(1500) && took < Duration::from_secs(6),
+        "{took:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn posters_come_only_from_granted_hosts() {
+    let (addr, hits) = http_server(r#"{"ok":true}"#);
+    let (other, other_hits) = http_server("other");
+    let dir = plugin_dir(guest(), &[&addr, &other]);
+    let plugin = PluginHost::new(limits())
+        .unwrap()
+        .load(dir.path(), &[Permission::Network(addr.clone())])
+        .unwrap();
+
+    let (bytes, kind) = plugin
+        .fetch_image(&format!("http://{addr}/poster.png"))
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"PNG!");
+    assert_eq!(kind.as_deref(), Some("image/png"));
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // Not an image, a redirect, or a host that was asked for but not granted.
+    for url in [
+        format!("http://{addr}/data"),
+        format!("http://{addr}/redirect"),
+        format!("http://{other}/poster.png"),
+        "file:///etc/passwd".to_string(),
+    ] {
+        assert!(plugin.fetch_image(&url).await.is_err(), "{url}");
+    }
+    assert_eq!(other_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    let small = Limits {
+        image_bytes: 3,
+        ..limits()
+    };
+    let plugin = PluginHost::new(small)
+        .unwrap()
+        .load(dir.path(), &[Permission::Network(addr.clone())])
+        .unwrap();
+    let err = plugin
+        .fetch_image(&format!("http://{addr}/poster.png"))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("larger than"), "{err}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn plugin_files_must_be_regular_files() {
+    let host = PluginHost::new(limits()).unwrap();
+    let dir = plugin_dir(guest(), &[]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let real = elsewhere.path().join("kinora-plugin.toml");
+    std::fs::rename(dir.path().join("kinora-plugin.toml"), &real).unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join("kinora-plugin.toml")).unwrap();
+    assert!(matches!(
+        host.load(dir.path(), &[]).unwrap_err(),
+        PluginError::Manifest(_)
+    ));
+
+    let dir = plugin_dir(guest(), &[]);
+    let real = elsewhere.path().join("plugin.wasm");
+    std::fs::rename(dir.path().join("plugin.wasm"), &real).unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join("plugin.wasm")).unwrap();
+    assert!(matches!(
+        host.load(dir.path(), &[]).unwrap_err(),
+        PluginError::Load(_)
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]

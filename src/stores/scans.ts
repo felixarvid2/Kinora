@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { ScanEvent, ScanReport } from "@/types/api";
 import { backend, LIBRARY_CHANGED_EVENT, on, SCAN_EVENT } from "@/services/backend";
 import { toast } from "./toasts";
+import { t, tn } from "@/i18n";
 import { useLibraries } from "./libraries";
 
 export interface ScanProgress {
@@ -23,14 +24,14 @@ interface ScanStore {
 
 export function summarise(r: ScanReport): string {
   const parts = [
-    r.added && `${r.added} added`,
-    r.updated && `${r.updated} updated`,
-    r.missing && `${r.missing} missing`,
-    r.restored && `${r.restored} restored`,
-    r.nfoFiles && `${r.nfoFiles} NFO ${r.nfoFiles === 1 ? "file" : "files"} read`,
-    r.errors.length && `${r.errors.length} unreadable`,
+    r.added && t("{n} added", { n: r.added }),
+    r.updated && t("{n} updated", { n: r.updated }),
+    r.missing && t("{n} missing", { n: r.missing }),
+    r.restored && t("{n} restored", { n: r.restored }),
+    r.nfoFiles && tn(r.nfoFiles, "{n} NFO file read", "{n} NFO files read"),
+    r.errors.length && t("{n} unreadable", { n: r.errors.length }),
   ].filter(Boolean);
-  return parts.length ? parts.join(", ") : "No changes";
+  return parts.length ? parts.join(", ") : t("No changes");
 }
 
 export const useScans = create<ScanStore>((set, get) => ({
@@ -48,10 +49,10 @@ export const useScans = create<ScanStore>((set, get) => ({
         else if (e.type === "finished") {
           delete running[e.report.libraryId];
           set({ lastReport: { ...get().lastReport, [e.report.libraryId]: e.report } });
-          if (e.report.cancelled) toast.info("Scan cancelled");
+          if (e.report.cancelled) toast.info(t("Scan cancelled"));
         } else {
           delete running[e.libraryId];
-          toast.error(`Scan failed: ${e.message}`);
+          toast.error(t("Scan failed: {message}", { message: e.message }));
         }
         set({ running });
       }),

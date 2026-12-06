@@ -1,0 +1,15 @@
+export default {
+  Cast: "Skådespelare",
+  Director: "Regissör",
+  Writer: "Manusförfattare",
+  Producer: "Producent",
+  Creator: "Skapare",
+  Artist: "Artist",
+  "Person not found": "Personen hittades inte",
+  Back: "Tillbaka",
+  "Nothing in your libraries credits this person any more.": "Inget i dina bibliotek nämner den här personen längre.",
+  "{n} title in your libraries": "{n} titel i dina bibliotek",
+  "{n} titles in your libraries": "{n} titlar i dina bibliotek",
+  "View on TMDB": "Visa på TMDB",
+  "Appears in": "Medverkar i",
+};

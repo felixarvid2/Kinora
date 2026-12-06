@@ -16,14 +16,16 @@ pub async fn inspect_plugin(
 }
 
 /// Install the plugin in `path` with exactly the permissions in `granted`.
+/// `id` is the id the install dialog showed; the plugin must still have it.
 #[tauri::command]
 pub async fn install_plugin(
     state: State<'_, AppState>,
     plugins: State<'_, PluginService>,
     path: String,
+    id: String,
     granted: Vec<String>,
 ) -> CommandResult<PluginView> {
-    plugins.install(&state, &path, granted).await
+    plugins.install(&state, &path, &id, granted).await
 }
 
 #[tauri::command]

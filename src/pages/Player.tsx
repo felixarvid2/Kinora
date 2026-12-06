@@ -22,10 +22,11 @@ import { displayName, formatTime, trackLabel } from "@/lib/format";
 import { isActive, usePlayer } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
 import { openFileDialog, takeScreenshot } from "@/hooks/usePlayerShortcuts";
-import type { PlaybackSnapshot, VideoAdjustments } from "@/types/api";
+import type { PlaybackSnapshot, TrackKind, VideoAdjustments } from "@/types/api";
+import { msg, t } from "@/i18n";
 
 const ASPECTS = [
-  { value: "no", label: "Original" },
+  { value: "no", label: msg("Original") },
   { value: "16:9", label: "16:9" },
   { value: "4:3", label: "4:3" },
   { value: "21:9", label: "21:9" },
@@ -41,12 +42,12 @@ export function PlayerPage() {
     return (
       <EmptyState
         icon={Film}
-        title="Nothing is playing"
-        action={<Button icon={FolderOpen} variant="primary" onClick={() => void openFileDialog()}>Open file</Button>}
+        title={t("Nothing is playing")}
+        action={<Button icon={FolderOpen} variant="primary" onClick={() => void openFileDialog()}>{t("Open file")}</Button>}
       >
-        Open a file or a stream URL. Kinora plays anything mpv and FFmpeg understand.
+        {t("Open a file or a stream URL. Kinora plays anything mpv and FFmpeg understand.")}
         <div className="mt-3">
-          <button type="button" className="text-accent hover:underline" onClick={() => navigate("/network")}>Open a URL instead</button>
+          <button type="button" className="text-accent hover:underline" onClick={() => navigate("/network")}>{t("Open a URL instead")}</button>
         </div>
       </EmptyState>
     );
@@ -60,8 +61,8 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
   const entry = usePlayer((p) => (p.queue?.current != null ? p.queue.entries[p.queue.current] : undefined));
   const fromQueue = entry?.location === s.location ? entry : undefined;
   const title = fromQueue?.title || s.mediaTitle || displayName(s.location!);
-  const video = s.tracks.find((t) => t.kind === "video" && t.id === s.videoTrack);
-  const audio = s.tracks.find((t) => t.kind === "audio" && t.id === s.audioTrack);
+  const video = s.tracks.find((track) => track.kind === "video" && track.id === s.videoTrack);
+  const audio = s.tracks.find((track) => track.kind === "audio" && track.id === s.audioTrack);
 
   return (
     <div className="flex flex-col gap-6">
@@ -73,7 +74,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
           </div>
           <div className="min-w-0 flex-1">
             <div className="mb-1 text-xs font-semibold tracking-[0.1em] text-accent uppercase">
-              {s.buffering ? "Buffering" : s.paused ? "Paused" : "Now playing"}
+              {s.buffering ? t("Buffering") : s.paused ? t("Paused") : t("Now playing")}
             </div>
             <h1 className="truncate font-display text-3xl font-semibold tracking-tight" title={title}>{title}</h1>
             {fromQueue?.subtitle && <p className="mt-1 truncate text-base text-muted">{fromQueue.subtitle}</p>}
@@ -82,11 +83,11 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
               {s.width && s.height && <Badge>{s.width}×{s.height}</Badge>}
               {video?.codec && <Badge>{video.codec.toUpperCase()}</Badge>}
               {audio && <Badge>{trackLabel({ ...audio, title: null, language: null })}</Badge>}
-              <Badge tone={s.hwdec ? "accent" : undefined}>{s.hwdec ? `Hardware · ${s.hwdec}` : s.hasVideo ? "Software decoding" : "Audio"}</Badge>
-              {s.cacheSeconds != null && s.cacheSeconds > 0 && <Badge>Buffered {Math.round(s.cacheSeconds)}s</Badge>}
+              <Badge tone={s.hwdec ? "accent" : undefined}>{s.hwdec ? t("Hardware · {decoder}", { decoder: s.hwdec }) : s.hasVideo ? t("Software decoding") : t("Audio")}</Badge>
+              {s.cacheSeconds != null && s.cacheSeconds > 0 && <Badge>{t("Buffered {n} s", { n: Math.round(s.cacheSeconds) })}</Badge>}
             </div>
             {s.hasVideo && surface === "window" && (
-              <p className="mt-4 text-xs text-muted">Video is shown in the player window. These controls and the keyboard shortcuts work in both windows.</p>
+              <p className="mt-4 text-xs text-muted">{t("Video is shown in the player window. These controls and the keyboard shortcuts work in both windows.")}</p>
             )}
           </div>
         </div>
@@ -97,15 +98,15 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             chapters={s.chapters}
             loopA={s.abLoopA}
             loopB={s.abLoopB}
-            onSeek={(t) => send({ type: "seek_to", seconds: t })}
+            onSeek={(seconds) => send({ type: "seek_to", seconds })}
           />
           <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center">
             <div className="flex items-center gap-1">
-              <IconButton icon={StepBack} label="Previous frame (,)" onClick={() => send({ type: "frame_back_step" })} disabled={!s.hasVideo} />
-              <IconButton icon={StepForward} label="Next frame (.)" onClick={() => send({ type: "frame_step" })} disabled={!s.hasVideo} />
+              <IconButton icon={StepBack} label={t("Previous frame (,)")} onClick={() => send({ type: "frame_back_step" })} disabled={!s.hasVideo} />
+              <IconButton icon={StepForward} label={t("Next frame (.)")} onClick={() => send({ type: "frame_step" })} disabled={!s.hasVideo} />
               <IconButton
                 icon={Repeat}
-                label={s.abLoopA == null ? "Set loop start (B)" : s.abLoopB == null ? "Set loop end (B)" : "Clear A-B loop (B)"}
+                label={s.abLoopA == null ? t("Set loop start (B)") : s.abLoopB == null ? t("Set loop end (B)") : t("Clear A-B loop (B)")}
                 active={s.abLoopA != null}
                 onClick={() => send({ type: "cycle_ab_loop" })}
               />
@@ -121,10 +122,10 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
               <SpeedMenu s={s} />
               <AudioMenu s={s} />
               <SubtitleMenu s={s} />
-              <IconButton icon={Camera} label="Screenshot (S)" onClick={() => void takeScreenshot()} disabled={!s.hasVideo} />
+              <IconButton icon={Camera} label={t("Screenshot (S)")} onClick={() => void takeScreenshot()} disabled={!s.hasVideo} />
               <IconButton
                 icon={PictureInPicture2}
-                label="Keep player window on top"
+                label={t("Keep player window on top")}
                 active={s.onTop}
                 onClick={() => send({ type: "set_on_top", onTop: !s.onTop })}
                 disabled={!s.hasVideo || surface !== "window"}
@@ -170,12 +171,12 @@ function Chapters({ s }: { s: PlaybackSnapshot }) {
         icon={ListVideo}
         action={
           <div className="flex">
-            <IconButton icon={ChevronLeft} label="Previous chapter" onClick={() => send({ type: "step_chapter", delta: -1 })} />
-            <IconButton icon={ChevronRight} label="Next chapter" onClick={() => send({ type: "step_chapter", delta: 1 })} />
+            <IconButton icon={ChevronLeft} label={t("Previous chapter")} onClick={() => send({ type: "step_chapter", delta: -1 })} />
+            <IconButton icon={ChevronRight} label={t("Next chapter")} onClick={() => send({ type: "step_chapter", delta: 1 })} />
           </div>
         }
       >
-        Chapters
+        {t("Chapters")}
       </PanelTitle>
       <ol className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
         {s.chapters.map((c, i) => (
@@ -189,7 +190,7 @@ function Chapters({ s }: { s: PlaybackSnapshot }) {
               )}
             >
               <span className="w-6 text-xs tabular-nums text-faint">{i + 1}</span>
-              <span className="flex-1 truncate">{c.title || `Chapter ${i + 1}`}</span>
+              <span className="flex-1 truncate">{c.title || t("Chapter {n}", { n: i + 1 })}</span>
               <span className="text-xs tabular-nums text-faint">{formatTime(c.time)}</span>
             </button>
           </li>
@@ -205,12 +206,12 @@ function DelayControl({ label, value, onChange }: { label: string; value: number
     <div className="flex items-center justify-between py-2">
       <span className="text-sm">{label}</span>
       <div className="flex items-center gap-1">
-        <Button variant="ghost" className="h-8 px-2.5" onClick={() => step(-0.1)} aria-label={`${label} −100 ms`}>−0.1s</Button>
+        <Button variant="ghost" className="h-8 px-2.5" onClick={() => step(-0.1)} aria-label={`${label} −100 ms`}>{t("−0.1s")}</Button>
         <span className={clsx("w-20 text-center text-sm tabular-nums", value !== 0 && "text-accent")}>
           {value > 0 ? "+" : ""}{(value * 1000).toFixed(0)} ms
         </span>
-        <Button variant="ghost" className="h-8 px-2.5" onClick={() => step(0.1)} aria-label={`${label} +100 ms`}>+0.1s</Button>
-        <Button variant="ghost" className="h-8 px-2.5" onClick={() => onChange(0)} disabled={value === 0}>Reset</Button>
+        <Button variant="ghost" className="h-8 px-2.5" onClick={() => step(0.1)} aria-label={`${label} +100 ms`}>{t("+0.1s")}</Button>
+        <Button variant="ghost" className="h-8 px-2.5" onClick={() => onChange(0)} disabled={value === 0}>{t("Reset")}</Button>
       </div>
     </div>
   );
@@ -220,11 +221,11 @@ function SyncPanel({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
   return (
     <Card>
-      <PanelTitle icon={SlidersHorizontal}>Synchronisation and aspect</PanelTitle>
-      <DelayControl label="Subtitle delay" value={s.subtitleDelay} onChange={(v) => send({ type: "set_subtitle_delay", seconds: v })} />
-      <DelayControl label="Audio delay" value={s.audioDelay} onChange={(v) => send({ type: "set_audio_delay", seconds: v })} />
+      <PanelTitle icon={SlidersHorizontal}>{t("Synchronisation and aspect")}</PanelTitle>
+      <DelayControl label={t("Subtitle delay")} value={s.subtitleDelay} onChange={(v) => send({ type: "set_subtitle_delay", seconds: v })} />
+      <DelayControl label={t("Audio delay")} value={s.audioDelay} onChange={(v) => send({ type: "set_audio_delay", seconds: v })} />
       <div className="flex items-center justify-between py-2">
-        <span className="text-sm">Aspect ratio</span>
+        <span className="text-sm">{t("Aspect ratio")}</span>
         <div className="flex flex-wrap justify-end gap-1">
           {ASPECTS.map((a) => (
             <button
@@ -236,7 +237,7 @@ function SyncPanel({ s }: { s: PlaybackSnapshot }) {
                 s.aspectOverride === a.value ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2",
               )}
             >
-              {a.label}
+              {t(a.label)}
             </button>
           ))}
         </div>
@@ -244,6 +245,16 @@ function SyncPanel({ s }: { s: PlaybackSnapshot }) {
     </Card>
   );
 }
+
+const SLIDER_LABELS: Record<"brightness" | "contrast" | "saturation" | "gamma" | "hue", string> = {
+  brightness: msg("Brightness"),
+  contrast: msg("Contrast"),
+  saturation: msg("Saturation"),
+  gamma: msg("Gamma"),
+  hue: msg("Hue"),
+};
+
+const TRACK_KINDS: Record<TrackKind, string> = { video: msg("Video"), audio: msg("Audio"), subtitle: msg("Subtitle") };
 
 const NEUTRAL: VideoAdjustments = { brightness: 0, contrast: 0, saturation: 0, gamma: 0, hue: 0, deinterlace: false, rotate: 0, flipHorizontal: false };
 
@@ -259,18 +270,18 @@ function PicturePanel({ s: _s }: { s: PlaybackSnapshot }) {
   ];
   return (
     <Card>
-      <PanelTitle icon={SlidersHorizontal} action={<Button variant="ghost" className="h-8" onClick={() => apply(NEUTRAL)}>Reset</Button>}>
-        Picture
+      <PanelTitle icon={SlidersHorizontal} action={<Button variant="ghost" className="h-8" onClick={() => apply(NEUTRAL)}>{t("Reset")}</Button>}>
+        {t("Picture")}
       </PanelTitle>
       {sliders.map((k) => (
         <label key={k} className="flex items-center gap-3 py-1.5 text-sm">
-          <span className="w-24 capitalize">{k}</span>
+          <span className="w-24">{t(SLIDER_LABELS[k])}</span>
           <input
             type="range"
             min={-100}
             max={100}
             value={adj[k]}
-            aria-label={k}
+            aria-label={t(SLIDER_LABELS[k])}
             onChange={(e) => apply({ ...adj, [k]: Number(e.target.value) })}
             className="flex-1 accent-[var(--k-accent)]"
           />
@@ -279,12 +290,12 @@ function PicturePanel({ s: _s }: { s: PlaybackSnapshot }) {
       ))}
       <div className="mt-2 flex flex-wrap gap-2">
         <Button variant={adj.deinterlace ? "primary" : "secondary"} className="h-8" onClick={() => apply({ ...adj, deinterlace: !adj.deinterlace })}>
-          Deinterlace
+          {t("Deinterlace")}
         </Button>
         <Button variant={adj.flipHorizontal ? "primary" : "secondary"} className="h-8" onClick={() => apply({ ...adj, flipHorizontal: !adj.flipHorizontal })}>
-          Mirror
+          {t("Mirror")}
         </Button>
-        <Button className="h-8" onClick={() => apply({ ...adj, rotate: (adj.rotate + 90) % 360 })}>Rotate {adj.rotate}°</Button>
+        <Button className="h-8" onClick={() => apply({ ...adj, rotate: (adj.rotate + 90) % 360 })}>{t("Rotate {degrees}°", { degrees: adj.rotate })}</Button>
       </div>
     </Card>
   );
@@ -293,19 +304,19 @@ function PicturePanel({ s: _s }: { s: PlaybackSnapshot }) {
 function TrackList({ s }: { s: PlaybackSnapshot }) {
   return (
     <Card>
-      <PanelTitle icon={Film}>Streams</PanelTitle>
+      <PanelTitle icon={Film}>{t("Streams")}</PanelTitle>
       <table className="w-full text-sm">
         <tbody>
-          {s.tracks.map((t) => {
+          {s.tracks.map((track) => {
             const selected =
-              (t.kind === "video" && t.id === s.videoTrack) ||
-              (t.kind === "audio" && t.id === s.audioTrack) ||
-              (t.kind === "subtitle" && t.id === s.subtitleTrack);
+              (track.kind === "video" && track.id === s.videoTrack) ||
+              (track.kind === "audio" && track.id === s.audioTrack) ||
+              (track.kind === "subtitle" && track.id === s.subtitleTrack);
             return (
-              <tr key={`${t.kind}-${t.id}`} className="border-b border-line last:border-0">
-                <td className="w-24 py-2 text-xs font-semibold tracking-wide text-faint uppercase">{t.kind}</td>
-                <td className="py-2">{t.kind === "video" ? [t.codec?.toUpperCase(), t.width && `${t.width}×${t.height}`].filter(Boolean).join(" · ") : trackLabel(t)}</td>
-                <td className="py-2 text-right text-xs text-accent">{selected ? "Active" : ""}</td>
+              <tr key={`${track.kind}-${track.id}`} className="border-b border-line last:border-0">
+                <td className="w-24 py-2 text-xs font-semibold tracking-wide text-faint uppercase">{TRACK_KINDS[track.kind] ? t(TRACK_KINDS[track.kind]) : track.kind}</td>
+                <td className="py-2">{track.kind === "video" ? [track.codec?.toUpperCase(), track.width && `${track.width}×${track.height}`].filter(Boolean).join(" · ") : trackLabel(track)}</td>
+                <td className="py-2 text-right text-xs text-accent">{selected ? t("Active") : ""}</td>
               </tr>
             );
           })}

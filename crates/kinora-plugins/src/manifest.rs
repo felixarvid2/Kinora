@@ -17,6 +17,7 @@ pub const MANIFEST_FILE: &str = "kinora-plugin.toml";
 pub const API_VERSION: &str = "0.1";
 
 const MAX_NETWORK_HOSTS: usize = 16;
+const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 
 /// What a plugin does, which decides the world its component must target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,8 +104,10 @@ impl Manifest {
     /// Read and check `dir/kinora-plugin.toml`.
     pub fn read(dir: &Path) -> Result<Self> {
         let path = dir.join(MANIFEST_FILE);
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| PluginError::Manifest(format!("cannot read {}: {e}", path.display())))?;
+        let bytes =
+            crate::host::read_file(&path, MAX_MANIFEST_BYTES).map_err(PluginError::Manifest)?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| PluginError::Manifest(format!("{} is not UTF-8", path.display())))?;
         Self::parse(&text)
     }
 
@@ -188,7 +191,8 @@ impl Manifest {
     }
 }
 
-fn valid_id(id: &str) -> bool {
+/// Whether `id` has the reverse-DNS form plugin ids must have.
+pub fn valid_id(id: &str) -> bool {
     let parts: Vec<&str> = id.split('.').collect();
     id.len() <= 128
         && parts.len() >= 2

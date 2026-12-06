@@ -1,6 +1,7 @@
 // Presentation helpers for library items.
 
 import type { ItemKind, ItemSummary } from "@/types/api";
+import { locale, t, tn } from "@/i18n";
 import { formatTime } from "./format";
 
 export const PLAYABLE_KINDS: ItemKind[] = ["movie", "episode", "track", "video"];
@@ -31,8 +32,9 @@ export function formatRuntime(ms: number | null, kind?: ItemKind): string {
   if (!ms) return "";
   if (kind === "track" || ms < 60_000) return formatTime(ms / 1000);
   const min = Math.round(ms / 60_000);
-  if (min < 60) return `${min} min`;
-  return `${Math.floor(min / 60)} h ${min % 60 ? `${min % 60} min` : ""}`.trim();
+  if (min < 60) return t("{m} min", { m: min });
+  const h = Math.floor(min / 60);
+  return min % 60 ? t("{h} h {m} min", { h, m: min % 60 }) : t("{h} h", { h });
 }
 
 /** "4K", "1080p", "720p", "SD". */
@@ -52,13 +54,13 @@ export function subtitleOf(i: ItemSummary): string {
     case "episode":
       return [i.parentTitle, episodeCode(i)].filter(Boolean).join(" · ");
     case "season":
-      return i.childCount ? `${i.childCount} episodes` : "";
+      return i.childCount ? tn(i.childCount, "{n} episode", "{n} episodes") : "";
     case "show":
-      return [i.year, i.childCount ? `${i.childCount} season${i.childCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+      return [i.year, i.childCount ? tn(i.childCount, "{n} season", "{n} seasons") : ""].filter(Boolean).join(" · ");
     case "album":
       return [i.parentTitle, i.year].filter(Boolean).join(" · ");
     case "artist":
-      return i.childCount ? `${i.childCount} album${i.childCount === 1 ? "" : "s"}` : "";
+      return i.childCount ? tn(i.childCount, "{n} album", "{n} albums") : "";
     case "track":
       return i.parentTitle ?? "";
     default:
@@ -82,6 +84,11 @@ export function hueOf(text: string): number {
   return (h >>> 0) % 360;
 }
 
+/** A number with a fixed count of decimals, in the interface language (`1.5`, `1,5`). */
+function decimal(v: number, digits: number): string {
+  return v.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB", "TB"];
@@ -91,10 +98,10 @@ export function formatBytes(bytes: number): string {
     v /= 1024;
     u++;
   }
-  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+  return `${v >= 100 ? decimal(v, 0) : decimal(v, 1)} ${units[u]}`;
 }
 
 export function formatBitrate(bps: number | null): string {
   if (!bps) return "";
-  return bps >= 1_000_000 ? `${(bps / 1_000_000).toFixed(1)} Mb/s` : `${Math.round(bps / 1000)} kb/s`;
+  return bps >= 1_000_000 ? `${decimal(bps / 1_000_000, 1)} Mb/s` : `${decimal(bps / 1000, 0)} kb/s`;
 }

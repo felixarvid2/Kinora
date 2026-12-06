@@ -7,4 +7,5 @@ export default {
   Close: "Stäng",
   Save: "Spara",
   Remove: "Ta bort",
+  Reset: "Återställ",
 };

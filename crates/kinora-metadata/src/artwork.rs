@@ -64,16 +64,22 @@ pub async fn download_as(
     let Some(bytes) = http.get_bytes(limiter_key, url).await? else {
         return Ok(None);
     };
-    let ext = image_extension(&bytes)
+    save_bytes(paths, &bytes, url, stem).await.map(Some)
+}
+
+/// Save downloaded image bytes to `cache/artwork/{stem}.{ext}`; `url` is
+/// only for the error message.
+pub async fn save_bytes(paths: &AppPaths, bytes: &[u8], url: &str, stem: &str) -> Result<String> {
+    let ext = image_extension(bytes)
         .ok_or_else(|| MetadataError::Parse(format!("{url} is not an image")))?;
     let dir = paths.artwork_cache();
     tokio::fs::create_dir_all(&dir).await?;
     let name = format!("{stem}.{ext}");
     // Write to a temporary name first so a crash never leaves a half image.
     let tmp = dir.join(format!(".{name}.part"));
-    tokio::fs::write(&tmp, &bytes).await?;
+    tokio::fs::write(&tmp, bytes).await?;
     tokio::fs::rename(&tmp, dir.join(&name)).await?;
-    Ok(Some(relative(paths.root(), &dir.join(&name))))
+    Ok(relative(paths.root(), &dir.join(&name)))
 }
 
 /// Copy an image file the user picked into `cache/artwork/{stem}.{ext}`.

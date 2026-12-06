@@ -2,9 +2,11 @@
 // can make them user-configurable (see ROADMAP.md, phase 8).
 
 import type { PlayerCommand } from "@/types/api";
+import { msg, t } from "@/i18n";
 
 export interface Shortcut {
   keys: string[];
+  /** English description; show it with `shortcutLabel()` (or `t(label)`). */
   label: string;
   /** Builds the command; receives the seek step and current values it needs. */
   command: (ctx: ShortcutContext) => PlayerCommand | "open" | "screenshot" | "fullscreen" | "next" | "previous" | null;
@@ -29,28 +31,33 @@ export function nextSpeed(current: number, dir: 1 | -1): number {
 }
 
 export const SHORTCUTS: Shortcut[] = [
-  { keys: [" ", "k"], label: "Play / pause", command: () => ({ type: "toggle_pause" }) },
-  { keys: ["ArrowLeft"], label: "Back by seek step", command: (c) => ({ type: "seek_by", seconds: -c.seekStep }) },
-  { keys: ["ArrowRight"], label: "Forward by seek step", command: (c) => ({ type: "seek_by", seconds: c.seekStep }) },
-  { keys: ["j"], label: "Back 60 seconds", command: () => ({ type: "seek_by", seconds: -60 }) },
-  { keys: ["l"], label: "Forward 60 seconds", command: () => ({ type: "seek_by", seconds: 60 }) },
-  { keys: ["ArrowUp"], label: "Volume up", command: (c) => ({ type: "set_volume", volume: Math.min(150, c.volume + 5) }) },
-  { keys: ["ArrowDown"], label: "Volume down", command: (c) => ({ type: "set_volume", volume: Math.max(0, c.volume - 5) }) },
-  { keys: ["m"], label: "Mute", command: (c) => ({ type: "set_muted", muted: !c.muted }) },
-  { keys: ["["], label: "Slower", command: (c) => ({ type: "set_speed", speed: nextSpeed(c.speed, -1) }) },
-  { keys: ["]"], label: "Faster", command: (c) => ({ type: "set_speed", speed: nextSpeed(c.speed, 1) }) },
-  { keys: ["Backspace"], label: "Normal speed", command: () => ({ type: "set_speed", speed: 1 }) },
-  { keys: ["."], label: "Next frame", command: () => ({ type: "frame_step" }) },
-  { keys: [","], label: "Previous frame", command: () => ({ type: "frame_back_step" }) },
-  { keys: ["PageDown"], label: "Next chapter", command: () => ({ type: "step_chapter", delta: 1 }) },
-  { keys: ["PageUp"], label: "Previous chapter", command: () => ({ type: "step_chapter", delta: -1 }) },
-  { keys: ["n"], label: "Next in queue", command: () => "next" },
-  { keys: ["p"], label: "Previous in queue (or restart)", command: () => "previous" },
-  { keys: ["b"], label: "A-B repeat (set A, set B, clear)", command: () => ({ type: "cycle_ab_loop" }) },
-  { keys: ["s"], label: "Screenshot", command: () => "screenshot" },
-  { keys: ["f"], label: "Fullscreen", command: () => "fullscreen" },
-  { keys: ["Ctrl+o"], label: "Open file", command: () => "open" },
+  { keys: [" ", "k"], label: msg("Play / pause"), command: () => ({ type: "toggle_pause" }) },
+  { keys: ["ArrowLeft"], label: msg("Back by seek step"), command: (c) => ({ type: "seek_by", seconds: -c.seekStep }) },
+  { keys: ["ArrowRight"], label: msg("Forward by seek step"), command: (c) => ({ type: "seek_by", seconds: c.seekStep }) },
+  { keys: ["j"], label: msg("Back 60 seconds"), command: () => ({ type: "seek_by", seconds: -60 }) },
+  { keys: ["l"], label: msg("Forward 60 seconds"), command: () => ({ type: "seek_by", seconds: 60 }) },
+  { keys: ["ArrowUp"], label: msg("Volume up"), command: (c) => ({ type: "set_volume", volume: Math.min(150, c.volume + 5) }) },
+  { keys: ["ArrowDown"], label: msg("Volume down"), command: (c) => ({ type: "set_volume", volume: Math.max(0, c.volume - 5) }) },
+  { keys: ["m"], label: msg("Mute"), command: (c) => ({ type: "set_muted", muted: !c.muted }) },
+  { keys: ["["], label: msg("Slower"), command: (c) => ({ type: "set_speed", speed: nextSpeed(c.speed, -1) }) },
+  { keys: ["]"], label: msg("Faster"), command: (c) => ({ type: "set_speed", speed: nextSpeed(c.speed, 1) }) },
+  { keys: ["Backspace"], label: msg("Normal speed"), command: () => ({ type: "set_speed", speed: 1 }) },
+  { keys: ["."], label: msg("Next frame"), command: () => ({ type: "frame_step" }) },
+  { keys: [","], label: msg("Previous frame"), command: () => ({ type: "frame_back_step" }) },
+  { keys: ["PageDown"], label: msg("Next chapter"), command: () => ({ type: "step_chapter", delta: 1 }) },
+  { keys: ["PageUp"], label: msg("Previous chapter"), command: () => ({ type: "step_chapter", delta: -1 }) },
+  { keys: ["n"], label: msg("Next in queue"), command: () => "next" },
+  { keys: ["p"], label: msg("Previous in queue (or restart)"), command: () => "previous" },
+  { keys: ["b"], label: msg("A-B repeat (set A, set B, clear)"), command: () => ({ type: "cycle_ab_loop" }) },
+  { keys: ["s"], label: msg("Screenshot"), command: () => "screenshot" },
+  { keys: ["f"], label: msg("Fullscreen"), command: () => "fullscreen" },
+  { keys: ["Ctrl+o"], label: msg("Open file"), command: () => "open" },
 ];
+
+/** The shortcut's description in the interface language. */
+export function shortcutLabel(s: Shortcut): string {
+  return t(s.label);
+}
 
 /** Normalised key name for a keyboard event, e.g. `Ctrl+o`, `ArrowLeft`, ` `. */
 export function keyOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey">): string {

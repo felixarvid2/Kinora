@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { MatchReport, MetadataEvent } from "@/types/api";
 import { backend, METADATA_EVENT, on } from "@/services/backend";
 import { toast } from "./toasts";
+import { t } from "@/i18n";
 
 export interface MatchProgress {
   done: number;
@@ -20,12 +21,12 @@ interface MetadataStore {
 
 export function summariseMatch(r: MatchReport): string {
   const parts = [
-    r.matched && `${r.matched} matched`,
-    r.noMatch && `${r.noMatch} without a match`,
-    r.skipped && `${r.skipped} skipped`,
-    r.errors.length && `${r.errors.length} failed`,
+    r.matched && t("{n} matched", { n: r.matched }),
+    r.noMatch && t("{n} without a match", { n: r.noMatch }),
+    r.skipped && t("{n} skipped", { n: r.skipped }),
+    r.errors.length && t("{n} failed", { n: r.errors.length }),
   ].filter(Boolean);
-  return parts.length ? parts.join(", ") : "Nothing to match";
+  return parts.length ? parts.join(", ") : t("Nothing to match");
 }
 
 export const useMetadata = create<MetadataStore>((set, get) => ({
@@ -42,10 +43,10 @@ export const useMetadata = create<MetadataStore>((set, get) => ({
         delete running[e.libraryId];
         set({ lastReport: { ...get().lastReport, [e.libraryId]: e.report } });
         // Background runs only speak up when something needs attention.
-        if (e.report.stopped) toast.error(`Metadata lookup stopped: ${e.report.stopped}`);
+        if (e.report.stopped) toast.error(t("Metadata lookup stopped: {reason}", { reason: e.report.stopped }));
       } else {
         delete running[e.libraryId];
-        toast.error(`Metadata lookup failed: ${e.message}`);
+        toast.error(t("Metadata lookup failed: {message}", { message: e.message }));
       }
       set({ running });
     });

@@ -8,6 +8,7 @@ import type { ItemKind, ItemQuery, ItemSort, ItemSummary, LibraryKind } from "@/
 import { useLibraries } from "@/stores/libraries";
 import { useScans } from "@/stores/scans";
 import { usePlayItem } from "@/hooks/usePlayItem";
+import { msg, t, tn } from "@/i18n";
 
 export type LibrarySection = "movies" | "tv" | "music";
 
@@ -17,34 +18,58 @@ interface View {
   kinds: ItemKind[];
 }
 
-const META: Record<LibrarySection, { title: string; icon: typeof Tv; libraryKinds: LibraryKind[]; noun: string; views: View[] }> = {
+interface Meta {
+  title: string;
+  icon: typeof Tv;
+  libraryKinds: LibraryKind[];
+  /** Label of the search box. */
+  searchLabel: string;
+  /** Title and text of the empty state when there is no library of this kind. */
+  emptyTitle: string;
+  emptyText: string;
+  views: View[];
+}
+
+const META: Record<LibrarySection, Meta> = {
   movies: {
-    title: "Movies",
+    title: msg("Movies"),
     icon: Clapperboard,
     libraryKinds: ["movies", "home_videos", "other"],
-    noun: "movie",
-    views: [{ value: "all", label: "All", kinds: ["movie", "video"] }],
+    searchLabel: msg("Search Movies"),
+    emptyTitle: msg("No movie library yet"),
+    emptyText: msg("Add a folder with your movie files and Kinora will organise it."),
+    views: [{ value: "all", label: msg("All"), kinds: ["movie", "video"] }],
   },
-  tv: { title: "TV Shows", icon: Tv, libraryKinds: ["tv", "anime"], noun: "TV", views: [{ value: "shows", label: "Shows", kinds: ["show"] }] },
+  tv: {
+    title: msg("TV Shows"),
+    icon: Tv,
+    libraryKinds: ["tv", "anime"],
+    searchLabel: msg("Search TV Shows"),
+    emptyTitle: msg("No TV library yet"),
+    emptyText: msg("Add a folder with your TV files and Kinora will organise it."),
+    views: [{ value: "shows", label: msg("Shows"), kinds: ["show"] }],
+  },
   music: {
-    title: "Music",
+    title: msg("Music"),
     icon: Music,
     libraryKinds: ["music"],
-    noun: "music",
+    searchLabel: msg("Search Music"),
+    emptyTitle: msg("No music library yet"),
+    emptyText: msg("Add a folder with your music files and Kinora will organise it."),
     views: [
-      { value: "albums", label: "Albums", kinds: ["album"] },
-      { value: "artists", label: "Artists", kinds: ["artist"] },
-      { value: "tracks", label: "Tracks", kinds: ["track"] },
+      { value: "albums", label: msg("Albums"), kinds: ["album"] },
+      { value: "artists", label: msg("Artists"), kinds: ["artist"] },
+      { value: "tracks", label: msg("Tracks"), kinds: ["track"] },
     ],
   },
 };
 
 const SORTS: { value: ItemSort; label: string }[] = [
-  { value: "title", label: "Title" },
-  { value: "added", label: "Date added" },
-  { value: "year", label: "Year" },
-  { value: "rating", label: "Rating" },
-  { value: "last_played", label: "Last played" },
+  { value: "title", label: msg("Title") },
+  { value: "added", label: msg("Date added") },
+  { value: "year", label: msg("Year") },
+  { value: "rating", label: msg("Rating") },
+  { value: "last_played", label: msg("Last played") },
 ];
 
 /** Sorting that reads naturally without flipping the direction. */
@@ -53,8 +78,8 @@ const DESCENDING_BY_DEFAULT: ItemSort[] = ["added", "year", "rating", "last_play
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
   useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(timer);
   }, [value, ms]);
   return v;
 }
@@ -137,13 +162,13 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   if (loaded && libraries.length === 0) {
     return (
       <>
-        <PageHeader title={meta.title} />
+        <PageHeader title={t(meta.title)} />
         <EmptyState
           icon={meta.icon}
-          title={`No ${meta.noun} library yet`}
-          action={<Button variant="primary" icon={FolderPlus} onClick={() => navigate("/settings/libraries")}>Add a library</Button>}
+          title={t(meta.emptyTitle)}
+          action={<Button variant="primary" icon={FolderPlus} onClick={() => navigate("/settings/libraries")}>{t("Add a library")}</Button>}
         >
-          Add a folder with your {meta.noun} files and Kinora will organise it.
+          {t(meta.emptyText)}
         </EmptyState>
       </>
     );
@@ -155,16 +180,16 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   return (
     <>
       <PageHeader
-        title={meta.title}
-        subtitle={items ? `${items.length} ${items.length === 1 ? "item" : "items"}${scanning ? " · scanning…" : ""}` : undefined}
+        title={t(meta.title)}
+        subtitle={items ? tn(items.length, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
         actions={
           <>
             {libraries.length > 1 && (
               <Select
-                label="Library"
+                label={t("Library")}
                 value={String(libraryId)}
                 onChange={(v) => setLibraryId(v === "all" ? "all" : Number(v))}
-                options={[{ value: "all", label: "All libraries" }, ...libraries.map((l) => ({ value: String(l.id), label: l.name }))]}
+                options={[{ value: "all", label: t("All libraries") }, ...libraries.map((l) => ({ value: String(l.id), label: l.name }))]}
               />
             )}
             <Button
@@ -173,20 +198,20 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
               className={scanning ? "[&>svg]:animate-spin" : undefined}
               onClick={() => libraries.forEach((l) => (libraryId === "all" || libraryId === l.id) && void useScans.getState().scan(l.id))}
             >
-              {scanning ? "Scanning" : "Scan"}
+              {scanning ? t("Scanning") : t("Scan")}
             </Button>
           </>
         }
       />
 
       <div className="mb-7 flex flex-wrap items-center gap-3">
-        {meta.views.length > 1 && <Segmented label="View" value={view} onChange={setView} options={meta.views} />}
+        {meta.views.length > 1 && <Segmented label={t("View")} value={view} onChange={setView} options={meta.views.map((v) => ({ ...v, label: t(v.label) }))} />}
         <label className="relative">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
           <input
             type="search"
-            aria-label={`Search ${meta.title}`}
-            placeholder="Search"
+            aria-label={t(meta.searchLabel)}
+            placeholder={t("Search")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-9 w-56 rounded-lg border border-line bg-surface-2 pr-3 pl-9 text-sm outline-none placeholder:text-faint focus:border-accent"
@@ -194,31 +219,31 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         </label>
         <div className="flex items-center gap-1">
           <Select
-            label="Sort by"
+            label={t("Sort by")}
             value={sort}
             onChange={(v) => {
               setSort(v);
               setDescending(DESCENDING_BY_DEFAULT.includes(v));
             }}
-            options={SORTS}
+            options={SORTS.map((o) => ({ ...o, label: t(o.label) }))}
           />
           <IconButton
             icon={descending ? ArrowDownWideNarrow : ArrowUpNarrowWide}
-            label={descending ? "Descending" : "Ascending"}
+            label={descending ? t("Descending") : t("Ascending")}
             onClick={() => setDescending((d) => !d)}
           />
         </div>
         {(genres.length > 0 || genre) && (
           <Select
-            label="Genre"
+            label={t("Genre")}
             value={genre}
             onChange={setGenre}
-            options={[{ value: "", label: "All genres" }, ...(genres.includes(genre) || !genre ? genres : [genre, ...genres]).map((g) => ({ value: g, label: g }))]}
+            options={[{ value: "", label: t("All genres") }, ...(genres.includes(genre) || !genre ? genres : [genre, ...genres]).map((g) => ({ value: g, label: g }))]}
           />
         )}
         <div className="flex flex-wrap gap-2">
-          {isVideo && <Chip icon={Eye} active={unwatched} onClick={() => setUnwatched((v) => !v)}>Unwatched</Chip>}
-          <Chip icon={Heart} active={favorites} onClick={() => setFavorites((v) => !v)}>Favourites</Chip>
+          {isVideo && <Chip icon={Eye} active={unwatched} onClick={() => setUnwatched((v) => !v)}>{t("Unwatched")}</Chip>}
+          <Chip icon={Heart} active={favorites} onClick={() => setFavorites((v) => !v)}>{t("Favourites")}</Chip>
           {isVideo && <Chip icon={Monitor} active={uhd} onClick={() => setUhd((v) => !v)}>4K</Chip>}
         </div>
       </div>
@@ -227,12 +252,12 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         <SkeletonGrid />
       ) : items.length === 0 ? (
         filtered ? (
-          <EmptyState icon={Search} title="Nothing matches">Try a different search or turn off some filters.</EmptyState>
+          <EmptyState icon={Search} title={t("Nothing matches")}>{t("Try a different search or turn off some filters.")}</EmptyState>
         ) : scanning ? (
-          <EmptyState icon={LoaderCircle} title="Scanning your folders">Items appear here as soon as the scan finishes.</EmptyState>
+          <EmptyState icon={LoaderCircle} title={t("Scanning your folders")}>{t("Items appear here as soon as the scan finishes.")}</EmptyState>
         ) : (
-          <EmptyState icon={meta.icon} title="This library is empty" action={<Button onClick={() => navigate("/settings/libraries")}>Manage folders</Button>}>
-            No playable files were found in its folders.
+          <EmptyState icon={meta.icon} title={t("This library is empty")} action={<Button onClick={() => navigate("/settings/libraries")}>{t("Manage folders")}</Button>}>
+            {t("No playable files were found in its folders.")}
           </EmptyState>
         )
       ) : (

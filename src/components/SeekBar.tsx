@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { formatTime } from "@/lib/format";
+import { t } from "@/i18n";
 import type { Chapter } from "@/types/api";
 
 /** Seek bar with chapter ticks, A-B loop range and a hover time preview. */
@@ -23,7 +24,7 @@ export function SeekBar({
   const [drag, setDrag] = useState<number | null>(null);
   const total = duration && duration > 0 ? duration : 0;
   const shown = drag ?? position;
-  const pct = (t: number) => (total ? `${Math.min(100, Math.max(0, (t / total) * 100))}%` : "0%");
+  const pct = (time: number) => (total ? `${Math.min(100, Math.max(0, (time / total) * 100))}%` : "0%");
 
   const timeAt = (clientX: number) => {
     const r = ref.current?.getBoundingClientRect();
@@ -38,11 +39,11 @@ export function SeekBar({
         ref={ref}
         role="slider"
         tabIndex={0}
-        aria-label="Seek"
+        aria-label={t("Seek")}
         aria-valuemin={0}
         aria-valuemax={Math.round(total)}
         aria-valuenow={Math.round(shown)}
-        aria-valuetext={`${formatTime(shown)} of ${formatTime(total)}`}
+        aria-valuetext={t("{position} of {duration}", { position: formatTime(shown), duration: formatTime(total) })}
         className="group relative h-5 flex-1 cursor-pointer touch-none"
         onPointerMove={(e) => {
           setHover(timeAt(e.clientX));
@@ -98,8 +99,8 @@ export function SeekBar({
   );
 }
 
-function chapterAt(chapters: Chapter[], t: number): string | null {
+function chapterAt(chapters: Chapter[], time: number): string | null {
   let current: Chapter | undefined;
-  for (const c of chapters) if (c.time <= t) current = c;
+  for (const c of chapters) if (c.time <= time) current = c;
   return current?.title ?? null;
 }

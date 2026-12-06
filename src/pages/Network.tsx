@@ -11,6 +11,7 @@ import { formatBytes } from "@/lib/items";
 import { useLibraries } from "@/stores/libraries";
 import { LIBRARY_KINDS } from "@/pages/Settings";
 import { RemoteServersSection } from "@/pages/RemoteServer";
+import { t, tn } from "@/i18n";
 import type { HistoryEntry, LibraryKind, MediaServer, MediaServerListing, NetworkListing, NetworkSource } from "@/types/api";
 
 const PROTOCOLS = ["http://", "https://", "rtsp://", "rtmp://", "ftp://", "smb://", "udp://"];
@@ -41,7 +42,7 @@ export function nameForAddress(uri: string): string {
   const m = /^(?:smb:\/\/|\\\\)([^/\\]+)[/\\]+(.+?)[/\\]*$/i.exec(uri.trim());
   if (!m) return "";
   const parts = m[2]!.split(/[/\\]+/).filter(Boolean);
-  return parts.length > 1 ? parts[parts.length - 1]! : `${parts[0]} on ${m[1]}`;
+  return parts.length > 1 ? parts[parts.length - 1]! : t("{share} on {server}", { share: parts[0]!, server: m[1]! });
 }
 
 export function NetworkPage() {
@@ -95,10 +96,10 @@ export function NetworkPage() {
   };
 
   const remove = async (s: NetworkSource) => {
-    if (!window.confirm(`Remove the network location “${s.name}”? Its saved password is deleted from the system keychain. Nothing on the server is touched.`)) return;
+    if (!window.confirm(t("Remove the network location “{name}”? Its saved password is deleted from the system keychain. Nothing on the server is touched.", { name: s.name }))) return;
     try {
       await backend.removeNetworkSource(s.id);
-      toast.success(`Removed ${s.name}`);
+      toast.success(t("Removed {name}", { name: s.name }));
       loadSources();
     } catch (e) {
       toast.error((e as Error).message);
@@ -107,31 +108,32 @@ export function NetworkPage() {
 
   return (
     <>
-      <PageHeader title="Network" subtitle="Browse shared folders on your network and stream from URLs." />
+      <PageHeader title={t("Network")} subtitle={t("Browse shared folders on your network and stream from URLs.")} />
 
       <Section
-        title="Network locations"
+        title={t("Network locations")}
         action={
           <Button icon={Plus} onClick={() => setAdding(true)}>
-            Add location
+            {t("Add location")}
           </Button>
         }
       >
         {sources && sources.length === 0 ? (
           <EmptyState
             icon={Server}
-            title="No network locations yet"
+            title={t("No network locations yet")}
             action={
               <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>
-                Add an SMB share
+                {t("Add an SMB share")}
               </Button>
             }
           >
-            Add a shared folder from a NAS or another computer (SMB 2/3), or a WebDAV folder (NAS web folders, Nextcloud).
-            Kinora connects to it directly, without mounting it, and keeps the password in your system keychain.
+            {t(
+              "Add a shared folder from a NAS or another computer (SMB 2/3), or a WebDAV folder (NAS web folders, Nextcloud). Kinora connects to it directly, without mounting it, and keeps the password in your system keychain.",
+            )}
           </EmptyState>
         ) : (
-          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Network locations">
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("Network locations")}>
             {(sources ?? []).map((s) => (
               <li key={s.id} className="group flex items-center gap-3 rounded-2xl border border-line bg-surface p-4 hover:border-accent/60">
                 <Link to={`/network/${s.id}`} className="flex min-w-0 flex-1 items-center gap-3">
@@ -143,11 +145,11 @@ export function NetworkPage() {
                     <span className="block truncate text-xs text-muted">{s.uri}</span>
                     <span className="mt-0.5 flex items-center gap-1 text-xs text-faint">
                       <span className="rounded bg-surface-2 px-1.5 py-px font-medium uppercase tracking-wide">{s.kind === "webdav" ? "WebDAV" : "SMB"}</span>
-                      <KeyRound size={11} aria-hidden className="ml-1" /> {s.username ? s.username : "Guest"}
+                      <KeyRound size={11} aria-hidden className="ml-1" /> {s.username ? s.username : t("Guest")}
                     </span>
                   </span>
                 </Link>
-                <IconButton icon={Trash2} label={`Remove ${s.name}`} onClick={() => void remove(s)} />
+                <IconButton icon={Trash2} label={t("Remove {name}", { name: s.name })} onClick={() => void remove(s)} />
               </li>
             ))}
           </ul>
@@ -157,22 +159,23 @@ export function NetworkPage() {
       <RemoteServersSection />
 
       <Section
-        title="Media servers on this network"
+        title={t("Media servers on this network")}
         action={
           <Button icon={RefreshCw} onClick={() => findServers(true)} disabled={searching}>
-            {searching ? "Searching…" : "Search again"}
+            {searching ? t("Searching…") : t("Search again")}
           </Button>
         }
       >
         {servers === null ? (
-          <p className="text-sm text-muted">Searching the local network…</p>
+          <p className="text-sm text-muted">{t("Searching the local network…")}</p>
         ) : servers.length === 0 ? (
-          <EmptyState icon={Radio} title="No media servers found">
-            DLNA/UPnP media servers (a NAS media server, minidlna, Gerbera, or the DLNA option of Plex or Jellyfin) on your local network
-            show up here. If yours is missing, check that it is running and that your firewall allows UPnP discovery (UDP port 1900).
+          <EmptyState icon={Radio} title={t("No media servers found")}>
+            {t(
+              "DLNA/UPnP media servers (a NAS media server, minidlna, Gerbera, or the DLNA option of Plex or Jellyfin) on your local network show up here. If yours is missing, check that it is running and that your firewall allows UPnP discovery (UDP port 1900).",
+            )}
           </EmptyState>
         ) : (
-          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Media servers">
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("Media servers")}>
             {servers.map((s) => (
               <li key={s.location}>
                 <Link
@@ -197,7 +200,7 @@ export function NetworkPage() {
         )}
       </Section>
 
-      <Section title="Open a stream">
+      <Section title={t("Open a stream")}>
         <Card>
           <form
             className="flex gap-3"
@@ -209,7 +212,7 @@ export function NetworkPage() {
             <div className="relative flex-1">
               <Link2 size={16} className="absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
               <TextInput
-                aria-label="Stream URL"
+                aria-label={t("Stream URL")}
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://example.com/stream.m3u8"
@@ -217,19 +220,20 @@ export function NetworkPage() {
               />
             </div>
             <Button type="submit" variant="primary" icon={Play} className="h-11" disabled={!isStreamUrl(url)}>
-              Play
+              {t("Play")}
             </Button>
           </form>
           <p className="mt-3 text-xs leading-relaxed text-muted">
-            Plays HTTP(S) files, HLS (.m3u8) and MPEG-DASH (.mpd) streams, RTSP/RTMP cameras and FTP through mpv and FFmpeg.
-            Supported prefixes: {PROTOCOLS.join(" ")}. An address inside a saved network location (SMB or WebDAV) plays through
-            Kinora's own client, with the saved password.
+            {t(
+              "Plays HTTP(S) files, HLS (.m3u8) and MPEG-DASH (.mpd) streams, RTSP/RTMP cameras and FTP through mpv and FFmpeg. Supported prefixes: {prefixes}. An address inside a saved network location (SMB or WebDAV) plays through Kinora's own client, with the saved password.",
+              { prefixes: PROTOCOLS.join(" ") },
+            )}
           </p>
         </Card>
       </Section>
 
       {recent.length > 0 && (
-        <Section title="Recent streams">
+        <Section title={t("Recent streams")}>
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
             {recent.map((r) => (
               <li key={r.id}>
@@ -293,7 +297,7 @@ function AddLocationDialog({ open, onClose, onAdded }: { open: boolean; onClose:
     setResult(null);
     try {
       const n = await backend.testNetworkSource(uri.trim(), username.trim() || null, password || null);
-      setResult({ ok: true, text: `Connected. The folder has ${n} ${n === 1 ? "entry" : "entries"}.` });
+      setResult({ ok: true, text: tn(n, "Connected. The folder has {n} entry.", "Connected. The folder has {n} entries.") });
     } catch (e) {
       setResult({ ok: false, text: (e as Error).message });
     } finally {
@@ -308,7 +312,7 @@ function AddLocationDialog({ open, onClose, onAdded }: { open: boolean; onClose:
     setResult(null);
     try {
       const s = await backend.addNetworkSource(shownName, uri.trim(), username.trim() || null, password || null);
-      toast.success(`Added ${s.name}`);
+      toast.success(t("Added {name}", { name: s.name }));
       onAdded(s);
     } catch (err) {
       setResult({ ok: false, text: (err as Error).message });
@@ -320,38 +324,39 @@ function AddLocationDialog({ open, onClose, onAdded }: { open: boolean; onClose:
   return (
     <Dialog
       open={open}
-      title="Add a network location"
+      title={t("Add a network location")}
       onClose={onClose}
       footer={
         <>
           <Button onClick={() => void test()} disabled={!valid || busy !== null}>
-            {busy === "test" ? "Connecting…" : "Test connection"}
+            {busy === "test" ? t("Connecting…") : t("Test connection")}
           </Button>
           <Button variant="primary" onClick={() => void save()} disabled={!valid || !shownName || busy !== null}>
-            {busy === "save" ? "Saving…" : "Save"}
+            {busy === "save" ? t("Saving…") : t("Save")}
           </Button>
         </>
       }
     >
       <form className="space-y-4" onSubmit={save}>
-        <Labelled label="Address" hint="smb://server/share/folder or https://server/webdav/folder">
-          <TextInput aria-label="Address" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="smb://nas.local/media" className="w-full" autoFocus />
+        <Labelled label={t("Address")} hint={t("smb://server/share/folder or https://server/webdav/folder")}>
+          <TextInput aria-label={t("Address")} value={uri} onChange={(e) => setUri(e.target.value)} placeholder="smb://nas.local/media" className="w-full" autoFocus />
         </Labelled>
-        <Labelled label="Name">
-          <TextInput aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder={nameForAddress(uri) || "Living room NAS"} className="w-full" />
+        <Labelled label={t("Name")}>
+          <TextInput aria-label={t("Name")} value={name} onChange={(e) => setName(e.target.value)} placeholder={nameForAddress(uri) || t("Living room NAS")} className="w-full" />
         </Labelled>
         <div className="grid grid-cols-2 gap-3">
-          <Labelled label="User name" hint="empty for guest">
-            <TextInput aria-label="User name" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" className="w-full" />
+          <Labelled label={t("User name")} hint={t("empty for guest")}>
+            <TextInput aria-label={t("User name")} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" className="w-full" />
           </Labelled>
-          <Labelled label="Password">
-            <TextInput aria-label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" className="w-full" />
+          <Labelled label={t("Password")}>
+            <TextInput aria-label={t("Password")} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" className="w-full" />
           </Labelled>
         </div>
         <button type="submit" hidden />
         <p className="text-xs leading-relaxed text-muted">
-          The connection is checked before the location is saved. The password goes to your system keychain, never into
-          Kinora's database. WebDAV uses HTTP Basic authentication; use https:// so the password is encrypted on the way.
+          {t(
+            "The connection is checked before the location is saved. The password goes to your system keychain, never into Kinora's database. WebDAV uses HTTP Basic authentication; use https:// so the password is encrypted on the way.",
+          )}
         </p>
         {result && (
           <p role="status" className={result.ok ? "text-sm text-accent" : "text-sm text-red-400"}>
@@ -398,7 +403,7 @@ export function NetworkBrowserPage() {
   };
 
   const crumbs = path ? path.split("/") : [];
-  const title = listing?.source.name ?? "Network location";
+  const title = listing?.source.name ?? t("Network location");
 
   return (
     <>
@@ -409,20 +414,20 @@ export function NetworkBrowserPage() {
           listing && (
             <>
               <Button icon={LibraryBig} onClick={() => setAdding(true)}>
-                Add to library
+                {t("Add to library")}
               </Button>
               {playable.length > 0 && (
                 <Button variant="primary" icon={ListVideo} onClick={() => void playFrom(playable[0]!.location)}>
-                  Play folder ({playable.length})
+                  {t("Play folder ({n})", { n: playable.length })}
                 </Button>
               )}
             </>
           )
         }
       />
-      <nav aria-label="Folder path" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+      <nav aria-label={t("Folder path")} className="mb-4 flex flex-wrap items-center gap-1 text-sm">
         <Link to="/network" className="text-muted hover:text-fg">
-          Network
+          {t("Network")}
         </Link>
         <ChevronRight size={14} className="text-faint" aria-hidden />
         <button type="button" onClick={() => go("")} className={crumbs.length ? "text-muted hover:text-fg" : "font-medium"}>
@@ -439,15 +444,15 @@ export function NetworkBrowserPage() {
       </nav>
 
       {error ? (
-        <EmptyState icon={Server} title="This folder cannot be opened" action={<Button onClick={() => go(path)}>Try again</Button>}>
+        <EmptyState icon={Server} title={t("This folder cannot be opened")} action={<Button onClick={() => go(path)}>{t("Try again")}</Button>}>
           {error}
         </EmptyState>
       ) : !listing ? (
-        <p className="text-sm text-muted">Connecting…</p>
+        <p className="text-sm text-muted">{t("Connecting…")}</p>
       ) : listing.entries.length === 0 ? (
-        <EmptyState icon={FolderOpen} title="This folder is empty" />
+        <EmptyState icon={FolderOpen} title={t("This folder is empty")} />
       ) : (
-        <ul aria-label="Folder contents" className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+        <ul aria-label={t("Folder contents")} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
           {listing.entries.map((e) => {
             const Icon = e.isDir ? Folder : e.playable ? Play : File;
             const inner = (
@@ -515,7 +520,7 @@ export function MediaServerPage() {
     };
   }, [server, id, attempt]);
 
-  const go = (t: [string, string][]) => setParams(t.length ? { server, trail: JSON.stringify(t) } : { server });
+  const go = (next: [string, string][]) => setParams(next.length ? { server, trail: JSON.stringify(next) } : { server });
   const playable = listing?.entries.filter((e) => e.playable && e.url) ?? [];
 
   const playFrom = async (entryId: string) => {
@@ -532,56 +537,56 @@ export function MediaServerPage() {
     }
   };
 
-  const title = listing?.server.name ?? "Media server";
+  const title = listing?.server.name ?? t("Media server");
 
   return (
     <>
       <PageHeader
         title={title}
-        subtitle={listing ? `DLNA media server${listing.server.model ? ` · ${listing.server.model}` : ""}` : undefined}
+        subtitle={listing ? `${t("DLNA media server")}${listing.server.model ? ` · ${listing.server.model}` : ""}` : undefined}
         actions={
           playable.length > 0 && (
             <Button variant="primary" icon={ListVideo} onClick={() => void playFrom(playable[0]!.id)}>
-              Play folder ({playable.length})
+              {t("Play folder ({n})", { n: playable.length })}
             </Button>
           )
         }
       />
-      <nav aria-label="Folder path" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+      <nav aria-label={t("Folder path")} className="mb-4 flex flex-wrap items-center gap-1 text-sm">
         <Link to="/network" className="text-muted hover:text-fg">
-          Network
+          {t("Network")}
         </Link>
         <ChevronRight size={14} className="text-faint" aria-hidden />
         <button type="button" onClick={() => go([])} className={trail.length ? "text-muted hover:text-fg" : "font-medium"}>
           {title}
         </button>
-        {trail.map(([tid, t], i) => (
+        {trail.map(([tid, label], i) => (
           <span key={`${i}-${tid}`} className="flex items-center gap-1">
             <ChevronRight size={14} className="text-faint" aria-hidden />
             <button type="button" onClick={() => go(trail.slice(0, i + 1))} className={i === trail.length - 1 ? "font-medium" : "text-muted hover:text-fg"}>
-              {t}
+              {label}
             </button>
           </span>
         ))}
       </nav>
 
       {error ? (
-        <EmptyState icon={Radio} title="This folder cannot be opened" action={<Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}>
+        <EmptyState icon={Radio} title={t("This folder cannot be opened")} action={<Button onClick={() => setAttempt((n) => n + 1)}>{t("Try again")}</Button>}>
           {error}
         </EmptyState>
       ) : !listing ? (
-        <p className="text-sm text-muted">Connecting…</p>
+        <p className="text-sm text-muted">{t("Connecting…")}</p>
       ) : listing.entries.length === 0 ? (
-        <EmptyState icon={FolderOpen} title="This folder is empty" />
+        <EmptyState icon={FolderOpen} title={t("This folder is empty")} />
       ) : (
-        <ul aria-label="Folder contents" className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+        <ul aria-label={t("Folder contents")} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
           {listing.entries.map((e) => {
             const Icon = e.isDir ? Folder : e.playable ? (e.kind === "audio" ? Music : Play) : File;
             const inner = (
               <>
                 <Icon size={16} className={e.isDir || e.playable ? "shrink-0 text-accent" : "shrink-0 text-faint"} aria-hidden />
                 <span className="min-w-0 flex-1 truncate text-sm">{e.title}</span>
-                {e.isDir && e.childCount !== null && <span className="shrink-0 text-xs text-muted">{e.childCount} {e.childCount === 1 ? "item" : "items"}</span>}
+                {e.isDir && e.childCount !== null && <span className="shrink-0 text-xs text-muted">{tn(e.childCount, "{n} item", "{n} items")}</span>}
                 {e.durationMs !== null && <span className="shrink-0 text-xs text-muted">{formatTime(e.durationMs / 1000)}</span>}
                 {e.size !== null && <span className="hidden w-20 shrink-0 text-right text-xs text-faint sm:block">{formatBytes(e.size)}</span>}
               </>
@@ -641,7 +646,7 @@ function AddToLibraryDialog({ open, location, folderName, onClose }: { open: boo
       }
       await backend.addLibraryFolder(id, location);
       await refresh();
-      toast.success(`Added ${location} to the library. Scanning…`);
+      toast.success(t("Added {location} to the library. Scanning…", { location }));
       onClose();
       navigate("/settings/libraries");
     } catch (e) {
@@ -654,37 +659,38 @@ function AddToLibraryDialog({ open, location, folderName, onClose }: { open: boo
   return (
     <Dialog
       open={open}
-      title="Add this folder to a library"
+      title={t("Add this folder to a library")}
       onClose={onClose}
       footer={
         <Button variant="primary" onClick={() => void save()} disabled={busy}>
-          {busy ? "Adding…" : "Add folder"}
+          {busy ? t("Adding…") : t("Add folder")}
         </Button>
       }
     >
       <div className="space-y-4">
         <p className="truncate font-mono text-xs text-muted">{location}</p>
-        <Labelled label="Library">
+        <Labelled label={t("Library")}>
           <Select
-            label="Library"
+            label={t("Library")}
             value={target}
             onChange={setTarget}
-            options={[...libraries.map((l) => ({ value: String(l.id), label: l.name })), { value: NEW, label: "New library…" }]}
+            options={[...libraries.map((l) => ({ value: String(l.id), label: l.name })), { value: NEW, label: t("New library…") }]}
           />
         </Labelled>
         {target === NEW && (
           <div className="grid grid-cols-2 gap-3">
-            <Labelled label="Name">
-              <TextInput aria-label="Library name" value={name} onChange={(e) => setName(e.target.value)} placeholder={folderName} className="w-full" />
+            <Labelled label={t("Name")}>
+              <TextInput aria-label={t("Library name")} value={name} onChange={(e) => setName(e.target.value)} placeholder={folderName} className="w-full" />
             </Labelled>
-            <Labelled label="Type">
-              <Select label="Library type" value={kind} onChange={setKind} options={LIBRARY_KINDS} />
+            <Labelled label={t("Type")}>
+              <Select label={t("Library type")} value={kind} onChange={setKind} options={LIBRARY_KINDS.map((k) => ({ ...k, label: t(k.label) }))} />
             </Labelled>
           </div>
         )}
         <p className="text-xs leading-relaxed text-muted">
-          Network folders are rescanned on a schedule (Settings → Libraries). While the share is offline, its items stay in the
-          library, marked missing.
+          {t(
+            "Network folders are rescanned on a schedule (Settings → Libraries). While the share is offline, its items stay in the library, marked missing.",
+          )}
         </p>
       </div>
     </Dialog>

@@ -624,8 +624,10 @@ try {
   await sleep(800);
   results.pluginsEmpty = await text();
   results.pluginOffer = (await invoke("inspect_plugin", { path: `${E}/plugin` })).ok;
-  results.pluginBadGrant = (await invoke("install_plugin", { path: `${E}/plugin`, granted: ["network:elsewhere.example.org"] })).err?.message;
-  results.pluginInstalled = (await invoke("install_plugin", { path: `${E}/plugin`, granted: [] })).ok;
+  results.pluginBadGrant = (await invoke("install_plugin", { path: `${E}/plugin`, id: "org.kinora.e2e", granted: ["network:elsewhere.example.org"] })).err?.message;
+  results.pluginWrongId = (await invoke("install_plugin", { path: `${E}/plugin`, id: "org.kinora.other", granted: [] })).err?.message;
+  results.pluginBadRemove = (await invoke("remove_plugin", { id: "../org.kinora.e2e" })).err?.message;
+  results.pluginInstalled = (await invoke("install_plugin", { path: `${E}/plugin`, id: "org.kinora.e2e", granted: [] })).ok;
   results.pluginFiles = fs0.readdirSync(`${E}/data/plugins/org.kinora.e2e`).sort();
   await go("#/");
   await go("#/plugins");
@@ -816,6 +818,8 @@ if (!/Movies[\s\S]*Settings/.test(results.englishSidebar ?? "")) fail(`the inter
 if (!/No plugins installed/.test(results.pluginsEmpty ?? "")) fail("the plugins page did not say none are installed");
 if (results.pluginOffer?.manifest?.name !== "Echo films" || results.pluginOffer?.requested?.join() !== "network:images.example.org") fail(`the plugin's manifest was not read: ${JSON.stringify(results.pluginOffer)}`);
 if (!/does not ask for it/.test(results.pluginBadGrant ?? "")) fail(`a permission the plugin did not ask for was granted: ${results.pluginBadGrant}`);
+if (!/not org\.kinora\.other/.test(results.pluginWrongId ?? "")) fail(`a plugin was installed under another id: ${results.pluginWrongId}`);
+if (!/bad plugin id/.test(results.pluginBadRemove ?? "")) fail(`a path-like plugin id was accepted: ${results.pluginBadRemove}`);
 if (results.pluginInstalled?.status !== "running" || results.pluginInstalled?.granted?.length !== 0) fail(`the plugin was not installed: ${JSON.stringify(results.pluginInstalled)}`);
 if (results.pluginFiles?.join() !== "kinora-plugin.toml,plugin.wasm") fail(`the installed plugin folder is wrong: ${results.pluginFiles}`);
 if (!/Echo films[\s\S]*Running[\s\S]*Send requests to images\.example\.org · not allowed/.test(results.pluginsText ?? "")) fail(`the plugin list is wrong: ${results.pluginsText}`);

@@ -1,3 +1,5 @@
+import { msg, t, tn } from "@/i18n";
+
 /** `3725.4` → `1:02:05`; `65` → `1:05`. Negative and invalid input give `0:00`. */
 export function formatTime(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -23,7 +25,7 @@ export function displayName(location: string): string {
 }
 
 /** Track label such as `English · Surround 5.1 · EAC3 5.1`. */
-export function trackLabel(t: {
+export function trackLabel(track: {
   title: string | null;
   language: string | null;
   codec: string | null;
@@ -32,50 +34,66 @@ export function trackLabel(t: {
   forced: boolean;
 }): string {
   const parts: string[] = [];
-  if (t.language) parts.push(languageName(t.language));
-  if (t.title && t.title !== t.language) parts.push(t.title);
-  const tech = [t.codec?.toUpperCase(), channelLabel(t.channels)].filter(Boolean).join(" ");
+  if (track.language) parts.push(languageName(track.language));
+  if (track.title && track.title !== track.language) parts.push(track.title);
+  const tech = [track.codec?.toUpperCase(), channelLabel(track.channels)].filter(Boolean).join(" ");
   if (tech) parts.push(tech);
-  if (t.forced) parts.push("Forced");
-  if (t.external) parts.push("External");
-  return parts.join(" · ") || "Unknown";
+  if (track.forced) parts.push(t("Forced"));
+  if (track.external) parts.push(t("External"));
+  return parts.join(" · ") || t("Unknown");
 }
 
 function channelLabel(channels: number | null): string | null {
   if (!channels) return null;
-  return ({ 1: "Mono", 2: "Stereo", 6: "5.1", 8: "7.1" } as Record<number, string>)[channels] ?? `${channels}ch`;
+  return ({ 1: t("Mono"), 2: t("Stereo"), 6: "5.1", 8: "7.1" } as Record<number, string>)[channels] ?? `${channels}ch`;
 }
 
-const LANGUAGES: Record<string, string> = {
-  en: "English", eng: "English", sv: "Swedish", swe: "Swedish", de: "German", ger: "German", deu: "German",
-  fr: "French", fre: "French", fra: "French", es: "Spanish", spa: "Spanish", it: "Italian", ita: "Italian",
-  ja: "Japanese", jpn: "Japanese", ko: "Korean", kor: "Korean", zh: "Chinese", chi: "Chinese", zho: "Chinese",
-  no: "Norwegian", nor: "Norwegian", nb: "Norwegian", da: "Danish", dan: "Danish", fi: "Finnish", fin: "Finnish",
-  nl: "Dutch", dut: "Dutch", nld: "Dutch", pt: "Portuguese", por: "Portuguese", ru: "Russian", rus: "Russian",
-  pl: "Polish", pol: "Polish", ar: "Arabic", ara: "Arabic", hi: "Hindi", hin: "Hindi", tr: "Turkish", tur: "Turkish",
-};
+/** Language name → the ISO 639-1 and 639-2 codes that stand for it. */
+const LANGUAGE_CODES: [string, string[]][] = [
+  [msg("English"), ["en", "eng"]],
+  [msg("Swedish"), ["sv", "swe"]],
+  [msg("German"), ["de", "ger", "deu"]],
+  [msg("French"), ["fr", "fre", "fra"]],
+  [msg("Spanish"), ["es", "spa"]],
+  [msg("Italian"), ["it", "ita"]],
+  [msg("Japanese"), ["ja", "jpn"]],
+  [msg("Korean"), ["ko", "kor"]],
+  [msg("Chinese"), ["zh", "chi", "zho"]],
+  [msg("Norwegian"), ["no", "nor", "nb"]],
+  [msg("Danish"), ["da", "dan"]],
+  [msg("Finnish"), ["fi", "fin"]],
+  [msg("Dutch"), ["nl", "dut", "nld"]],
+  [msg("Portuguese"), ["pt", "por"]],
+  [msg("Russian"), ["ru", "rus"]],
+  [msg("Polish"), ["pl", "pol"]],
+  [msg("Arabic"), ["ar", "ara"]],
+  [msg("Hindi"), ["hi", "hin"]],
+  [msg("Turkish"), ["tr", "tur"]],
+];
+
+const LANGUAGES: Record<string, string> = Object.fromEntries(
+  LANGUAGE_CODES.flatMap(([name, codes]) => codes.map((code) => [code, name])),
+);
 
 export function languageName(code: string): string {
-  return LANGUAGES[code.toLowerCase()] ?? code.toUpperCase();
+  const name = LANGUAGES[code.toLowerCase()];
+  return name ? t(name) : code.toUpperCase();
 }
 
 /** `1700000000` → a short relative description such as `3 days ago`. */
 export function relativeTime(unixSeconds: number, now = Date.now() / 1000): string {
   const diff = Math.max(0, now - unixSeconds);
-  if (diff < 60) return "just now";
-  const units: [number, string][] = [
-    [60 * 60 * 24 * 365, "year"],
-    [60 * 60 * 24 * 30, "month"],
-    [60 * 60 * 24 * 7, "week"],
-    [60 * 60 * 24, "day"],
-    [60 * 60, "hour"],
-    [60, "minute"],
+  if (diff < 60) return t("just now");
+  const units: [number, (n: number) => string][] = [
+    [60 * 60 * 24 * 365, (n) => tn(n, "{n} year ago", "{n} years ago")],
+    [60 * 60 * 24 * 30, (n) => tn(n, "{n} month ago", "{n} months ago")],
+    [60 * 60 * 24 * 7, (n) => tn(n, "{n} week ago", "{n} weeks ago")],
+    [60 * 60 * 24, (n) => tn(n, "{n} day ago", "{n} days ago")],
+    [60 * 60, (n) => tn(n, "{n} hour ago", "{n} hours ago")],
+    [60, (n) => tn(n, "{n} minute ago", "{n} minutes ago")],
   ];
-  for (const [size, name] of units) {
-    if (diff >= size) {
-      const n = Math.floor(diff / size);
-      return `${n} ${name}${n === 1 ? "" : "s"} ago`;
-    }
+  for (const [size, describe] of units) {
+    if (diff >= size) return describe(Math.floor(diff / size));
   }
-  return "just now";
+  return t("just now");
 }

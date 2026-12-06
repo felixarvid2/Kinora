@@ -14,6 +14,7 @@ import { toast } from "@/stores/toasts";
 import { formatRuntime, isPlayable, subtitleOf } from "@/lib/items";
 import { parseTrail } from "@/pages/Network";
 import { formatTime } from "@/lib/format";
+import { msg, t } from "@/i18n";
 import type { ItemKind, ItemQuery, ItemSummary, LibraryKind, NowPlaying, RemoteLibrary, RemoteServer } from "@/types/api";
 
 /** What a library shows at its top level. */
@@ -40,20 +41,20 @@ export function remoteQuery(library: RemoteLibrary | null, parent: { id: number;
 
 /** Download choices: the original file, or a copy the server transcodes. */
 export const DOWNLOAD_QUALITIES: { label: string; height: number | null; hint: string }[] = [
-  { label: "Original file", height: null, hint: "as on the server" },
+  { label: msg("Original file"), height: null, hint: msg("as on the server") },
   { label: "1080p", height: 1080, hint: "H.264" },
-  { label: "720p", height: 720, hint: "H.264, smaller" },
-  { label: "480p", height: 480, hint: "H.264, smallest" },
+  { label: "720p", height: 720, hint: msg("H.264, smaller") },
+  { label: "480p", height: 480, hint: msg("H.264, smallest") },
 ];
 
 /** How a server's items are streamed: the original file, or a copy the
  * server transcodes on the fly (for slow networks or files this computer
  * cannot play). */
 export const STREAM_QUALITIES: { value: string; label: string; height: number | null }[] = [
-  { value: "original", label: "Original quality", height: null },
-  { value: "1080", label: "Stream at 1080p", height: 1080 },
-  { value: "720", label: "Stream at 720p", height: 720 },
-  { value: "480", label: "Stream at 480p", height: 480 },
+  { value: "original", label: msg("Original quality"), height: null },
+  { value: "1080", label: msg("Stream at 1080p"), height: 1080 },
+  { value: "720", label: msg("Stream at 720p"), height: 720 },
+  { value: "480", label: msg("Stream at 480p"), height: 480 },
 ];
 
 /** The streaming choice that matches a server's saved height (a height
@@ -68,9 +69,11 @@ export const streamQualityOf = (server: Pick<RemoteServer, "streamMaxHeight">): 
 /** One line for a device's playback: where it is and how it is served. */
 export const describePlaying = (p: NowPlaying): string =>
   [
-    p.durationMs ? `${formatTime(p.positionMs / 1000)} of ${formatTime(p.durationMs / 1000)}` : formatTime(p.positionMs / 1000),
-    p.transcoding ? "transcoding" : "direct play",
-    p.client ?? "unknown device",
+    p.durationMs
+      ? t("{position} of {duration}", { position: formatTime(p.positionMs / 1000), duration: formatTime(p.durationMs / 1000) })
+      : formatTime(p.positionMs / 1000),
+    p.transcoding ? t("transcoding") : t("direct play"),
+    p.client ?? t("unknown device"),
   ].join(" · ");
 
 /** What the server's devices are playing, refreshed every 10 seconds; shown
@@ -93,8 +96,8 @@ function NowPlayingSection({ id }: { id: number }) {
   }, [id]);
   if (!playing || playing.length === 0) return null;
   return (
-    <Section title="Playing now">
-      <ul aria-label="Playing now" className="divide-y divide-line rounded-2xl border border-line bg-surface">
+    <Section title={t("Playing now")}>
+      <ul aria-label={t("Playing now")} className="divide-y divide-line rounded-2xl border border-line bg-surface">
         {playing.map((p, i) => (
           <li key={`${p.user}-${p.itemId}-${i}`} className="flex items-center gap-3 px-4 py-3">
             <Play size={14} className="shrink-0 text-accent" aria-hidden />
@@ -113,6 +116,18 @@ function NowPlayingSection({ id }: { id: number }) {
 
 /** An error that a new sign-in fixes. */
 export const needsSignIn = (message: string | null): boolean => !!message && /sign in again/i.test(message);
+
+/** A translated sentence with an element (a command, a name) in place of `{key}`. */
+function around(text: string, key: string, element: React.ReactNode): React.ReactNode {
+  const [before, after = ""] = text.split(`{${key}}`);
+  return (
+    <>
+      {before}
+      {element}
+      {after}
+    </>
+  );
+}
 
 function Labelled({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -149,7 +164,7 @@ export function AddServerDialog({ open, onClose, onAdded }: { open: boolean; onC
     setError(null);
     try {
       const s = await backend.addRemoteServer(name.trim(), address.trim(), username.trim(), password);
-      toast.success(`Signed in to ${s.name}`);
+      toast.success(t("Signed in to {name}", { name: s.name }));
       onAdded(s);
     } catch (err) {
       setError((err as Error).message);
@@ -161,27 +176,27 @@ export function AddServerDialog({ open, onClose, onAdded }: { open: boolean; onC
   return (
     <Dialog
       open={open}
-      title="Add a Kinora server"
+      title={t("Add a Kinora server")}
       onClose={onClose}
       footer={
         <Button variant="primary" onClick={() => void save()} disabled={!valid || busy}>
-          {busy ? "Signing in…" : "Sign in"}
+          {busy ? t("Signing in…") : t("Sign in")}
         </Button>
       }
     >
       <form className="space-y-4" onSubmit={(e) => void save(e)}>
-        <Labelled label="Address">
-          <TextInput aria-label="Server address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="192.168.1.30:8686" className="w-full" autoFocus />
+        <Labelled label={t("Address")}>
+          <TextInput aria-label={t("Server address")} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="192.168.1.30:8686" className="w-full" autoFocus />
         </Labelled>
-        <Labelled label="Name (optional)">
-          <TextInput aria-label="Server name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Studio server" className="w-full" />
+        <Labelled label={t("Name (optional)")}>
+          <TextInput aria-label={t("Server name")} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("Studio server")} className="w-full" />
         </Labelled>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Labelled label="User name">
-            <TextInput aria-label="User name" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" className="w-full" />
+          <Labelled label={t("User name")}>
+            <TextInput aria-label={t("User name")} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" className="w-full" />
           </Labelled>
-          <Labelled label="Password">
-            <TextInput aria-label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="w-full" />
+          <Labelled label={t("Password")}>
+            <TextInput aria-label={t("Password")} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="w-full" />
           </Labelled>
         </div>
         <button type="submit" hidden />
@@ -191,8 +206,13 @@ export function AddServerDialog({ open, onClose, onAdded }: { open: boolean; onC
           </p>
         )}
         <p className="text-xs leading-relaxed text-muted">
-          Use an account made on the server with <code>kinora-server add-user</code>. The password is used once to sign in and is not kept; the
-          server's sign-in token is saved in your system keychain. Plain http:// sends it unencrypted, so use it only on a network you trust.
+          {around(
+            t(
+              "Use an account made on the server with {command}. The password is used once to sign in and is not kept; the server's sign-in token is saved in your system keychain. Plain http:// sends it unencrypted, so use it only on a network you trust.",
+            ),
+            "command",
+            <code>kinora-server add-user</code>,
+          )}
         </p>
       </form>
     </Dialog>
@@ -213,7 +233,7 @@ function SignInDialog({ server, onClose, onDone }: { server: RemoteServer | null
     setBusy(true);
     try {
       await backend.signInRemoteServer(server.id, password);
-      toast.success(`Signed in to ${server.name}`);
+      toast.success(t("Signed in to {name}", { name: server.name }));
       onDone();
     } catch (err) {
       setError((err as Error).message);
@@ -224,19 +244,19 @@ function SignInDialog({ server, onClose, onDone }: { server: RemoteServer | null
   return (
     <Dialog
       open={server !== null}
-      title={server ? `Sign in to ${server.name}` : "Sign in"}
+      title={server ? t("Sign in to {name}", { name: server.name }) : t("Sign in")}
       onClose={onClose}
       footer={
         <Button variant="primary" onClick={() => void submit()} disabled={!password || busy}>
-          {busy ? "Signing in…" : "Sign in"}
+          {busy ? t("Signing in…") : t("Sign in")}
         </Button>
       }
     >
       <form className="space-y-4" onSubmit={(e) => void submit(e)}>
         <p className="text-sm text-muted">
-          Password for <strong className="text-fg">{server?.username}</strong> on {server?.url}
+          {around(t("Password for {user} on {url}", { url: server?.url ?? "" }), "user", <strong className="text-fg">{server?.username}</strong>)}
         </p>
-        <TextInput aria-label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full" autoFocus />
+        <TextInput aria-label={t("Password")} type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full" autoFocus />
         <button type="submit" hidden />
         {error && (
           <p role="alert" className="text-sm text-danger">
@@ -266,10 +286,10 @@ export function RemoteServersSection() {
   useEffect(load, [load]);
 
   const remove = async (s: RemoteServer) => {
-    if (!window.confirm(`Sign out of “${s.name}” and remove it? Its token is deleted from the system keychain. Nothing on the server is touched.`)) return;
+    if (!window.confirm(t("Sign out of “{name}” and remove it? Its token is deleted from the system keychain. Nothing on the server is touched.", { name: s.name }))) return;
     try {
       await backend.removeRemoteServer(s.id);
-      toast.success(`Removed ${s.name}`);
+      toast.success(t("Removed {name}", { name: s.name }));
       load();
     } catch (e) {
       toast.error((e as Error).message);
@@ -278,20 +298,25 @@ export function RemoteServersSection() {
 
   return (
     <Section
-      title="Kinora servers"
+      title={t("Kinora servers")}
       action={
         <Button icon={Plus} onClick={() => setAdding(true)}>
-          Add server
+          {t("Add server")}
         </Button>
       }
     >
       {servers && servers.length === 0 ? (
-        <EmptyState icon={Tv} title="Not signed in to any Kinora server">
-          Sign in to a Kinora media server (<code>kinora-server</code>) on another computer to browse its libraries and play from it here.
-          Where you stop is saved on the server, so any device can continue.
+        <EmptyState icon={Tv} title={t("Not signed in to any Kinora server")}>
+          {around(
+            t(
+              "Sign in to a Kinora media server ({command}) on another computer to browse its libraries and play from it here. Where you stop is saved on the server, so any device can continue.",
+            ),
+            "command",
+            <code>kinora-server</code>,
+          )}
         </EmptyState>
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Kinora servers">
+        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("Kinora servers")}>
           {(servers ?? []).map((s) => (
             <li key={s.id} className="group flex items-center gap-3 rounded-2xl border border-line bg-surface p-4 hover:border-accent/60">
               <Link to={`/remote/${s.id}`} className="flex min-w-0 flex-1 items-center gap-3">
@@ -307,7 +332,7 @@ export function RemoteServersSection() {
                   </span>
                 </span>
               </Link>
-              <IconButton icon={Trash2} label={`Remove ${s.name}`} onClick={() => void remove(s)} />
+              <IconButton icon={Trash2} label={t("Remove {name}", { name: s.name })} onClick={() => void remove(s)} />
             </li>
           ))}
         </ul>
@@ -406,8 +431,8 @@ export function RemoteServerPage() {
     const p: Record<string, string> = {};
     const lib = next.library !== undefined ? next.library : library?.id;
     if (lib != null) p.library = String(lib);
-    const t = next.trail ?? trail;
-    if (t.length) p.trail = JSON.stringify(t);
+    const nextTrail = next.trail ?? trail;
+    if (nextTrail.length) p.trail = JSON.stringify(nextTrail);
     const q = next.q ?? search;
     if (q) p.q = q;
     if (next.item != null) p.item = String(next.item);
@@ -431,7 +456,7 @@ export function RemoteServerPage() {
   const download = async (item: ItemSummary, height: number | null) => {
     try {
       await backend.downloadItem(id, item.id, height);
-      toast.success(`Downloading ${item.title}; see Downloads`);
+      toast.success(t("Downloading {title}; see Downloads", { title: item.title }));
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -451,7 +476,7 @@ export function RemoteServerPage() {
     return `/remote/${id}?${p}`;
   };
 
-  const title = server?.name ?? "Kinora server";
+  const title = server?.name ?? t("Kinora server");
 
   const setQuality = async (value: string) => {
     const height = STREAM_QUALITIES.find((q) => q.value === value)?.height ?? null;
@@ -466,20 +491,20 @@ export function RemoteServerPage() {
     <>
       <PageHeader
         title={title}
-        subtitle={server ? `${server.url} · signed in as ${server.username}` : undefined}
+        subtitle={server ? `${server.url} · ${t("signed in as {user}", { user: server.username })}` : undefined}
         actions={
           <>
             {server && (
               <Select
-                label="Streaming quality"
+                label={t("Streaming quality")}
                 value={streamQualityOf(server)}
                 onChange={(v) => void setQuality(v)}
-                options={STREAM_QUALITIES.map((q) => ({ value: q.value, label: q.label }))}
+                options={STREAM_QUALITIES.map((q) => ({ value: q.value, label: t(q.label) }))}
               />
             )}
             {playable.length > 1 && (
               <Button variant="primary" icon={Play} onClick={() => void play(playable[0]!)}>
-                Play all ({playable.length})
+                {t("Play all ({n})", { n: playable.length })}
               </Button>
             )}
           </>
@@ -489,17 +514,17 @@ export function RemoteServerPage() {
       {needsSignIn(error) ? (
         <EmptyState
           icon={KeyRound}
-          title="Sign in again"
+          title={t("Sign in again")}
           action={
             <Button variant="primary" onClick={() => setSigningIn(true)} disabled={!server}>
-              Sign in
+              {t("Sign in")}
             </Button>
           }
         >
           {error}
         </EmptyState>
       ) : error ? (
-        <EmptyState icon={Server} title="The server cannot be reached" action={<Button icon={RotateCcw} onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}>
+        <EmptyState icon={Server} title={t("The server cannot be reached")} action={<Button icon={RotateCcw} onClick={() => setAttempt((n) => n + 1)}>{t("Try again")}</Button>}>
           {error}
         </EmptyState>
       ) : (
@@ -519,12 +544,12 @@ export function RemoteServerPage() {
               }}
             >
               <Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
-              <TextInput aria-label="Search this server" value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search this server" className="w-56 pl-8" />
+              <TextInput aria-label={t("Search this server")} value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder={t("Search this server")} className="w-56 pl-8" />
             </form>
           </div>
 
           {(trail.length > 0 || search) && (
-            <nav aria-label="Path" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+            <nav aria-label={t("Path")} className="mb-4 flex flex-wrap items-center gap-1 text-sm">
               <button type="button" onClick={() => go({ trail: [], q: "" })} className="text-muted hover:text-fg">
                 {library?.name ?? title}
               </button>
@@ -534,11 +559,11 @@ export function RemoteServerPage() {
                   <span className="font-medium">“{search}”</span>
                 </span>
               )}
-              {trail.map(([tid, t], i) => (
+              {trail.map(([tid, label], i) => (
                 <span key={`${i}-${tid}`} className="flex items-center gap-1">
                   <ChevronRight size={14} className="text-faint" aria-hidden />
                   <button type="button" onClick={() => go({ trail: trail.slice(0, i + 1) })} className={i === trail.length - 1 ? "font-medium" : "text-muted hover:text-fg"}>
-                    {t}
+                    {label}
                   </button>
                 </span>
               ))}
@@ -546,7 +571,7 @@ export function RemoteServerPage() {
           )}
 
           {detail && (
-            <div className="mb-8 flex gap-5 rounded-2xl border border-line bg-surface p-5" aria-label="Selected item">
+            <div className="mb-8 flex gap-5 rounded-2xl border border-line bg-surface p-5" aria-label={t("Selected item")}>
               <Artwork item={detail} className="w-32 shrink-0" />
               <div className="min-w-0 flex-1">
                 <h2 className="font-display text-xl font-semibold">{detail.title}</h2>
@@ -554,7 +579,7 @@ export function RemoteServerPage() {
                 {detail.overview && <p className="mt-3 line-clamp-4 text-sm leading-relaxed">{detail.overview}</p>}
                 <div className="mt-4 flex gap-2">
                   <Button variant="primary" icon={Play} onClick={() => void play(detail)}>
-                    {detail.positionMs ? "Resume" : "Play"}
+                    {detail.positionMs ? t("Resume") : t("Play")}
                   </Button>
                   {isPlayable(detail.kind) && (
                     <Popover
@@ -562,41 +587,41 @@ export function RemoteServerPage() {
                       align="left"
                       trigger={(_, toggle) => (
                         <Button icon={Download} onClick={toggle}>
-                          Download
+                          {t("Download")}
                         </Button>
                       )}
                     >
                       {(close) => (
                         <>
-                          <MenuLabel>Keep a copy on this computer</MenuLabel>
+                          <MenuLabel>{t("Keep a copy on this computer")}</MenuLabel>
                           {DOWNLOAD_QUALITIES.filter((q) => q.height == null || detail.kind !== "track").map((q) => (
                             <MenuItem
                               key={q.label}
-                              hint={q.hint}
+                              hint={t(q.hint)}
                               onClick={() => {
                                 close();
                                 void download(detail, q.height);
                               }}
                             >
-                              {q.label}
+                              {t(q.label)}
                             </MenuItem>
                           ))}
                         </>
                       )}
                     </Popover>
                   )}
-                  <Button onClick={() => go({ item: null })}>Close</Button>
+                  <Button onClick={() => go({ item: null })}>{t("Close")}</Button>
                 </div>
               </div>
             </div>
           )}
 
           {items === null || libraries === null ? (
-            <p className="text-sm text-muted">Loading…</p>
+            <p className="text-sm text-muted">{t("Loading…")}</p>
           ) : libraries.length === 0 && !search ? (
-            <EmptyState icon={LibraryBig} title="This server has no libraries yet" />
+            <EmptyState icon={LibraryBig} title={t("This server has no libraries yet")} />
           ) : items.length === 0 ? (
-            <EmptyState icon={LibraryBig} title={search ? "Nothing found" : "Nothing here yet"} />
+            <EmptyState icon={LibraryBig} title={search ? t("Nothing found") : t("Nothing here yet")} />
           ) : (
             <MediaGrid items={items} linkFor={linkFor} onPlay={(i) => (isPlayable(i.kind) ? void play(i) : navigate(linkFor(i)))} />
           )}

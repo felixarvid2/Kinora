@@ -7,6 +7,7 @@ import { Check, Disc3, Heart, Mic2, Play, TriangleAlert } from "lucide-react";
 import type { ItemSummary } from "@/types/api";
 import { artUrl } from "@/services/backend";
 import { artShape, hueOf, progressOf, subtitleOf, type ArtShape } from "@/lib/items";
+import { t } from "@/i18n";
 
 const ASPECT: Record<ArtShape, string> = { poster: "aspect-[2/3]", square: "aspect-square", wide: "aspect-video" };
 
@@ -51,21 +52,21 @@ function Badges({ item }: { item: ItemSummary }) {
   return (
     <>
       {item.missing && (
-        <span title="File missing" className="absolute top-2 left-2 flex size-6 items-center justify-center rounded-full bg-danger text-white">
+        <span title={t("File missing")} className="absolute top-2 left-2 flex size-6 items-center justify-center rounded-full bg-danger text-white">
           <TriangleAlert size={13} />
         </span>
       )}
       {item.watched && !isContainer ? (
-        <span title="Watched" className="accent-gradient absolute top-2 right-2 flex size-6 items-center justify-center rounded-full text-white shadow">
+        <span title={t("Watched")} className="accent-gradient absolute top-2 right-2 flex size-6 items-center justify-center rounded-full text-white shadow">
           <Check size={14} strokeWidth={3} />
         </span>
       ) : isContainer && item.unwatchedCount > 0 ? (
-        <span title={`${item.unwatchedCount} unwatched`} className="accent-gradient absolute top-2 right-2 min-w-6 rounded-full px-1.5 py-0.5 text-center text-xs font-bold text-white shadow">
+        <span title={t("{n} unwatched", { n: item.unwatchedCount })} className="accent-gradient absolute top-2 right-2 min-w-6 rounded-full px-1.5 py-0.5 text-center text-xs font-bold text-white shadow">
           {item.unwatchedCount}
         </span>
       ) : null}
       {item.favorite && (
-        <Heart size={15} fill="currentColor" className="absolute bottom-2 left-2 text-accent-2 drop-shadow" aria-label="Favourite" />
+        <Heart size={15} fill="currentColor" className="absolute bottom-2 left-2 text-accent-2 drop-shadow" aria-label={t("Favourite")} />
       )}
       {progress != null && (
         <div className="absolute inset-x-2 bottom-2 h-1 overflow-hidden rounded-full bg-black/50">
@@ -92,7 +93,7 @@ export function PosterCard({ item, shape, onPlay, linkFor }: { item: ItemSummary
           {onPlay && (
             <button
               type="button"
-              aria-label={`Play ${item.title}`}
+              aria-label={t("Play {title}", { title: item.title })}
               onClick={(e) => {
                 e.preventDefault();
                 onPlay(item);

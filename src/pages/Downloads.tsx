@@ -9,6 +9,7 @@ import { Artwork } from "@/components/Media";
 import { backend } from "@/services/backend";
 import { toast } from "@/stores/toasts";
 import { formatBytes } from "@/lib/items";
+import { t } from "@/i18n";
 import type { Download, ItemSummary, RemoteServer } from "@/types/api";
 
 /** Share of the file received, 0..1, when the size is known. */
@@ -20,20 +21,23 @@ export function progressOfDownload(d: Pick<Download, "receivedBytes" | "sizeByte
 }
 
 export function describeDownload(d: Download): string {
-  const size = d.sizeBytes && d.maxHeight == null ? ` of ${formatBytes(d.sizeBytes)}` : "";
+  const received =
+    d.sizeBytes && d.maxHeight == null
+      ? t("{received} of {size}", { received: formatBytes(d.receivedBytes), size: formatBytes(d.sizeBytes) })
+      : formatBytes(d.receivedBytes);
   const quality = d.maxHeight != null ? `${d.maxHeight}p · ` : "";
   switch (d.status) {
     case "done":
-      return `${quality}${d.sizeBytes ? formatBytes(d.sizeBytes) : "Downloaded"}`;
+      return `${quality}${d.sizeBytes ? formatBytes(d.sizeBytes) : t("Downloaded")}`;
     case "downloading":
     case "queued":
       return d.maxHeight != null
-        ? `${quality}The server is converting it · ${Math.round((d.progress ?? 0) * 100)} %`
-        : `Downloading · ${formatBytes(d.receivedBytes)}${size}`;
+        ? `${quality}${t("The server is converting it")} · ${Math.round((d.progress ?? 0) * 100)} %`
+        : `${t("Downloading")} · ${received}`;
     case "paused":
-      return d.maxHeight != null ? `${quality}Paused · starts over when resumed` : `Paused · ${formatBytes(d.receivedBytes)}${size}`;
+      return d.maxHeight != null ? `${quality}${t("Paused")} · ${t("starts over when resumed")}` : `${t("Paused")} · ${received}`;
     case "failed":
-      return `Failed · ${d.error ?? "unknown error"}`;
+      return `${t("Failed")} · ${d.error ?? t("unknown error")}`;
   }
 }
 
@@ -66,8 +70,8 @@ export function DownloadsPage() {
   const active = (downloads ?? []).some((d) => d.status === "downloading" || d.status === "queued");
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(load, 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(load, 1000);
+    return () => clearInterval(timer);
   }, [active, load]);
 
   const act = async (f: () => Promise<unknown>) => {
@@ -88,26 +92,27 @@ export function DownloadsPage() {
     }
   };
 
-  const serverName = (id: number) => servers.find((s) => s.id === id)?.name ?? "Kinora server";
+  const serverName = (id: number) => servers.find((s) => s.id === id)?.name ?? t("Kinora server");
 
   return (
     <>
-      <PageHeader title="Downloads" subtitle="Offline copies from your Kinora servers." />
+      <PageHeader title={t("Downloads")} subtitle={t("Offline copies from your Kinora servers.")} />
       {downloads && downloads.length === 0 ? (
         <EmptyState
           icon={DownloadIcon}
-          title="No downloads yet"
+          title={t("No downloads yet")}
           action={
             <Link to="/network">
-              <Button variant="primary">Open a Kinora server</Button>
+              <Button variant="primary">{t("Open a Kinora server")}</Button>
             </Link>
           }
         >
-          Open a film or episode on one of your Kinora servers (Network → Kinora servers) and choose Download to keep a copy on this
-          computer. Copies play without the server; where you stop is sent to the server when it can be reached.
+          {t(
+            "Open a film or episode on one of your Kinora servers (Network → Kinora servers) and choose Download to keep a copy on this computer. Copies play without the server; where you stop is sent to the server when it can be reached.",
+          )}
         </EmptyState>
       ) : (
-        <ul className="space-y-3" aria-label="Downloads">
+        <ul className="space-y-3" aria-label={t("Downloads")}>
           {(downloads ?? []).map((d) => {
             const progress = progressOfDownload(d);
             return (
@@ -118,7 +123,7 @@ export function DownloadsPage() {
                   <div className="truncate text-xs text-muted">{[d.subtitle, serverName(d.serverId)].filter(Boolean).join(" · ")}</div>
                   <div className={d.status === "failed" ? "mt-1 truncate text-xs text-danger" : "mt-1 truncate text-xs text-faint"}>{describeDownload(d)}</div>
                   {d.status !== "done" && (
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)} aria-label={`${d.title} progress`}>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)} aria-label={t("{title} progress", { title: d.title })}>
                       <div className="accent-gradient h-full transition-[width]" style={{ width: `${(progress ?? 0) * 100}%` }} />
                     </div>
                   )}
@@ -126,16 +131,16 @@ export function DownloadsPage() {
                 <div className="flex shrink-0 items-center gap-1">
                   {d.status === "done" && (
                     <Button variant="primary" icon={Play} onClick={() => void play(d)}>
-                      Play
+                      {t("Play")}
                     </Button>
                   )}
-                  {(d.status === "downloading" || d.status === "queued") && <IconButton icon={Pause} label={`Pause ${d.title}`} onClick={() => void act(() => backend.pauseDownload(d.id))} />}
-                  {(d.status === "paused" || d.status === "failed") && <IconButton icon={RotateCcw} label={`Resume ${d.title}`} onClick={() => void act(() => backend.resumeDownload(d.id))} />}
+                  {(d.status === "downloading" || d.status === "queued") && <IconButton icon={Pause} label={t("Pause {title}", { title: d.title })} onClick={() => void act(() => backend.pauseDownload(d.id))} />}
+                  {(d.status === "paused" || d.status === "failed") && <IconButton icon={RotateCcw} label={t("Resume {title}", { title: d.title })} onClick={() => void act(() => backend.resumeDownload(d.id))} />}
                   <IconButton
                     icon={Trash2}
-                    label={`Remove ${d.title}`}
+                    label={t("Remove {name}", { name: d.title })}
                     onClick={() => {
-                      if (window.confirm(`Delete the downloaded copy of “${d.title}” from this computer? It stays on the server.`)) void act(() => backend.removeDownload(d.id));
+                      if (window.confirm(t("Delete the downloaded copy of “{title}” from this computer? It stays on the server.", { title: d.title }))) void act(() => backend.removeDownload(d.id));
                     }}
                   />
                 </div>

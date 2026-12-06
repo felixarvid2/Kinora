@@ -83,7 +83,7 @@ pub async fn apply_match(
 ) -> CommandResult<ItemDetail> {
     let matcher = metadata.matcher(&state).await?;
     if provider.starts_with(crate::plugins::PROVIDER_PREFIX) {
-        let details = plugins.details(&provider, &provider_id)?;
+        let (details, poster) = plugins.details(&provider, &provider_id)?;
         let t = state.db.match_target(item_id).await?;
         let kind = LookupKind::from_item_kind(&t.kind)
             .ok_or_else(|| CommandError::Invalid(format!("{} items cannot be matched", t.kind)))?;
@@ -92,6 +92,28 @@ pub async fn apply_match(
             .await
             .map_err(to_command_error)?;
         state.db.mark_manual_match(item_id).await?;
+        // The poster is fetched as the plugin would fetch it; without one
+        // the match still holds.
+        if let Some((plugin, url)) = poster {
+            let poster_kind = if kind == LookupKind::Album {
+                "cover"
+            } else {
+                "poster"
+            };
+            match plugin.fetch_image(&url).await {
+                Ok((bytes, _)) => {
+                    if let Err(e) = matcher
+                        .store_artwork_bytes(item_id, poster_kind, &provider, &url, &bytes)
+                        .await
+                    {
+                        tracing::warn!(item_id, error = %e, "plugin poster not saved");
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(item_id, plugin = %provider, error = %e, "plugin poster not fetched")
+                }
+            }
+        }
     } else {
         matcher
             .apply_candidate(item_id, &provider, &provider_id)

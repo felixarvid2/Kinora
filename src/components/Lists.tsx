@@ -10,21 +10,22 @@ import { artUrl, backend } from "@/services/backend";
 import type { CollectionSummary, ItemKind, ItemQuery, ItemSort, PlaylistSummary } from "@/types/api";
 import { hueOf } from "@/lib/items";
 import { toast } from "@/stores/toasts";
+import { msg, t } from "@/i18n";
 
 const KIND_OPTIONS: { value: string; label: string; kinds: ItemKind[] }[] = [
-  { value: "movies", label: "Movies", kinds: ["movie", "video"] },
-  { value: "shows", label: "TV shows", kinds: ["show"] },
-  { value: "episodes", label: "Episodes", kinds: ["episode"] },
-  { value: "albums", label: "Albums", kinds: ["album"] },
-  { value: "tracks", label: "Tracks", kinds: ["track"] },
+  { value: "movies", label: msg("Movies"), kinds: ["movie", "video"] },
+  { value: "shows", label: msg("TV shows"), kinds: ["show"] },
+  { value: "episodes", label: msg("Episodes"), kinds: ["episode"] },
+  { value: "albums", label: msg("Albums"), kinds: ["album"] },
+  { value: "tracks", label: msg("Tracks"), kinds: ["track"] },
 ];
 
 const SORT_OPTIONS: { value: ItemSort; label: string }[] = [
-  { value: "title", label: "Title" },
-  { value: "added", label: "Date added" },
-  { value: "year", label: "Year" },
-  { value: "rating", label: "Rating" },
-  { value: "last_played", label: "Last played" },
+  { value: "title", label: msg("Title") },
+  { value: "added", label: msg("Date added") },
+  { value: "year", label: msg("Year") },
+  { value: "rating", label: msg("Rating") },
+  { value: "last_played", label: msg("Last played") },
 ];
 
 const num = (v: string): number | undefined => (v.trim() === "" || Number.isNaN(Number(v)) ? undefined : Number(v));
@@ -40,19 +41,24 @@ export function RulesEditor({ value, onChange }: { value: ItemQuery; onChange: (
   return (
     <div className="space-y-4">
       <div>
-        <div className="mb-1.5 text-xs font-medium text-muted">Include</div>
-        <Select label="Item kind" value={kind} onChange={(v) => set({ kinds: KIND_OPTIONS.find((k) => k.value === v)!.kinds })} options={KIND_OPTIONS} />
+        <div className="mb-1.5 text-xs font-medium text-muted">{t("Include")}</div>
+        <Select
+          label={t("Item kind")}
+          value={kind}
+          onChange={(v) => set({ kinds: KIND_OPTIONS.find((k) => k.value === v)!.kinds })}
+          options={KIND_OPTIONS.map((o) => ({ ...o, label: t(o.label) }))}
+        />
       </div>
       <div className="grid grid-cols-2 gap-3">
         <label className="text-xs font-medium text-muted">
-          Genre
+          {t("Genre")}
           <select
-            aria-label="Genre"
+            aria-label={t("Genre")}
             value={value.genre ?? ""}
             onChange={(e) => set({ genre: e.target.value || undefined })}
             className="mt-1.5 block h-9 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm text-fg outline-none focus:border-accent"
           >
-            <option value="">Any genre</option>
+            <option value="">{t("Any genre")}</option>
             {genres.map((g) => (
               <option key={g} value={g}>{g}</option>
             ))}
@@ -60,34 +66,34 @@ export function RulesEditor({ value, onChange }: { value: ItemQuery; onChange: (
         </label>
         <div className="flex gap-2">
           <label className="text-xs font-medium text-muted">
-            From year
-            <TextInput aria-label="From year" inputMode="numeric" className="mt-1.5 w-full" value={value.minYear ?? ""} onChange={(e) => set({ minYear: num(e.target.value) })} />
+            {t("From year")}
+            <TextInput aria-label={t("From year")} inputMode="numeric" className="mt-1.5 w-full" value={value.minYear ?? ""} onChange={(e) => set({ minYear: num(e.target.value) })} />
           </label>
           <label className="text-xs font-medium text-muted">
-            To year
-            <TextInput aria-label="To year" inputMode="numeric" className="mt-1.5 w-full" value={value.maxYear ?? ""} onChange={(e) => set({ maxYear: num(e.target.value) })} />
+            {t("To year")}
+            <TextInput aria-label={t("To year")} inputMode="numeric" className="mt-1.5 w-full" value={value.maxYear ?? ""} onChange={(e) => set({ maxYear: num(e.target.value) })} />
           </label>
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Chip active={!!value.unwatchedOnly} onClick={() => set({ unwatchedOnly: !value.unwatchedOnly || undefined })}>Unwatched only</Chip>
-        <Chip active={!!value.favoritesOnly} onClick={() => set({ favoritesOnly: !value.favoritesOnly || undefined })}>Favourites only</Chip>
-        <Chip active={value.minHeight === 2000} onClick={() => set({ minHeight: value.minHeight === 2000 ? undefined : 2000 })}>4K only</Chip>
+        <Chip active={!!value.unwatchedOnly} onClick={() => set({ unwatchedOnly: !value.unwatchedOnly || undefined })}>{t("Unwatched only")}</Chip>
+        <Chip active={!!value.favoritesOnly} onClick={() => set({ favoritesOnly: !value.favoritesOnly || undefined })}>{t("Favourites only")}</Chip>
+        <Chip active={value.minHeight === 2000} onClick={() => set({ minHeight: value.minHeight === 2000 ? undefined : 2000 })}>{t("4K only")}</Chip>
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs font-medium text-muted">
-          <span className="mb-1.5 block">Order by</span>
-          <Select label="Order by" value={value.sort ?? "title"} onChange={(v) => set({ sort: v })} options={SORT_OPTIONS} />
+          <span className="mb-1.5 block">{t("Order by")}</span>
+          <Select label={t("Order by")} value={value.sort ?? "title"} onChange={(v) => set({ sort: v })} options={SORT_OPTIONS.map((o) => ({ ...o, label: t(o.label) }))} />
         </label>
         <Segmented
-          label="Direction"
+          label={t("Direction")}
           value={value.descending ? "desc" : "asc"}
           onChange={(v) => set({ descending: v === "desc" || undefined })}
-          options={[{ value: "asc", label: "Ascending" }, { value: "desc", label: "Descending" }]}
+          options={[{ value: "asc", label: t("Ascending") }, { value: "desc", label: t("Descending") }]}
         />
         <label className="text-xs font-medium text-muted">
-          Limit
-          <TextInput aria-label="Limit" inputMode="numeric" placeholder="None" className="mt-1.5 block w-24" value={value.limit ?? ""} onChange={(e) => set({ limit: num(e.target.value) })} />
+          {t("Limit")}
+          <TextInput aria-label={t("Limit")} inputMode="numeric" placeholder={t("None")} className="mt-1.5 block w-24" value={value.limit ?? ""} onChange={(e) => set({ limit: num(e.target.value) })} />
         </label>
       </div>
     </div>
@@ -97,13 +103,14 @@ export function RulesEditor({ value, onChange }: { value: ItemQuery; onChange: (
 /** Describes a rule set in a few words, e.g. "Movies · Drama · 1990–1999 · unwatched". */
 export function describeRules(q: ItemQuery | null): string {
   if (!q) return "";
-  const parts = [KIND_OPTIONS.find((k) => k.kinds.join() === q.kinds?.join())?.label ?? "Items"];
+  const kind = KIND_OPTIONS.find((k) => k.kinds.join() === q.kinds?.join())?.label;
+  const parts = [kind ? t(kind) : t("Items")];
   if (q.genre) parts.push(q.genre);
   if (q.minYear || q.maxYear) parts.push(`${q.minYear ?? "…"}–${q.maxYear ?? "…"}`);
-  if (q.unwatchedOnly) parts.push("unwatched");
-  if (q.favoritesOnly) parts.push("favourites");
+  if (q.unwatchedOnly) parts.push(t("unwatched"));
+  if (q.favoritesOnly) parts.push(t("favourites"));
   if (q.minHeight) parts.push("4K");
-  if (q.limit) parts.push(`first ${q.limit}`);
+  if (q.limit) parts.push(t("first {n}", { n: q.limit }));
   return parts.join(" · ");
 }
 
@@ -152,48 +159,50 @@ export function ListDialog({
   return (
     <Dialog
       open={open}
-      title={editing ? `Edit ${noun}` : `New ${noun}`}
+      title={noun === "collection" ? (editing ? t("Edit collection") : t("New collection")) : editing ? t("Edit playlist") : t("New playlist")}
       onClose={onClose}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!name.trim() || saving} onClick={() => void submit()}>{editing ? "Save" : "Create"}</Button>
+          <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
+          <Button variant="primary" disabled={!name.trim() || saving} onClick={() => void submit()}>{editing ? t("Save") : t("Create")}</Button>
         </>
       }
     >
       <div className="space-y-4">
         <label className="block text-xs font-medium text-muted">
-          Name
-          <TextInput aria-label="Name" autoFocus className="mt-1.5 block w-full" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && name.trim() && void submit()} />
+          {t("Name")}
+          <TextInput aria-label={t("Name")} autoFocus className="mt-1.5 block w-full" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && name.trim() && void submit()} />
         </label>
         {noun === "collection" && (
           <label className="block text-xs font-medium text-muted">
-            Description
-            <TextInput aria-label="Description" className="mt-1.5 block w-full" value={description} onChange={(e) => setDescription(e.target.value)} />
+            {t("Description")}
+            <TextInput aria-label={t("Description")} className="mt-1.5 block w-full" value={description} onChange={(e) => setDescription(e.target.value)} />
           </label>
         )}
         {!editing && !manualOnly && (
           <Segmented
-            label={`${noun} type`}
+            label={noun === "collection" ? t("Collection type") : t("Playlist type")}
             value={smart ? "smart" : "manual"}
             onChange={(v) => setSmart(v === "smart")}
             options={[
-              { value: "manual", label: noun === "collection" ? "Hand-picked" : "Standard" },
-              { value: "smart", label: "Smart" },
+              { value: "manual", label: noun === "collection" ? t("Hand-picked") : t("Standard") },
+              { value: "smart", label: t("Smart") },
             ]}
           />
         )}
         {smart ? (
           <>
             <p className="text-xs leading-relaxed text-muted">
-              A smart {noun} fills itself from your libraries with everything that matches these rules, and follows the library as it changes.
+              {noun === "collection"
+                ? t("A smart collection fills itself from your libraries with everything that matches these rules, and follows the library as it changes.")
+                : t("A smart playlist fills itself from your libraries with everything that matches these rules, and follows the library as it changes.")}
             </p>
             <RulesEditor value={rules} onChange={setRules} />
           </>
         ) : (
           !editing && !manualOnly && (
             <p className="text-xs leading-relaxed text-muted">
-              Add items from their pages with the {noun === "collection" ? "folder" : "list"} button.
+              {noun === "collection" ? t("Add items from their pages with the folder button.") : t("Add items from their pages with the list button.")}
             </p>
           )
         )}
@@ -242,7 +251,7 @@ export function AddToListMenu({ itemId, itemTitle }: { itemId: number; itemTitle
   const addToPlaylist = async (p: PlaylistSummary) => {
     try {
       const n = await backend.addToPlaylist(p.id, [itemId]);
-      toast.success(n === 1 ? `Added to ${p.name}` : `Added ${n} items to ${p.name}`);
+      toast.success(n === 1 ? t("Added to {name}", { name: p.name }) : t("Added {n} items to {name}", { n, name: p.name }));
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -251,10 +260,10 @@ export function AddToListMenu({ itemId, itemTitle }: { itemId: number; itemTitle
     try {
       if (memberOf.includes(c.id)) {
         await backend.removeFromCollection(c.id, itemId);
-        toast.info(`Removed from ${c.name}`);
+        toast.info(t("Removed from {name}", { name: c.name }));
       } else {
         await backend.addToCollection(c.id, [itemId]);
-        toast.success(`Added to ${c.name}`);
+        toast.success(t("Added to {name}", { name: c.name }));
       }
       await load();
     } catch (e) {
@@ -269,7 +278,7 @@ export function AddToListMenu({ itemId, itemTitle }: { itemId: number; itemTitle
         trigger={(open, toggle) => (
           <IconButton
             icon={ListPlus}
-            label="Add to playlist or collection"
+            label={t("Add to playlist or collection")}
             active={open}
             onClick={() => {
               if (!open) void load();
@@ -279,17 +288,17 @@ export function AddToListMenu({ itemId, itemTitle }: { itemId: number; itemTitle
         )}
       >
         {(close) => (
-          <div aria-label="Add to list" className="w-72">
-            <MenuLabel>Playlists</MenuLabel>
+          <div aria-label={t("Add to list")} className="w-72">
+            <MenuLabel>{t("Playlists")}</MenuLabel>
             {playlists.map((p) => (
               <MenuRow key={p.id} icon={ListMusic} onClick={() => { close(); void addToPlaylist(p); }} hint={`${p.entryCount}`}>{p.name}</MenuRow>
             ))}
-            <MenuRow icon={Plus} onClick={() => { close(); setCreating("playlist"); }}>New playlist…</MenuRow>
-            <MenuLabel>Collections</MenuLabel>
+            <MenuRow icon={Plus} onClick={() => { close(); setCreating("playlist"); }}>{t("New playlist…")}</MenuRow>
+            <MenuLabel>{t("Collections")}</MenuLabel>
             {collections.map((c) => (
               <MenuRow key={c.id} icon={FolderHeart} checked={memberOf.includes(c.id)} onClick={() => void toggleCollection(c)} hint={`${c.itemCount}`}>{c.name}</MenuRow>
             ))}
-            <MenuRow icon={FolderPlus} onClick={() => { close(); setCreating("collection"); }}>New collection…</MenuRow>
+            <MenuRow icon={FolderPlus} onClick={() => { close(); setCreating("collection"); }}>{t("New collection…")}</MenuRow>
           </div>
         )}
       </Popover>
@@ -305,7 +314,7 @@ export function AddToListMenu({ itemId, itemTitle }: { itemId: number; itemTitle
           } else {
             const c = await backend.createCollection(name, description, null);
             await backend.addToCollection(c.id, [itemId]);
-            toast.success(`Added ${itemTitle} to ${c.name}`);
+            toast.success(t("Added {title} to {name}", { title: itemTitle, name: c.name }));
           }
           setCreating(null);
         }}
@@ -325,7 +334,7 @@ function MenuRow({ icon: Icon, onClick, children, hint, checked }: { icon: typeo
     >
       <Icon size={15} className={checked ? "text-accent" : undefined} aria-hidden />
       <span className="flex-1 truncate">{children}</span>
-      {checked && <span className="text-xs text-accent">Added</span>}
+      {checked && <span className="text-xs text-accent">{t("Added")}</span>}
       {hint && !checked && <span className="text-xs text-faint">{hint}</span>}
     </button>
   );

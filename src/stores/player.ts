@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
 import { toast } from "./toasts";
+import { t, tn } from "@/i18n";
 
 interface PlayerStore {
   snapshot: PlaybackSnapshot | null;
@@ -22,6 +23,11 @@ interface PlayerStore {
   previous: () => Promise<void>;
 }
 
+/** "Resuming at 12:05" (minutes and seconds) for a resume position in seconds. */
+function resumingAt(start: number): string {
+  return t("Resuming at {time}", { time: `${Math.floor(start / 60)}:${String(Math.floor(start % 60)).padStart(2, "0")}` });
+}
+
 export const usePlayer = create<PlayerStore>((set, get) => ({
   snapshot: null,
   queue: null,
@@ -32,7 +38,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     const offs = await Promise.all([
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => set({ snapshot })),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) =>
-        toast.error(`Could not play ${e.location.split(/[\\/]/).pop()}: ${e.message}`),
+        toast.error(t("Could not play {name}: {message}", { name: e.location.split(/[\\/]/).pop() ?? e.location, message: e.message })),
       ),
       on(PLAYER_ENDED_EVENT, () => undefined),
       on<QueueView>(QUEUE_EVENT, (queue) => set({ queue })),
@@ -43,7 +49,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
   open: async (location, resume = true) => {
     try {
       const result = await backend.playerOpen(location, resume);
-      if (result.start > 1) toast.info(`Resuming at ${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}`);
+      if (result.start > 1) toast.info(resumingAt(result.start));
       return true;
     } catch (e) {
       toast.error((e as Error).message);
@@ -54,7 +60,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
   playItem: async (id, resume = true) => {
     try {
       const result = await backend.playItem(id, resume);
-      if (result.start > 1) toast.info(`Resuming at ${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}`);
+      if (result.start > 1) toast.info(resumingAt(result.start));
       return true;
     } catch (e) {
       toast.error((e as Error).message);
@@ -101,7 +107,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
   enqueue: async (ids, next) => {
     try {
       const n = await backend.queueAdd(ids, next);
-      toast.success(`${n === 1 ? "1 item" : `${n} items`} ${next ? "will play next" : "added to the queue"}`);
+      toast.success(next ? tn(n, "{n} item will play next", "{n} items will play next") : tn(n, "{n} item added to the queue", "{n} items added to the queue"));
     } catch (e) {
       toast.error((e as Error).message);
     }

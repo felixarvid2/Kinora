@@ -130,7 +130,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 
 - [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware
 - [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion)
-- [ ] Localisation (English and Swedish first)
+- [x] Localisation (English and Swedish first): the whole interface in Swedish, chosen in Settings → Interface; kept complete by a test (TD-17)
 - [ ] Performance with large libraries (50k+ items: virtualised grids, query plans)
 - [x] Backup restore from the UI (checked, then applied at the next start with the previous library kept in `backups/`); export of watch history (CSV or JSON)
 - [ ] Signed installers for Windows, macOS and Linux; auto-update (Tauri updater) with signature checks

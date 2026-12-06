@@ -518,8 +518,54 @@ impl Matcher {
     /// provide one. Failures are logged, not fatal: metadata without a
     /// poster is still useful.
     async fn store_artwork(&self, item_id: i64, kind: &str, provider: &str, url: &str) {
+        if !self.wants_artwork(item_id, kind, url).await {
+            return;
+        }
+        match artwork::download(&self.http, &self.paths, provider, url, item_id, kind).await {
+            Ok(Some(path)) => self.save_artwork(item_id, kind, provider, url, &path).await,
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(item_id, url = %crate::http::redact(url), error = %e, "artwork download failed")
+            }
+        }
+    }
+
+    /// Like the artwork [`Matcher::apply`] downloads, for an image fetched
+    /// elsewhere (a plugin's poster, fetched under the plugin's own
+    /// network permissions): selected unless the user or local files
+    /// already provide one.
+    pub async fn store_artwork_bytes(
+        &self,
+        item_id: i64,
+        kind: &str,
+        provider: &str,
+        url: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        if !self.wants_artwork(item_id, kind, url).await {
+            return Ok(());
+        }
+        let path =
+            artwork::save_bytes(&self.paths, bytes, url, &format!("{item_id}-{kind}")).await?;
+        self.save_artwork(item_id, kind, provider, url, &path).await;
+        Ok(())
+    }
+
+    async fn save_artwork(&self, item_id: i64, kind: &str, provider: &str, url: &str, path: &str) {
+        if let Err(e) = self
+            .db
+            .set_artwork(item_id, kind, provider, path, Some(url))
+            .await
+        {
+            tracing::warn!(item_id, error = %e, "saving artwork failed");
+        }
+    }
+
+    /// False when the user or local files chose this artwork, or the same
+    /// image is already on disk.
+    async fn wants_artwork(&self, item_id: i64, kind: &str, url: &str) -> bool {
         match self.db.selected_artwork(item_id, kind).await {
-            Ok(Some(a)) if a.source == "local" || a.source == "user" => return,
+            Ok(Some(a)) if a.source == "local" || a.source == "user" => false,
             // Same image as last time and still on disk: nothing to fetch.
             Ok(Some(a))
                 if a.remote_url.as_deref() == Some(url)
@@ -527,28 +573,13 @@ impl Matcher {
                         .as_deref()
                         .is_some_and(|p| self.paths.root().join(p).is_file()) =>
             {
-                return;
+                false
             }
             Err(e) => {
                 tracing::warn!(item_id, error = %e, "artwork lookup failed");
-                return;
+                false
             }
-            _ => {}
-        }
-        match artwork::download(&self.http, &self.paths, provider, url, item_id, kind).await {
-            Ok(Some(path)) => {
-                if let Err(e) = self
-                    .db
-                    .set_artwork(item_id, kind, provider, &path, Some(url))
-                    .await
-                {
-                    tracing::warn!(item_id, error = %e, "saving artwork failed");
-                }
-            }
-            Ok(None) => {}
-            Err(e) => {
-                tracing::warn!(item_id, url = %crate::http::redact(url), error = %e, "artwork download failed")
-            }
+            _ => true,
         }
     }
 

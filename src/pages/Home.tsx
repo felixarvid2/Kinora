@@ -11,10 +11,11 @@ import { usePlayItem } from "@/hooks/usePlayItem";
 import { usePlayer } from "@/stores/player";
 import { useLibraries } from "@/stores/libraries";
 import { openFileDialog } from "@/hooks/usePlayerShortcuts";
+import { t } from "@/i18n";
 
 function greeting(): string {
   const h = new Date().getHours();
-  return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  return h < 5 ? t("Good night") : h < 12 ? t("Good morning") : h < 18 ? t("Good afternoon") : t("Good evening");
 }
 
 export function HomePage() {
@@ -46,30 +47,30 @@ export function HomePage() {
     <>
       <PageHeader
         title={greeting()}
-        subtitle="Play anything, straight from disk or the network."
+        subtitle={t("Play anything, straight from disk or the network.")}
         actions={
           <>
-            <Button icon={Globe} onClick={() => navigate("/network")}>Open URL</Button>
+            <Button icon={Globe} onClick={() => navigate("/network")}>{t("Open URL")}</Button>
             <Button icon={FolderOpen} variant="primary" onClick={() => void openFileDialog().then(() => navigate("/player"))}>
-              Open file
+              {t("Open file")}
             </Button>
           </>
         }
       />
 
       {hasLibraryResume && (
-        <Section title="Continue watching">
+        <Section title={t("Continue watching")}>
           <MediaRow items={rows!.continueWatching} shape="wide" onPlay={(i) => void playItem(i)} />
         </Section>
       )}
       {!!rows?.nextUp.length && (
-        <Section title="Next up">
+        <Section title={t("Next up")}>
           <MediaRow items={rows.nextUp} shape="wide" onPlay={(i) => void playItem(i)} />
         </Section>
       )}
 
       {(looseResume.length > 0 || !hasLibraryResume) && (
-      <Section title={hasLibraryResume ? "Other files in progress" : "Continue watching"}>
+      <Section title={hasLibraryResume ? t("Other files in progress") : t("Continue watching")}>
         {looseResume.length ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
             {looseResume.map((p) => {
@@ -86,8 +87,10 @@ export function HomePage() {
                   </div>
                   <div className="truncate font-semibold">{displayName(p.location)}</div>
                   <div className="mt-1 text-xs text-muted">
-                    {formatTime(p.positionMs / 1000)}
-                    {p.durationMs ? ` of ${formatTime(p.durationMs / 1000)}` : ""} · {relativeTime(p.updatedAt)}
+                    {p.durationMs
+                      ? t("{position} of {duration}", { position: formatTime(p.positionMs / 1000), duration: formatTime(p.durationMs / 1000) })
+                      : formatTime(p.positionMs / 1000)}{" "}
+                    · {relativeTime(p.updatedAt)}
                   </div>
                   <div className="mt-3 h-1 overflow-hidden rounded-full bg-surface-3">
                     <div className="accent-gradient h-full" style={{ width: `${pct}%` }} />
@@ -97,42 +100,42 @@ export function HomePage() {
             })}
           </div>
         ) : (
-          <EmptyState icon={Clock} title="Nothing in progress">
-            Files you stop part-way through appear here, and resume where you left off.
+          <EmptyState icon={Clock} title={t("Nothing in progress")}>
+            {t("Files you stop part-way through appear here, and resume where you left off.")}
           </EmptyState>
         )}
       </Section>
       )}
 
       {!!rows?.recentlyAddedMovies.length && (
-        <Section title="Recently added movies" action={<Button variant="ghost" onClick={() => navigate("/movies")}>See all</Button>}>
+        <Section title={t("Recently added movies")} action={<Button variant="ghost" onClick={() => navigate("/movies")}>{t("See all")}</Button>}>
           <MediaRow items={rows.recentlyAddedMovies} onPlay={(i) => void playItem(i)} />
         </Section>
       )}
       {!!rows?.recentlyAddedShows.length && (
-        <Section title="Recently added shows" action={<Button variant="ghost" onClick={() => navigate("/tv")}>See all</Button>}>
+        <Section title={t("Recently added shows")} action={<Button variant="ghost" onClick={() => navigate("/tv")}>{t("See all")}</Button>}>
           <MediaRow items={rows.recentlyAddedShows} />
         </Section>
       )}
       {!!rows?.favorites.length && (
-        <Section title="Favourites">
+        <Section title={t("Favourites")}>
           <MediaRow items={rows.favorites} />
         </Section>
       )}
 
       {!libraries.length && (
-        <Section title="Your library">
+        <Section title={t("Your library")}>
           <EmptyState
             icon={Sparkles}
-            title="Build your library"
-            action={<Button icon={FolderPlus} variant="primary" onClick={() => navigate("/settings/libraries")}>Add a library</Button>}
+            title={t("Build your library")}
+            action={<Button icon={FolderPlus} variant="primary" onClick={() => navigate("/settings/libraries")}>{t("Add a library")}</Button>}
           >
-            Point Kinora at your movie, TV and music folders. Everything stays on your machine.
+            {t("Point Kinora at your movie, TV and music folders. Everything stays on your machine.")}
           </EmptyState>
         </Section>
       )}
 
-      <Section title="Recently played">
+      <Section title={t("Recently played")}>
         {history.length ? (
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
             {history.map((h) => (
@@ -148,14 +151,14 @@ export function HomePage() {
                     <span className="block truncate text-xs text-faint">{h.location}</span>
                   </span>
                   <span className="shrink-0 text-xs text-muted">
-                    {h.completed ? "Finished" : h.positionMs ? `Stopped at ${formatTime(h.positionMs / 1000)}` : "Played"} · {relativeTime(h.startedAt)}
+                    {h.completed ? t("Finished") : h.positionMs ? t("Stopped at {time}", { time: formatTime(h.positionMs / 1000) }) : t("Played")} · {relativeTime(h.startedAt)}
                   </span>
                 </button>
               </li>
             ))}
           </ul>
         ) : (
-          <EmptyState icon={History} title="No playback history yet">Open a file to get started.</EmptyState>
+          <EmptyState icon={History} title={t("No playback history yet")}>{t("Open a file to get started.")}</EmptyState>
         )}
       </Section>
     </>

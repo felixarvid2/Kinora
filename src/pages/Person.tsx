@@ -8,21 +8,22 @@ import type { PersonDetail } from "@/types/api";
 import { hueOf } from "@/lib/items";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { useScans } from "@/stores/scans";
+import { msg, t, tn } from "@/i18n";
 
 const ROLE_LABELS: Record<string, string> = {
-  actor: "Cast",
-  director: "Director",
-  writer: "Writer",
-  producer: "Producer",
-  composer: "Music",
-  creator: "Creator",
-  artist: "Artist",
+  actor: msg("Cast"),
+  director: msg("Director"),
+  writer: msg("Writer"),
+  producer: msg("Producer"),
+  composer: msg("Music"),
+  creator: msg("Creator"),
+  artist: msg("Artist"),
 };
 
 export function roleLabel(role: string): string {
   return role
     .split(", ")
-    .map((r) => ROLE_LABELS[r] ?? r)
+    .map((r) => (ROLE_LABELS[r] ? t(ROLE_LABELS[r]) : r))
     .join(", ");
 }
 
@@ -71,8 +72,8 @@ export function PersonPage() {
 
   if (missing) {
     return (
-      <EmptyState icon={UserRound} title="Person not found" action={<Button onClick={() => navigate(-1)}>Back</Button>}>
-        Nothing in your libraries credits this person any more.
+      <EmptyState icon={UserRound} title={t("Person not found")} action={<Button onClick={() => navigate(-1)}>{t("Back")}</Button>}>
+        {t("Nothing in your libraries credits this person any more.")}
       </EmptyState>
     );
   }
@@ -89,17 +90,17 @@ export function PersonPage() {
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight">{person.name}</h1>
           <p className="mt-1.5 text-sm text-muted">
-            {roles.map((r) => roleLabel(r)).join(" · ")} · {person.credits.length} {person.credits.length === 1 ? "title" : "titles"} in your libraries
+            {roles.map((r) => roleLabel(r)).join(" · ")} · {tn(person.credits.length, "{n} title in your libraries", "{n} titles in your libraries")}
           </p>
           {person.provider === "tmdb" && person.externalId && (
             <a className="mt-2 inline-block text-xs text-faint underline hover:text-muted" href={`https://www.themoviedb.org/person/${person.externalId}`} target="_blank" rel="noreferrer">
-              View on TMDB
+              {t("View on TMDB")}
             </a>
           )}
         </div>
       </header>
       {groups.map((g) => (
-        <Section key={g.role} title={g.role === "actor" ? "Appears in" : roleLabel(g.role)}>
+        <Section key={g.role} title={g.role === "actor" ? t("Appears in") : roleLabel(g.role)}>
           <MediaGrid items={g.items} onPlay={(i) => void play(i)} />
         </Section>
       ))}

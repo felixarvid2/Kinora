@@ -36,6 +36,12 @@ impl Guest for Plugin {
             ));
             return Ok(vec![c]);
         }
+        if let Some(url) = title.strip_prefix("hammer ") {
+            // Keeps asking, whatever the answer.
+            loop {
+                let _ = std::hint::black_box(host::http_get(url));
+            }
+        }
         if let Some(path) = title.strip_prefix("read ") {
             return match std::fs::read(path) {
                 Ok(bytes) => Ok(vec![candidate(&format!("read {} bytes", bytes.len()))]),
@@ -55,6 +61,9 @@ impl Guest for Plugin {
                     chunks.push(std::hint::black_box(vec![1u8; 16 << 20]));
                 }
             }
+            "chatter" => loop {
+                host::log(Level::Debug, "still here");
+            },
             "panic" => panic!("asked to panic"),
             "error" => Err("nothing here".into()),
             "many" => Ok((0..500)

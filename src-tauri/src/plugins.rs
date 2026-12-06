@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use kinora_metadata::{Candidate, Details, LookupKind};
 use kinora_plugins::{
-    Limits, LoadedPlugin, MANIFEST_FILE, Manifest, MediaKind, Permission, PluginHost, PluginKind,
-    SearchQuery,
+    Limits, LoadedPlugin, MANIFEST_FILE, MAX_COMPONENT_BYTES, Manifest, MediaKind, Permission,
+    PluginHost, PluginKind, SearchQuery, valid_id,
 };
 use serde::Serialize;
 
@@ -23,6 +23,10 @@ use crate::{AppState, CommandError, CommandResult};
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// Prefix of the provider name plugin candidates carry.
 pub const PROVIDER_PREFIX: &str = "plugin:";
+const MAX_MANIFEST_BYTES: u64 = 64 << 10;
+
+/// A poster a plugin offered: the plugin that may fetch it, and its URL.
+pub type PluginPoster = (Arc<LoadedPlugin>, String);
 
 /// A plugin folder about to be installed, as the install dialog shows it.
 #[derive(Debug, Serialize)]
@@ -92,8 +96,9 @@ impl PluginService {
     }
 
     fn folder(state: &AppState, id: &str) -> CommandResult<PathBuf> {
-        // Ids come from checked manifests; refuse anything path-like anyway.
-        if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
+        // Ids come from checked manifests, but this one may come from the
+        // interface: nothing but a plugin id names a folder here.
+        if !valid_id(id) {
             return Err(CommandError::Invalid(format!("bad plugin id {id:?}")));
         }
         Ok(state.paths.plugins().join(id))
@@ -149,7 +154,11 @@ impl PluginService {
     /// Read a plugin folder's manifest for the install dialog. None of the
     /// plugin's code is compiled or run.
     pub async fn inspect(&self, state: &AppState, path: &str) -> CommandResult<PluginOffer> {
-        let manifest = Manifest::read(Path::new(path)).map_err(plugin_error)?;
+        let dir = PathBuf::from(path);
+        let manifest = tokio::task::spawn_blocking(move || Manifest::read(&dir))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))?
+            .map_err(plugin_error)?;
         let installed_version = state.db.plugin(&manifest.id).await?.map(|p| p.version);
         Ok(PluginOffer {
             path: path.to_string(),
@@ -164,35 +173,39 @@ impl PluginService {
     }
 
     /// Install (or update) the plugin in `path` with exactly `granted`.
+    /// `expected_id` is the id the install dialog showed: the copy that is
+    /// installed must carry it, so a folder changed after the dialog read
+    /// it is not installed under the user's grant.
     pub async fn install(
         &self,
         state: &AppState,
         path: &str,
+        expected_id: &str,
         granted: Vec<String>,
     ) -> CommandResult<PluginView> {
-        let source = Path::new(path);
-        let manifest = Manifest::read(source).map_err(plugin_error)?;
-        let id = manifest.id.clone();
-        let target = Self::folder(state, &id)?;
+        let target = Self::folder(state, expected_id)?;
+        let id = expected_id.to_string();
         let root = state.paths.plugins();
-        std::fs::create_dir_all(&root).map_err(io)?;
         let staging = root.join(format!(".{id}.new"));
-        let _ = std::fs::remove_dir_all(&staging);
-        std::fs::create_dir_all(&staging).map_err(io)?;
-        let copied = (|| -> std::io::Result<()> {
-            std::fs::copy(source.join(MANIFEST_FILE), staging.join(MANIFEST_FILE))?;
-            std::fs::copy(
-                source.join(&manifest.component),
-                staging.join(&manifest.component),
-            )?;
-            Ok(())
-        })();
-        if let Err(e) = copied {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(CommandError::Invalid(format!(
-                "cannot copy the plugin: {e}"
-            )));
-        }
+        let source = PathBuf::from(path);
+        let staged = staging.clone();
+        let copied = tokio::task::spawn_blocking(move || stage(&source, &root, &staged))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))?;
+        let manifest = match copied {
+            Ok(m) if m.id == id => m,
+            Ok(m) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(CommandError::Invalid(format!(
+                    "the folder now holds {}, not {id}: open it again",
+                    m.id
+                )));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+        };
         // Compile and check the copy before anything is recorded.
         let plugin = match self.load_dir(&staging, &granted).await {
             Ok(p) => p,
@@ -201,17 +214,33 @@ impl PluginService {
                 return Err(e);
             }
         };
-        lock(&self.loaded).remove(&id);
-        if target.exists() {
-            std::fs::remove_dir_all(&target).map_err(io)?;
-        }
-        std::fs::rename(&staging, &target).map_err(io)?;
         let json =
             serde_json::to_value(&manifest).map_err(|e| CommandError::Invalid(e.to_string()))?;
-        state
+        if let Err(e) = state
             .db
             .save_plugin(&id, &manifest.version, &json, &granted)
-            .await?;
+            .await
+        {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e.into());
+        }
+        lock(&self.loaded).remove(&id);
+        let swap = tokio::task::spawn_blocking({
+            let (staging, target) = (staging.clone(), target.clone());
+            move || -> std::io::Result<()> {
+                if target.exists() {
+                    std::fs::remove_dir_all(&target)?;
+                }
+                std::fs::rename(&staging, &target)
+            }
+        })
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))?;
+        if let Err(e) = swap {
+            let _ = std::fs::remove_dir_all(&staging);
+            lock(&self.errors).insert(id.clone(), format!("not installed: {e}"));
+            return Err(io(e));
+        }
         lock(&self.errors).remove(&id);
         lock(&self.loaded).insert(id.clone(), plugin);
         tracing::info!(plugin = %id, ?granted, "plugin installed");
@@ -284,6 +313,9 @@ impl PluginService {
 
     pub async fn remove(&self, state: &AppState, id: &str) -> CommandResult<()> {
         let folder = Self::folder(state, id)?;
+        if state.db.plugin(id).await?.is_none() {
+            return Err(CommandError::NotFound(format!("plugin {id}")));
+        }
         lock(&self.loaded).remove(id);
         lock(&self.errors).remove(id);
         lock(&self.offered).retain(|(p, _), _| p != id);
@@ -351,8 +383,15 @@ impl PluginService {
         out
     }
 
-    /// The details to apply for a candidate a plugin offered.
-    pub fn details(&self, provider: &str, id: &str) -> CommandResult<Details> {
+    /// The details to apply for a candidate a plugin offered, and the
+    /// plugin with its poster's URL. The poster is left out of the details:
+    /// it must be fetched with [`LoadedPlugin::fetch_image`], under the
+    /// plugin's own permissions, not by the metadata client.
+    pub fn details(
+        &self,
+        provider: &str,
+        id: &str,
+    ) -> CommandResult<(Details, Option<PluginPoster>)> {
         let plugin = provider
             .strip_prefix(PROVIDER_PREFIX)
             .ok_or_else(|| CommandError::Invalid(format!("{provider} is not a plugin")))?;
@@ -362,7 +401,7 @@ impl PluginService {
             .ok_or_else(|| {
                 CommandError::Invalid("search again: that result is no longer known".into())
             })?;
-        Ok(Details {
+        let details = Details {
             provider: provider.to_string(),
             id: id.to_string(),
             meta: kinora_db::ItemMetadata {
@@ -373,9 +412,48 @@ impl PluginService {
                 external_ids: vec![(provider.to_string(), id.to_string())],
                 ..Default::default()
             },
-            poster_url: c.poster_url,
+            poster_url: None,
             backdrop_url: None,
             children: Vec::new(),
-        })
+        };
+        let poster = c.poster_url.and_then(|url| {
+            let loaded = lock(&self.loaded).get(plugin).cloned()?;
+            loaded.may_fetch(&url).then_some((loaded, url))
+        });
+        Ok((details, poster))
     }
+}
+
+/// Copy a plugin's manifest and component (regular files of sensible size
+/// only) from `source` into a fresh `staging` folder below `root`, and
+/// return the copied manifest, read again from the copy.
+fn stage(source: &Path, root: &Path, staging: &Path) -> CommandResult<Manifest> {
+    let offered = Manifest::read(source).map_err(plugin_error)?;
+    let copy = || -> Result<(), String> {
+        std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_dir_all(staging);
+        std::fs::create_dir_all(staging).map_err(|e| e.to_string())?;
+        for (name, max) in [
+            (MANIFEST_FILE, MAX_MANIFEST_BYTES),
+            (offered.component.as_str(), MAX_COMPONENT_BYTES),
+        ] {
+            let from = source.join(name);
+            let meta = std::fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
+            if !meta.is_file() || meta.len() > max {
+                return Err(format!(
+                    "{name} must be a regular file of at most {max} bytes"
+                ));
+            }
+            std::fs::copy(&from, staging.join(name)).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    };
+    copy().map_err(|e| CommandError::Invalid(format!("cannot copy the plugin: {e}")))?;
+    let staged = Manifest::read(staging).map_err(plugin_error)?;
+    if staged.component != offered.component {
+        return Err(CommandError::Invalid(
+            "the plugin changed while it was being copied".into(),
+        ));
+    }
+    Ok(staged)
 }

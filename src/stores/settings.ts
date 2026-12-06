@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { AppSettings } from "@/types/api";
 import { backend } from "@/services/backend";
 import { toast } from "./toasts";
+import { t } from "@/i18n";
 
 interface SettingsStore {
   settings: AppSettings | null;
@@ -18,7 +19,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       set({ settings });
       applyInterface(settings);
     } catch (e) {
-      toast.error(`Settings could not be loaded: ${(e as Error).message}`);
+      toast.error(t("Settings could not be loaded: {message}", { message: (e as Error).message }));
     }
   },
   update: async (change) => {

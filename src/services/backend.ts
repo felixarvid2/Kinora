@@ -186,7 +186,8 @@ export const backend = {
   removeRemoteServer: (id: number) => call<void>("remove_remote_server", { id }),
   remoteNowPlaying: (id: number) => call<NowPlaying[] | null>("remote_now_playing", { id }),
   inspectPlugin: (path: string) => call<PluginOffer>("inspect_plugin", { path }),
-  installPlugin: (path: string, granted: string[]) => call<PluginView>("install_plugin", { path, granted }),
+  installPlugin: (path: string, id: string, granted: string[]) =>
+    call<PluginView>("install_plugin", { path, id, granted }),
   listPlugins: () => call<PluginView[]>("list_plugins"),
   setPluginEnabled: (id: string, enabled: boolean) => call<PluginView>("set_plugin_enabled", { id, enabled }),
   removePlugin: (id: string) => call<void>("remove_plugin", { id }),

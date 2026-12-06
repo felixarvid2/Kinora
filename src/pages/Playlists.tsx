@@ -11,16 +11,17 @@ import { formatRuntime, subtitleOf } from "@/lib/items";
 import { useScans } from "@/stores/scans";
 import { toast } from "@/stores/toasts";
 import { usePlayer } from "@/stores/player";
+import { t, tn } from "@/i18n";
 
 function totalTime(ms: number): string {
   if (!ms) return "";
-  if (ms < 60000) return `${Math.round(ms / 1000)} s`;
+  if (ms < 60000) return t("{s} s", { s: Math.round(ms / 1000) });
   const minutes = Math.round(ms / 60000);
-  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
+  return minutes >= 60 ? t("{h} h {min} min", { h: Math.floor(minutes / 60), min: minutes % 60 }) : t("{min} min", { min: minutes });
 }
 
 const countLabel = (p: PlaylistSummary) =>
-  [`${p.entryCount} ${p.entryCount === 1 ? "entry" : "entries"}`, totalTime(p.durationMs)].filter(Boolean).join(" · ");
+  [tn(p.entryCount, "{n} entry", "{n} entries"), totalTime(p.durationMs)].filter(Boolean).join(" · ");
 
 export function PlaylistsPage() {
   const [list, setList] = useState<PlaylistSummary[] | null>(null);
@@ -36,7 +37,7 @@ export function PlaylistsPage() {
     if (!path) return;
     try {
       const p = await backend.importPlaylist(path);
-      toast.success(`Imported ${p.name} (${p.entryCount} ${p.entryCount === 1 ? "entry" : "entries"})`);
+      toast.success(tn(p.entryCount, "Imported {name} ({n} entry)", "Imported {name} ({n} entries)", { name: p.name }));
       navigate(`/playlists/${p.id}`);
     } catch (e) {
       toast.error((e as Error).message);
@@ -45,18 +46,18 @@ export function PlaylistsPage() {
   return (
     <>
       <PageHeader
-        title="Playlists"
-        subtitle="Queues for an evening, a party or a long drive."
+        title={t("Playlists")}
+        subtitle={t("Queues for an evening, a party or a long drive.")}
         actions={
           <>
-            <Button icon={FileUp} onClick={() => void importFile()}>Import M3U</Button>
-            <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>New playlist</Button>
+            <Button icon={FileUp} onClick={() => void importFile()}>{t("Import M3U")}</Button>
+            <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>{t("New playlist")}</Button>
           </>
         }
       />
       {list && list.length === 0 && (
-        <EmptyState icon={ListMusic} title="No playlists yet" action={<Button icon={Plus} onClick={() => setCreating(true)}>New playlist</Button>}>
-          A playlist can mix episodes, films, tracks and files outside your library. Smart playlists fill themselves from rules, like “the 50 most recently added tracks”.
+        <EmptyState icon={ListMusic} title={t("No playlists yet")} action={<Button icon={Plus} onClick={() => setCreating(true)}>{t("New playlist")}</Button>}>
+          {t("A playlist can mix episodes, films, tracks and files outside your library. Smart playlists fill themselves from rules, like “the 50 most recently added tracks”.")}
         </EmptyState>
       )}
       {list && list.length > 0 && (
@@ -65,7 +66,7 @@ export function PlaylistsPage() {
             <Link key={p.id} to={`/playlists/${p.id}`} className="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
               <Mosaic name={p.name} posters={[]} icon={p.kind === "smart" ? Sparkles : ListMusic} />
               <div className="mt-2.5 flex items-center gap-1.5 truncate text-sm font-medium">
-                {p.kind === "smart" && <Sparkles size={13} className="shrink-0 text-accent" aria-label="Smart playlist" />}
+                {p.kind === "smart" && <Sparkles size={13} className="shrink-0 text-accent" aria-label={t("Smart playlist")} />}
                 <span className="truncate">{p.name}</span>
               </div>
               <div className="truncate text-xs text-muted">{countLabel(p)}</div>
@@ -111,8 +112,8 @@ export function PlaylistDetailPage() {
 
   if (missing) {
     return (
-      <EmptyState icon={ListMusic} title="Playlist not found" action={<Button onClick={() => navigate("/playlists")}>All playlists</Button>}>
-        It may have been deleted.
+      <EmptyState icon={ListMusic} title={t("Playlist not found")} action={<Button onClick={() => navigate("/playlists")}>{t("All playlists")}</Button>}>
+        {t("It may have been deleted.")}
       </EmptyState>
     );
   }
@@ -135,7 +136,7 @@ export function PlaylistDetailPage() {
     if (!path) return;
     try {
       const n = await backend.exportPlaylist(p.id, path);
-      toast.success(`Saved ${n} ${n === 1 ? "entry" : "entries"} to ${path.split(/[\\/]/).pop()}`);
+      toast.success(tn(n, "Saved {n} entry to {file}", "Saved {n} entries to {file}", { file: path.split(/[\\/]/).pop() ?? path }));
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -149,21 +150,21 @@ export function PlaylistDetailPage() {
     <>
       <PageHeader
         title={p.name}
-        subtitle={[smart ? `Smart: ${describeRules(p.rules)}` : null, countLabel(p)].filter(Boolean).join(" · ")}
+        subtitle={[smart ? t("Smart: {rules}", { rules: describeRules(p.rules) }) : null, countLabel(p)].filter(Boolean).join(" · ")}
         actions={
           <>
-            <Button variant="primary" icon={Play} disabled={!view.entries.length} onClick={() => void play()}>Play</Button>
-            <IconButton icon={ListPlus} label="Add all to queue" disabled={!itemIds.length} onClick={() => void usePlayer.getState().enqueue(itemIds, false)} />
-            {!smart && <IconButton icon={Plus} label="Add a file or URL" onClick={() => void addFile()} />}
-            <IconButton icon={FileDown} label="Export as M3U" disabled={!view.entries.length} onClick={() => void exportFile()} />
-            <IconButton icon={Pencil} label="Edit playlist" onClick={() => setEditing(true)} />
+            <Button variant="primary" icon={Play} disabled={!view.entries.length} onClick={() => void play()}>{t("Play")}</Button>
+            <IconButton icon={ListPlus} label={t("Add all to queue")} disabled={!itemIds.length} onClick={() => void usePlayer.getState().enqueue(itemIds, false)} />
+            {!smart && <IconButton icon={Plus} label={t("Add a file or URL")} onClick={() => void addFile()} />}
+            <IconButton icon={FileDown} label={t("Export as M3U")} disabled={!view.entries.length} onClick={() => void exportFile()} />
+            <IconButton icon={Pencil} label={t("Edit playlist")} onClick={() => setEditing(true)} />
             <IconButton
               icon={Trash2}
-              label="Delete playlist"
+              label={t("Delete playlist")}
               onClick={async () => {
-                if (!window.confirm(`Delete the playlist “${p.name}”? Your media is not touched.`)) return;
+                if (!window.confirm(t("Delete the playlist “{name}”? Your media is not touched.", { name: p.name }))) return;
                 await backend.deletePlaylist(p.id);
-                toast.info(`Deleted ${p.name}`);
+                toast.info(t("Deleted {name}", { name: p.name }));
                 navigate("/playlists");
               }}
             />
@@ -171,11 +172,11 @@ export function PlaylistDetailPage() {
         }
       />
       {view.entries.length === 0 ? (
-        <EmptyState icon={ListMusic} title={smart ? "Nothing matches these rules" : "This playlist is empty"}>
-          {smart ? "Edit the rules, or add more to your libraries." : "Add episodes, films, albums or tracks from their pages, or add a file with the + button."}
+        <EmptyState icon={ListMusic} title={smart ? t("Nothing matches these rules") : t("This playlist is empty")}>
+          {smart ? t("Edit the rules, or add more to your libraries.") : t("Add episodes, films, albums or tracks from their pages, or add a file with the + button.")}
         </EmptyState>
       ) : (
-        <ol aria-label="Playlist entries" className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+        <ol aria-label={t("Playlist entries")} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
           {view.entries.map((e, i) => (
             <EntryRow
               key={e.id ?? `s${i}`}
@@ -227,7 +228,7 @@ function EntryRow({
   return (
     <li className={clsx("group flex items-center gap-4 px-4 py-2.5 transition-colors hover:bg-surface-2", unavailable && "opacity-50")}>
       <span className="w-6 text-right text-xs text-faint tabular-nums">{index + 1}</span>
-      <button type="button" aria-label={`Play ${entry.title}`} onClick={onPlay} className="relative w-10 shrink-0 overflow-hidden rounded-md">
+      <button type="button" aria-label={t("Play {title}", { title: entry.title })} onClick={onPlay} className="relative w-10 shrink-0 overflow-hidden rounded-md">
         {item ? (
           <Artwork item={item} shape={item.kind === "track" || item.kind === "album" ? "square" : "poster"} className="w-10 rounded-md" />
         ) : (
@@ -250,9 +251,9 @@ function EntryRow({
       <span className="text-xs text-muted tabular-nums">{item?.runtimeMs ? formatRuntime(item.runtimeMs, item.kind) : ""}</span>
       {editable && (
         <div className="flex opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-          <IconButton icon={ArrowUp} label="Move up" size={15} disabled={index === 0} onClick={() => onMove(index - 1)} />
-          <IconButton icon={ArrowDown} label="Move down" size={15} disabled={last} onClick={() => onMove(index + 1)} />
-          <IconButton icon={X} label="Remove from playlist" size={15} onClick={onRemove} />
+          <IconButton icon={ArrowUp} label={t("Move up")} size={15} disabled={index === 0} onClick={() => onMove(index - 1)} />
+          <IconButton icon={ArrowDown} label={t("Move down")} size={15} disabled={last} onClick={() => onMove(index + 1)} />
+          <IconButton icon={X} label={t("Remove from playlist")} size={15} onClick={onRemove} />
         </div>
       )}
     </li>

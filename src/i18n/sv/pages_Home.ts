@@ -1,0 +1,26 @@
+export default {
+  "Good night": "God natt",
+  "Good morning": "God morgon",
+  "Good afternoon": "God eftermiddag",
+  "Good evening": "God kväll",
+  "Play anything, straight from disk or the network.": "Spela upp vad som helst, direkt från disken eller nätverket.",
+  "Open URL": "Öppna URL",
+  "Continue watching": "Fortsätt titta",
+  "Next up": "Näst på tur",
+  "Other files in progress": "Andra påbörjade filer",
+  "Nothing in progress": "Inget påbörjat",
+  "Files you stop part-way through appear here, and resume where you left off.":
+    "Filer du slutar spela halvvägs visas här och fortsätter där du slutade.",
+  "Recently added movies": "Nyligen tillagda filmer",
+  "Recently added shows": "Nyligen tillagda serier",
+  "See all": "Visa alla",
+  "Your library": "Ditt bibliotek",
+  "Build your library": "Bygg ditt bibliotek",
+  "Point Kinora at your movie, TV and music folders. Everything stays on your machine.":
+    "Visa Kinora var dina film-, tv- och musikmappar finns. Allt stannar på din dator.",
+  "Recently played": "Nyligen spelat",
+  Finished: "Spelad klart",
+  "Stopped at {time}": "Stoppad vid {time}",
+  "No playback history yet": "Ingen uppspelningshistorik än",
+  "Open a file to get started.": "Öppna en fil för att komma igång.",
+};

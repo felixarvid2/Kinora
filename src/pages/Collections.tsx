@@ -11,11 +11,12 @@ import { toast } from "@/stores/toasts";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { usePlayer } from "@/stores/player";
 import { isPlayable } from "@/lib/items";
+import { t, tn } from "@/i18n";
 
 /** "Series from TMDB" and the like, for provider collections. */
 export function seriesSource(c: CollectionSummary): string | null {
   if (c.kind !== "provider") return null;
-  return c.provider === "nfo" ? "Series from NFO files" : `Series from ${c.provider === "tmdb" ? "TMDB" : (c.provider ?? "a provider")}`;
+  return c.provider === "nfo" ? t("Series from NFO files") : t("Series from {source}", { source: c.provider === "tmdb" ? "TMDB" : (c.provider ?? t("a provider")) });
 }
 
 export function CollectionsPage() {
@@ -30,13 +31,13 @@ export function CollectionsPage() {
   return (
     <>
       <PageHeader
-        title="Collections"
-        subtitle="Your own groupings, smart collections that keep themselves up to date, and film series found by metadata."
-        actions={<Button variant="primary" icon={FolderPlus} onClick={() => setCreating(true)}>New collection</Button>}
+        title={t("Collections")}
+        subtitle={t("Your own groupings, smart collections that keep themselves up to date, and film series found by metadata.")}
+        actions={<Button variant="primary" icon={FolderPlus} onClick={() => setCreating(true)}>{t("New collection")}</Button>}
       />
       {list && list.length === 0 && (
-        <EmptyState icon={FolderHeart} title="No collections yet" action={<Button icon={FolderPlus} onClick={() => setCreating(true)}>New collection</Button>}>
-          Group films into a series, gather comfort shows, or create a smart collection such as “unwatched dramas from the nineties”.
+        <EmptyState icon={FolderHeart} title={t("No collections yet")} action={<Button icon={FolderPlus} onClick={() => setCreating(true)}>{t("New collection")}</Button>}>
+          {t("Group films into a series, gather comfort shows, or create a smart collection such as “unwatched dramas from the nineties”.")}
         </EmptyState>
       )}
       {list && list.length > 0 && (
@@ -45,12 +46,12 @@ export function CollectionsPage() {
             <Link key={c.id} to={`/collections/${c.id}`} className="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
               <Mosaic name={c.name} posters={c.posters} icon={c.kind === "smart" ? Sparkles : c.kind === "provider" ? Film : FolderHeart} />
               <div className="mt-2.5 flex items-center gap-1.5 truncate text-sm font-medium">
-                {c.kind === "smart" && <Sparkles size={13} className="shrink-0 text-accent" aria-label="Smart collection" />}
-                {c.kind === "provider" && <Film size={13} className="shrink-0 text-accent" aria-label="Film series" />}
+                {c.kind === "smart" && <Sparkles size={13} className="shrink-0 text-accent" aria-label={t("Smart collection")} />}
+                {c.kind === "provider" && <Film size={13} className="shrink-0 text-accent" aria-label={t("Film series")} />}
                 <span className="truncate">{c.name}</span>
               </div>
               <div className="truncate text-xs text-muted">
-                {c.itemCount} {c.itemCount === 1 ? "item" : "items"}
+                {tn(c.itemCount, "{n} item", "{n} items")}
                 {c.kind === "smart" && ` · ${describeRules(c.filter)}`}
                 {c.kind === "provider" && ` · ${seriesSource(c)}`}
               </div>
@@ -97,8 +98,8 @@ export function CollectionDetailPage() {
 
   if (missing) {
     return (
-      <EmptyState icon={FolderHeart} title="Collection not found" action={<Button onClick={() => navigate("/collections")}>All collections</Button>}>
-        It may have been deleted.
+      <EmptyState icon={FolderHeart} title={t("Collection not found")} action={<Button onClick={() => navigate("/collections")}>{t("All collections")}</Button>}>
+        {t("It may have been deleted.")}
       </EmptyState>
     );
   }
@@ -113,31 +114,31 @@ export function CollectionDetailPage() {
     <>
       <PageHeader
         title={c.name}
-        subtitle={[c.description, c.kind === "smart" ? `Smart: ${describeRules(c.filter)}` : null, seriesSource(c), `${c.itemCount} ${c.itemCount === 1 ? "item" : "items"}`].filter(Boolean).join(" · ")}
+        subtitle={[c.description, c.kind === "smart" ? t("Smart: {rules}", { rules: describeRules(c.filter) }) : null, seriesSource(c), tn(c.itemCount, "{n} item", "{n} items")].filter(Boolean).join(" · ")}
         actions={
           <>
-            <Button variant="primary" icon={Play} disabled={!playable.length} onClick={() => void playAll()}>Play all</Button>
-            <IconButton icon={ListPlus} label="Add all to queue" disabled={!playable.length} onClick={() => void usePlayer.getState().enqueue(playable.map((i) => i.id), false)} />
-            <IconButton icon={Pencil} label="Edit collection" onClick={() => setEditing(true)} />
+            <Button variant="primary" icon={Play} disabled={!playable.length} onClick={() => void playAll()}>{t("Play all")}</Button>
+            <IconButton icon={ListPlus} label={t("Add all to queue")} disabled={!playable.length} onClick={() => void usePlayer.getState().enqueue(playable.map((i) => i.id), false)} />
+            <IconButton icon={Pencil} label={t("Edit collection")} onClick={() => setEditing(true)} />
             {c.kind === "provider" ? (
               <IconButton
                 icon={EyeOff}
-                label="Hide series"
+                label={t("Hide series")}
                 onClick={async () => {
-                  if (!window.confirm(`Hide the series “${c.name}”? It will not come back when metadata is refreshed. The items stay in your library.`)) return;
+                  if (!window.confirm(t("Hide the series “{name}”? It will not come back when metadata is refreshed. The items stay in your library.", { name: c.name }))) return;
                   await backend.deleteCollection(c.id);
-                  toast.info(`Hid ${c.name}`);
+                  toast.info(t("Hid {name}", { name: c.name }));
                   navigate("/collections");
                 }}
               />
             ) : (
               <IconButton
                 icon={Trash2}
-                label="Delete collection"
+                label={t("Delete collection")}
                 onClick={async () => {
-                  if (!window.confirm(`Delete the collection “${c.name}”? The items stay in your library.`)) return;
+                  if (!window.confirm(t("Delete the collection “{name}”? The items stay in your library.", { name: c.name }))) return;
                   await backend.deleteCollection(c.id);
-                  toast.info(`Deleted ${c.name}`);
+                  toast.info(t("Deleted {name}", { name: c.name }));
                   navigate("/collections");
                 }}
               />
@@ -146,8 +147,8 @@ export function CollectionDetailPage() {
         }
       />
       {view.items.length === 0 ? (
-        <EmptyState icon={FolderHeart} title={c.kind === "smart" ? "Nothing matches these rules" : "This collection is empty"}>
-          {c.kind === "smart" ? "Edit the rules, or add more to your libraries." : "Open a movie, show or album and use “Add to playlist or collection”."}
+        <EmptyState icon={FolderHeart} title={c.kind === "smart" ? t("Nothing matches these rules") : t("This collection is empty")}>
+          {c.kind === "smart" ? t("Edit the rules, or add more to your libraries.") : t("Open a movie, show or album and use “Add to playlist or collection”.")}
         </EmptyState>
       ) : c.kind === "manual" ? (
         <div className="grid gap-x-5 gap-y-7" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))" }}>
@@ -156,8 +157,8 @@ export function CollectionDetailPage() {
               <MediaGrid items={[i]} onPlay={(x) => void play(x)} />
               <button
                 type="button"
-                aria-label={`Remove ${i.title} from the collection`}
-                title="Remove from collection"
+                aria-label={t("Remove {title} from the collection", { title: i.title })}
+                title={t("Remove from collection")}
                 onClick={async () => {
                   await backend.removeFromCollection(c.id, i.id);
                   void load();

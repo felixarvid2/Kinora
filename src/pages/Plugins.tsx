@@ -8,23 +8,24 @@ import { Dialog } from "@/components/Dialog";
 import { backend, pickFolder } from "@/services/backend";
 import { toast } from "@/stores/toasts";
 import type { PluginOffer, PluginView } from "@/types/api";
+import { t } from "@/i18n";
 
 /** A permission string as a sentence for the install dialog. */
 export function describePermission(p: string): string {
   const [kind, ...rest] = p.split(":");
   const value = rest.join(":");
-  if (kind === "network") return `Send requests to ${value}`;
+  if (kind === "network") return t("Send requests to {host}", { host: value });
   return p;
 }
 
 export function describePluginStatus(p: Pick<PluginView, "status" | "error">): string {
   switch (p.status) {
     case "running":
-      return "Running";
+      return t("Running");
     case "disabled":
-      return "Turned off";
+      return t("Turned off");
     case "failed":
-      return `Not running · ${p.error ?? "it could not be loaded"}`;
+      return t("Not running · {reason}", { reason: p.error ?? t("it could not be loaded") });
   }
 }
 
@@ -55,25 +56,27 @@ export function PluginsPage() {
 
   const install = (
     <Button variant="primary" icon={Upload} onClick={() => void choose()}>
-      Install plugin…
+      {t("Install plugin…")}
     </Button>
   );
 
   return (
     <>
-      <PageHeader title="Plugins" subtitle="Extend Kinora without changing its core." actions={plugins?.length ? install : undefined} />
+      <PageHeader title={t("Plugins")} subtitle={t("Extend Kinora without changing its core.")} actions={plugins?.length ? install : undefined} />
       <p className="mb-6 max-w-2xl text-sm leading-relaxed text-muted">
-        Plugins are sandboxed WebAssembly components. They cannot read or write your files, and they reach only the
-        network hosts you allow when installing them. Metadata plugins add their results to “Fix match”.
+        {t("Plugins are sandboxed WebAssembly components. They cannot read or write your files, and they reach only the network hosts you allow when installing them.")}{" "}
+        {t("Metadata plugins add their results to “{button}”.", { button: t("Fix match") })}
       </p>
       {plugins && plugins.length === 0 && (
-        <EmptyState icon={Puzzle} title="No plugins installed" action={install}>
-          Choose a folder that holds a <code>kinora-plugin.toml</code> and its component. You see what it asks for before anything is
-          installed.
+        <EmptyState icon={Puzzle} title={t("No plugins installed")} action={install}>
+          {t("Choose a folder that holds a {file} and its component.")
+            .split(/(\{file\})/)
+            .map((part, i) => (part === "{file}" ? <code key={i}>kinora-plugin.toml</code> : part))}{" "}
+          {t("You see what it asks for before anything is installed.")}
         </EmptyState>
       )}
       {plugins && plugins.length > 0 && (
-        <ul aria-label="Installed plugins" className="space-y-3">
+        <ul aria-label={t("Installed plugins")} className="space-y-3">
           {plugins.map((p) => (
             <PluginRow key={p.id} plugin={p} onChanged={load} />
           ))}
@@ -94,10 +97,10 @@ function PluginRow({ plugin: p, onChanged }: { plugin: PluginView; onChanged: ()
     onChanged();
   };
   const remove = async () => {
-    if (!window.confirm(`Remove ${p.name}? Its files are deleted.`)) return;
+    if (!window.confirm(t("Remove {name}? Its files are deleted.", { name: p.name }))) return;
     try {
       await backend.removePlugin(p.id);
-      toast.success(`${p.name} removed`);
+      toast.success(t("{name} removed", { name: p.name }));
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -117,19 +120,19 @@ function PluginRow({ plugin: p, onChanged }: { plugin: PluginView; onChanged: ()
           </div>
           {p.description && <p className="mt-2 text-sm text-muted">{p.description}</p>}
           <p className={p.status === "failed" ? "mt-2 text-xs text-danger" : "mt-2 text-xs text-faint"}>{describePluginStatus(p)}</p>
-          <ul aria-label="Permissions" className="mt-2 space-y-1 text-xs">
-            {p.requested.length === 0 && <li className="text-faint">Asks for no permissions</li>}
+          <ul aria-label={t("Permissions")} className="mt-2 space-y-1 text-xs">
+            {p.requested.length === 0 && <li className="text-faint">{t("Asks for no permissions")}</li>}
             {p.requested.map((perm) => (
               <li key={perm} className="flex items-center gap-1.5 text-muted">
                 <Globe size={12} aria-hidden />
-                {describePermission(perm)} · {p.granted.includes(perm) ? "allowed" : "not allowed"}
+                {describePermission(perm)} · {p.granted.includes(perm) ? t("allowed") : t("not allowed")}
               </li>
             ))}
           </ul>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Toggle label="On" checked={p.enabled} onChange={(v) => void setEnabled(v)} />
-          <Button variant="ghost" icon={Trash2} aria-label={`Remove ${p.name}`} onClick={() => void remove()} />
+          <Toggle label={t("On")} checked={p.enabled} onChange={(v) => void setEnabled(v)} />
+          <Button variant="ghost" icon={Trash2} aria-label={t("Remove {name}", { name: p.name })} onClick={() => void remove()} />
         </div>
       </div>
     </li>
@@ -140,13 +143,13 @@ function InstallDialog({ offer, onClose, onInstalled }: { offer: PluginOffer | n
   const [granted, setGranted] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => setGranted([]), [offer]);
-  if (!offer) return <Dialog open={false} title="Install plugin" onClose={onClose}>{null}</Dialog>;
+  if (!offer) return <Dialog open={false} title={t("Install plugin")} onClose={onClose}>{null}</Dialog>;
   const m = offer.manifest;
   const install = async () => {
     setBusy(true);
     try {
-      const p = await backend.installPlugin(offer.path, granted);
-      toast.success(`${p.name} installed`);
+      const p = await backend.installPlugin(offer.path, offer.manifest.id, granted);
+      toast.success(t("{name} installed", { name: p.name }));
       onInstalled();
     } catch (e) {
       toast.error((e as Error).message);
@@ -157,15 +160,15 @@ function InstallDialog({ offer, onClose, onInstalled }: { offer: PluginOffer | n
   return (
     <Dialog
       open
-      title={`Install ${m.name}`}
+      title={t("Install {name}", { name: m.name })}
       onClose={onClose}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button variant="primary" disabled={busy} onClick={() => void install()}>
-            {offer.installedVersion ? `Update from ${offer.installedVersion}` : "Install"}
+            {offer.installedVersion ? t("Update from {version}", { version: offer.installedVersion }) : t("Install")}
           </Button>
         </>
       }
@@ -182,8 +185,8 @@ function InstallDialog({ offer, onClose, onInstalled }: { offer: PluginOffer | n
           {m.description && <p className="mt-2 text-muted">{m.description}</p>}
         </div>
         <fieldset>
-          <legend className="mb-2 font-medium">It asks to</legend>
-          {offer.requested.length === 0 && <p className="text-muted">Nothing: it gets no network access and no files.</p>}
+          <legend className="mb-2 font-medium">{t("It asks to")}</legend>
+          {offer.requested.length === 0 && <p className="text-muted">{t("Nothing: it gets no network access and no files.")}</p>}
           <ul className="space-y-2">
             {offer.requested.map((perm) => (
               <li key={perm}>
@@ -199,7 +202,7 @@ function InstallDialog({ offer, onClose, onInstalled }: { offer: PluginOffer | n
             ))}
           </ul>
           {offer.requested.length > 0 && (
-            <p className="mt-3 text-xs text-faint">Nothing is allowed unless you tick it. Plugins never get access to your files.</p>
+            <p className="mt-3 text-xs text-faint">{t("Nothing is allowed unless you tick it. Plugins never get access to your files.")}</p>
           )}
         </fieldset>
       </div>

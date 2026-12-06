@@ -15,6 +15,7 @@ import { useScans } from "@/stores/scans";
 import { toast } from "@/stores/toasts";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { isActive, usePlayer } from "@/stores/player";
+import { msg, t, tn } from "@/i18n";
 
 export function ItemDetailPage() {
   const id = Number(useParams().id);
@@ -52,7 +53,7 @@ export function ItemDetailPage() {
     void load();
   }, [load, revision, location]);
 
-  if (error) return <EmptyState icon={TriangleAlert} title="Item not available">{error}</EmptyState>;
+  if (error) return <EmptyState icon={TriangleAlert} title={t("Item not available")}>{error}</EmptyState>;
   if (!item) return <div className="h-80 animate-pulse rounded-3xl bg-surface-2" aria-busy />;
 
   const mutate = async (fn: () => Promise<unknown>) => {
@@ -69,7 +70,7 @@ export function ItemDetailPage() {
     const episodes = await collectEpisodes(item);
     const next = episodes.find((e) => !e.watched) ?? episodes[0];
     if (next) await play(next);
-    else toast.info("No episodes to play");
+    else toast.info(t("No episodes to play"));
   };
 
   const playable = isPlayable(item.kind);
@@ -88,7 +89,7 @@ export function ItemDetailPage() {
     video?.hdr,
   ].filter(Boolean);
   const music = ["artist", "album", "track"].includes(item.kind);
-  const watchedLabel = `Mark ${container ? "all " : ""}${music ? "played" : "watched"}`;
+  const watchedLabel = container ? (music ? t("Mark all played") : t("Mark all watched")) : music ? t("Mark played") : t("Mark watched");
 
   return (
     <article className="animate-fade-up">
@@ -119,7 +120,7 @@ export function ItemDetailPage() {
                   {item.rating.toFixed(1)}
                 </span>
               )}
-              {item.missing && <span className="inline-flex items-center gap-1 text-danger"><TriangleAlert size={13} /> File missing</span>}
+              {item.missing && <span className="inline-flex items-center gap-1 text-danger"><TriangleAlert size={13} /> {t("File missing")}</span>}
             </div>
             {item.genres.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5">
@@ -141,52 +142,52 @@ export function ItemDetailPage() {
               {playable ? (
                 progress != null && !item.watched ? (
                   <>
-                    <Button variant="primary" icon={Play} onClick={() => void play(item, true)}>Resume from {formatTime((item.positionMs ?? 0) / 1000)}</Button>
-                    <Button icon={RotateCcw} onClick={() => void play(item, false)}>Play from start</Button>
+                    <Button variant="primary" icon={Play} onClick={() => void play(item, true)}>{t("Resume from {time}", { time: formatTime((item.positionMs ?? 0) / 1000) })}</Button>
+                    <Button icon={RotateCcw} onClick={() => void play(item, false)}>{t("Play from start")}</Button>
                   </>
                 ) : (
-                  <Button variant="primary" icon={Play} disabled={item.missing} onClick={() => void play(item, false)}>Play</Button>
+                  <Button variant="primary" icon={Play} disabled={item.missing} onClick={() => void play(item, false)}>{t("Play")}</Button>
                 )
               ) : (item.kind === "show" || item.kind === "season") && item.childCount > 0 ? (
-                <Button variant="primary" icon={Play} onClick={() => void playNext()}>{item.unwatchedCount > 0 ? "Play next episode" : "Play from the beginning"}</Button>
+                <Button variant="primary" icon={Play} onClick={() => void playNext()}>{item.unwatchedCount > 0 ? t("Play next episode") : t("Play from the beginning")}</Button>
               ) : null}
               <Button
                 icon={item.watched ? CircleCheck : Circle}
                 onClick={() => void mutate(() => backend.setWatched(item.id, !item.watched))}
               >
-                {item.watched ? (music ? "Played" : "Watched") : watchedLabel}
+                {item.watched ? (music ? t("Played") : t("Watched")) : watchedLabel}
               </Button>
               <IconButton
                 icon={Heart}
-                label={item.favorite ? "Remove from favourites" : "Add to favourites"}
+                label={item.favorite ? t("Remove from favourites") : t("Add to favourites")}
                 active={item.favorite}
                 onClick={() => void mutate(() => backend.setFavorite(item.id, !item.favorite))}
               />
               {playing && item.kind !== "show" && (
                 <>
-                  <IconButton icon={ListStart} label="Play next" onClick={() => void usePlayer.getState().enqueue([item.id], true)} />
-                  <IconButton icon={ListEnd} label="Add to queue" onClick={() => void usePlayer.getState().enqueue([item.id], false)} />
+                  <IconButton icon={ListStart} label={t("Play next")} onClick={() => void usePlayer.getState().enqueue([item.id], true)} />
+                  <IconButton icon={ListEnd} label={t("Add to queue")} onClick={() => void usePlayer.getState().enqueue([item.id], false)} />
                 </>
               )}
               {item.kind !== "artist" && <AddToListMenu itemId={item.id} itemTitle={item.title} />}
-              <IconButton icon={Pencil} label="Edit details" onClick={() => setEditing(true)} />
-              {ART_KINDS[item.kind] && <IconButton icon={ImagePlus} label="Choose artwork" onClick={() => setPickingArt(true)} />}
-              {MERGEABLE.includes(item.kind) && <IconButton icon={Combine} label="Merge a duplicate into this" onClick={() => setOrganising("merge")} />}
-              {item.kind === "episode" && <IconButton icon={FolderInput} label="Move to another show" onClick={() => setOrganising("move")} />}
+              <IconButton icon={Pencil} label={t("Edit details")} onClick={() => setEditing(true)} />
+              {ART_KINDS[item.kind] && <IconButton icon={ImagePlus} label={t("Choose artwork")} onClick={() => setPickingArt(true)} />}
+              {MERGEABLE.includes(item.kind) && <IconButton icon={Combine} label={t("Merge a duplicate into this")} onClick={() => setOrganising("merge")} />}
+              {item.kind === "episode" && <IconButton icon={FolderInput} label={t("Move to another show")} onClick={() => setOrganising("move")} />}
               {MATCHABLE.includes(item.kind) && (
                 <>
-                  <IconButton icon={Search} label="Fix match" onClick={() => setFixing(true)} />
+                  <IconButton icon={Search} label={t("Fix match")} onClick={() => setFixing(true)} />
                   <IconButton
                     icon={RefreshCw}
-                    label="Refresh metadata"
+                    label={t("Refresh metadata")}
                     disabled={refreshing}
                     onClick={async () => {
                       setRefreshing(true);
                       try {
                         const r = await backend.refreshItemMetadata(item.id);
-                        if (r.type === "matched") toast.success(`Metadata updated from ${providerName(r.provider)}`);
-                        else if (r.type === "no_match") toast.info("No match found. Use Fix match to search yourself.");
-                        else toast.info(`Not looked up: ${r.reason}`);
+                        if (r.type === "matched") toast.success(t("Metadata updated from {provider}", { provider: providerName(r.provider) }));
+                        else if (r.type === "no_match") toast.info(t("No match found. Use Fix match to search yourself."));
+                        else toast.info(t("Not looked up: {reason}", { reason: r.reason }));
                         await load();
                       } catch (e) {
                         toast.error((e as Error).message);
@@ -200,8 +201,8 @@ export function ItemDetailPage() {
             </div>
             {MATCHABLE.includes(item.kind) && item.matchStatus !== "matched" && item.matchStatus !== "manual" && (
               <p className="mt-3 text-xs text-muted">
-                {item.matchStatus === "failed" ? "No online match was found for this title." : "Not matched with an online source yet."}{" "}
-                <button className="underline decoration-dotted hover:text-ink" onClick={() => setFixing(true)}>Find a match</button>
+                {item.matchStatus === "failed" ? t("No online match was found for this title.") : t("Not matched with an online source yet.")}{" "}
+                <button className="underline decoration-dotted hover:text-ink" onClick={() => setFixing(true)}>{t("Find a match")}</button>
               </p>
             )}
             {progress != null && !item.watched && (
@@ -214,20 +215,20 @@ export function ItemDetailPage() {
       </div>
 
       {item.kind === "season" && <EpisodeList episodes={children} onPlay={(e) => void play(e)} onToggle={(e) => void mutate(() => backend.setWatched(e.id, !e.watched))} />}
-      {item.kind === "album" && <TrackList tracks={children} onPlay={(t) => void play(t, false)} />}
+      {item.kind === "album" && <TrackList tracks={children} onPlay={(track) => void play(track, false)} />}
       {item.kind === "show" && (
-        <Section title="Seasons">
-          {children.length ? <MediaGrid items={children} /> : <p className="text-sm text-muted">No seasons.</p>}
+        <Section title={t("Seasons")}>
+          {children.length ? <MediaGrid items={children} /> : <p className="text-sm text-muted">{t("No seasons.")}</p>}
         </Section>
       )}
       {item.kind === "artist" && (
-        <Section title="Albums">
-          {children.length ? <MediaGrid items={children} /> : <p className="text-sm text-muted">No albums.</p>}
+        <Section title={t("Albums")}>
+          {children.length ? <MediaGrid items={children} /> : <p className="text-sm text-muted">{t("No albums.")}</p>}
         </Section>
       )}
 
       {item.credits.length > 0 && (
-        <Section title="Cast & crew">
+        <Section title={t("Cast & crew")}>
           <div className="flex flex-wrap gap-3">
             {item.credits.slice(0, 24).map((c, i) => (
               <Link key={i} to={`/person/${c.personId}`} className="flex w-48 items-center gap-2.5 rounded-xl border border-line bg-surface px-3 py-2 transition-colors hover:border-accent/50">
@@ -243,7 +244,7 @@ export function ItemDetailPage() {
       )}
 
       {item.files.length > 0 && (
-        <Section title={item.files.length > 1 ? `${item.files.length} versions` : "File"}>
+        <Section title={item.files.length > 1 ? t("{n} versions", { n: item.files.length }) : t("File")}>
           <div className="flex flex-col gap-3">
             {item.files.map((f) => (
               <FileCard
@@ -264,10 +265,10 @@ export function ItemDetailPage() {
                 onSplit={
                   item.files.length > 1 && (item.kind === "movie" || item.kind === "video")
                     ? async () => {
-                        if (!window.confirm(`Make “${f.path.split(/[\\/]/).pop()}” its own item? Use this when two different films were grouped as versions.`)) return;
+                        if (!window.confirm(t("Make “{name}” its own item? Use this when two different films were grouped as versions.", { name: f.path.split(/[\\/]/).pop() ?? "" }))) return;
                         try {
                           const d = await backend.splitFile(item.id, f.id);
-                          toast.success("Split into its own item");
+                          toast.success(t("Split into its own item"));
                           navigate(`/item/${d.id}`);
                         } catch (e) {
                           toast.error((e as Error).message);
@@ -287,25 +288,25 @@ export function ItemDetailPage() {
         </p>
       )}
 
-      <MatchDialog item={item} open={fixing} onClose={() => setFixing(false)} onApplied={(d) => { setItem(d); setFixing(false); void load(); toast.success("Match applied"); }} />
+      <MatchDialog item={item} open={fixing} onClose={() => setFixing(false)} onApplied={(d) => { setItem(d); setFixing(false); void load(); toast.success(t("Match applied")); }} />
       <MergeDialog
         item={item}
         open={organising === "merge"}
         onClose={() => setOrganising(null)}
-        onMerged={(d) => { setOrganising(null); setItem(d); void load(); toast.success("Items merged"); }}
+        onMerged={(d) => { setOrganising(null); setItem(d); void load(); toast.success(t("Items merged")); }}
       />
       {item.kind === "episode" && (
         <MoveEpisodeDialog
           item={item}
           open={organising === "move"}
           onClose={() => setOrganising(null)}
-          onMoved={(d) => { setOrganising(null); toast.success(`Moved to ${d.ancestors[0]?.title ?? "the show"}`); if (d.id !== item.id) navigate(`/item/${d.id}`); else { setItem(d); void load(); } }}
+          onMoved={(d) => { setOrganising(null); toast.success(t("Moved to {name}", { name: d.ancestors[0]?.title ?? t("the show") })); if (d.id !== item.id) navigate(`/item/${d.id}`); else { setItem(d); void load(); } }}
         />
       )}
       {ART_KINDS[item.kind] && (
         <ArtworkDialog item={item} open={pickingArt} onClose={() => setPickingArt(false)} onChanged={(d) => setItem(d)} />
       )}
-      <EditDialog item={item} open={editing} onClose={() => setEditing(false)} onSaved={(d) => { setItem(d); setEditing(false); toast.success("Details saved"); }} />
+      <EditDialog item={item} open={editing} onClose={() => setEditing(false)} onSaved={(d) => { setItem(d); setEditing(false); toast.success(t("Details saved")); }} />
     </article>
   );
 }
@@ -326,11 +327,11 @@ function sectionOf(kind: ItemSummary["kind"]): "movies" | "tv" | "music" {
 }
 
 function Breadcrumbs({ item }: { item: ItemDetail }) {
-  const root = item.kind === "movie" || item.kind === "video" ? { to: "/movies", label: "Movies" }
-    : ["show", "season", "episode"].includes(item.kind) ? { to: "/tv", label: "TV Shows" }
-    : { to: "/music", label: "Music" };
+  const root = item.kind === "movie" || item.kind === "video" ? { to: "/movies", label: t("Movies") }
+    : ["show", "season", "episode"].includes(item.kind) ? { to: "/tv", label: t("TV Shows") }
+    : { to: "/music", label: t("Music") };
   return (
-    <nav aria-label="Breadcrumbs" className="mb-6 flex items-center gap-1.5 text-xs text-muted">
+    <nav aria-label={t("Breadcrumbs")} className="mb-6 flex items-center gap-1.5 text-xs text-muted">
       <Link to={root.to} className="hover:text-fg">{root.label}</Link>
       {item.ancestors.map((a) => (
         <span key={a.id} className="flex items-center gap-1.5">
@@ -344,13 +345,13 @@ function Breadcrumbs({ item }: { item: ItemDetail }) {
 
 function EpisodeList({ episodes, onPlay, onToggle }: { episodes: ItemSummary[]; onPlay: (e: ItemSummary) => void; onToggle: (e: ItemSummary) => void }) {
   return (
-    <Section title="Episodes">
+    <Section title={t("Episodes")}>
       <ol className="flex flex-col gap-2">
         {episodes.map((e) => {
           const progress = progressOf(e);
           return (
             <li key={e.id} className="group flex items-center gap-5 rounded-2xl border border-transparent p-2 pr-4 transition-colors hover:border-line hover:bg-surface">
-              <button type="button" onClick={() => onPlay(e)} aria-label={`Play ${e.title}`} className="relative w-52 shrink-0">
+              <button type="button" onClick={() => onPlay(e)} aria-label={t("Play {title}", { title: e.title })} className="relative w-52 shrink-0">
                 <Artwork item={e} shape="wide">
                   <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
                     <Play size={22} fill="currentColor" className="text-white" />
@@ -369,7 +370,7 @@ function EpisodeList({ episodes, onPlay, onToggle }: { episodes: ItemSummary[]; 
               </Link>
               <IconButton
                 icon={e.watched ? CircleCheck : Circle}
-                label={e.watched ? "Mark unwatched" : "Mark watched"}
+                label={e.watched ? t("Mark unwatched") : t("Mark watched")}
                 active={e.watched}
                 onClick={() => onToggle(e)}
               />
@@ -381,23 +382,23 @@ function EpisodeList({ episodes, onPlay, onToggle }: { episodes: ItemSummary[]; 
   );
 }
 
-function TrackList({ tracks, onPlay }: { tracks: ItemSummary[]; onPlay: (t: ItemSummary) => void }) {
-  const multiDisc = new Set(tracks.map((t) => t.discNumber ?? 1)).size > 1;
+function TrackList({ tracks, onPlay }: { tracks: ItemSummary[]; onPlay: (track: ItemSummary) => void }) {
+  const multiDisc = new Set(tracks.map((tr) => tr.discNumber ?? 1)).size > 1;
   return (
-    <Section title="Tracks">
+    <Section title={t("Tracks")}>
       <table className="w-full text-sm">
         <tbody>
-          {tracks.map((t) => (
-            <tr key={t.id} className="group cursor-pointer border-b border-line last:border-0 hover:bg-surface" onDoubleClick={() => onPlay(t)}>
+          {tracks.map((tr) => (
+            <tr key={tr.id} className="group cursor-pointer border-b border-line last:border-0 hover:bg-surface" onDoubleClick={() => onPlay(tr)}>
               <td className="w-12 py-2.5 pl-3 text-muted tabular-nums">
-                <span className="group-hover:hidden">{multiDisc ? `${t.discNumber ?? 1}-` : ""}{t.trackNumber ?? "–"}</span>
-                <button type="button" aria-label={`Play ${t.title}`} onClick={() => onPlay(t)} className="hidden text-accent group-hover:inline">
+                <span className="group-hover:hidden">{multiDisc ? `${tr.discNumber ?? 1}-` : ""}{tr.trackNumber ?? "–"}</span>
+                <button type="button" aria-label={t("Play {title}", { title: tr.title })} onClick={() => onPlay(tr)} className="hidden text-accent group-hover:inline">
                   <Play size={14} fill="currentColor" />
                 </button>
               </td>
-              <td className="py-2.5 font-medium">{t.title}</td>
-              <td className="py-2.5 text-muted">{t.parentTitle}</td>
-              <td className="py-2.5 pr-3 text-right text-muted tabular-nums">{formatRuntime(t.runtimeMs, "track")}</td>
+              <td className="py-2.5 font-medium">{tr.title}</td>
+              <td className="py-2.5 text-muted">{tr.parentTitle}</td>
+              <td className="py-2.5 pr-3 text-right text-muted tabular-nums">{formatRuntime(tr.runtimeMs, "track")}</td>
             </tr>
           ))}
         </tbody>
@@ -439,34 +440,34 @@ function FileCard({
           <div className="truncate font-mono text-[11px] text-faint" title={file.path}>{file.path.replace(/[\\/][^\\/]*$/, "") || "/"}</div>
           <div className="mt-0.5 text-xs text-muted">
             {[file.container, formatBytes(file.sizeBytes), formatBitrate(file.bitrate), file.durationMs ? formatTime(file.durationMs / 1000) : null].filter(Boolean).join(" · ")}
-            {file.missing && <span className="ml-2 text-danger">Missing — reconnect the drive or rescan</span>}
+            {file.missing && <span className="ml-2 text-danger">{t("Missing — reconnect the drive or rescan")}</span>}
           </div>
         </div>
         {versions && plays && (
-          <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent">{file.preferred ? "Your choice" : "Plays by default"}</span>
+          <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent">{file.preferred ? t("Your choice") : t("Plays by default")}</span>
         )}
-        {versions && file.preferred && <Button variant="ghost" onClick={() => onPrefer(false)}>Use the best version</Button>}
-        {versions && !plays && !file.missing && <Button variant="ghost" icon={Star} onClick={() => onPrefer(true)}>Always play this</Button>}
-        {onSplit && <IconButton icon={Split} label="Split into its own item" onClick={onSplit} />}
-        {!file.missing && <IconButton icon={Play} label={versions ? "Play this version" : "Play this file"} onClick={onPlay} />}
+        {versions && file.preferred && <Button variant="ghost" onClick={() => onPrefer(false)}>{t("Use the best version")}</Button>}
+        {versions && !plays && !file.missing && <Button variant="ghost" icon={Star} onClick={() => onPrefer(true)}>{t("Always play this")}</Button>}
+        {onSplit && <IconButton icon={Split} label={t("Split into its own item")} onClick={onSplit} />}
+        {!file.missing && <IconButton icon={Play} label={versions ? t("Play this version") : t("Play this file")} onClick={onPlay} />}
       </div>
       {file.streams.length > 0 && (
         <table className="mt-3 w-full text-xs">
           <tbody>
             {file.streams.map((s) => (
               <tr key={s.streamIndex} className="border-t border-line">
-                <td className="w-20 py-1.5 font-medium text-muted capitalize">{s.kind}</td>
+                <td className="w-20 py-1.5 font-medium text-muted capitalize">{STREAM_KIND[s.kind] ? t(STREAM_KIND[s.kind]!) : s.kind}</td>
                 <td className="py-1.5">{describe(s)}</td>
                 <td className="py-1.5 text-muted">{[s.language && languageName(s.language), s.title].filter(Boolean).join(" · ")}</td>
-                <td className="py-1.5 text-right text-faint">{[s.isDefault && "default", s.isForced && "forced"].filter(Boolean).join(", ")}</td>
+                <td className="py-1.5 text-right text-faint">{[s.isDefault && t("default"), s.isForced && t("forced")].filter(Boolean).join(", ")}</td>
               </tr>
             ))}
             {file.subtitles.map((s) => (
               <tr key={s.path} className="border-t border-line">
-                <td className="py-1.5 font-medium text-muted">External</td>
+                <td className="py-1.5 font-medium text-muted">{t("External")}</td>
                 <td className="py-1.5">{s.format.toUpperCase()}</td>
-                <td className="py-1.5 text-muted">{s.language ? languageName(s.language) : "Unknown language"}</td>
-                <td className="py-1.5 text-right text-faint">{s.isForced ? "forced" : ""}</td>
+                <td className="py-1.5 text-muted">{s.language ? languageName(s.language) : t("Unknown language")}</td>
+                <td className="py-1.5 text-right text-faint">{s.isForced ? t("forced") : ""}</td>
               </tr>
             ))}
           </tbody>
@@ -498,14 +499,14 @@ function EditDialog({ item, open, onClose, onSaved }: { item: ItemDetail; open: 
     if (form.originalTitle !== (item.originalTitle ?? "")) edit.originalTitle = form.originalTitle;
     if (form.year !== (item.year ? String(item.year) : "")) {
       const y = Number(form.year);
-      if (!Number.isInteger(y) || y < 1870 || y > 2200) return toast.error("Year must be a number such as 1999");
+      if (!Number.isInteger(y) || y < 1870 || y > 2200) return toast.error(t("Year must be a number such as 1999"));
       edit.year = y;
     }
     if (form.tagline !== (item.tagline ?? "")) edit.tagline = form.tagline;
     if (form.overview !== (item.overview ?? "")) edit.overview = form.overview;
     if (form.rating !== (item.rating != null ? String(item.rating) : "")) {
       const r = Number(form.rating);
-      if (Number.isNaN(r) || r < 0 || r > 10) return toast.error("Rating must be between 0 and 10");
+      if (Number.isNaN(r) || r < 0 || r > 10) return toast.error(t("Rating must be between 0 and 10"));
       edit.rating = r;
     }
     const genres = form.genres.split(",").map((g) => g.trim()).filter(Boolean);
@@ -525,7 +526,7 @@ function EditDialog({ item, open, onClose, onSaved }: { item: ItemDetail; open: 
     <label className="mb-4 block">
       <span className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted">
         {label}
-        {item.lockedFields.includes(key === "originalTitle" ? "original_title" : key) && <Lock size={11} aria-label="locked" />}
+        {item.lockedFields.includes(key === "originalTitle" ? "original_title" : key) && <Lock size={11} aria-label={t("locked")} />}
       </span>
       <TextInput className="w-full" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} {...props} />
     </label>
@@ -534,24 +535,24 @@ function EditDialog({ item, open, onClose, onSaved }: { item: ItemDetail; open: 
   return (
     <Dialog
       open={open}
-      title="Edit details"
+      title={t("Edit details")}
       onClose={onClose}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={saving} onClick={() => void save()}>Save</Button>
+          <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
+          <Button variant="primary" disabled={saving} onClick={() => void save()}>{t("Save")}</Button>
         </>
       }
     >
-      {field("title", "Title")}
-      {field("originalTitle", "Original title")}
+      {field("title", t("Title"))}
+      {field("originalTitle", t("Original title"))}
       <div className="grid grid-cols-2 gap-4">
-        {field("year", "Year", { inputMode: "numeric" })}
-        {field("rating", "Rating (0–10)", { inputMode: "decimal" })}
+        {field("year", t("Year"), { inputMode: "numeric" })}
+        {field("rating", t("Rating (0–10)"), { inputMode: "decimal" })}
       </div>
-      {field("tagline", "Tagline")}
+      {field("tagline", t("Tagline"))}
       <label className="mb-4 block">
-        <span className="mb-1.5 block text-xs font-medium text-muted">Overview</span>
+        <span className="mb-1.5 block text-xs font-medium text-muted">{t("Overview")}</span>
         <textarea
           rows={5}
           value={form.overview}
@@ -559,8 +560,8 @@ function EditDialog({ item, open, onClose, onSaved }: { item: ItemDetail; open: 
           className="w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-fg outline-none focus:border-accent"
         />
       </label>
-      {field("genres", "Genres (comma separated)")}
-      <p className="text-xs text-muted">Edited fields are locked so that metadata refreshes never overwrite them.</p>
+      {field("genres", t("Genres (comma separated)"))}
+      <p className="text-xs text-muted">{t("Edited fields are locked so that metadata refreshes never overwrite them.")}</p>
     </Dialog>
   );
 }
@@ -568,7 +569,7 @@ function EditDialog({ item, open, onClose, onSaved }: { item: ItemDetail; open: 
 const MATCHABLE = ["movie", "show", "album", "artist"];
 
 const PROVIDERS: Record<string, string> = { tmdb: "TMDB", tvmaze: "TVmaze", musicbrainz: "MusicBrainz" };
-const providerName = (p: string) => (p.startsWith("plugin:") ? "Plugin" : (PROVIDERS[p] ?? p));
+const providerName = (p: string) => (p.startsWith("plugin:") ? t("Plugin") : (PROVIDERS[p] ?? p));
 
 /** Search the online source and pick the right entry for an item. */
 function MatchDialog({ item, open, onClose, onApplied }: { item: ItemDetail; open: boolean; onClose: () => void; onApplied: (d: ItemDetail) => void }) {
@@ -613,7 +614,7 @@ function MatchDialog({ item, open, onClose, onApplied }: { item: ItemDetail; ope
   };
 
   return (
-    <Dialog open={open} title="Fix match" onClose={onClose}>
+    <Dialog open={open} title={t("Fix match")} onClose={onClose}>
       <form
         className="mb-4 flex gap-2"
         onSubmit={(e) => {
@@ -621,15 +622,15 @@ function MatchDialog({ item, open, onClose, onApplied }: { item: ItemDetail; ope
           void search(query, year);
         }}
       >
-        <TextInput aria-label="Title to search for" className="flex-1" value={query} onChange={(e) => setQuery(e.target.value)} />
-        {item.kind !== "artist" && <TextInput aria-label="Year" className="w-20" inputMode="numeric" placeholder="Year" value={year} onChange={(e) => setYear(e.target.value)} />}
-        <Button type="submit" icon={Search} disabled={busy}>Search</Button>
+        <TextInput aria-label={t("Title to search for")} className="flex-1" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {item.kind !== "artist" && <TextInput aria-label={t("Year")} className="w-20" inputMode="numeric" placeholder={t("Year")} value={year} onChange={(e) => setYear(e.target.value)} />}
+        <Button type="submit" icon={Search} disabled={busy}>{t("Search")}</Button>
       </form>
       {error && <p className="text-sm text-danger" role="alert">{error}</p>}
-      {busy && !results && <p className="text-sm text-muted">Searching…</p>}
-      {results && results.length === 0 && <p className="text-sm text-muted">Nothing found. Try a shorter title or remove the year.</p>}
+      {busy && !results && <p className="text-sm text-muted">{t("Searching…")}</p>}
+      {results && results.length === 0 && <p className="text-sm text-muted">{t("Nothing found. Try a shorter title or remove the year.")}</p>}
       {results && results.length > 0 && (
-        <ul className="flex flex-col gap-2" aria-label="Search results">
+        <ul className="flex flex-col gap-2" aria-label={t("Search results")}>
           {results.slice(0, 12).map((c) => (
             <li key={`${c.provider}:${c.id}`}>
               <button
@@ -666,14 +667,18 @@ const ART_KINDS: Partial<Record<ItemSummary["kind"], PickableArt[]>> = {
   artist: ["poster"],
 };
 
-const ART_LABEL: Record<PickableArt, string> = { poster: "Poster", backdrop: "Background", cover: "Cover" };
+const ART_LABEL: Record<PickableArt, string> = { poster: msg("Poster"), backdrop: msg("Background"), cover: msg("Cover") };
+const ART_RESET: Record<PickableArt, string> = { poster: msg("Poster reset"), backdrop: msg("Background reset"), cover: msg("Cover reset") };
+const ART_UPDATED: Record<PickableArt, string> = { poster: msg("Poster updated"), backdrop: msg("Background updated"), cover: msg("Cover updated") };
+const ART_CURRENT: Record<PickableArt, string> = { poster: msg("Current poster: {source}."), backdrop: msg("Current background: {source}."), cover: msg("Current cover: {source}.") };
+const ART_NONE: Record<PickableArt, string> = { poster: msg("No poster yet."), backdrop: msg("No background yet."), cover: msg("No cover yet.") };
 
 function sourceLabel(source: string): string {
   switch (source) {
-    case "user": return "chosen by you";
-    case "local": return "from the media folder";
-    case "generated": return "generated";
-    default: return `from ${providerName(source)}`;
+    case "user": return t("chosen by you");
+    case "local": return t("from the media folder");
+    case "generated": return t("generated");
+    default: return t("from {provider}", { provider: providerName(source) });
   }
 }
 
@@ -721,13 +726,13 @@ function ArtworkDialog({ item, open, onClose, onChanged }: { item: ItemDetail; o
   return (
     <Dialog
       open={open}
-      title="Choose artwork"
+      title={t("Choose artwork")}
       onClose={onClose}
       footer={
         <>
           {selected?.source === "user" && (
-            <Button icon={Undo2} disabled={busy !== null} onClick={() => void run("reset", () => backend.resetArtwork(item.id, kind), `${ART_LABEL[kind]} reset`)}>
-              Use automatic
+            <Button icon={Undo2} disabled={busy !== null} onClick={() => void run("reset", () => backend.resetArtwork(item.id, kind), t(ART_RESET[kind]))}>
+              {t("Use automatic")}
             </Button>
           )}
           <Button
@@ -735,16 +740,16 @@ function ArtworkDialog({ item, open, onClose, onChanged }: { item: ItemDetail; o
             disabled={busy !== null}
             onClick={async () => {
               const path = await pickImageFile();
-              if (path) await run("file", () => backend.artworkFromFile(item.id, kind, path), `${ART_LABEL[kind]} updated`);
+              if (path) await run("file", () => backend.artworkFromFile(item.id, kind, path), t(ART_UPDATED[kind]));
             }}
           >
-            From file…
+            {t("From file…")}
           </Button>
         </>
       }
     >
       {kinds.length > 1 && (
-        <div role="tablist" aria-label="Artwork kind" className="mb-4 flex gap-1 rounded-lg bg-surface-2 p-1">
+        <div role="tablist" aria-label={t("Artwork kind")} className="mb-4 flex gap-1 rounded-lg bg-surface-2 p-1">
           {kinds.map((k) => (
             <button
               key={k}
@@ -753,26 +758,26 @@ function ArtworkDialog({ item, open, onClose, onChanged }: { item: ItemDetail; o
               onClick={() => setKind(k)}
               className={clsx("flex-1 rounded-md px-3 py-1.5 text-sm transition", k === kind ? "bg-surface-3 font-medium text-fg" : "text-muted hover:text-fg")}
             >
-              {ART_LABEL[k]}
+              {t(ART_LABEL[k])}
             </button>
           ))}
         </div>
       )}
       <p className="mb-3 text-xs text-muted">
-        {selected ? `Current ${ART_LABEL[kind].toLowerCase()}: ${sourceLabel(selected.source)}.` : `No ${ART_LABEL[kind].toLowerCase()} yet.`}{" "}
-        Your choice is kept when metadata is refreshed.
+        {selected ? t(ART_CURRENT[kind], { source: sourceLabel(selected.source) }) : t(ART_NONE[kind])}{" "}
+        {t("Your choice is kept when metadata is refreshed.")}
       </p>
       {error && <p className="mb-3 text-sm text-danger" role="alert">{error}</p>}
-      {!choices && <p className="text-sm text-muted">Loading images…</p>}
+      {!choices && <p className="text-sm text-muted">{t("Loading images…")}</p>}
       {choices && candidates.length === 0 && (
         <p className="text-sm text-muted">
           {item.matchStatus === "matched" || item.matchStatus === "manual"
-            ? "The online sources have no other images for this item."
-            : "Match this item with an online source to choose from its images, or pick an image file."}
+            ? t("The online sources have no other images for this item.")
+            : t("Match this item with an online source to choose from its images, or pick an image file.")}
         </p>
       )}
       {candidates.length > 0 && (
-        <ul aria-label="Available images" className={clsx("grid gap-3", wide ? "grid-cols-2" : "grid-cols-3")}>
+        <ul aria-label={t("Available images")} className={clsx("grid gap-3", wide ? "grid-cols-2" : "grid-cols-3")}>
           {candidates.map((c) => (
             <CandidateTile
               key={c.url}
@@ -781,7 +786,7 @@ function ArtworkDialog({ item, open, onClose, onChanged }: { item: ItemDetail; o
               current={selected?.remoteUrl === c.url}
               busy={busy === c.url}
               disabled={busy !== null}
-              onPick={() => void run(c.url, () => backend.chooseArtwork(item.id, kind, c.url), `${ART_LABEL[kind]} updated`)}
+              onPick={() => void run(c.url, () => backend.chooseArtwork(item.id, kind, c.url), t(ART_UPDATED[kind]))}
             />
           ))}
         </ul>
@@ -799,7 +804,7 @@ function CandidateTile({ c, wide, current, busy, disabled, onPick }: { c: ImageC
         type="button"
         disabled={disabled || current}
         onClick={onPick}
-        aria-label={`Use this image from ${providerName(c.provider)}${c.width ? `, ${c.width}×${c.height}` : ""}`}
+        aria-label={c.width ? t("Use this image from {provider}, {size}", { provider: providerName(c.provider), size: `${c.width}×${c.height}` }) : t("Use this image from {provider}", { provider: providerName(c.provider) })}
         className={clsx(
           "group relative block w-full overflow-hidden rounded-lg bg-surface-2 ring-2 transition disabled:cursor-default",
           wide ? "aspect-video" : "aspect-[2/3]",
@@ -810,7 +815,7 @@ function CandidateTile({ c, wide, current, busy, disabled, onPick }: { c: ImageC
         <img src={c.preview} alt="" loading="lazy" onError={() => setFailed(true)} className="absolute inset-0 size-full object-cover" />
         {current && (
           <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-black">
-            <Check size={10} /> Current
+            <Check size={10} /> {t("Current")}
           </span>
         )}
         <span className="absolute inset-x-0 bottom-0 flex justify-between bg-gradient-to-t from-black/80 to-transparent px-1.5 pt-4 pb-1 text-[10px] text-white/85">
@@ -824,7 +829,26 @@ function CandidateTile({ c, wide, current, busy, disabled, onPick }: { c: ImageC
 
 const MERGEABLE: ItemSummary["kind"][] = ["movie", "show", "album", "artist", "video"];
 
-const KIND_NOUN: Partial<Record<ItemSummary["kind"], string>> = { movie: "movie", show: "show", album: "album", artist: "artist", video: "video", episode: "episode" };
+/** "the movie", for "Pick the movie that…". */
+const KIND_THE: Partial<Record<ItemSummary["kind"], string>> = {
+  movie: msg("the movie"),
+  show: msg("the show"),
+  album: msg("the album"),
+  artist: msg("the artist"),
+  video: msg("the video"),
+  episode: msg("the episode"),
+};
+/** "movies", for "Search movies". */
+const KIND_PLURAL: Partial<Record<ItemSummary["kind"], string>> = {
+  movie: msg("movies"),
+  show: msg("shows"),
+  album: msg("albums"),
+  artist: msg("artists"),
+  video: msg("videos"),
+  episode: msg("episodes"),
+};
+
+const STREAM_KIND: Record<string, string> = { video: msg("Video"), audio: msg("Audio"), subtitle: msg("Subtitle"), attachment: msg("Attachment"), data: msg("Data") };
 
 /** Search the item's library for items of one kind. */
 function useItemSearch(open: boolean, libraryId: number, kind: ItemSummary["kind"], exclude: number) {
@@ -833,7 +857,7 @@ function useItemSearch(open: boolean, libraryId: number, kind: ItemSummary["kind
   useEffect(() => {
     if (!open) return;
     let live = true;
-    const t = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       backend
         .listItems({ libraryId, kinds: [kind], search: query.trim() || undefined, sort: "title", limit: 40 })
         .then((r) => live && setResults(r.filter((i) => i.id !== exclude)))
@@ -841,7 +865,7 @@ function useItemSearch(open: boolean, libraryId: number, kind: ItemSummary["kind
     }, 150);
     return () => {
       live = false;
-      window.clearTimeout(t);
+      window.clearTimeout(timer);
     };
   }, [open, query, libraryId, kind, exclude]);
   return { query, setQuery, results };
@@ -860,7 +884,7 @@ function ItemChoice({ item, selected, onClick }: { item: ItemSummary; selected: 
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{item.title} {item.year && <span className="text-muted">({item.year})</span>}</div>
           <div className="truncate text-xs text-muted">
-            {item.kind === "show" ? `${item.childCount} ${item.childCount === 1 ? "season" : "seasons"}` : item.kind === "album" || item.kind === "artist" ? item.parentTitle ?? "" : formatRuntime(item.runtimeMs) ?? ""}
+            {item.kind === "show" ? tn(item.childCount, "{n} season", "{n} seasons") : item.kind === "album" || item.kind === "artist" ? item.parentTitle ?? "" : formatRuntime(item.runtimeMs) ?? ""}
           </div>
         </div>
       </button>
@@ -869,7 +893,8 @@ function ItemChoice({ item, selected, onClick }: { item: ItemSummary; selected: 
 }
 
 function MergeDialog({ item, open, onClose, onMerged }: { item: ItemDetail; open: boolean; onClose: () => void; onMerged: (d: ItemDetail) => void }) {
-  const noun = KIND_NOUN[item.kind] ?? "item";
+  const theNoun = t(KIND_THE[item.kind] ?? msg("the item"));
+  const nouns = t(KIND_PLURAL[item.kind] ?? msg("items"));
   const { query, setQuery, results } = useItemSearch(open, item.libraryId, item.kind, item.id);
   const [picked, setPicked] = useState<ItemSummary | null>(null);
   const [busy, setBusy] = useState(false);
@@ -882,11 +907,11 @@ function MergeDialog({ item, open, onClose, onMerged }: { item: ItemDetail; open
   return (
     <Dialog
       open={open}
-      title={`Merge a duplicate into “${item.title}”`}
+      title={t("Merge a duplicate into “{title}”", { title: item.title })}
       onClose={onClose}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
           <Button
             variant="primary"
             icon={Combine}
@@ -903,19 +928,19 @@ function MergeDialog({ item, open, onClose, onMerged }: { item: ItemDetail; open
               }
             }}
           >
-            Merge
+            {t("Merge")}
           </Button>
         </>
       }
     >
       <p className="mb-3 text-sm text-muted">
-        Pick the {noun} that is really the same as this one. Its files, watch state and list entries move here, and it disappears.
-        {item.kind === "show" || item.kind === "album" || item.kind === "artist" ? " Seasons, episodes, albums and tracks with the same numbers or titles are combined." : " Its files become versions of this one."}
+        {t("Pick {noun} that is really the same as this one. Its files, watch state and list entries move here, and it disappears.", { noun: theNoun })}{" "}
+        {item.kind === "show" || item.kind === "album" || item.kind === "artist" ? t("Seasons, episodes, albums and tracks with the same numbers or titles are combined.") : t("Its files become versions of this one.")}
       </p>
-      <TextInput aria-label={`Search ${noun}s`} className="mb-3 w-full" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${noun}s in this library`} />
-      {results && results.length === 0 && <p className="text-sm text-muted">No other {noun}s match.</p>}
+      <TextInput aria-label={t("Search {nouns}", { nouns })} className="mb-3 w-full" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("Search {nouns} in this library", { nouns })} />
+      {results && results.length === 0 && <p className="text-sm text-muted">{t("No other {nouns} match.", { nouns })}</p>}
       {results && results.length > 0 && (
-        <ul aria-label="Merge candidates" className="flex flex-col gap-2">
+        <ul aria-label={t("Merge candidates")} className="flex flex-col gap-2">
           {results.map((r) => <ItemChoice key={r.id} item={r} selected={picked?.id === r.id} onClick={() => setPicked(r)} />)}
         </ul>
       )}
@@ -943,11 +968,11 @@ function MoveEpisodeDialog({ item, open, onClose, onMoved }: { item: ItemDetail;
   return (
     <Dialog
       open={open}
-      title="Move episode"
+      title={t("Move episode")}
       onClose={onClose}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
           <Button
             variant="primary"
             icon={FolderInput}
@@ -963,25 +988,25 @@ function MoveEpisodeDialog({ item, open, onClose, onMoved }: { item: ItemDetail;
               }
             }}
           >
-            Move
+            {t("Move")}
           </Button>
         </>
       }
     >
-      <p className="mb-3 text-sm text-muted">Choose the show, season and episode this file really is. If that episode exists already, the two are combined. Season 0 is Specials.</p>
+      <p className="mb-3 text-sm text-muted">{t("Choose the show, season and episode this file really is. If that episode exists already, the two are combined. Season 0 is Specials.")}</p>
       <div className="mb-3 flex gap-2">
         <label className="flex flex-1 flex-col gap-1 text-xs text-muted">
-          Season
-          <TextInput aria-label="Season" inputMode="numeric" value={season} onChange={(ev) => setSeason(ev.target.value)} />
+          {t("Season")}
+          <TextInput aria-label={t("Season")} inputMode="numeric" value={season} onChange={(ev) => setSeason(ev.target.value)} />
         </label>
         <label className="flex flex-1 flex-col gap-1 text-xs text-muted">
-          Episode
-          <TextInput aria-label="Episode" inputMode="numeric" value={episode} onChange={(ev) => setEpisode(ev.target.value)} />
+          {t("Episode")}
+          <TextInput aria-label={t("Episode")} inputMode="numeric" value={episode} onChange={(ev) => setEpisode(ev.target.value)} />
         </label>
       </div>
-      <TextInput aria-label="Search shows" className="mb-3 w-full" value={query} onChange={(ev) => setQuery(ev.target.value)} placeholder="Search shows in this library" />
+      <TextInput aria-label={t("Search shows")} className="mb-3 w-full" value={query} onChange={(ev) => setQuery(ev.target.value)} placeholder={t("Search shows in this library")} />
       {results && (
-        <ul aria-label="Shows" className="flex flex-col gap-2">
+        <ul aria-label={t("Shows")} className="flex flex-col gap-2">
           {results.map((r) => <ItemChoice key={r.id} item={r} selected={show === r.id} onClick={() => setShow(r.id)} />)}
         </ul>
       )}

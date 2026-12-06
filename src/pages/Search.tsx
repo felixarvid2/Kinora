@@ -7,14 +7,15 @@ import { backend } from "@/services/backend";
 import type { ItemKind, ItemSummary } from "@/types/api";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { useScans } from "@/stores/scans";
+import { msg, t, tn } from "@/i18n";
 
 const GROUPS: { title: string; kinds: ItemKind[] }[] = [
-  { title: "Movies", kinds: ["movie", "video"] },
-  { title: "TV shows", kinds: ["show"] },
-  { title: "Episodes", kinds: ["episode"] },
-  { title: "Artists", kinds: ["artist"] },
-  { title: "Albums", kinds: ["album"] },
-  { title: "Tracks", kinds: ["track"] },
+  { title: msg("Movies"), kinds: ["movie", "video"] },
+  { title: msg("TV shows"), kinds: ["show"] },
+  { title: msg("Episodes"), kinds: ["episode"] },
+  { title: msg("Artists"), kinds: ["artist"] },
+  { title: msg("Albums"), kinds: ["album"] },
+  { title: msg("Tracks"), kinds: ["track"] },
 ];
 
 export function SearchPage() {
@@ -42,20 +43,31 @@ export function SearchPage() {
     .sort((a, b) => (items ?? []).indexOf(a.items[0]!) - (items ?? []).indexOf(b.items[0]!));
   return (
     <>
-      <PageHeader title={q ? `Results for “${q}”` : "Search"} subtitle={items ? `${items.length} ${items.length === 1 ? "match" : "matches"} across your libraries` : undefined} />
+      <PageHeader
+        title={q ? t("Results for “{q}”", { q }) : t("Search")}
+        subtitle={items ? tn(items.length, "{n} match across your libraries", "{n} matches across your libraries") : undefined}
+      />
       {!q && (
-        <EmptyState icon={SearchIcon} title="Search your libraries">
-          Type in the search box at the top of the sidebar. Press <kbd className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">/</kbd> or{" "}
-          <kbd className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">Ctrl K</kbd> to jump there from anywhere.
+        <EmptyState icon={SearchIcon} title={t("Search your libraries")}>
+          {t("Type in the search box at the top of the sidebar.")}{" "}
+          {t("Press {slash} or {ctrlK} to jump there from anywhere.")
+            .split(/(\{\w+\})/)
+            .map((part, i) =>
+              part === "{slash}" || part === "{ctrlK}" ? (
+                <kbd key={i} className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">{part === "{slash}" ? "/" : "Ctrl K"}</kbd>
+              ) : (
+                part
+              ),
+            )}
         </EmptyState>
       )}
       {q && items && items.length === 0 && (
-        <EmptyState icon={SearchIcon} title="Nothing found">
-          No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.
+        <EmptyState icon={SearchIcon} title={t("Nothing found")}>
+          {t("No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.", { q })}
         </EmptyState>
       )}
       {groups.map((g) => (
-        <Section key={g.title} title={g.title}>
+        <Section key={g.title} title={t(g.title)}>
           <MediaGrid items={g.items} onPlay={(i) => void play(i)} />
         </Section>
       ))}
