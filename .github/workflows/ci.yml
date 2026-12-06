@@ -1,8 +1,9 @@
 name: ci
 
 # Linux runs the full test suite, including the libmpv and ffmpeg
-# integration tests. Windows and macOS compile-check the workspace
-# (cargo check does not link libmpv).
+# integration tests. Windows and macOS compile-check the workspace (cargo
+# check does not link libmpv) and run the tests of every crate that does not
+# need libmpv, with ffmpeg installed.
 
 # Every push runs it: the repository has no `main` branch, and its default
 # branch is a working branch.
@@ -55,7 +56,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
-  compile-check:
+  windows-macos:
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +74,8 @@ jobs:
           git fetch --depth 1 origin "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
@@ -82,3 +85,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo check --workspace --all-targets
+      - name: ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: Tests of the crates without libmpv
+        shell: bash
+        run: |
+          cargo test -p kinora-core -p kinora-db -p kinora-media -p kinora-library \
+            -p kinora-metadata -p kinora-network -p kinora-plugins -p kinora-server
