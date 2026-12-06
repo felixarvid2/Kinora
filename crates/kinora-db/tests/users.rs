@@ -52,7 +52,21 @@ async fn accounts_and_sessions() {
         "expired"
     );
     assert!(db.session_user(b"other").await.unwrap().is_none());
-    assert_eq!(db.prune_sessions().await.unwrap(), 1);
+    // A sign-in unused for longer than the idle limit ends too.
+    db.create_session(ada.id, b"token-hash-idle", None, 3600)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE sessions SET last_used_at = last_used_at - ? WHERE token_hash = ?")
+        .bind(kinora_db::SESSION_IDLE_SECS + 10)
+        .bind(&b"token-hash-idle"[..])
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(
+        db.session_user(b"token-hash-idle").await.unwrap().is_none(),
+        "idle"
+    );
+    assert_eq!(db.prune_sessions().await.unwrap(), 2);
 
     // A new password ends every session.
     db.set_password_hash(ada.id, "$argon2id$hash-b")

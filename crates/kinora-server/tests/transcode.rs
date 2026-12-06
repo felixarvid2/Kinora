@@ -400,3 +400,58 @@ async fn hls_sessions_encode_copy_and_belong_to_their_user() {
     }
     assert!(f.state.transcoder.sessions().is_empty());
 }
+
+/// A "film" in a library that is really a playlist naming another host:
+/// the HLS demuxer is not allowed and ffmpeg may open local files only, so
+/// the other host is never asked.
+#[tokio::test]
+async fn a_playlist_file_cannot_make_ffmpeg_fetch_elsewhere() {
+    use kinora_server::transcode::{Request, Source, Transcoder, plan};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: ffmpeg is needed");
+        return;
+    }
+    let elsewhere = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = elsewhere.local_addr().unwrap();
+    let contacted = Arc::new(AtomicUsize::new(0));
+    {
+        let contacted = contacted.clone();
+        tokio::spawn(async move {
+            while let Ok((_s, _)) = elsewhere.accept().await {
+                contacted.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // Named .m3u8: FFmpeg detects playlists by name too, and a newer one
+    // already refuses a playlist named like a film.
+    let film = dir.path().join("Film.m3u8");
+    std::fs::write(
+        &film,
+        format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nhttp://{addr}/steal.ts\n#EXT-X-ENDLIST\n"
+        ),
+    )
+    .unwrap();
+    let t = Transcoder::new(
+        dir.path().join("transcode"),
+        kinora_media::tool_path("ffmpeg"),
+        1,
+    );
+    let req = Request::default();
+    let result = t
+        .start(1, 1, &film, &plan(&Source::default(), &req), &req, None)
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(
+        contacted.load(Ordering::SeqCst),
+        0,
+        "ffmpeg fetched another host"
+    );
+}

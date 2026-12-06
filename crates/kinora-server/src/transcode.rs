@@ -45,7 +45,7 @@ pub struct Source {
     pub audio_codec: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub copy_video: bool,
@@ -92,10 +92,71 @@ pub fn plan(src: &Source, req: &Request) -> Plan {
 }
 
 /// The ffmpeg command line for a session.
-pub fn ffmpeg_args(input: &Path, dir: &Path, plan: &Plan, req: &Request) -> Vec<String> {
+/// Demuxers that open other files or URLs named inside the input (a
+/// playlist, a manifest, a filter graph, an image sequence, a stream
+/// description), which a file in a library must not make ffmpeg do.
+const OPENS_OTHERS: &[&str] = &[
+    "concat",
+    "dash",
+    "hls",
+    "image2",
+    "imf",
+    "lavfi",
+    "rtp",
+    "rtsp",
+    "sap",
+    "sdp",
+    "webm_dash_manifest",
+];
+
+/// The demuxers `ffmpeg -demuxers` lists, less [`OPENS_OTHERS`], as a
+/// `-format_whitelist`; `None` when the list cannot be read.
+pub fn safe_demuxers(listing: &str) -> Option<String> {
+    let names: Vec<&str> = listing
+        .lines()
+        .skip_while(|l| l.trim() != "--")
+        .skip(1)
+        .filter_map(|l| {
+            let mut parts = l.split_whitespace();
+            let flags = parts.next()?;
+            let name = parts.next()?;
+            flags.starts_with('D').then_some(name)
+        })
+        .flat_map(|n| n.split(','))
+        .filter(|n| !OPENS_OTHERS.contains(n))
+        .collect();
+    (names.len() > 10).then(|| names.join(","))
+}
+
+fn demuxer_list(ffmpeg: &Path) -> Option<String> {
+    let out = std::process::Command::new(ffmpeg)
+        .args(["-hide_banner", "-demuxers"])
+        .output()
+        .ok()?;
+    safe_demuxers(&String::from_utf8_lossy(&out.stdout))
+}
+
+pub fn ffmpeg_args(
+    input: &Path,
+    dir: &Path,
+    plan: &Plan,
+    req: &Request,
+    formats: Option<&str>,
+) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
         .map(String::from)
         .to_vec();
+    // Only the protocol the input needs: a playlist file in a library then
+    // cannot make ffmpeg fetch anything else (a local file stays local; a
+    // file on a share is read from the local stream proxy over HTTP).
+    let remote = input.to_string_lossy().starts_with("http://");
+    a.extend([
+        "-protocol_whitelist".into(),
+        if remote { "http,tcp" } else { "file" }.into(),
+    ]);
+    if let Some(formats) = formats {
+        a.extend(["-format_whitelist".into(), formats.to_string()]);
+    }
     if req.start > 0.0 {
         a.extend(["-ss".into(), format!("{:.3}", req.start)]);
     }
@@ -193,6 +254,8 @@ struct Job {
     dir: PathBuf,
     child: tokio::process::Child,
     last_access: Instant,
+    /// Keeps the URL of a file on a share working while ffmpeg reads it.
+    _ticket: Option<kinora_network::Ticket>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -210,6 +273,8 @@ pub enum TranscodeError {
 pub struct Transcoder {
     root: PathBuf,
     ffmpeg: PathBuf,
+    /// `-format_whitelist`, read from ffmpeg the first time it is needed.
+    formats: std::sync::OnceLock<Option<String>>,
     max_jobs: usize,
     jobs: Mutex<HashMap<String, Job>>,
 }
@@ -228,6 +293,7 @@ impl Transcoder {
         Self {
             root,
             ffmpeg,
+            formats: std::sync::OnceLock::new(),
             max_jobs: max_jobs.max(1),
             jobs: Mutex::new(HashMap::new()),
         }
@@ -246,6 +312,7 @@ impl Transcoder {
         input: &Path,
         plan: &Plan,
         req: &Request,
+        ticket: Option<kinora_network::Ticket>,
     ) -> Result<String, TranscodeError> {
         let id = new_id();
         let dir = self.root.join(&id);
@@ -260,7 +327,15 @@ impl Transcoder {
         std::fs::create_dir_all(&dir)?;
         let log = std::fs::File::create(dir.join("ffmpeg.log"))?;
         let child = tokio::process::Command::new(&self.ffmpeg)
-            .args(ffmpeg_args(input, &dir, plan, req))
+            .args(ffmpeg_args(
+                input,
+                &dir,
+                plan,
+                req,
+                self.formats
+                    .get_or_init(|| demuxer_list(&self.ffmpeg))
+                    .as_deref(),
+            ))
             // A file on a share is read from the local stream proxy, which
             // a system HTTP proxy must not intercept.
             .env("no_proxy", "127.0.0.1,localhost")
@@ -289,6 +364,7 @@ impl Transcoder {
                     dir: dir.clone(),
                     child,
                     last_access: Instant::now(),
+                    _ticket: ticket,
                 },
             );
         }
@@ -474,7 +550,14 @@ mod tests {
             max_video_kbps: Some(1500),
             ..Default::default()
         };
-        let a = ffmpeg_args(Path::new("/m/Heat.mkv"), Path::new("/t/abc"), &p, &req).join(" ");
+        let a = ffmpeg_args(
+            Path::new("/m/Heat.mkv"),
+            Path::new("/t/abc"),
+            &p,
+            &req,
+            None,
+        )
+        .join(" ");
         assert!(a.contains("-ss 12.500 -copyts -i /m/Heat.mkv"), "{a}");
         assert!(a.contains("expr:gte(t,12.500+n_forced*4)"), "{a}");
         assert!(
@@ -497,12 +580,39 @@ mod tests {
                 scale_to: None,
             },
             &Request::default(),
+            Some("matroska,mov"),
         )
         .join(" ");
         assert!(
             copy.contains("-c:v copy") && copy.contains("-c:a copy") && !copy.contains("-ss"),
             "{copy}"
         );
+        assert!(
+            copy.contains(
+                "-protocol_whitelist file -format_whitelist matroska,mov -copyts -i /m/a.mkv"
+            ),
+            "{copy}"
+        );
+        let share = ffmpeg_args(
+            Path::new("http://127.0.0.1:9/t/abc/a.mkv"),
+            Path::new("/t"),
+            &Plan::default(),
+            &Request::default(),
+            None,
+        )
+        .join(" ");
+        assert!(share.contains("-protocol_whitelist http,tcp"), "{share}");
+    }
+
+    #[test]
+    fn demuxers_that_open_other_inputs_are_left_out() {
+        let listing = "File formats:\n D. = Demuxing supported\n .E = Muxing supported\n --\n D  aac  raw AAC\n DE concat  Virtual concatenation\n D  hls  Apple HLS\n D  image2  image2 sequence\n D  lavfi  filters\n D  matroska,webm  Matroska\n  E mp4  MP4\n D  mov,mp4,m4a,3gp,3g2,mj2  QuickTime\n D  mpegts  MPEG-TS\n D  sdp  SDP\n D  ogg  Ogg\n D  avi  AVI\n D  asf  ASF\n D  flac  FLAC\n";
+        let list = safe_demuxers(listing).unwrap();
+        assert_eq!(
+            list,
+            "aac,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,ogg,avi,asf,flac"
+        );
+        assert_eq!(safe_demuxers("nothing useful"), None);
     }
 
     #[test]

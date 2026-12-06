@@ -27,7 +27,7 @@ pub use dlna::{DlnaClient, DlnaEntry, DlnaServer};
 pub use fs::NetworkFs;
 pub use kinora::{ServerClient, SignedIn, Transfer};
 pub use location::SmbLocation;
-pub use proxy::{Pools, StreamProxy};
+pub use proxy::{Pools, StreamProxy, Ticket};
 pub use server_proxy::ServerProxy;
 pub use shares::{SavedShare, ShareAddr, Shares};
 pub use smb::{Entry, SmbPool, SmbSource};

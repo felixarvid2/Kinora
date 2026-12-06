@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::{
     CredentialStore, DavLocation, DavPool, DavSource, Entry, KeyringStore, NetworkError, Pools,
-    Result, SmbLocation, SmbPool, SmbSource, StreamProxy, is_dav_address,
+    Result, SmbLocation, SmbPool, SmbSource, StreamProxy, Ticket, is_dav_address,
 };
 
 /// An address on either kind of share.
@@ -226,6 +226,24 @@ impl Shares {
             .expect("covering returns a listed id");
         self.connect(share)?;
         Ok(Some((target.uri(), self.proxy.url(id, &relative))))
+    }
+
+    /// Like [`Shares::stream_url`], but a [`Ticket`] for this one file.
+    pub fn stream_ticket(
+        &self,
+        saved: &[SavedShare<'_>],
+        location: &str,
+    ) -> Result<Option<Ticket>> {
+        let target = ShareAddr::parse(location)?;
+        let Some((id, relative)) = Self::covering(saved, &target) else {
+            return Ok(None);
+        };
+        let share = saved
+            .iter()
+            .find(|s| s.id == id)
+            .expect("covering returns a listed id");
+        self.connect(share)?;
+        Ok(Some(self.proxy.ticket(id, &relative)))
     }
 }
 

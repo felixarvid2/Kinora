@@ -142,8 +142,11 @@ impl AppState {
         self
     }
 
-    /// The proxy URL of a file on a saved network location.
-    async fn share_url(&self, location: &str) -> ApiResult<String> {
+    /// Run `f` with the stream proxy and the saved network locations.
+    async fn with_shares<T>(
+        &self,
+        f: impl FnOnce(&Shares, &[SavedShare<'_>]) -> kinora_network::Result<Option<T>>,
+    ) -> ApiResult<T> {
         let shares = self
             .shares
             .get_or_try_init(|| Shares::with_store(self.credentials.clone()))
@@ -161,13 +164,29 @@ impl AppState {
                 credential_ref: s.credential_ref.as_deref(),
             })
             .collect();
-        match shares.stream_url(&saved, location) {
-            Ok(Some((_, url))) => Ok(url),
+        match f(shares, &saved) {
+            Ok(Some(found)) => Ok(found),
             Ok(None) => Err(ApiError::Upstream(
                 "no saved network location holds this file".into(),
             )),
             Err(e) => Err(ApiError::Upstream(e.to_string())),
         }
+    }
+
+    /// The proxy URL of a file on a saved network location (read in this
+    /// process only).
+    async fn share_url(&self, location: &str) -> ApiResult<String> {
+        self.with_shares(|shares, saved| {
+            Ok(shares.stream_url(saved, location)?.map(|(_, url)| url))
+        })
+        .await
+    }
+
+    /// A ticket that opens one file on a saved network location, for
+    /// ffmpeg, whose command line other users of the computer can read.
+    async fn share_ticket(&self, location: &str) -> ApiResult<kinora_network::Ticket> {
+        self.with_shares(|shares, saved| shares.stream_ticket(saved, location))
+            .await
     }
 }
 
@@ -816,12 +835,13 @@ async fn local_source(
     state: &AppState,
     s: &Session,
     id: i64,
-) -> ApiResult<(PathBuf, transcode::Source)> {
+) -> ApiResult<(PathBuf, transcode::Source, Option<kinora_network::Ticket>)> {
     let (file_id, path) = s.db.playable_file(id).await?;
-    let input = if kinora_core::remote::is_remote(&path) {
-        state.share_url(&path).await?
+    let (input, ticket) = if kinora_core::remote::is_remote(&path) {
+        let ticket = state.share_ticket(&path).await?;
+        (ticket.url().to_string(), Some(ticket))
     } else if std::path::Path::new(&path).is_file() {
-        path
+        (path, None)
     } else {
         return Err(ApiError::NotFound("the file is missing".into()));
     };
@@ -844,6 +864,7 @@ async fn local_source(
                 .and_then(|h| u32::try_from(h).ok()),
             audio_codec: audio.and_then(|a| a.codec.clone()),
         },
+        ticket,
     ))
 }
 
@@ -879,11 +900,11 @@ async fn start_transcode(
             "maxVideoKbps is from 100 to 200000".into(),
         ));
     }
-    let (input, source) = local_source(&state, &s, id).await?;
+    let (input, source, ticket) = local_source(&state, &s, id).await?;
     let plan = transcode::plan(&source, &req);
     let session = state
         .transcoder
-        .start(s.user.id, id, &input, &plan, &req)
+        .start(s.user.id, id, &input, &plan, &req, ticket)
         .await
         .map_err(|e| match e {
             transcode::TranscodeError::Busy => ApiError::Busy(e.to_string()),

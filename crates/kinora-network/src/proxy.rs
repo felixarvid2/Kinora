@@ -5,6 +5,7 @@
 //! on the machine cannot read shares through it. Each response closes its
 //! connection; players open a new one for each seek.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -61,9 +62,39 @@ pub fn random_hex(n: usize) -> String {
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// One file a ticket opens, by ticket.
+type Tickets = Arc<std::sync::Mutex<HashMap<String, (i64, String)>>>;
+
 pub struct StreamProxy {
     addr: SocketAddr,
     token: String,
+    tickets: Tickets,
+}
+
+/// A URL that opens one file through the proxy and stops working when the
+/// ticket is dropped. For programs whose command line other users of the
+/// computer can see (ffmpeg): such a URL gives at most that one file, and
+/// only while it is in use, where a [`StreamProxy::url`] would open every
+/// share.
+pub struct Ticket {
+    url: String,
+    key: String,
+    tickets: Tickets,
+}
+
+impl Ticket {
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        self.tickets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
+    }
 }
 
 impl StreamProxy {
@@ -73,8 +104,10 @@ impl StreamProxy {
         let proxy = Arc::new(Self {
             addr: listener.local_addr()?,
             token: random_hex(16),
+            tickets: Arc::default(),
         });
         let token = proxy.token.clone();
+        let tickets = proxy.tickets.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((sock, peer)) = listener.accept().await else {
@@ -85,8 +118,9 @@ impl StreamProxy {
                 }
                 let pool = pool.clone();
                 let token = token.clone();
+                let tickets = tickets.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = serve(sock, &pool, &token).await {
+                    if let Err(e) = serve(sock, &pool, &token, &tickets).await {
                         tracing::debug!(error = %e, "stream proxy request ended");
                     }
                 });
@@ -112,6 +146,22 @@ impl StreamProxy {
             self.token,
             path.join("/")
         )
+    }
+
+    /// A ticket for `relative` below source `source_id`; see [`Ticket`].
+    pub fn ticket(&self, source_id: i64, relative: &str) -> Ticket {
+        let key = random_hex(16);
+        self.tickets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone(), (source_id, relative.to_string()));
+        // The file name stays at the end, for programs that look at it.
+        let name = relative.rsplit('/').next().unwrap_or("");
+        Ticket {
+            url: format!("http://{}/t/{key}/{}", self.addr, percent_encode(name)),
+            key,
+            tickets: self.tickets.clone(),
+        }
     }
 
     /// Whether `url` is one of this proxy's URLs.
@@ -263,7 +313,12 @@ pub(crate) fn same_secret(a: &str, b: &str) -> bool {
             == 0
 }
 
-async fn serve(mut sock: TcpStream, pool: &Pools, token: &str) -> std::io::Result<()> {
+async fn serve(
+    mut sock: TcpStream,
+    pool: &Pools,
+    token: &str,
+    tickets: &Tickets,
+) -> std::io::Result<()> {
     let Some(Head {
         method,
         target,
@@ -276,19 +331,33 @@ async fn serve(mut sock: TcpStream, pool: &Pools, token: &str) -> std::io::Resul
     if method != "GET" && method != "HEAD" {
         return respond_status(&mut sock, "405 Method Not Allowed").await;
     }
-    // /<token>/<source>/<path…>
+    // /<token>/<source>/<path…>, or /t/<ticket>/<name>
     let path = target.split('?').next().unwrap_or("");
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     let (Some(t), Some(source), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
         return respond_status(&mut sock, "404 Not Found").await;
     };
-    let token_ok = same_secret(t, token);
-    let (Ok(source), Some(relative)) = (source.parse::<i64>(), percent_decode(rest)) else {
-        return respond_status(&mut sock, "404 Not Found").await;
+    let (source, relative) = if t == "t" {
+        let found = tickets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(k, _)| same_secret(k, source))
+            .map(|(_, v)| v.clone());
+        match found {
+            Some(v) => v,
+            None => return respond_status(&mut sock, "404 Not Found").await,
+        }
+    } else {
+        let token_ok = same_secret(t, token);
+        let (Ok(source), Some(relative)) = (source.parse::<i64>(), percent_decode(rest)) else {
+            return respond_status(&mut sock, "404 Not Found").await;
+        };
+        if !token_ok {
+            return respond_status(&mut sock, "404 Not Found").await;
+        }
+        (source, relative)
     };
-    if !token_ok {
-        return respond_status(&mut sock, "404 Not Found").await;
-    }
     let opened = if pool.dav.is_registered(source) {
         pool.dav.reader(source, &relative).await.map(Reader::Dav)
     } else {

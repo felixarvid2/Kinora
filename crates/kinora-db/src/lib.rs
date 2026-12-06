@@ -50,7 +50,7 @@ pub use people::{PersonCredit, PersonDetail};
 pub use playback::PositionUpdate;
 pub use queue::QueueRow;
 pub use remote::RemoteServer;
-pub use users::User;
+pub use users::{SESSION_IDLE_SECS, User};
 
 /// The local user that exists in every database.
 pub const LOCAL_USER_ID: i64 = 1;

@@ -101,4 +101,48 @@ async fn lists_streams_and_refuses_wrong_passwords() {
     assert!(duration > 1.0, "ffprobe through the proxy: {out:?}");
     assert!(fs.list(&format!("{root}/Movies")).await.unwrap().len() >= 2);
     assert!(fs.list("https://elsewhere/x").await.is_err());
+
+    // A ticket opens its one file, and nothing once dropped.
+    let ticket = proxy.ticket(7, "Movies/Harbour Lights (2019)/poster.jpg");
+    assert!(
+        !ticket
+            .url()
+            .contains(&url.split('/').nth(3).unwrap().to_string()),
+        "not the proxy's own secret"
+    );
+    let get = |u: String| async move {
+        let r = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(u)
+            .send()
+            .await
+            .unwrap();
+        let kind = r
+            .headers()
+            .get("content-type")
+            .map(|v| v.to_str().unwrap().to_string());
+        (r.status().as_u16(), kind)
+    };
+    assert_eq!(
+        get(ticket.url().to_string()).await,
+        (200, Some("image/jpeg".into()))
+    );
+    let mut other = ticket.url().rsplit_once('/').unwrap().0.to_string();
+    other.push_str("/Harbour%20Lights%20(2019).mkv");
+    assert_eq!(
+        get(other).await,
+        (200, Some("image/jpeg".into())),
+        "the name in the URL does not choose the file"
+    );
+    let forged = format!(
+        "http://127.0.0.1:{}/t/{}/poster.jpg",
+        proxy.port(),
+        "0".repeat(32)
+    );
+    assert_eq!(get(forged).await.0, 404);
+    let kept = ticket.url().to_string();
+    drop(ticket);
+    assert_eq!(get(kept).await.0, 404, "a dropped ticket opens nothing");
 }

@@ -20,6 +20,9 @@ pub struct User {
 const USER_COLUMNS: &str =
     "id, name, is_admin, created_at, password_hash IS NOT NULL AS has_password";
 
+/// A sign-in nobody has used for this long ends, even before it expires.
+pub const SESSION_IDLE_SECS: i64 = 14 * 24 * 3600;
+
 impl Database {
     pub async fn list_users(&self) -> DbResult<Vec<User>> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -181,15 +184,18 @@ impl Database {
         )
     }
 
-    /// The user a token hash belongs to, when the session has not expired.
-    /// Records the use at most once a minute.
+    /// The user a token hash belongs to, when the session has not expired
+    /// and was used within [`SESSION_IDLE_SECS`]. Records the use at most
+    /// once a minute.
     pub async fn session_user(&self, token_hash: &[u8]) -> DbResult<Option<User>> {
         let ts = now();
         let row: Option<(i64, i64)> = sqlx::query_as(
-            "SELECT id, user_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
+            "SELECT id, user_id FROM sessions
+             WHERE token_hash = ? AND expires_at > ? AND last_used_at > ?",
         )
         .bind(token_hash)
         .bind(ts)
+        .bind(ts - SESSION_IDLE_SECS)
         .fetch_optional(&self.pool)
         .await?;
         let Some((session, user_id)) = row else {
@@ -214,10 +220,14 @@ impl Database {
 
     /// Remove expired sessions; returns how many.
     pub async fn prune_sessions(&self) -> DbResult<u64> {
-        Ok(sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
-            .bind(now())
-            .execute(&self.pool)
-            .await?
-            .rows_affected())
+        let ts = now();
+        Ok(
+            sqlx::query("DELETE FROM sessions WHERE expires_at <= ? OR last_used_at <= ?")
+                .bind(ts)
+                .bind(ts - SESSION_IDLE_SECS)
+                .execute(&self.pool)
+                .await?
+                .rows_affected(),
+        )
     }
 }
