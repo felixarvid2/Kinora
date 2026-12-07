@@ -216,7 +216,9 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           REVIEW_MODEL: ${{ vars.CLAUDE_REVIEW_MODEL || 'claude-sonnet-5-5' }}
-          FORCED_TASK: ${{ needs.agent.outputs.task }}
+          # Only an escalated task is assigned. DeepSeek picks its own task (PROMPT.md lets it skip
+          # one that failed twice), so the first open task is not necessarily the one it did.
+          FORCED_TASK: ${{ needs.agent.outputs.mode == 'claude' && needs.agent.outputs.task || '' }}
         run: |
           python3 .github/deepseek/review.py --agent-out "$RUNNER_TEMP/agent-out" \
             --prompt .github/deepseek/PROMPT.md --out "$RUNNER_TEMP/review"
