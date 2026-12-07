@@ -617,6 +617,10 @@ export interface PlaylistView {
   entries: PlaylistEntry[];
 }
 
+/** A playlist created from an M3U file; `truncated` says that only a
+ *  part of the file was read (it was too large). */
+export type ImportedPlaylist = PlaylistSummary & { truncated: boolean };
+
 export interface NamedRef {
   id: number;
   name: string;

@@ -155,7 +155,11 @@ each version, and you can choose which one plays.
   NFO movie sets appear by themselves. A smart collection or playlist shows
   and plays at most 1000 items; its page says so when more match.
 - **Playlists** can mix library items with loose files and stream addresses.
-  They can also be smart, and you can import and export them as M3U/M3U8.
+  They can also be smart, and you can import and export them as M3U/M3U8. An
+  import reads at most the first 8 MB of the file and 10 000 entries, and skips
+  lines that are not a path or a stream address (`http`, `ftp`, `smb`, `rtsp`,
+  `udp`, …); the message after the import says when only a part of the file was
+  read.
 - **The queue:** playing an episode queues the rest of the show, and playing
   a track queues the rest of the album. Use *Play next* and *Add to queue* to
   change it, reorder or shuffle it, or repeat one item or the whole queue.

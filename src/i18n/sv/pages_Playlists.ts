@@ -6,6 +6,10 @@ export default {
   "{n} entries": "{n} poster",
   "Imported {name} ({n} entry)": "Importerade {name} ({n} post)",
   "Imported {name} ({n} entries)": "Importerade {name} ({n} poster)",
+  "Imported {name}, but only a part of the file was read ({n} entry)":
+    "Importerade {name}, men bara en del av filen lästes ({n} post)",
+  "Imported {name}, but only a part of the file was read ({n} entries)":
+    "Importerade {name}, men bara en del av filen lästes ({n} poster)",
   "Queues for an evening, a party or a long drive.": "Köer för en kväll, en fest eller en lång bilresa.",
   "Import M3U": "Importera M3U",
   "No playlists yet": "Inga spellistor än",

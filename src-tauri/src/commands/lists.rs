@@ -27,6 +27,16 @@ pub struct PlaylistView {
     entries: Vec<PlaylistEntry>,
 }
 
+/// A playlist created from a file, with whether only a part of the file
+/// was read. The summary stays flat, so callers use it like any other.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedPlaylist {
+    #[serde(flatten)]
+    playlist: PlaylistSummary,
+    truncated: bool,
+}
+
 #[tauri::command]
 pub async fn list_collections(state: State<'_, AppState>) -> CommandResult<Vec<CollectionSummary>> {
     Ok(state.db.list_collections().await?)
@@ -264,19 +274,25 @@ pub async fn export_playlist(
 }
 
 /// Create a playlist from an M3U/M3U8 file. Paths in a library become
-/// library entries. Returns the new playlist.
+/// library entries. Returns the new playlist, with whether only a part of
+/// the file was read (the caps are [`m3u`]'s).
 #[tauri::command]
 pub async fn import_playlist(
     state: State<'_, AppState>,
     path: String,
-) -> CommandResult<PlaylistSummary> {
+) -> CommandResult<ImportedPlaylist> {
     let file = PathBuf::from(&path);
-    let bytes = tokio::fs::read(&file)
+    let name = file
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Imported playlist".into());
+    // A playlist may be a slow network share; read it off the runtime.
+    let playlist = tokio::task::spawn_blocking(move || m3u::read(&file))
         .await
+        .map_err(|e| CommandError::Invalid(format!("cannot read {path}: {e}")))?
         .map_err(|e| CommandError::Invalid(format!("cannot read {path}: {e}")))?;
-    let text = String::from_utf8_lossy(&bytes);
-    let base = file.parent().map(PathBuf::from).unwrap_or_default();
-    let entries: Vec<LocationEntry> = m3u::parse(&text, &base)
+    let m3u::Playlist { entries, truncated } = playlist;
+    let entries: Vec<LocationEntry> = entries
         .into_iter()
         .map(|e| LocationEntry {
             location: e.location,
@@ -284,13 +300,46 @@ pub async fn import_playlist(
         })
         .collect();
     if entries.is_empty() {
-        return Err(CommandError::Invalid(format!("{path} lists no entries")));
+        return Err(CommandError::Invalid(if truncated {
+            format!(
+                "{path} has no playable entry in its first {} MiB",
+                m3u::MAX_BYTES >> 20
+            )
+        } else {
+            format!("{path} lists no entries")
+        }));
     }
-    let name = file
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Imported playlist".into());
     let id = state.db.create_playlist(&name, None).await?;
     state.db.add_locations_to_playlist(id, &entries).await?;
-    Ok(state.db.playlist(id).await?)
+    Ok(ImportedPlaylist {
+        playlist: state.db.playlist(id).await?,
+        truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_imported_playlist_serialises_flat() {
+        let imported = ImportedPlaylist {
+            playlist: PlaylistSummary {
+                id: 7,
+                name: "Evening".into(),
+                kind: "standard".into(),
+                rules: None,
+                entry_count: 3,
+                duration_ms: 1000,
+                updated_at: 42,
+            },
+            truncated: true,
+        };
+        let json = serde_json::to_value(&imported).unwrap();
+        // The summary's fields stay where callers expect them.
+        assert_eq!(json["id"], 7);
+        assert_eq!(json["entryCount"], 3);
+        assert_eq!(json["truncated"], true);
+        assert!(json.get("playlist").is_none());
+    }
 }

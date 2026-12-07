@@ -37,7 +37,16 @@ export function PlaylistsPage() {
     if (!path) return;
     try {
       const p = await backend.importPlaylist(path);
-      toast.success(tn(p.entryCount, "Imported {name} ({n} entry)", "Imported {name} ({n} entries)", { name: p.name }));
+      toast.success(
+        p.truncated
+          ? tn(
+              p.entryCount,
+              "Imported {name}, but only a part of the file was read ({n} entry)",
+              "Imported {name}, but only a part of the file was read ({n} entries)",
+              { name: p.name },
+            )
+          : tn(p.entryCount, "Imported {name} ({n} entry)", "Imported {name} ({n} entries)", { name: p.name }),
+      );
       navigate(`/playlists/${p.id}`);
     } catch (e) {
       toast.error((e as Error).message);
