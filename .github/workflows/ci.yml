@@ -12,9 +12,11 @@ name: ci
 # apt, starts it once under a virtual display and keeps the package.
 
 # Every push runs it: the repository has no `main` branch, and its default
-# branch is a working branch.
+# branch is a working branch. Not on pull_request: GitHub cannot start this
+# workflow for a pull request in this SHA-256 repository (the run fails before
+# any job, seen on the agent's first PR); the DeepSeek agent runs it on its PR
+# branch with workflow_dispatch instead.
 on:
-  pull_request:
   push:
   workflow_dispatch:
 
