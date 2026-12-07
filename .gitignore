@@ -9,3 +9,4 @@ src-tauri/gen/schemas/
 /playwright-report/
 *.tsbuildinfo
 plugins/*/plugin.wasm
+__pycache__/

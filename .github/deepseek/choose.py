@@ -10,6 +10,10 @@ cap of Claude runs started in the last 24 hours. Agent PRs carry a marker
 Usage:
   choose.py key TEXT
       Print the marker key for a task's first line.
+  choose.py ticked --before OLD_BACKLOG.md --after NEW_BACKLOG.md
+      Print the first line of the first task that is unchecked in OLD and checked in NEW (the
+      task a change ticked off), or nothing. publish.sh keys a PR on it, because the agent's own
+      TASK.txt is free text that can differ from run to run for the same task.
   choose.py decide --backlog BACKLOG.md --prs prs.json [--cap N] [--has-key true|false]
       Print `mode=deepseek|claude` and `task=...` lines (also appended to $GITHUB_OUTPUT).
       prs.json is `gh pr list --label deepseek --state all --json
@@ -43,6 +47,19 @@ def first_open_task(backlog_text):
     """First line of the first unchecked, unclaimed task (`- [ ] ...`), or None."""
     for line in backlog_text.splitlines():
         if re.match(r"^\s*-\s*\[ \]\s+\S", line) and CLAIMED not in line:
+            return normalize(line)
+    return None
+
+
+def ticked_task(before_text, after_text):
+    """First line of the first task unchecked in `before_text` and checked in `after_text`."""
+    checked = {
+        normalize(line)
+        for line in (after_text or "").splitlines()
+        if re.match(r"^\s*-\s*\[[xX]\]\s+\S", line)
+    }
+    for line in (before_text or "").splitlines():
+        if re.match(r"^\s*-\s*\[ \]\s+\S", line) and normalize(line) in checked:
             return normalize(line)
     return None
 
@@ -92,6 +109,9 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     k = sub.add_parser("key")
     k.add_argument("text")
+    t = sub.add_parser("ticked")
+    t.add_argument("--before", required=True)
+    t.add_argument("--after", required=True)
     d = sub.add_parser("decide")
     d.add_argument("--backlog", required=True)
     d.add_argument("--prs", required=True)
@@ -101,6 +121,18 @@ def main(argv=None):
 
     if args.cmd == "key":
         print(task_key(args.text))
+        return 0
+    if args.cmd == "ticked":
+        texts = []
+        for path in (args.before, args.after):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    texts.append(f.read())
+            except OSError:
+                texts.append("")
+        task = ticked_task(*texts)
+        if task:
+            print(task)
         return 0
     try:
         with open(args.backlog, encoding="utf-8") as f:
