@@ -272,3 +272,46 @@ Kodi NFO files are the most common way people have already curated a library, so
 - **Arguments.** VAAPI uploads frames as NV12 after scaling (`format=nv12,hwupload`, device with `-vaapi_device` before the input) at constant quality (`-qp 23`). NVENC uses `-cq 23` VBR with `-forced-idr 1`, QSV `-global_quality 23`; with a client's bitrate cap all of them use `-b:v` (¾ of the cap) with `-maxrate`. V4L2 and VideoToolbox need a bitrate: the cap, or by output height (1 Mbit/s up to 360 lines, 1.5 to 480, 3 to 720, 6 to 1080, else 10). Keyframes are still forced at every segment boundary.
 - **Tested.** Unit tests check each encoder's arguments and the order of input options. With real ffmpeg: the trial passes libx264 and refuses a missing VAAPI device; `auto` on a machine without hardware encoders reports each one's reason (`Could not find a valid device`, `Cannot load libcuda.so.1`, `Error creating a MFX session`) and picks libx264; a session whose hardware encoder fails is restarted with libx264 and comes out at the requested height, and the server stays on libx264. `KINORA_TEST_HW_ENCODER=KIND` runs the same stream test on a real encoder without allowing the fallback. CI sets it to `videotoolbox` on macOS, where it passes on GitHub's Apple-silicon machines: `auto` picks `h264_videotoolbox`, and a 720-line source comes out as a 360-line H.264 HLS stream with no fallback.
 - **Not tested yet:** VAAPI, NVENC, QSV and the Raspberry Pi 4's V4L2 encoder on real hardware.
+
+## TD-22 Subtitle discovery
+
+**Context.** Subtitles usually sit beside the video as separate files (`Film.sv.srt`,
+`Film.en.forced.srt`), and every video in a folder is offered every file in it. A media folder
+is untrusted input: it can hold any number of sidecars, and each one used to be read for each
+video on every scan.
+
+**Accepted names.** A subtitle belongs to a video when its name is the video's name, followed by
+`.` and its tags, compared without case (`Film.SV.srt` is the Swedish subtitle of `Film.mkv`). A
+file whose name starts the video's name without a `.` is not one of its subtitles.
+
+| Part | Meaning |
+| --- | --- |
+| two or three ASCII letters (`sv`, `swe`, `eng`) | The language. The first one wins, so `Film.en.sv.srt` is English. Other lengths and non-letters (`2020`, `1080p`) are ignored. |
+| `forced`, `foreign` | A forced subtitle. |
+| `sdh`, `cc`, `hi`, `default` | Nothing: an SDH or closed-caption copy is an ordinary track of the same language. |
+| anything else | Ignored, so `Film.2020.srt` is still a subtitle. |
+| the extension | The format, lowercased, so `Film.SRT` is `srt`. |
+
+**Limits.** Both are in `crates/kinora-media/src/subtitles.rs`:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| Subtitle files looked at for one video (`MAX_SIDECARS`) | 1 000 | One video has a few dozen variants at most; a folder with thousands of sidecars must not make every scan of it slow. Only subtitle files count against the limit, so other files in the folder do not hide one. |
+| Subtitles listed for one video (`MAX_SUBTITLES`) | 32 | Every subtitle is a row in `external_subtitles`; more than a few dozen languages, forced and SDH copies is not a real library. The first in path order are kept. |
+
+The list is sorted by path before it is cut, so which subtitles are kept does not depend on the
+order the folder listing comes back in, and an unchanged folder finds the same subtitles each scan.
+
+**Tested.** Table-driven tests in `crates/kinora-media/src/subtitles.rs`:
+`hard_sidecar_names` (22 rows: `sv`, `swe`, `eng`, `forced`, `foreign`, `sdh`, `cc`, `hi` and
+`default` tags, upper- and mixed-case names and extensions, a year and a resolution in the name,
+a year in the title, dots in the title), `only_sidecars_of_that_video_are_found`, the two limits
+(`at_most_max_sidecars_are_read`, `at_most_max_subtitles_are_listed`), a name that is not UTF-8
+(read lossily, `a_name_that_is_not_utf8_is_read_lossily`, Unix only: Windows paths that are
+not UTF-8 are not constructed there) and a path without a name
+(`a_path_without_a_name_finds_nothing`); none panics. The tests run in the `kinora-media` suite,
+which CI runs on every platform; the scan path that calls `find_for` is covered by the existing
+`kinora-library` tests, not by a new one.
+
+**Revisit if** a library needs more than 32 variants of one video, or ISO 639-1 codes are needed
+(it currently accepts ISO 639-1 and 639-2 codes, but does not map one to the other).

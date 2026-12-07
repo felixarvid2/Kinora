@@ -26,9 +26,18 @@ or the real internet.
   `1x02`, absolute anime numbering, release-group tags, Unicode titles, names without an extension,
   very long names). Fix what the tests show is wrong, and add a bounded-time test for a name of
   100 000 characters.
-- [ ] Subtitle discovery (`crates/kinora-media/src/subtitles.rs`): tests for language and forced or
+- [x] Subtitle discovery (`crates/kinora-media/src/subtitles.rs`): tests for language and forced or
   SDH tags in sidecar names (`film.sv.srt`, `film.en.forced.srt`, `film.en.sdh.srt`, `film.swe.srt`,
   upper-case extensions), and a cap on how many sidecars are considered for one video.
+  Done: `find_for` looks at at most 1 000 subtitle files for one video (`MAX_SIDECARS`) and lists at
+  most 32 (`MAX_SUBTITLES`), the first in path order; the list is sorted before it is cut, so the
+  folder listing's order does not matter. The naming rules are unchanged (name compared without case,
+  a two- or three-letter part is the language and the first one wins, `forced`/`foreign`, `sdh`/`cc`/
+  `hi`/`default`, other parts ignored, the lowercase extension is the format). New tests next to the
+  existing `matches_by_name_language_and_forced_flag`: `hard_sidecar_names` (22 rows),
+  `only_sidecars_of_that_video_are_found`, `at_most_max_sidecars_are_read`,
+  `at_most_max_subtitles_are_listed`, `a_name_that_is_not_utf8_is_read_lossily` (Unix) and
+  `a_path_without_a_name_finds_nothing`. TD-22 records the accepted names and the limits.
 
 ## Database and large libraries
 
