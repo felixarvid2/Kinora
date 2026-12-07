@@ -45,9 +45,18 @@ or the real internet.
   `hard_movie_names` (17 names), `hard_episode_names` (9), `a_name_that_is_not_utf8_is_read_lossily`
   and `a_very_long_name_is_capped`, where a 2 MB name must identify in under 2 s (it took 59 s with
   the cap removed here).
-- [ ] Subtitle discovery (`crates/kinora-media/src/subtitles.rs`): tests for language and forced or
+- [x] Subtitle discovery (`crates/kinora-media/src/subtitles.rs`): tests for language and forced or
   SDH tags in sidecar names (`film.sv.srt`, `film.en.forced.srt`, `film.en.sdh.srt`, `film.swe.srt`,
   upper-case extensions), and a cap on how many sidecars are considered for one video.
+  Done: `find_for` looks at at most 1 000 subtitle files for one video (`MAX_SIDECARS`) and lists at
+  most 32 (`MAX_SUBTITLES`), the first in path order of those looked at; up to 1 000 subtitle files
+  the folder listing's order does not matter. The naming rules are unchanged (name compared without case,
+  a two- or three-letter part is the language and the first one wins, `forced`/`foreign`, `sdh`/`cc`/
+  `hi`/`default`, other parts ignored, the lowercase extension is the format). New tests next to the
+  existing `matches_by_name_language_and_forced_flag`: `hard_sidecar_names` (22 rows),
+  `only_sidecars_of_that_video_are_found`, `at_most_max_sidecars_are_read`,
+  `at_most_max_subtitles_are_listed`, `a_name_that_is_not_utf8_is_read_lossily` (Unix) and
+  `a_path_without_a_name_finds_nothing`. TD-22 records the accepted names and the limits.
 
 ## Database and large libraries
 

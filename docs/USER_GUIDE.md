@@ -54,8 +54,8 @@ display → Embedded, experimental). The **Now playing** page and the bar at
 the bottom of the main window control it. The controls cover:
 
 - **Basics:** pause, seek, frame steps, speed (0.1–8×) and volume (up to 150 %).
-- **Tracks:** audio and subtitle tracks, external subtitle files, and subtitle
-  and audio delay.
+- **Tracks:** audio and subtitle tracks, external subtitle files (up to 32 beside
+  a video, by name and language), and subtitle and audio delay.
 - **Navigation:** chapters, A–B repeat, screenshots (saved in the
   `screenshots` folder), aspect ratio, fullscreen and always on top.
 - **Picture:** brightness, contrast, saturation, gamma and hue.

@@ -56,7 +56,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | `library_folders` | Folders (absolute paths, or `smb://` or `http(s)://` addresses inside a saved network location) belonging to a library. Files in a network folder are stored by address (`media_files.path`). `last_scanned_at` is shown in Settings. `UNIQUE (library_id, path)` |
 | `media_files` | One row per indexed file. `size_bytes` and `modified_at` drive incremental scans: a file is re-probed only when either changes. `width`/`height` of the main video stream are denormalised for resolution filters. `probe_json` keeps the full ffprobe result for later use without re-probing. `missing_since` is set when a scan no longer finds the file and cleared when it reappears. Missing files keep their items and watch state. |
 | `media_streams` | Video, audio, subtitle and attachment streams of a file, with codec, language, resolution, HDR format, channel layout and default/forced flags. Replaced as a whole when a file is re-probed. |
-| `external_subtitles` | Sidecar subtitle files found next to a media file, with the language and forced flag parsed from the file name. |
+| `external_subtitles` | Sidecar subtitle files found next to a media file, with the language and forced flag parsed from the file name. A file keeps at most 32 (the first in path order, from the first 1 000 subtitle files looked at). |
 
 ### Items and metadata
 
