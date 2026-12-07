@@ -51,6 +51,7 @@ Status key:
 - [x] Probing (streams, HDR, chapters, tags) and identification of movies, episodes (including multi-episode files) and music
 - [x] Item hierarchy (show → season → episode, artist → album → track) with pruning of empty items
 - [x] Thumbnails from video; generated title cards when there is no artwork
+- [x] Sidecar subtitles beside a video (`Film.en.srt`, `Film.sv.forced.srt`, `Film.en.sdh.SRT`) with the language and forced flag from the name, capped per video ([TD-22](TECHNICAL_DECISIONS.md#td-22-subtitle-discovery))
 - [x] Folder watching with debounced rescans
 - [x] Grids with sorting, filters and full-text search; detail pages for every kind; home rows (continue watching, next up, recently added, favourites)
 - [x] Watched and favourite state (recursive for shows and seasons); manual edits with field locking

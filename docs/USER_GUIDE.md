@@ -60,6 +60,15 @@ the bottom of the main window control it. The controls cover:
   `screenshots` folder), aspect ratio, fullscreen and always on top.
 - **Picture:** brightness, contrast, saturation, gamma and hue.
 
+Subtitle files beside a video are found automatically: `Film.srt`,
+`Film.en.srt`, `Film.sv.forced.srt` and `Film.en.sdh.srt` all belong to
+`Film.mkv`. The language comes from a two- or three-letter code (`sv` or
+`swe`), and `forced` or `foreign` marks a forced subtitle while `sdh`, `cc`
+or `hi` is only a note for deaf and hard-of-hearing viewers (not forced).
+For each video Kinora reads at most 1 000 files beside it and lists at most
+32 subtitles, the first in alphabetical order: a folder with more beside
+one video is not a folder of that video's subtitles.
+
 Kinora remembers where you stopped, with the tracks and delays you chose, and
 continues from there next time; unfinished items are listed under *Continue
 watching* on the home page. Once you pass the *watched* threshold (90 % by
