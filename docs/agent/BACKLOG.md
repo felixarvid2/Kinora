@@ -29,11 +29,22 @@ or the real internet.
   playlist plus `skipped` and `truncated`, and the Playlists page says when lines were left out.
   Thirteen new unit tests cover huge and linear-time input, long lines and titles, NUL bytes, invalid UTF-8,
   lone `\r` line endings, orphan `#EXTINF`, odd durations, `..`, schemes and the file cap.
-- [ ] File-name identification (`crates/kinora-media/src/identify.rs`): table-driven tests for hard
+- [x] File-name identification (`crates/kinora-media/src/identify.rs`): table-driven tests for hard
   names (years in titles such as `2001 A Space Odyssey (1968)`, `S01E01E02` multi-episode files,
   `1x02`, absolute anime numbering, release-group tags, Unicode titles, names without an extension,
   very long names). Fix what the tests show is wrong, and add a bounded-time test for a name of
   100 000 characters.
+  Done: the last `(year)` in the path is the film's year and a year inside a title stays in it
+  (`2001 A Space Odyssey (1968)` is the 1968 film, `1917.2019.1080p.mkv` the 2019 one), and a number
+  at the end of a title stays in it (`Blade Runner 2049`, `Fahrenheit 451`); a title that
+  is only a year (`1917`, `2012`) is a title whose year comes from the folder
+  (`2012 (2009)/2012.mkv` is the 2009 film) or stays unknown (`2012.mkv`); a name whose only title is
+  the extension or the folder is read from its file name. An episode's year comes from its folders and
+  a trailing `(year)` is dropped from the show folder (`1923 (2022)/1923.S01E01E02.mkv` is the 2022
+  show `1923`). The name hunch reads is capped at 4 096 characters (`PATH_MAX`). New tests:
+  `hard_movie_names` (17 names), `hard_episode_names` (9), `a_name_that_is_not_utf8_is_read_lossily`
+  and `a_very_long_name_is_capped`, where a 2 MB name must identify in under 2 s (it took 59 s with
+  the cap removed here).
 - [ ] Subtitle discovery (`crates/kinora-media/src/subtitles.rs`): tests for language and forced or
   SDH tags in sidecar names (`film.sv.srt`, `film.en.forced.srt`, `film.en.sdh.srt`, `film.swe.srt`,
   upper-case extensions), and a cap on how many sidecars are considered for one video.
