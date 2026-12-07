@@ -103,28 +103,37 @@ async fn fifty_thousand_films_page_quickly_and_completely() {
         assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
-    // Every film once, across pages, also for a sort with many ties.
-    for sort in [ItemSort::Title, ItemSort::Year] {
-        let mut seen = HashSet::new();
-        let mut offset = 0;
-        loop {
-            let page = db
-                .list_items(&ItemQuery {
-                    sort,
-                    limit: Some(5000),
-                    offset: Some(offset),
-                    ..query.clone()
-                })
-                .await
-                .unwrap();
-            if page.is_empty() {
-                break;
+    // Every film once, across pages, for a sort with many ties, in both
+    // directions (the tie-breakers follow the direction, so the same index
+    // serves a descending page read backwards).
+    for sort in [ItemSort::Title, ItemSort::Year, ItemSort::Rating] {
+        for descending in [false, true] {
+            let mut seen = HashSet::new();
+            let mut offset = 0;
+            loop {
+                let page = db
+                    .list_items(&ItemQuery {
+                        sort,
+                        descending,
+                        limit: Some(5000),
+                        offset: Some(offset),
+                        ..query.clone()
+                    })
+                    .await
+                    .unwrap();
+                if page.is_empty() {
+                    break;
+                }
+                offset += page.len() as i64;
+                for item in page {
+                    assert!(
+                        seen.insert(item.id),
+                        "{sort:?} descending={descending}: {} listed twice",
+                        item.id
+                    );
+                }
             }
-            offset += page.len() as i64;
-            for item in page {
-                assert!(seen.insert(item.id), "{sort:?}: {} listed twice", item.id);
-            }
+            assert_eq!(seen.len() as i64, FILMS, "{sort:?} descending={descending}");
         }
-        assert_eq!(seen.len() as i64, FILMS, "{sort:?}");
     }
 }

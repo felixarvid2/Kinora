@@ -110,6 +110,8 @@ The UI does not query tables directly. `kinora-db/src/browse.rs` builds `ItemSum
 
 Filters (library, kinds, parent, unwatched, favourites, genre, year range, minimum height, search) are added with sqlx's `QueryBuilder`, and every value is bound.
 
+A page's ids are chosen first, from the bare table, and only those rows get the summary's subqueries. Each sort over the item's own columns has an index that starts with `library_id, kind` and then lists the sort's terms in order (`0011` for title and year, `0013` for date added, rating and episode order), so a single library's grid reads its page off the index with no sorting. The `ORDER BY` tie-breakers follow the sort's direction and the item id comes last, so one index serves ascending and descending pages (read forwards or backwards) and pages never repeat or skip an item. Last played sorts by the user's own state, which no item index can hold, so that page is sorted in a temporary B-tree. `crates/kinora-db/src/query_plans.rs` runs `EXPLAIN QUERY PLAN` on the queries behind `list_items`, `count_items` and `search` and fails when one scans `media_items` or sorts a page in a temporary B-tree.
+
 ## Migrations
 
 - `0005_provider_collections.sql` adds `collections.provider`, `external_id` and `hidden`.
@@ -120,8 +122,9 @@ Filters (library, kinds, parent, unwatched, favourites, genre, year range, minim
 - `0010_stream_quality.sql` adds `stream_max_height` to `remote_servers`.
 - `0011_grid_order_indexes.sql` adds indexes for the library grid's sort orders.
 - `0012_downloaded_subtitles.sql` adds `downloaded_subtitles`.
+- `0013_grid_sort_indexes.sql` adds indexes for a library grid sorted by date added, rating or episode order.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
-- New schema changes go into new files (`0013_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- New schema changes go into new files (`0014_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

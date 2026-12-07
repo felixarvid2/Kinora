@@ -32,10 +32,18 @@ or the real internet.
 
 ## Database and large libraries
 
-- [ ] Query plans: tests in `kinora-db` that run `EXPLAIN QUERY PLAN` on the library grid queries
+- [x] Query plans: tests in `kinora-db` that run `EXPLAIN QUERY PLAN` on the library grid queries
   (`list_items` and `count_items` for each sort and filter, and `search`) against a database with
   a few thousand items, and fail when one scans the whole `items` table where an index could be
   used. Add the missing indexes as a new schema version and update `DATABASE_SCHEMA.md`.
+  Done: `src/query_plans.rs` runs `EXPLAIN QUERY PLAN` on the query builders `list_items`,
+  `count_items` and `search` share, over 5 100 items in five libraries: every grid kind, every sort
+  in both directions and every filter, plus "All libraries" and the home rows, must not scan
+  `media_items`; a single library's deep page must read off an index with no temporary B-tree.
+  Migration 0013 adds the indexes for date added, rating and episode order, and the sort's
+  tie-breakers now follow its direction so one index serves both directions. Removing 0013, or
+  restoring ascending tie-breakers, fails the index test. `large_library` also pages every film once
+  in both directions for title, year and rating.
 - [ ] Search: matching that ignores diacritics and case for Swedish and other Latin letters
   (`Amélie` found by `amelie`, `Ålder` by `alder`), with tests, without slowing the 50 000-item
   test down. Document the behaviour in the user guide.

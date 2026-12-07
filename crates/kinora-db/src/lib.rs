@@ -24,6 +24,9 @@ mod search;
 mod settings;
 mod users;
 
+#[cfg(test)]
+mod query_plans;
+
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
