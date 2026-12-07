@@ -22,7 +22,7 @@ Kinora is a local-first media center for the desktop. You can play almost any fi
 | Resume | Resume points saved every 10 s and on stop; tracks and delays restored; watched threshold | DB tests and the real app |
 | History | Watch history with completion state | Real app |
 | Libraries | Movies, TV, anime, music, home videos, other; several folders per library | DB tests |
-| Scanning | Incremental scans (path, size and modification time), probing with ffprobe, missing-file tracking, cancellation, progress, folder watching | `kinora-library` tests on generated media; real app through WebDriver |
+| Scanning | Incremental scans (path, size and modification time), probing with ffprobe, external subtitle sidecars beside a file (at most 32, from the first 1 000 looked at), missing-file tracking, cancellation, progress, folder watching | `kinora-library` tests on generated media; `kinora-media` tests for the sidecar names and limits; real app through WebDriver |
 | Identification | Movie title and year, show / season / episode (including multi-episode files), music from tags or the folder layout | `kinora-media` tests |
 | Browsing | Grids, sorting, filters (unwatched, favourites, 4K), full-text search, show → season → episode and artist → album → track pages; large libraries load 200 items at a time with the full count, and capped lists (smart lists, search) say how many match | Browser checks with the mock backend; real app through WebDriver (550 extra films paged, 1056 films in smart lists and search); DB test with 50 000 films |
 | Item state | Watched/unwatched (also for whole shows and seasons), favourites, manual metadata edits that lock the edited fields | DB tests |
