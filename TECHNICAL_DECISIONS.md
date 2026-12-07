@@ -105,9 +105,12 @@ Alternatives considered:
 - **Season default.** The season defaults to 1 for absolute-numbered episodes.
 - **Multi-episode files.** `S01E01E02` produces `episode_end`.
 - **Sample files are skipped.**
+- **Years in titles.** The last `(year)` in the path is the film's year, because a release name puts the year after the title. A title that holds a year keeps it, so `2001 A Space Odyssey (1968)` is the 1968 film and `1917.2019.1080p.mkv` is the 2019 one. A title that is only a year (`1917`, `2012`) is a title: its year comes from the folder (`2012 (2009)/2012.mkv` is the 2009 film) or is left unknown (`2012.mkv`). A number at the end of a title stays in it (`Blade Runner 2049` and `Fahrenheit 451` lose it otherwise, read as season 20 episode 49 and season 4 episode 51), and a name whose only "title" is the extension (`2012.mkv`) or the folder (`folder/clip`) is read from its file name instead.
+- **Show folders with a year.** `1923 (2022)/1923.S01E01E02.mkv` is the 2022 show `1923`: a trailing `(year)` is dropped from the top folder, and the year of an episode comes from its folders, never from the episode number.
+- **The name is capped at 4 096 characters** (`PATH_MAX`, the longest a local path can be), so a path built in memory cannot make identification slow: hunch takes about a minute on a name of 2 MB in a debug build, and milliseconds on 4 KiB. Names that are not UTF-8 are read lossily.
 - **Music.** Tags (artist, album artist, album, track, disc) come before the `Artist/Album/NN - Title` folder layout.
 
-Tests in `kinora-media/src/identify.rs` cover the common layouts.
+Tests in `kinora-media/src/identify.rs` cover the common layouts, plus the hard names above (a table of 17 films and 9 episodes), a 2 MB name that must identify in under 2 s and a path that is not UTF-8.
 
 ## TD-7 Metadata providers
 

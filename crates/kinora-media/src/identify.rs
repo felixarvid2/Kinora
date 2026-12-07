@@ -87,20 +87,151 @@ fn tidy(s: &str) -> String {
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn movie(relative: &Path) -> Identification {
-    let guess = hunch::hunch(&path_str(relative));
-    let title = guess
-        .title()
-        .map(str::to_string)
-        .unwrap_or_else(|| tidy(&file_stem(relative)));
-    Identification::Movie {
-        title,
-        year: guess.year(),
+/// The longest name hunch reads, in bytes: `PATH_MAX`, the longest a local path can be.
+///
+/// A path built in memory (an import, a test) can be longer, and hunch takes seconds on
+/// a name of hundreds of kilobytes (TD-23). The rest of such a name is ignored, so
+/// identification stays bounded whatever path it is given.
+const MAX_NAME: usize = 4096;
+
+fn capped(name: &str) -> &str {
+    if name.len() <= MAX_NAME {
+        return name;
     }
+    let mut end = MAX_NAME;
+    while end > 0 && !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
+}
+
+/// A release year: the four digits of a film, between 1888 and 2100.
+fn year_value(s: &str) -> Option<i32> {
+    let trimmed = s.trim();
+    trimmed
+        .parse::<i32>()
+        .ok()
+        .filter(|y| (1888..=2100).contains(y))
+        .filter(|_| trimmed.len() == 4)
+}
+
+fn is_year(s: &str) -> bool {
+    year_value(s).is_some()
+}
+
+/// Every release year in `name`, in order.
+///
+/// A year is four digits on their own, so `1080p`, `x265` and `S01E01` are not years.
+/// The last one is the film's year, because a release name puts it after the title:
+/// `2001 A Space Odyssey (1968)` is the 1968 film, not the 2001 one.
+fn years(name: &str) -> Vec<i32> {
+    let bytes = name.as_bytes();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        // Both ends of the run are char boundaries: a run starts right after a byte that
+        // is not a digit, which is the last byte of whatever character came before it.
+        let inside_word = (start > 0 && bytes[start - 1].is_ascii_alphanumeric())
+            || (i < bytes.len() && bytes[i].is_ascii_alphanumeric());
+        if !inside_word {
+            found.extend(year_value(&name[start..i]));
+        }
+    }
+    found
+}
+
+/// The last `(year)` in a name: `Film (2019)/Film.mkv` → 2019.
+fn parenthesised_year(name: &str) -> Option<i32> {
+    let mut year = None;
+    let mut from = 0;
+    while let Some(open) = name[from..].find('(').map(|i| from + i) {
+        let content = open + 1;
+        let Some(close) = name[content..].find(')').map(|i| content + i) else {
+            break;
+        };
+        if let Some(found) = year_value(&name[content..close]) {
+            year = Some(found);
+        }
+        from = close + 1;
+    }
+    year
+}
+
+/// `Show (2019)` → `Show`.
+fn without_year(folder: &str) -> String {
+    let trimmed = folder.trim();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        if trimmed.ends_with(close)
+            && let Some(start) = trimmed.rfind(open)
+            && is_year(&trimmed[start + 1..trimmed.len() - 1])
+        {
+            return tidy(&trimmed[..start]);
+        }
+    }
+    tidy(trimmed)
+}
+
+/// hunch reads a number at the end of a title as a season and an episode (`Blade Runner
+/// 2049` becomes `Blade Runner`, season 20, episode 49). When the file name continues
+/// the title with exactly those digits, they belong to the title.
+fn title_with_number(title: &str, stem: &str, guess: &hunch::HunchResult) -> Option<String> {
+    let (season, episode) = (guess.season()?, guess.episode()?);
+    let digits = format!("{season}{episode}");
+    let rest = stem.strip_prefix(title)?.strip_prefix(' ')?;
+    let number = rest.split(' ').next()?;
+    (number == digits).then(|| format!("{title} {digits}"))
+}
+
+fn movie(relative: &Path) -> Identification {
+    let path = path_str(relative);
+    let name = capped(&path);
+    let guess = hunch::hunch(name);
+    let dirs = folders(relative);
+    let stem = tidy(&file_stem(relative));
+    let extension = relative
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase());
+    let mut title = guess.title().map(str::to_string);
+    // hunch reads a name that is only a year as the year plus the extension as the
+    // title (`2012.mkv` → year 2012, title `mkv`).
+    if title.as_deref().map(str::to_lowercase) == extension {
+        title = None;
+    }
+    // hunch reads a name without an extension as its folder (`folder/clip` → `folder`).
+    if relative.extension().is_none() && title.as_deref() == dirs.first().map(String::as_str) {
+        title = None;
+    }
+    let title = match title {
+        Some(t) if !t.trim().is_empty() => t,
+        _ => stem.clone(),
+    };
+    let title = if title.is_empty() {
+        stem.clone()
+    } else {
+        title
+    };
+    let title = title_with_number(&title, &stem, &guess).unwrap_or(title);
+    // A title that is itself a year (`1917`, `2012`) is the film's title, not its year:
+    // the year is the one in the folder, or, failing that, the one a release name puts
+    // after the title.
+    let year = if is_year(&title) {
+        parenthesised_year(name).or_else(|| guess.year().filter(|y| y.to_string() != title))
+    } else {
+        parenthesised_year(name).or_else(|| guess.year())
+    };
+    Identification::Movie { title, year }
 }
 
 fn episode(relative: &Path) -> Option<Identification> {
-    let guess = hunch::hunch(&path_str(relative));
+    let guess = hunch::hunch(capped(&path_str(relative)));
     let episode = guess.episode()?;
     let episodes: Vec<i32> = guess
         .all(hunch::Property::Episode)
@@ -114,14 +245,23 @@ fn episode(relative: &Path) -> Option<Identification> {
         .filter(|last| *last > episode);
     // Without a season marker (common for anime) the episode belongs to season 1.
     let season = guess.season().unwrap_or(1);
+    let dirs = folders(relative);
     let show = guess
         .title()
         .map(str::to_string)
-        .or_else(|| folders(relative).first().map(|f| tidy(f)))
+        .or_else(|| dirs.first().map(|f| without_year(f)))
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| tidy(&file_stem(relative)));
+    // The show's year is the one in its folder: `1923 (2022)/1923.S01E01E02.mkv` is the
+    // 2022 show, while the 1923 in the file name is not a year at all.
+    let year = dirs
+        .iter()
+        .filter_map(|d| years(d).last().copied())
+        .next_back()
+        .or_else(|| guess.year());
     Some(Identification::Episode {
         show,
-        year: guess.year(),
+        year,
         season,
         episode,
         episode_end,
@@ -260,6 +400,218 @@ mod tests {
             Identification::Episode {
                 season, episode, ..
             } => assert_eq!((season, episode), (1, 3)),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// Names people really have: a year in the title, a title that is only a year, a
+    /// name without an extension.
+    #[test]
+    fn hard_movie_names() {
+        let cases: &[(&str, &str, Option<i32>)] = &[
+            (
+                "2001 A Space Odyssey (1968)/2001 A Space Odyssey (1968).mkv",
+                "2001 A Space Odyssey",
+                Some(1968),
+            ),
+            (
+                "2001 A Space Odyssey (1968).mkv",
+                "2001 A Space Odyssey",
+                Some(1968),
+            ),
+            (
+                "Arrival.2016.2160p.UHD.BluRay.x265-GROUP.mkv",
+                "Arrival",
+                Some(2016),
+            ),
+            ("1917.2019.1080p.BluRay.x264-GROUP.mkv", "1917", Some(2019)),
+            ("1917/1917.mkv", "1917", None),
+            (
+                "12 Angry Men (1957)/12 Angry Men (1957).mkv",
+                "12 Angry Men",
+                Some(1957),
+            ),
+            ("Se7en (1995)/Se7en.1995.1080p.mkv", "Se7en", Some(1995)),
+            (
+                "Blade Runner 2049 (2017)/Blade Runner 2049.mkv",
+                "Blade Runner 2049",
+                Some(2017),
+            ),
+            (
+                "Blade Runner 2049.2017.1080p.BluRay.mkv",
+                "Blade Runner 2049",
+                Some(2017),
+            ),
+            (
+                "Fahrenheit 451 (2018)/Fahrenheit 451.mkv",
+                "Fahrenheit 451",
+                Some(2018),
+            ),
+            ("1984/1984.mkv", "1984", None),
+            ("2012.mkv", "2012", None),
+            ("2012 (2009)/2012.mkv", "2012", Some(2009)),
+            ("Amélie (2001)/Amélie (2001).mkv", "Amélie", Some(2001)),
+            (
+                "Der.Untergang.2004.German.1080p.mkv",
+                "Der Untergang",
+                Some(2004),
+            ),
+            (
+                "Some Folder/A Film Without Extension",
+                "A Film Without Extension",
+                None,
+            ),
+            ("folder/no_ext_file", "no ext file", None),
+        ];
+        for (path, title, year) in cases {
+            assert_eq!(
+                id(LibraryKind::Movies, path),
+                Identification::Movie {
+                    title: (*title).into(),
+                    year: *year
+                },
+                "{path}"
+            );
+        }
+    }
+
+    /// Episodes with more than one number, a season folder, absolute numbering and a
+    /// show whose title or year the file name gets wrong.
+    #[test]
+    fn hard_episode_names() {
+        struct Row {
+            path: &'static str,
+            show: &'static str,
+            year: Option<i32>,
+            season: i32,
+            episode: i32,
+            episode_end: Option<i32>,
+            title: Option<&'static str>,
+        }
+        let cases = [
+            Row {
+                path: "Show/Show.S01E01E02.mkv",
+                show: "Show",
+                year: None,
+                season: 1,
+                episode: 1,
+                episode_end: Some(2),
+                title: None,
+            },
+            Row {
+                path: "Show/Show.S01E01-E02.mkv",
+                show: "Show",
+                year: None,
+                season: 1,
+                episode: 1,
+                episode_end: Some(2),
+                title: None,
+            },
+            Row {
+                path: "Doctor Who/1x03 - The Unquiet Dead.avi",
+                show: "Doctor Who",
+                year: None,
+                season: 1,
+                episode: 3,
+                episode_end: None,
+                title: Some("The Unquiet Dead"),
+            },
+            Row {
+                path: "Show/Season 02/[Group] Show - 05 [1080p].mkv",
+                show: "Show",
+                year: None,
+                season: 2,
+                episode: 5,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "The 100 (2014)/Season 01/The.100.S01E01.mkv",
+                show: "The 100",
+                year: Some(2014),
+                season: 1,
+                episode: 1,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "1923 (2022)/1923.S01E01E02.mkv",
+                show: "1923",
+                year: Some(2022),
+                season: 1,
+                episode: 1,
+                episode_end: Some(2),
+                title: None,
+            },
+            Row {
+                path: "Anime/[Group] Anime - 105 [1080p].mkv",
+                show: "Anime",
+                year: None,
+                season: 1,
+                episode: 105,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "Show (2019)/Season 01/Show.S01E05.mkv",
+                show: "Show",
+                year: Some(2019),
+                season: 1,
+                episode: 5,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "Some Show/Season 3/Some.Show.S03E07.720p.mkv",
+                show: "Some Show",
+                year: None,
+                season: 3,
+                episode: 7,
+                episode_end: None,
+                title: None,
+            },
+        ];
+        for row in cases {
+            assert_eq!(
+                id(LibraryKind::Tv, row.path),
+                Identification::Episode {
+                    show: row.show.into(),
+                    year: row.year,
+                    season: row.season,
+                    episode: row.episode,
+                    episode_end: row.episode_end,
+                    title: row.title.map(str::to_string)
+                },
+                "{}",
+                row.path
+            );
+        }
+    }
+
+    #[test]
+    fn a_very_long_name_is_capped() {
+        // hunch takes seconds on a name of this length; the cap keeps identification of
+        // a name that is not a path fast, whatever its length (TD-23).
+        let name = format!("{}.mkv", "Some.Title.2019.".repeat(100_000));
+        let started = std::time::Instant::now();
+        let identified = id(LibraryKind::Movies, &name);
+        let took = started.elapsed();
+        assert!(matches!(identified, Identification::Movie { .. }));
+        assert!(
+            took < std::time::Duration::from_secs(2),
+            "a 2 MB name took {took:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_utf8_is_read_lossily() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = Path::new(OsStr::from_bytes(b"Films/Film \xff 2001.mkv"));
+        match identify(LibraryKind::Movies, path, None) {
+            Identification::Movie { .. } => {}
             other => panic!("unexpected {other:?}"),
         }
     }

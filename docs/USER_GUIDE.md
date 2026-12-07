@@ -101,6 +101,8 @@ S01E02.mkv`, `Artist/Album/01 Track.flac`. Artwork beside the files is used
 before anything downloaded, for example `poster.jpg`, `folder.jpg`,
 `cover.jpg`, `fanart.jpg`, `<file>-poster.jpg` or `season01-poster.jpg`. So
 are Kodi `.nfo` files (`movie.nfo`, `tvshow.nfo`, `album.nfo` and the like).
+A year in a title is kept as part of it: `2001 A Space Odyssey (1968)` is the 1968
+film, and `1917` or `2012` is a title, not a year.
 
 ### Metadata and artwork
 
