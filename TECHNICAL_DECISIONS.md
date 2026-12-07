@@ -102,14 +102,15 @@ Alternatives considered:
 **Choice.** [`hunch`](https://crates.io/crates/hunch) 2.1 (MIT), a Rust port of guessit. Kinora adds:
 
 - **Folder context.** hunch receives the path relative to the library folder, not just the file name, so folders such as `Movie (2019)/` or `Show/Season 2/` contribute the title, year and season. If no show title is found, the top folder is used.
-- **Release years.** The year is read from the name, not taken from hunch as is. A year in brackets (`Film (2019)`, `1923 (2022)/`) is the release year. Otherwise the last four-digit year that is not the first word of its folder or file name is used, because a year at the start belongs to the title (`2001 A Space Odyssey`, `1917`, `2012`). A year inside a title is put back into the title when hunch dropped it (`Blade Runner 2049`), and when hunch read the extension as the title (`2012.mkv`) the file name is used instead.
 - **Season default.** The season defaults to 1 for absolute-numbered episodes.
 - **Multi-episode files.** `S01E01E02` produces `episode_end`.
 - **Sample files are skipped.**
+- **Years in titles.** The last `(year)` in the path is the film's year, because a release name puts the year after the title. A title that holds a year keeps it, so `2001 A Space Odyssey (1968)` is the 1968 film and `1917.2019.1080p.mkv` is the 2019 one. A title that is only a year (`1917`, `2012`) is a title: its year comes from the folder (`2012 (2009)/2012.mkv` is the 2009 film) or is left unknown (`2012.mkv`). A number at the end of a title stays in it (`Blade Runner 2049` and `Fahrenheit 451` lose it otherwise, read as season 20 episode 49 and season 4 episode 51), and a name whose only "title" is the extension (`2012.mkv`) or the folder (`folder/clip`) is read from its file name instead.
+- **Show folders with a year.** `1923 (2022)/1923.S01E01E02.mkv` is the 2022 show `1923`: a trailing `(year)` is dropped from the top folder, and the year of an episode comes from its folders, never from the episode number.
+- **The name is capped at 4 096 characters** (`PATH_MAX`, the longest a local path can be), so a path built in memory cannot make identification slow: hunch takes about a minute on a name of 2 MB in a debug build, and milliseconds on 4 KiB. Names that are not UTF-8 are read lossily.
 - **Music.** Tags (artist, album artist, album, track, disc) come before the `Artist/Album/NN - Title` folder layout.
-- **Bounded input.** hunch is not linear in the length of the name, so each path component is cut at 1 024 characters (`NAME_MAX` is 255 bytes on Linux and 255 UTF-16 units on Windows and macOS) and the whole name at 4 096 (the longest a relative path can be, `PATH_MAX`). A non-UTF-8 name is read lossily. Identification never panics.
 
-Tests in `kinora-media/src/identify.rs` cover the common layouts and the hard names (years in titles, multi-episode files, absolute numbering, release groups, Unicode, names without an extension and a 100 000-character name).
+Tests in `kinora-media/src/identify.rs` cover the common layouts, plus the hard names above (a table of 17 films and 9 episodes), a 2 MB name that must identify in under 2 s and a path that is not UTF-8.
 
 ## TD-7 Metadata providers
 
