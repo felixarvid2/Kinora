@@ -603,6 +603,11 @@ export interface PlaylistSummary {
   updatedAt: number;
 }
 
+export interface ImportedPlaylist extends PlaylistSummary {
+  /** True when the file held more than Kinora reads (size or entries). */
+  truncated: boolean;
+}
+
 export interface PlaylistEntry {
   /** Null for the computed entries of smart playlists. */
   id: number | null;

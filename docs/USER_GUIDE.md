@@ -156,6 +156,12 @@ each version, and you can choose which one plays.
   and plays at most 1000 items; its page says so when more match.
 - **Playlists** can mix library items with loose files and stream addresses.
   They can also be smart, and you can import and export them as M3U/M3U8.
+  An import reads at most 8 MiB, 8 KiB per line and 10 000 entries, and
+  says so when it read only a part of the file. Relative paths are joined
+  to the playlist's folder, and a path that climbs above it, a line with a
+  NUL byte, an `#EXTINF` with no file after it and an address with another
+  scheme than `http`, `https`, `ftp`, `ftps`, `sftp`, `smb`, `nfs`, `rtsp`,
+  `rtsps`, `rtmp`, `rtmps`, `mms`, `udp` or `file://` are skipped.
 - **The queue:** playing an episode queues the rest of the show, and playing
   a track queues the rest of the album. Use *Play next* and *Add to queue* to
   change it, reorder or shuffle it, or repeat one item or the whole queue.

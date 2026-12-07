@@ -37,7 +37,11 @@ export function PlaylistsPage() {
     if (!path) return;
     try {
       const p = await backend.importPlaylist(path);
-      toast.success(tn(p.entryCount, "Imported {name} ({n} entry)", "Imported {name} ({n} entries)", { name: p.name }));
+      if (p.truncated) {
+        toast.info(t("Imported the first {n} entries of {name}; the file is larger than Kinora reads.", { n: p.entryCount, name: p.name }));
+      } else {
+        toast.success(tn(p.entryCount, "Imported {name} ({n} entry)", "Imported {name} ({n} entries)", { name: p.name }));
+      }
       navigate(`/playlists/${p.id}`);
     } catch (e) {
       toast.error((e as Error).message);

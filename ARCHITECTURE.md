@@ -54,7 +54,7 @@ This crate holds what every other crate needs and has no I/O beyond the filesyst
 - **`AppSettings`** holds the typed settings, split into sections (`interface`, `playback`, `library`, `metadata`, `subtitles`). It validates values and serialises each section independently, so a corrupt section falls back to defaults without losing the others.
 - **`MediaKind` / `LibraryKind`** decide which file extensions each library type accepts.
 - **`logging`** sends logs to stderr and to a daily rolling file in `logs/`.
-- **`m3u`** parses and writes extended M3U/M3U8 playlists (relative paths, `file://` URLs, URLs, `#EXTINF`).
+- **`m3u`** parses and writes extended M3U/M3U8 playlists (relative paths, `file://` URLs, URLs, `#EXTINF`). Reading is capped (8 MiB, 8 KiB per line, 10 000 entries) and locations are checked, because a playlist is untrusted input ([TD-22](TECHNICAL_DECISIONS.md#td-22-m3u-playlists)).
 
 ### `kinora-db`
 

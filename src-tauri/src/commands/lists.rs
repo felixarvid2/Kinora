@@ -1,6 +1,6 @@
 //! Collections and playlists.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kinora_core::m3u::{self, M3uEntry};
 use kinora_db::{
@@ -263,34 +263,93 @@ pub async fn export_playlist(
     Ok(n)
 }
 
+/// The playlist an import created, and whether the file held more than
+/// Kinora reads (see `kinora_core::m3u::MAX_BYTES`, `MAX_LINE` and
+/// `MAX_ENTRIES`), which the page tells the user.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedPlaylist {
+    #[serde(flatten)]
+    playlist: PlaylistSummary,
+    truncated: bool,
+}
+
 /// Create a playlist from an M3U/M3U8 file. Paths in a library become
-/// library entries. Returns the new playlist.
+/// library entries.
 #[tauri::command]
 pub async fn import_playlist(
     state: State<'_, AppState>,
     path: String,
-) -> CommandResult<PlaylistSummary> {
+) -> CommandResult<ImportedPlaylist> {
     let file = PathBuf::from(&path);
-    let bytes = tokio::fs::read(&file)
+    // The read is capped, so a 2 GB file named `.m3u` is never loaded.
+    let text = tokio::task::spawn_blocking(move || m3u::read(&file))
         .await
+        .map_err(|e| CommandError::Invalid(format!("cannot read {path}: {e}")))?
         .map_err(|e| CommandError::Invalid(format!("cannot read {path}: {e}")))?;
-    let text = String::from_utf8_lossy(&bytes);
-    let base = file.parent().map(PathBuf::from).unwrap_or_default();
-    let entries: Vec<LocationEntry> = m3u::parse(&text, &base)
-        .into_iter()
+    let base = Path::new(&path)
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let parsed = m3u::parse(&text, &base);
+    let entries: Vec<LocationEntry> = parsed
+        .entries
+        .iter()
         .map(|e| LocationEntry {
-            location: e.location,
-            title: e.title,
+            location: e.location.clone(),
+            title: e.title.clone(),
         })
         .collect();
     if entries.is_empty() {
-        return Err(CommandError::Invalid(format!("{path} lists no entries")));
+        return Err(CommandError::Invalid(if parsed.truncated {
+            format!("no entry of {path} was read within the import limits")
+        } else {
+            format!("{path} lists no entries")
+        }));
     }
-    let name = file
+    let name = Path::new(&path)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Imported playlist".into());
     let id = state.db.create_playlist(&name, None).await?;
     state.db.add_locations_to_playlist(id, &entries).await?;
-    Ok(state.db.playlist(id).await?)
+    Ok(ImportedPlaylist {
+        playlist: state.db.playlist(id).await?,
+        truncated: parsed.truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_import_result_is_a_flat_playlist_summary() {
+        let imported = ImportedPlaylist {
+            playlist: PlaylistSummary {
+                id: 1,
+                name: "Evening".into(),
+                kind: "standard".into(),
+                rules: None,
+                entry_count: 3,
+                duration_ms: 5000,
+                updated_at: 9,
+            },
+            truncated: true,
+        };
+        let json = serde_json::to_value(&imported).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": 1,
+                "name": "Evening",
+                "kind": "standard",
+                "rules": null,
+                "entryCount": 3,
+                "durationMs": 5000,
+                "updatedAt": 9,
+                "truncated": true
+            })
+        );
+    }
 }

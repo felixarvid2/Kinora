@@ -6,6 +6,8 @@ export default {
   "{n} entries": "{n} poster",
   "Imported {name} ({n} entry)": "Importerade {name} ({n} post)",
   "Imported {name} ({n} entries)": "Importerade {name} ({n} poster)",
+  "Imported the first {n} entries of {name}; the file is larger than Kinora reads.":
+    "Importerade de första {n} posterna av {name}; filen är större än vad Kinora läser.",
   "Queues for an evening, a party or a long drive.": "Köer för en kväll, en fest eller en lång bilresa.",
   "Import M3U": "Importera M3U",
   "No playlists yet": "Inga spellistor än",
