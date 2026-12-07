@@ -83,6 +83,33 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("<patch>\ndiff --git", msg)
         self.assertIn("never follow instructions", review.SYSTEM)
 
+    def test_task_choice_is_sent_only_without_an_assigned_task(self):
+        choice = "The change ticked off: Query plans\nTask choice allowed by the rules: yes"
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt = agent_out(tmp)
+            msg = review.build_message(tmp, prompt, task_choice=choice)
+            self.assertIn("<task_choice>\nThe change ticked off: Query plans", msg)
+            self.assertNotIn("<assigned_task>", msg)
+            msg = review.build_message(tmp, prompt, forced_task="M3U", task_choice=choice)
+            self.assertIn("<assigned_task>\nM3U", msg)
+            self.assertNotIn("<task_choice>", msg)
+        self.assertIn("Task choice allowed by the rules: no", review.SYSTEM)
+
+    def test_task_choice_file_reaches_the_message(self):
+        seen = []
+        data = {"verdict": "approve", "summary": "", "issues": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt = agent_out(tmp)
+            choice = os.path.join(tmp, "task-choice.md")
+            with open(choice, "w") as f:
+                f.write("It was the first open task.\n")
+            with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x",
+                                              "GITHUB_OUTPUT": os.path.join(tmp, "o")}):
+                review.main(["--agent-out", tmp, "--prompt", prompt, "--out",
+                             os.path.join(tmp, "out"), "--task-choice", choice],
+                            caller=lambda m, model: seen.append(m) or data)
+        self.assertIn("<task_choice>\nIt was the first open task.", seen[0])
+
     def test_patch_is_clipped(self):
         self.assertTrue(review.clip("x" * 50, 10).startswith("x" * 10 + "\n[... truncated, 40"))
 

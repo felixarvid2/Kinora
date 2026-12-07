@@ -194,6 +194,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       verdict: ${{ steps.review.outputs.verdict }}
     steps:
@@ -209,6 +210,23 @@ jobs:
         with:
           name: agent-out
           path: ${{ runner.temp }}/agent-out
+      - name: Check the task choice
+        # Which backlog task the change ticked off, and whether PROMPT.md allowed it to pass over
+        # the open tasks before it (each failed at least twice). Computed here from the base
+        # backlog and the PR history, so the review need not take the agent's word for it.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp docs/agent/BACKLOG.md "$RUNNER_TEMP/backlog-before.md"
+          git apply --include=docs/agent/BACKLOG.md "$RUNNER_TEMP/agent-out/change.patch" || true
+          cp docs/agent/BACKLOG.md "$RUNNER_TEMP/backlog-after.md"
+          git checkout -q -- docs/agent/BACKLOG.md
+          gh pr list --repo "$GITHUB_REPOSITORY" --label deepseek --state all --limit 60 \
+            --json number,state,mergedAt,labels,body,createdAt > "$RUNNER_TEMP/prs.json" \
+            || echo '[]' > "$RUNNER_TEMP/prs.json"
+          python3 .github/deepseek/choose.py choice --before "$RUNNER_TEMP/backlog-before.md" \
+            --after "$RUNNER_TEMP/backlog-after.md" --prs "$RUNNER_TEMP/prs.json" \
+            | tee "$RUNNER_TEMP/task-choice.md"
       - name: Install the Anthropic SDK
         run: python3 -m pip install --quiet --upgrade "anthropic>=2.17,<3"
       - name: Review the change
@@ -221,7 +239,8 @@ jobs:
           FORCED_TASK: ${{ needs.agent.outputs.mode == 'claude' && needs.agent.outputs.task || '' }}
         run: |
           python3 .github/deepseek/review.py --agent-out "$RUNNER_TEMP/agent-out" \
-            --prompt .github/deepseek/PROMPT.md --out "$RUNNER_TEMP/review"
+            --prompt .github/deepseek/PROMPT.md --out "$RUNNER_TEMP/review" \
+            --task-choice "$RUNNER_TEMP/task-choice.md"
           cat "$RUNNER_TEMP/review/review.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
