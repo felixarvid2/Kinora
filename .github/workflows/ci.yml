@@ -61,6 +61,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: DeepSeek agent scripts
+        run: python3 -m unittest discover -s .github/deepseek -p 'test_*.py'
 
   windows-macos:
     strategy:

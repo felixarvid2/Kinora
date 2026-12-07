@@ -1,0 +1,65 @@
+# Agent backlog
+
+The DeepSeek agent ([README](README.md)) takes the first unchecked task that is not marked
+`(claimed: claude)`, does it with tests, and ticks it off with a `Done:` line. Reorder, add or
+remove tasks freely; new tasks go at the end of their section. Each task should fit in one run
+(about 1500 changed lines at most) and be checkable in CI, without hardware, a display, a keychain
+or the real internet.
+
+## Robustness of parsers (untrusted input)
+
+- [ ] NFO parser (`crates/kinora-media/src/nfo.rs`): robustness tests with hostile input (a 50 MB
+  file, deeply nested elements, thousands of repeated tags, entity references, invalid UTF-8,
+  truncated XML). Reading must be capped (size and element count, documented in a comment and in
+  `TECHNICAL_DECISIONS.md`), never panic, and stay linear in the input size. Cap where `kinora-library`
+  reads the file too.
+- [ ] M3U/M3U8 import (`crates/kinora-core/src/m3u.rs`): the same kind of robustness tests (huge
+  files, very long lines, NUL bytes, `#EXTINF` without an entry, relative paths that climb out with
+  `..`, URLs with unusual schemes). Decide and document what is accepted; never panic; cap the
+  number of entries and say so in the import result.
+- [ ] File-name identification (`crates/kinora-media/src/identify.rs`): table-driven tests for hard
+  names (years in titles such as `2001 A Space Odyssey (1968)`, `S01E01E02` multi-episode files,
+  `1x02`, absolute anime numbering, release-group tags, Unicode titles, names without an extension,
+  very long names). Fix what the tests show is wrong, and add a bounded-time test for a name of
+  100 000 characters.
+- [ ] Subtitle discovery (`crates/kinora-media/src/subtitles.rs`): tests for language and forced or
+  SDH tags in sidecar names (`film.sv.srt`, `film.en.forced.srt`, `film.en.sdh.srt`, `film.swe.srt`,
+  upper-case extensions), and a cap on how many sidecars are considered for one video.
+
+## Database and large libraries
+
+- [ ] Query plans: tests in `kinora-db` that run `EXPLAIN QUERY PLAN` on the library grid queries
+  (`list_items` and `count_items` for each sort and filter, and `search`) against a database with
+  a few thousand items, and fail when one scans the whole `items` table where an index could be
+  used. Add the missing indexes as a new schema version and update `DATABASE_SCHEMA.md`.
+- [ ] Search: matching that ignores diacritics and case for Swedish and other Latin letters
+  (`Amélie` found by `amelie`, `Ålder` by `alder`), with tests, without slowing the 50 000-item
+  test down. Document the behaviour in the user guide.
+
+## Metadata
+
+- [ ] Phase 4 acceptance, measured: a fixture of at least 100 correctly named films (title and
+  year, including remakes with the same title and different years, and titles with punctuation)
+  matched against the local TMDB mock used by the `kinora-metadata` tests; assert an automatic
+  match rate of at least 95 % and no wrong match. Record the measured rate in `ROADMAP.md` as
+  measured against the mock, not the real service.
+- [ ] Matching with a provider that answers slowly or with errors: tests that a 429 or 5xx
+  answer backs off through the shared rate limiter, that a timeout leaves the item `unmatched`
+  (not `failed`) so a later run retries it, and that one bad provider does not stop the others.
+
+## Media server
+
+- [ ] `docs/SERVER_API.md`: a reference for every route in `kinora-server` (method, path,
+  authentication, request and response fields, error codes), written from the router, with a test
+  that fails when a route exists in the router but not in the document.
+- [ ] `kinora-server list-libraries` and `list-users`: a `--json` option for scripts, with tests,
+  documented in `docs/RASPBERRY_PI.md`.
+
+## Interface
+
+- [ ] Every page has exactly one `h1`: a Vitest test that renders each page component with the
+  mock backend and checks it, and fixes for pages that have none or more than one (page names are
+  what screen readers announce on a page change, see `src/hooks/useRouteFocus.ts`).
+- [ ] Dates and durations in the interface: unit tests for `src/lib/format.ts` in both languages
+  (English and Swedish) for edge cases (0 s, over 24 h, negative or NaN input, far-future dates),
+  and fixes for what they find.
