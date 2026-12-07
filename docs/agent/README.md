@@ -63,6 +63,9 @@ Closed PRs are shown to the agent in the next run, so it does not repeat a faile
    turns escalation off), `CLAUDE_AGENT_MODEL` and `CLAUDE_REVIEW_MODEL` (default
    `claude-sonnet-5-5`).
 
+To see which keys Actions can read and whether each is accepted, run Actions → Agent keys check →
+Run workflow (`.github/workflows/agent-keys.yml`; it prints only set or missing and an HTTP status).
+
 ## Pause or stop
 
 - Pause: commit an empty file `docs/agent/PAUSED` to the default branch (a Claude session can do

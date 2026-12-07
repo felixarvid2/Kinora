@@ -1,0 +1,54 @@
+name: Agent keys check
+
+# Run by hand (Actions → Agent keys check → Run workflow) to see which of the DeepSeek agent's keys
+# GitHub Actions can read, and whether each one is accepted by its service. It prints only "set" or
+# "missing" and the HTTP status of one tiny request per key, never a key.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the keys
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENSCALE_API_KEY: ${{ secrets.OPENSCALE_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          REVIEW_MODEL: ${{ vars.CLAUDE_REVIEW_MODEL || 'claude-sonnet-5-5' }}
+        run: |
+          report() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          # One small Anthropic-format request; prints the HTTP status and, on failure, the error type.
+          probe() {
+            local name="$1" url="$2" header="$3" model="$4"
+            local status
+            status="$(curl -s -o /tmp/answer.json -w '%{http_code}' "$url/v1/messages" \
+              -H "$header" -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
+              -d "{\"model\":\"$model\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}]}")"
+            if [ "$status" = 200 ]; then
+              report "- $name: set, accepted (HTTP 200, model $model)"
+            else
+              report "- $name: set, refused (HTTP $status: $(jq -r '.error.type // .error.message // "no error type"' /tmp/answer.json 2>/dev/null | head -c 200))"
+            fi
+          }
+          report "## Agent keys"
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            probe ANTHROPIC_API_KEY https://api.anthropic.com "x-api-key: $ANTHROPIC_API_KEY" "$REVIEW_MODEL"
+          else
+            report "- ANTHROPIC_API_KEY: missing (the Claude review is skipped and nothing is escalated)"
+          fi
+          if [ -n "$OPENSCALE_API_KEY" ]; then
+            probe OPENSCALE_API_KEY https://api.openscale.so "authorization: Bearer $OPENSCALE_API_KEY" deepseek/deepseek-v4.1-flash
+          else
+            report "- OPENSCALE_API_KEY: missing"
+          fi
+          if [ -n "$DEEPSEEK_API_KEY" ]; then
+            probe DEEPSEEK_API_KEY https://api.deepseek.com/anthropic "x-api-key: $DEEPSEEK_API_KEY" deepseek-chat
+          else
+            report "- DEEPSEEK_API_KEY: missing"
+          fi
