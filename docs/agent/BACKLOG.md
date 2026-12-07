@@ -21,11 +21,17 @@ or the real internet.
   files, very long lines, NUL bytes, `#EXTINF` without an entry, relative paths that climb out with
   `..`, URLs with unusual schemes). Decide and document what is accepted; never panic; cap the
   number of entries and say so in the import result.
-- [ ] File-name identification (`crates/kinora-media/src/identify.rs`): table-driven tests for hard
+- [x] File-name identification (`crates/kinora-media/src/identify.rs`): table-driven tests for hard
   names (years in titles such as `2001 A Space Odyssey (1968)`, `S01E01E02` multi-episode files,
   `1x02`, absolute anime numbering, release-group tags, Unicode titles, names without an extension,
   very long names). Fix what the tests show is wrong, and add a bounded-time test for a name of
   100 000 characters.
+  Done: tables of hard movie and episode names, and tests for a non-UTF-8 name and a
+  100 000-character one. The year is now the last one that is not the title's leading number
+  (`2001 A Space Odyssey (1968)` is the 1968 film), a name that is only a title keeps the file name
+  (`2012.mkv` is `2012`, not `mkv`) and a show's folder loses its year (`1923 (2022)` → `1923`,
+  year 2022). hunch reads at most 4 096 characters of the path; the long-name test fails if
+  identification takes over 5 s (it takes well under 1 s).
 - [ ] Subtitle discovery (`crates/kinora-media/src/subtitles.rs`): tests for language and forced or
   SDH tags in sidecar names (`film.sv.srt`, `film.en.forced.srt`, `film.en.sdh.srt`, `film.swe.srt`,
   upper-case extensions), and a cap on how many sidecars are considered for one video.

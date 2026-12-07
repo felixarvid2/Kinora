@@ -101,13 +101,16 @@ Alternatives considered:
 
 **Choice.** [`hunch`](https://crates.io/crates/hunch) 2.1 (MIT), a Rust port of guessit. Kinora adds:
 
-- **Folder context.** hunch receives the path relative to the library folder, not just the file name, so folders such as `Movie (2019)/` or `Show/Season 2/` contribute the title, year and season. If no show title is found, the top folder is used.
+- **Folder context.** hunch receives the path relative to the library folder, not just the file name, so folders such as `Movie (2019)/` or `Show/Season 2/` contribute the title, year and season. If no show title is found, the top folder is used, without a trailing `(2019)` year (`1923 (2022)/` gives `1923`).
 - **Season default.** The season defaults to 1 for absolute-numbered episodes.
 - **Multi-episode files.** `S01E01E02` produces `episode_end`.
+- **Year.** The **last** year in the name wins, because a release name puts the year after the title: `2001 A Space Odyssey (1968)` is the 1968 film, not the 2001 one. A number that starts the title is part of the title, not a year, so `2012` alone and `1917.2019.1080p` keep their titles.
+- **A name that is only a title.** `2012.mkv` is read by hunch as a year and an extension, which leaves the title `mkv`; the file name is used instead when the only "title" is the extension.
+- **Cap.** hunch reads at most **4 096 characters** of the path, the longest a file on a local file system can be (`PATH_MAX` on Linux). Someone can hand `identify` a longer `Path` in memory, so the cut keeps identification linear and bounded; it is a best guess either way.
 - **Sample files are skipped.**
 - **Music.** Tags (artist, album artist, album, track, disc) come before the `Artist/Album/NN - Title` folder layout.
 
-Tests in `kinora-media/src/identify.rs` cover the common layouts.
+Tests in `kinora-media/src/identify.rs` cover the common layouts, a table of hard names (years in titles, multi-episode files, `1x02`, absolute anime numbering, release-group tags, Unicode, no extension) and a bounded-time test with a name of 100 000 characters.
 
 ## TD-7 Metadata providers
 

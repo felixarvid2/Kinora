@@ -55,8 +55,17 @@ pub fn identify(kind: LibraryKind, relative: &Path, probe: Option<&MediaProbe>) 
     }
 }
 
+/// The longest name hunch is given. A path on a local file system is at most
+/// `PATH_MAX` (4 096 bytes on Linux), so the cut only affects a path that is
+/// not a file name at all, and it keeps identification linear in what it reads.
+const MAX_NAME_CHARS: usize = 4096;
+
 fn path_str(relative: &Path) -> String {
-    relative.to_string_lossy().replace('\\', "/")
+    let path = relative.to_string_lossy().replace('\\', "/");
+    match path.char_indices().nth(MAX_NAME_CHARS) {
+        Some((cut, _)) => path[..cut].to_string(),
+        None => path,
+    }
 }
 
 fn file_stem(relative: &Path) -> String {
@@ -87,15 +96,59 @@ fn tidy(s: &str) -> String {
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A folder name without a trailing `(2019)` year: `1923 (2022)` → `1923`.
+fn tidy_folder(name: &str) -> String {
+    let name = tidy(name);
+    let trimmed = name.trim();
+    if let Some((head, tail)) = trimmed.rsplit_once(" (")
+        && let Some(year) = tail.strip_suffix(')')
+        && year.len() == 4
+        && year.chars().all(|c| c.is_ascii_digit())
+    {
+        return tidy(head);
+    }
+    trimmed.to_string()
+}
+
+/// A name that is a title and nothing else (`2012.mkv`, `2012`) is read by
+/// hunch as a year and an extension, so its "title" is the extension and
+/// the file name is the best guess left.
+fn is_extension(title: &str, relative: &Path) -> bool {
+    let extension = relative
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    !extension.is_empty() && title.eq_ignore_ascii_case(extension)
+}
+
+fn title_of(guess: &hunch::HunchResult, relative: &Path) -> String {
+    match guess.title() {
+        Some(title) if !title.is_empty() && !is_extension(title, relative) => title.to_string(),
+        _ => tidy(&file_stem(relative)),
+    }
+}
+
+/// The release year from the name. hunch lists every four-digit year in the
+/// name in the order they appear, and the last one is the release year:
+/// `2001 A Space Odyssey (1968)` names both 2001 (part of the title) and
+/// 1968 (the film's year). A number that starts the title is part of the
+/// title, so `2012` alone does not make a year.
+fn release_year(guess: &hunch::HunchResult, title: &str) -> Option<i32> {
+    let leading = title.split_whitespace().next().unwrap_or_default();
+    guess
+        .all(hunch::Property::Year)
+        .iter()
+        .filter_map(|year| year.parse::<i32>().ok())
+        .rev()
+        .find(|year| leading != year.to_string().as_str())
+}
+
 fn movie(relative: &Path) -> Identification {
     let guess = hunch::hunch(&path_str(relative));
-    let title = guess
-        .title()
-        .map(str::to_string)
-        .unwrap_or_else(|| tidy(&file_stem(relative)));
+    let title = title_of(&guess, relative);
     Identification::Movie {
+        year: release_year(&guess, &title),
         title,
-        year: guess.year(),
     }
 }
 
@@ -114,14 +167,17 @@ fn episode(relative: &Path) -> Option<Identification> {
         .filter(|last| *last > episode);
     // Without a season marker (common for anime) the episode belongs to season 1.
     let season = guess.season().unwrap_or(1);
-    let show = guess
-        .title()
-        .map(str::to_string)
-        .or_else(|| folders(relative).first().map(|f| tidy(f)))
-        .unwrap_or_else(|| tidy(&file_stem(relative)));
+    let show = match guess.title() {
+        Some(title) if !title.is_empty() && !is_extension(title, relative) => title.to_string(),
+        _ => folders(relative)
+            .first()
+            .map(|folder| tidy_folder(folder))
+            .filter(|folder| !folder.is_empty())
+            .unwrap_or_else(|| tidy(&file_stem(relative))),
+    };
     Some(Identification::Episode {
+        year: release_year(&guess, &show),
         show,
-        year: guess.year(),
         season,
         episode,
         episode_end,
@@ -333,5 +389,205 @@ mod tests {
                 year: None
             }
         );
+    }
+
+    #[test]
+    fn hard_movie_names() {
+        // Names people really use: a year that is part of the title, release
+        // tags, Unicode, a name that is only a number, and no extension.
+        let cases: &[(&str, &str, Option<i32>)] = &[
+            (
+                "2001 A Space Odyssey (1968)/2001 A Space Odyssey (1968).mkv",
+                "2001 A Space Odyssey",
+                Some(1968),
+            ),
+            ("1917.2019.1080p.BluRay.x264-GROUP.mkv", "1917", Some(2019)),
+            ("12.Angry.Men.1957.1080p.mkv", "12 Angry Men", Some(1957)),
+            ("2012 (2009)/2012.mkv", "2012", Some(2009)),
+            ("2012.mkv", "2012", None),
+            ("2012", "2012", None),
+            ("2012 (2009)/2012", "2012", Some(2009)),
+            (
+                "Arrival.2016.2160p.UHD.BluRay.x265-GROUP.mkv",
+                "Arrival",
+                Some(2016),
+            ),
+            ("Amélie (2001)/Amélie.2001.1080p.mkv", "Amélie", Some(2001)),
+            ("Se7en (1995)/Se7en.1995.1080p.mkv", "Se7en", Some(1995)),
+            (
+                "The Grand Budapest Hotel (2014)/The Grand Budapest Hotel (2014).mp4",
+                "The Grand Budapest Hotel",
+                Some(2014),
+            ),
+            (
+                "No Extension Movie (1994)",
+                "No Extension Movie",
+                Some(1994),
+            ),
+            ("Some Movie 1999", "Some Movie", Some(1999)),
+        ];
+        for (name, title, year) in cases {
+            assert_eq!(
+                id(LibraryKind::Movies, name),
+                Identification::Movie {
+                    title: (*title).into(),
+                    year: *year
+                },
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn hard_episode_names() {
+        // (name, show, year, season, episode, episode_end, episode title)
+        type Case = (
+            &'static str,
+            &'static str,
+            Option<i32>,
+            i32,
+            i32,
+            Option<i32>,
+            Option<&'static str>,
+        );
+        let cases: &[Case] = &[
+            ("Show/Show.S01E01E02.mkv", "Show", None, 1, 1, Some(2), None),
+            (
+                "Show/Show.S01E01-E02.mkv",
+                "Show",
+                None,
+                1,
+                1,
+                Some(2),
+                None,
+            ),
+            (
+                "Doctor Who/1x03 - The Unquiet Dead.avi",
+                "Doctor Who",
+                None,
+                1,
+                3,
+                None,
+                Some("The Unquiet Dead"),
+            ),
+            (
+                "Show/Season 02/Breaking.Bad.S02E05.720p.mkv",
+                "Breaking Bad",
+                None,
+                2,
+                5,
+                None,
+                None,
+            ),
+            // Absolute numbering, common for anime, belongs to season 1.
+            (
+                "[Group] One Piece/One Piece - 1015.mkv",
+                "One Piece",
+                None,
+                1,
+                1015,
+                None,
+                None,
+            ),
+            (
+                "[SubsPlease] Show - 012 (1080p) [ABCD1234].mkv",
+                "Show",
+                None,
+                1,
+                12,
+                None,
+                None,
+            ),
+            // A number that is the show's name is not the show's year.
+            (
+                "The 100 (2014)/The.100.S01E01.mkv",
+                "The 100",
+                Some(2014),
+                1,
+                1,
+                None,
+                None,
+            ),
+            (
+                "1923 (2022)/1923.S01E01E02.mkv",
+                "1923",
+                Some(2022),
+                1,
+                1,
+                Some(2),
+                None,
+            ),
+            (
+                "Amélie (2001)/Amélie.S01E01.mkv",
+                "Amélie",
+                Some(2001),
+                1,
+                1,
+                None,
+                None,
+            ),
+        ];
+        for (name, show, year, season, episode, episode_end, title) in cases {
+            assert_eq!(
+                id(LibraryKind::Tv, name),
+                Identification::Episode {
+                    show: (*show).into(),
+                    year: *year,
+                    season: *season,
+                    episode: *episode,
+                    episode_end: *episode_end,
+                    title: title.map(String::from),
+                },
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_read_lossily() {
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+
+            let path = Path::new(OsStr::from_bytes(b"film\xff (2019).mkv"));
+            assert_eq!(
+                identify(LibraryKind::Movies, path, None),
+                Identification::Movie {
+                    title: "film\u{fffd}".into(),
+                    year: Some(2019)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_very_long_name_is_identified_in_bounded_time() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        // 100 000 characters in 20 000 words, as a release name would be
+        // written. hunch reads at most `MAX_NAME_CHARS` of it, so this has to
+        // finish quickly; without the cut hunch alone takes seconds on a name
+        // this long and the test fails.
+        let name = "word.".repeat(20_000);
+        assert_eq!(name.len(), 100_000);
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let movies = identify(LibraryKind::Movies, Path::new(&name), None);
+            let tv = identify(LibraryKind::Tv, Path::new(&name), None);
+            let _ = tx.send((movies, tv));
+        });
+        let (movies, tv) = match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(got) => got,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                panic!("a 100 000-character name took more than 5 s to identify")
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("identifying a 100 000-character name panicked")
+            }
+        };
+        assert!(matches!(movies, Identification::Movie { .. }));
+        assert!(matches!(tv, Identification::Video { .. }));
     }
 }

@@ -97,7 +97,9 @@ The full list is under **Settings → Shortcuts**.
    press **Scan** on a library page, or turn on a scan at every start.
 
 Name files the usual way: `Film Title (2019).mkv`, `Show/Season 01/Show
-S01E02.mkv`, `Artist/Album/01 Track.flac`. Artwork beside the files is used
+S01E02.mkv`, `Artist/Album/01 Track.flac`. A number that belongs to the title
+stays there: `2001 A Space Odyssey (1968)` is the 1968 film, and `2012.mkv`
+keeps the title `2012`. Artwork beside the files is used
 before anything downloaded, for example `poster.jpg`, `folder.jpg`,
 `cover.jpg`, `fanart.jpg`, `<file>-poster.jpg` or `season01-poster.jpg`. So
 are Kodi `.nfo` files (`movie.nfo`, `tvshow.nfo`, `album.nfo` and the like).
