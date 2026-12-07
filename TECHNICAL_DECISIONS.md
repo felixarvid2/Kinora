@@ -303,8 +303,10 @@ file whose name starts the video's name without a `.` is not one of its subtitle
 | Subtitle files looked at for one video (`MAX_SIDECARS`) | 1 000 | One video has a few dozen variants at most; a folder with thousands of sidecars must not make every scan of it slow. Only subtitle files count against the limit, so other files in the folder do not hide one. |
 | Subtitles listed for one video (`MAX_SUBTITLES`) | 32 | Every subtitle is a row in `external_subtitles`; more than a few dozen languages, forced and SDH copies is not a real library. The first in path order are kept. |
 
-The list is sorted by path before it is cut, so which subtitles are kept does not depend on the
-order the folder listing comes back in, and an unchanged folder finds the same subtitles each scan.
+The list is sorted by path before it is cut, so for a folder with at most 1 000 subtitle files
+which subtitles are kept does not depend on the order the folder listing comes back in, and an
+unchanged folder finds the same subtitles each scan. In a folder with more, which 1 000 are looked
+at follows the listing order.
 
 **Tested.** Table-driven tests in `crates/kinora-media/src/subtitles.rs`:
 `hard_sidecar_names` (22 rows: `sv`, `swe`, `eng`, `forced`, `foreign`, `sdh`, `cc`, `hi` and

@@ -45,7 +45,9 @@ pub fn find_for(video: &Path, siblings: &[PathBuf]) -> Vec<ExternalSubtitle> {
         .filter_map(|p| sidecar(&stem, p))
         .collect();
     // Sort before cutting, so which subtitles are kept does not depend on the
-    // order the folder listing happens to come back in.
+    // order the folder listing happens to come back in, as long as the folder
+    // holds no more than MAX_SIDECARS subtitle files (beyond that, which ones
+    // are looked at follows the listing order).
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out.truncate(MAX_SUBTITLES);
     out
