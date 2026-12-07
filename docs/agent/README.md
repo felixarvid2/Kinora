@@ -30,6 +30,11 @@ the schedule takes over.
 2. **review** (read-only): `.github/deepseek/review.py` sends the patch, the PR text and the check
    results to Claude as data, with no tools, and gets `approve` or `request_changes`. Without an
    `ANTHROPIC_API_KEY` secret the verdict is `skipped`.
+   - The review is also told which task the change ticked off and whether the rules allowed the
+     agent to pass over the open tasks before it (each must have failed at least twice, or be
+     claimed). The job works this out itself from the backlog and the PR history
+     (`choose.py choice`). The review blocks on the choice of task only when that check says no,
+     or, for an escalated task, when the change did another task.
 3. **publish** (write access, fresh runner; it never runs the agent's code):
    - `.github/deepseek/guard.sh` rejects any change that touches a protected path (`.github/`,
      licences, `docs/agent/README.md`, `docs/agent/PAUSED`, the Tauri config and capabilities,

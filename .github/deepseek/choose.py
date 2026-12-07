@@ -14,6 +14,9 @@ Usage:
       Print the first line of the first task that is unchecked in OLD and checked in NEW (the
       task a change ticked off), or nothing. publish.sh keys a PR on it, because the agent's own
       TASK.txt is free text that can differ from run to run for the same task.
+  choose.py choice --before OLD_BACKLOG.md --after NEW_BACKLOG.md --prs prs.json
+      Print, as Markdown for the Claude review, which task the change ticked off and whether
+      PROMPT.md allowed it to pass over the open tasks before that one.
   choose.py decide --backlog BACKLOG.md --prs prs.json [--cap N] [--has-key true|false]
       Print `mode=deepseek|claude` and `task=...` lines (also appended to $GITHUB_OUTPUT).
       prs.json is `gh pr list --label deepseek --state all --json
@@ -64,6 +67,51 @@ def ticked_task(before_text, after_text):
     return None
 
 
+def open_tasks(backlog_text):
+    """First lines of all unchecked tasks, claimed ones included, in backlog order."""
+    return [normalize(line) for line in (backlog_text or "").splitlines()
+            if re.match(r"^\s*-\s*\[ \]\s+\S", line)]
+
+
+def task_choice(before_text, after_text, prs):
+    """Whether the change took a task PROMPT.md allowed it to take, as (allowed, Markdown).
+
+    PROMPT.md: take the first unchecked task not marked claimed; pass over one only if it failed
+    at least twice (a closed, unmerged agent PR for it, as recent-failures.md shows the agent).
+    `allowed` is None when the change ticked off no task that was open before (it may have split
+    a task or added tasks), which this check cannot judge.
+    """
+    done = ticked_task(before_text, after_text)
+    if not done:
+        return None, ("The change ticked off no task that was open before it (it may have split a "
+                      "task into smaller ones or added tasks). Task choice was not checked.")
+    failures = {}
+    for p in prs:
+        if isinstance(p, dict) and p.get("state") == "CLOSED" and not p.get("mergedAt"):
+            key = pr_key(p)
+            if key:
+                failures[key] = failures.get(key, 0) + 1
+    lines = [f"The change ticked off: {done}"]
+    allowed = True
+    for task in open_tasks(before_text):
+        if task == done:
+            break
+        if CLAIMED in task:
+            lines.append(f"- passed over (claimed by a Claude session, as the rules require): {task}")
+            continue
+        n = failures.get(task_key(task), 0)
+        if n >= FAILURES_BEFORE_ESCALATION:
+            lines.append(f"- passed over, allowed (failed {n} times): {task}")
+        else:
+            allowed = False
+            lines.append(f"- passed over, NOT allowed (failed {n} times, fewer than "
+                         f"{FAILURES_BEFORE_ESCALATION}): {task}")
+    if len(lines) == 1:
+        lines.append("It was the first open task.")
+    lines.append("Task choice allowed by the rules: " + ("yes" if allowed else "no"))
+    return allowed, "\n".join(lines)
+
+
 def labels(pr):
     return {l.get("name") for l in pr.get("labels") or [] if isinstance(l, dict)}
 
@@ -104,6 +152,15 @@ def decide(backlog_text, prs, has_key, cap, now=None):
     return "deepseek", task
 
 
+def read_prs(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            prs = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return prs if isinstance(prs, list) else []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -112,6 +169,10 @@ def main(argv=None):
     t = sub.add_parser("ticked")
     t.add_argument("--before", required=True)
     t.add_argument("--after", required=True)
+    c = sub.add_parser("choice")
+    c.add_argument("--before", required=True)
+    c.add_argument("--after", required=True)
+    c.add_argument("--prs", required=True)
     d = sub.add_parser("decide")
     d.add_argument("--backlog", required=True)
     d.add_argument("--prs", required=True)
@@ -122,7 +183,7 @@ def main(argv=None):
     if args.cmd == "key":
         print(task_key(args.text))
         return 0
-    if args.cmd == "ticked":
+    if args.cmd in ("ticked", "choice"):
         texts = []
         for path in (args.before, args.after):
             try:
@@ -130,22 +191,19 @@ def main(argv=None):
                     texts.append(f.read())
             except OSError:
                 texts.append("")
-        task = ticked_task(*texts)
-        if task:
-            print(task)
+        if args.cmd == "ticked":
+            task = ticked_task(*texts)
+            if task:
+                print(task)
+        else:
+            print(task_choice(*texts, read_prs(args.prs))[1])
         return 0
     try:
         with open(args.backlog, encoding="utf-8") as f:
             backlog = f.read()
     except OSError:
         backlog = ""
-    try:
-        with open(args.prs, encoding="utf-8") as f:
-            prs = json.load(f)
-        if not isinstance(prs, list):
-            prs = []
-    except (OSError, ValueError):
-        prs = []
+    prs = read_prs(args.prs)
     mode, task = decide(backlog, prs, args.has_key == "true", args.cap)
     task = task.replace("\n", " ")[:500]
     lines = f"mode={mode}\ntask={task}\n"
