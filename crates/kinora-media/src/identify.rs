@@ -839,8 +839,10 @@ mod tests {
         let (title, year) = movie_row(&name);
         assert!(!title.is_empty());
         assert_eq!(year, None);
+        // About 0.3 s on a debug build; the bound leaves room for a slow, busy CI runner and still
+        // fails without the cap, which takes minutes.
         assert!(
-            start.elapsed() < std::time::Duration::from_secs(2),
+            start.elapsed() < std::time::Duration::from_secs(20),
             "identification took {:?}",
             start.elapsed()
         );
