@@ -263,20 +263,37 @@ pub async fn export_playlist(
     Ok(n)
 }
 
+/// A new playlist and what the import left out (see `m3u::M3uParse`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistImport {
+    // Flattened so callers that only read the playlist keep working.
+    #[serde(flatten)]
+    playlist: PlaylistSummary,
+    /// Lines refused or over the entry cap.
+    skipped: usize,
+    /// The file was longer than the import reads, or had more entries than
+    /// it keeps.
+    truncated: bool,
+}
+
 /// Create a playlist from an M3U/M3U8 file. Paths in a library become
-/// library entries. Returns the new playlist.
+/// library entries. Returns the new playlist and what was left out.
 #[tauri::command]
 pub async fn import_playlist(
     state: State<'_, AppState>,
     path: String,
-) -> CommandResult<PlaylistSummary> {
+) -> CommandResult<PlaylistImport> {
     let file = PathBuf::from(&path);
-    let bytes = tokio::fs::read(&file)
+    let read = file.clone();
+    let (text, cut) = tokio::task::spawn_blocking(move || m3u::read_capped(&read))
         .await
+        .map_err(|e| CommandError::Invalid(format!("cannot read {path}: {e}")))?
         .map_err(|e| CommandError::Invalid(format!("cannot read {path}: {e}")))?;
-    let text = String::from_utf8_lossy(&bytes);
     let base = file.parent().map(PathBuf::from).unwrap_or_default();
-    let entries: Vec<LocationEntry> = m3u::parse(&text, &base)
+    let parsed = m3u::parse(&text, &base);
+    let entries: Vec<LocationEntry> = parsed
+        .entries
         .into_iter()
         .map(|e| LocationEntry {
             location: e.location,
@@ -284,7 +301,9 @@ pub async fn import_playlist(
         })
         .collect();
     if entries.is_empty() {
-        return Err(CommandError::Invalid(format!("{path} lists no entries")));
+        return Err(CommandError::Invalid(format!(
+            "{path} lists no usable entries"
+        )));
     }
     let name = file
         .file_stem()
@@ -292,5 +311,9 @@ pub async fn import_playlist(
         .unwrap_or_else(|| "Imported playlist".into());
     let id = state.db.create_playlist(&name, None).await?;
     state.db.add_locations_to_playlist(id, &entries).await?;
-    Ok(state.db.playlist(id).await?)
+    Ok(PlaylistImport {
+        playlist: state.db.playlist(id).await?,
+        skipped: parsed.skipped,
+        truncated: parsed.truncated || cut,
+    })
 }

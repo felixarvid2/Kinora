@@ -153,7 +153,7 @@ export function listCommand(command: string, a: Record<string, unknown>): unknow
       const path = String(a.path);
       const p: Pl = { id: nextId++, name: path.split(/[\\/]/).pop()!.replace(/\.m3u8?$/i, ""), rules: null, entries: [{ id: nextId++, itemId: null, location: "/music/imported.flac", title: "Imported track" }], updatedAt: now() };
       playlists.push(p);
-      return summarisePlaylist(p);
+      return { ...summarisePlaylist(p), skipped: 0, truncated: false };
     }
     default:
       return undefined;
