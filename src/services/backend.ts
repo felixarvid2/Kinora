@@ -33,6 +33,7 @@ import type {
   PlaybackSnapshot,
   PlayerCommand,
   PersonDetail,
+  PlaylistImport,
   PlaylistSummary,
   PlaylistView,
   QueueCommand,
@@ -176,7 +177,7 @@ export const backend = {
   movePlaylistEntry: (id: number, entryId: number, to: number) => call<void>("move_playlist_entry", { id, entryId, to }),
   playPlaylist: (id: number, start = 0) => call<OpenResult>("play_playlist", { id, start }),
   exportPlaylist: (id: number, path: string) => call<number>("export_playlist", { id, path }),
-  importPlaylist: (path: string) => call<PlaylistSummary>("import_playlist", { path }),
+  importPlaylist: (path: string) => call<PlaylistImport>("import_playlist", { path }),
 
   networkSources: () => call<NetworkSource[]>("network_sources"),
   testNetworkSource: (uri: string, username: string | null, password: string | null) =>
