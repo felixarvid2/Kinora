@@ -86,7 +86,7 @@ The schema is described in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 This crate has no database access. It works on single files.
 
 - **`probe`** runs `ffprobe -print_format json` with a 60 s timeout and parses the result into `MediaProbe`: container, duration, bitrate, streams (with HDR10/HLG/Dolby Vision detection and bit depth), tags and chapters. Embedded cover art (mjpeg/png "video" streams) is not treated as video.
-- **`identify`** turns a path (plus tags for music) into an `Identification`: `Movie {title, year}`, `Episode {show, season, episode, episode_end, title}`, `Track {artist, album, disc, track, title, …}` or `Video`. File and folder names are parsed by [`hunch`](https://crates.io/crates/hunch), a Rust port of guessit. For music, tags win over the `Artist/Album/NN - Title` folder layout.
+- **`identify`** turns a path (plus tags for music) into an `Identification`: `Movie {title, year}`, `Episode {show, season, episode, episode_end, title}`, `Track {artist, album, disc, track, title, …}` or `Video`. File and folder names are parsed by [`hunch`](https://crates.io/crates/hunch), a Rust port of guessit, on at most 4 096 bytes of the path; the year comes from the last `(year)` in the path and a year in a title stays in it. For music, tags win over the `Artist/Album/NN - Title` folder layout.
 - **`subtitles`** finds sidecar subtitles (`Movie.en.forced.srt`, `Movie.sv.ass`, …) with their language and forced flag: at most 32 per video, from the first 1 000 subtitle files looked at ([TD-22](TECHNICAL_DECISIONS.md#td-22-subtitle-discovery)).
 - **`thumbnail`** extracts a representative frame with `ffmpeg -vf thumbnail,scale`.
 - **`tools`** finds `ffmpeg`/`ffprobe` in this order: `KINORA_FFMPEG_DIR`, the executable's folder, then `PATH`.
