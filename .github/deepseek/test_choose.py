@@ -78,6 +78,24 @@ class ChooseTest(unittest.TestCase):
         forged["body"] = "<!-- agent-task: %s -->\n" % choose.task_key(TASK) + forged["body"]
         self.assertEqual(self.decide([forged, pr("CLOSED")])[0], "deepseek")
 
+    def test_ticked_task_is_the_one_the_change_checked(self):
+        # The agent skipped the first task and did the second one.
+        after = BACKLOG.replace("- [ ] Fragment parsing.", "- [x] Fragment parsing.\n  Done: yes.")
+        self.assertEqual(choose.ticked_task(BACKLOG, after), "Fragment parsing.")
+        first = BACKLOG.replace("- [ ] `template`", "- [X] `template`")
+        self.assertEqual(choose.ticked_task(BACKLOG, first), TASK)
+        self.assertEqual(choose.task_key(choose.ticked_task(BACKLOG, first)),
+                         choose.task_key(choose.first_open_task(BACKLOG)))
+
+    def test_no_ticked_task(self):
+        self.assertIsNone(choose.ticked_task(BACKLOG, BACKLOG))
+        self.assertIsNone(choose.ticked_task(BACKLOG, ""))
+        # A task that was already done before does not count.
+        self.assertIsNone(choose.ticked_task(BACKLOG, BACKLOG + "\n- [x] Done thing.\n"))
+        # Rewording the line while ticking it is not a match.
+        self.assertIsNone(choose.ticked_task(BACKLOG, BACKLOG.replace(
+            "- [ ] Fragment parsing.", "- [x] Fragment parsing, all of it.")))
+
     def test_bad_input_is_harmless(self):
         self.assertEqual(choose.decide("", [], True, 3, now=NOW), ("deepseek", ""))
         self.assertEqual(self.decide(["junk", {"labels": "x"}, {}])[0], "deepseek")

@@ -37,7 +37,15 @@ fi
 title="$(head -n 1 "$AGENT_OUT/PR_TITLE.txt" 2>/dev/null | tr -d '\r' | cut -c 1-120 || true)"
 [ -n "$title" ] || title="$agent_name run ${GITHUB_RUN_ID}"
 status="$(cat "$AGENT_OUT/status")"
+# The task this PR is for: the escalated task; else the backlog task the change ticked off (its
+# exact first line, so every attempt at one task gets the same key); else the agent's TASK.txt.
 task="${FORCED_TASK:-}"
+if [ -z "$task" ]; then
+  git show "$BASE_SHA:docs/agent/BACKLOG.md" >"$RUNNER_TEMP/backlog-before.md" 2>/dev/null || true
+  git show ":docs/agent/BACKLOG.md" >"$RUNNER_TEMP/backlog-after.md" 2>/dev/null || true
+  task="$(python3 "$CHOOSE" ticked --before "$RUNNER_TEMP/backlog-before.md" \
+    --after "$RUNNER_TEMP/backlog-after.md" || true)"
+fi
 [ -n "$task" ] || task="$(head -n 1 "$AGENT_OUT/TASK.txt" 2>/dev/null | tr -d '\r' | cut -c 1-500 || true)"
 task_marker=""
 [ -n "$task" ] && task_marker="<!-- agent-task: $(python3 "$CHOOSE" key "$task") -->"

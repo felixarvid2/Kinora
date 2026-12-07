@@ -102,12 +102,14 @@ Alternatives considered:
 **Choice.** [`hunch`](https://crates.io/crates/hunch) 2.1 (MIT), a Rust port of guessit. Kinora adds:
 
 - **Folder context.** hunch receives the path relative to the library folder, not just the file name, so folders such as `Movie (2019)/` or `Show/Season 2/` contribute the title, year and season. If no show title is found, the top folder is used.
+- **Release years.** The year is read from the name, not taken from hunch as is. A year in brackets (`Film (2019)`, `1923 (2022)/`) is the release year. Otherwise the last four-digit year that is not the first word of its folder or file name is used, because a year at the start belongs to the title (`2001 A Space Odyssey`, `1917`, `2012`). A year inside a title is put back into the title when hunch dropped it (`Blade Runner 2049`), and when hunch read the extension as the title (`2012.mkv`) the file name is used instead.
 - **Season default.** The season defaults to 1 for absolute-numbered episodes.
 - **Multi-episode files.** `S01E01E02` produces `episode_end`.
 - **Sample files are skipped.**
 - **Music.** Tags (artist, album artist, album, track, disc) come before the `Artist/Album/NN - Title` folder layout.
+- **Bounded input.** hunch is not linear in the length of the name, so each path component is cut at 1 024 characters (`NAME_MAX` is 255 bytes on Linux and 255 UTF-16 units on Windows and macOS) and the whole name at 4 096 (the longest a relative path can be, `PATH_MAX`). A non-UTF-8 name is read lossily. Identification never panics.
 
-Tests in `kinora-media/src/identify.rs` cover the common layouts.
+Tests in `kinora-media/src/identify.rs` cover the common layouts and the hard names (years in titles, multi-episode files, absolute numbering, release groups, Unicode, names without an extension and a 100 000-character name).
 
 ## TD-7 Metadata providers
 
