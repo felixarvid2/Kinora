@@ -4,6 +4,7 @@
 //! own metadata; their provider ids let matching skip the search.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use kinora_db::{ArtworkSource, CreditInput, Database, DbResult, ItemMetadata, ProviderCollection};
@@ -200,6 +201,23 @@ pub fn to_metadata(n: &Nfo, expect: NfoKind) -> Option<ItemMetadata> {
     })
 }
 
+/// Read an NFO, without ever loading more than [`nfo::MAX_BYTES`] of a file
+/// (a scan must not read 50 MB because a file is named `.nfo`).
+fn read_text(path: &Path) -> Option<String> {
+    let len = std::fs::metadata(path).ok()?.len();
+    // NFOs are small; a larger file is not one.
+    if len >= nfo::MAX_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    let mut file = std::fs::File::open(path).ok()?;
+    // The file may have grown since the metadata was read.
+    std::io::Read::take(&mut file, nfo::MAX_BYTES as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn signature(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta
@@ -226,9 +244,8 @@ pub async fn apply_nfos(
             .into_iter()
             .filter_map(|f| {
                 let sig = signature(&f.path)?;
-                // NFOs are small; a huge file is not one.
-                let bytes = std::fs::read(&f.path).ok().filter(|b| b.len() < 4 << 20)?;
-                Some((f, sig, String::from_utf8_lossy(&bytes).into_owned()))
+                let text = read_text(&f.path)?;
+                Some((f, sig, text))
             })
             .collect::<Vec<_>>()
     })
@@ -328,6 +345,25 @@ mod tests {
                 (12, "tvshow.nfo".into(), NfoKind::Show),
             ]
         );
+    }
+
+    #[test]
+    fn reads_at_most_the_size_cap_from_a_file() {
+        let t = tempfile::tempdir().unwrap();
+        let small = t.path().join("small.nfo");
+        std::fs::write(&small, "<movie><title>Small</title></movie>").unwrap();
+        assert!(read_text(&small).is_some());
+
+        // A file at the cap is not an NFO, so it is never read.
+        let big = t.path().join("big.nfo");
+        std::fs::write(&big, " ".repeat(nfo::MAX_BYTES)).unwrap();
+        assert!(read_text(&big).is_none());
+
+        // Invalid UTF-8 is replaced rather than refused.
+        let latin = t.path().join("latin.nfo");
+        std::fs::write(&latin, b"<movie><title>Caf\xe9</title></movie>").unwrap();
+        let text = read_text(&latin).unwrap();
+        assert_eq!(nfo::parse(&text).title.as_deref(), Some("Caf\u{fffd}"));
     }
 
     #[test]

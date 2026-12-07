@@ -8,11 +8,15 @@ or the real internet.
 
 ## Robustness of parsers (untrusted input)
 
-- [ ] NFO parser (`crates/kinora-media/src/nfo.rs`): robustness tests with hostile input (a 50 MB
+- [x] NFO parser (`crates/kinora-media/src/nfo.rs`): robustness tests with hostile input (a 50 MB
   file, deeply nested elements, thousands of repeated tags, entity references, invalid UTF-8,
   truncated XML). Reading must be capped (size and element count, documented in a comment and in
   `TECHNICAL_DECISIONS.md`), never panic, and stay linear in the input size. Cap where `kinora-library`
   reads the file too.
+  Done: `parse` reads at most 4 MB, 20 000 elements, 32 levels of nesting and 64 KiB per value, and
+  keeps at most 32 ids, 100 genres and 1 000 credits; `kinora-library` reads no more than 4 MB of a
+  file and ignores larger ones. Seven tests feed 50 MB, a million nesting levels, thousands of
+  repeated tags, entity references, invalid UTF-8 and truncated XML (each fails without its cap).
 - [ ] M3U/M3U8 import (`crates/kinora-core/src/m3u.rs`): the same kind of robustness tests (huge
   files, very long lines, NUL bytes, `#EXTINF` without an entry, relative paths that climb out with
   `..`, URLs with unusual schemes). Decide and document what is accepted; never panic; cap the
