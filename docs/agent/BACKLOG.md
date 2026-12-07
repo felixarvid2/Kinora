@@ -21,11 +21,21 @@ or the real internet.
   files, very long lines, NUL bytes, `#EXTINF` without an entry, relative paths that climb out with
   `..`, URLs with unusual schemes). Decide and document what is accepted; never panic; cap the
   number of entries and say so in the import result.
-- [ ] File-name identification (`crates/kinora-media/src/identify.rs`): table-driven tests for hard
+- [x] File-name identification (`crates/kinora-media/src/identify.rs`): table-driven tests for hard
   names (years in titles such as `2001 A Space Odyssey (1968)`, `S01E01E02` multi-episode files,
   `1x02`, absolute anime numbering, release-group tags, Unicode titles, names without an extension,
   very long names). Fix what the tests show is wrong, and add a bounded-time test for a name of
   100 000 characters.
+  Done: the release year is a bracketed year (`Film (2019)`, `1923 (2022)/`) or the last year that is
+  not a title word (`2001 A Space Odyssey (1968)` is 1968; `1917` and `2012` keep their titles;
+  `2019/Film.mkv` is 2019), and a year hunch dropped from a title is put back (`Blade Runner 2049`).
+  A title hunch read from the extension (`2012.mkv`, `Blade Runner 2049 (2017)/bd.mkv`) is rebuilt
+  from the folder or file name. Each path component hunch reads is cut at 1 024 characters and the
+  name at 4 096, and a non-UTF-8 name is read lossily. `hard_movie_names` (21 rows) and
+  `hard_episode_names` (11 rows) cover years in titles, `S01E01E02`, `1x02`, absolute numbering,
+  release groups, Unicode and names without an extension;
+  `a_very_long_name_is_identified_in_bounded_time` and
+  `a_name_that_is_not_utf8_is_read_lossily` cover the cap. TD-6 updated.
 - [ ] Subtitle discovery (`crates/kinora-media/src/subtitles.rs`): tests for language and forced or
   SDH tags in sidecar names (`film.sv.srt`, `film.en.forced.srt`, `film.en.sdh.srt`, `film.swe.srt`,
   upper-case extensions), and a cap on how many sidecars are considered for one video.
