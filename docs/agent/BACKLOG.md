@@ -60,10 +60,18 @@ or the real internet.
 
 ## Database and large libraries
 
-- [ ] Query plans: tests in `kinora-db` that run `EXPLAIN QUERY PLAN` on the library grid queries
+- [x] Query plans: tests in `kinora-db` that run `EXPLAIN QUERY PLAN` on the library grid queries
   (`list_items` and `count_items` for each sort and filter, and `search`) against a database with
   a few thousand items, and fail when one scans the whole `items` table where an index could be
   used. Add the missing indexes as a new schema version and update `DATABASE_SCHEMA.md`.
+  Done: `src/query_plans.rs` builds 5 100 items over three libraries and runs the plan of the
+  queries behind `page_ids_query`, `count_query` and `search_ids_query`, extracted from
+  `list_items`, `count_items` and `search`: every grid kind, sort, direction and filter, the
+  movies view's two kinds, "All libraries" and the home rows must not read the whole table
+  (SCAN with no index), and a single library's grid must read its page off an index without
+  sorting (LastPlayed and filtered grids excepted). Migration 0013 adds the date added, rating
+  and number (expression) order indexes, and a sort's tie-breakers now follow its direction so
+  one index serves both ways. The test fails with 0013 removed and with the old mixed order.
 - [ ] Search: matching that ignores diacritics and case for Swedish and other Latin letters
   (`Amélie` found by `amelie`, `Ålder` by `alder`), with tests, without slowing the 50 000-item
   test down. Document the behaviour in the user guide.

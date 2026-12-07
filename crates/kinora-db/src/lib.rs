@@ -18,6 +18,8 @@ mod organise;
 mod people;
 mod playback;
 mod plugins;
+#[cfg(test)]
+mod query_plans;
 mod queue;
 mod remote;
 mod search;
