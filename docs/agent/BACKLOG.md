@@ -40,8 +40,8 @@ or the real internet.
   SDH tags in sidecar names (`film.sv.srt`, `film.en.forced.srt`, `film.en.sdh.srt`, `film.swe.srt`,
   upper-case extensions), and a cap on how many sidecars are considered for one video.
   Done: `find_for` looks at at most 1 000 subtitle files for one video (`MAX_SIDECARS`) and lists at
-  most 32 (`MAX_SUBTITLES`), the first in path order; the list is sorted before it is cut, so the
-  folder listing's order does not matter. The naming rules are unchanged (name compared without case,
+  most 32 (`MAX_SUBTITLES`), the first in path order of those looked at; up to 1 000 subtitle files
+  the folder listing's order does not matter. The naming rules are unchanged (name compared without case,
   a two- or three-letter part is the language and the first one wins, `forced`/`foreign`, `sdh`/`cc`/
   `hi`/`default`, other parts ignored, the lowercase extension is the format). New tests next to the
   existing `matches_by_name_language_and_forced_flag`: `hard_sidecar_names` (22 rows),
