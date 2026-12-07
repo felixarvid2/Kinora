@@ -38,6 +38,10 @@ export function PlaylistsPage() {
     try {
       const p = await backend.importPlaylist(path);
       toast.success(tn(p.entryCount, "Imported {name} ({n} entry)", "Imported {name} ({n} entries)", { name: p.name }));
+      if (p.skipped === 0 && p.truncated) toast.info(t("The file was longer than the import reads; the rest was left out"));
+      else if (p.skipped > 0) {
+        toast.info(tn(p.skipped, "{n} line was left out (unsupported, unsafe or over the limit)", "{n} lines were left out (unsupported, unsafe or over the limit)"));
+      }
       navigate(`/playlists/${p.id}`);
     } catch (e) {
       toast.error((e as Error).message);

@@ -603,6 +603,12 @@ export interface PlaylistSummary {
   updatedAt: number;
 }
 
+/** `import_playlist`: the new playlist, and what the import left out. */
+export interface PlaylistImport extends PlaylistSummary {
+  skipped: number;
+  truncated: boolean;
+}
+
 export interface PlaylistEntry {
   /** Null for the computed entries of smart playlists. */
   id: number | null;

@@ -96,6 +96,36 @@ class ChooseTest(unittest.TestCase):
         self.assertIsNone(choose.ticked_task(BACKLOG, BACKLOG.replace(
             "- [ ] Fragment parsing.", "- [x] Fragment parsing, all of it.")))
 
+    def test_task_choice_first_task(self):
+        after = BACKLOG.replace("- [ ] `template`", "- [x] `template`")
+        allowed, text = choose.task_choice(BACKLOG, after, [])
+        self.assertTrue(allowed)
+        self.assertIn("first open task", text)
+
+    def test_task_choice_skip_after_two_failures_is_allowed(self):
+        after = BACKLOG.replace("- [ ] Fragment parsing.", "- [x] Fragment parsing.")
+        allowed, text = choose.task_choice(BACKLOG, after, [pr("CLOSED"), pr("CLOSED", claude=True)])
+        self.assertTrue(allowed)
+        self.assertIn("allowed (failed 2 times)", text)
+        self.assertTrue(text.endswith("yes"))
+
+    def test_task_choice_skip_without_two_failures_is_not(self):
+        after = BACKLOG.replace("- [ ] Fragment parsing.", "- [x] Fragment parsing.")
+        for prs in ([], [pr("CLOSED")], [pr("CLOSED"), pr("OPEN")],
+                    [pr("CLOSED"), pr("CLOSED", merged=True)],
+                    [pr("CLOSED"), pr("CLOSED", task="Fragment parsing.")]):
+            allowed, text = choose.task_choice(BACKLOG, after, prs)
+            self.assertFalse(allowed, prs)
+            self.assertIn("NOT allowed", text)
+
+    def test_task_choice_claimed_tasks_may_be_passed_over(self):
+        before = BACKLOG.replace("insertion\n  mode", "insertion (claimed: claude)\n  mode")
+        after = before.replace("- [ ] Fragment parsing.", "- [x] Fragment parsing.")
+        self.assertTrue(choose.task_choice(before, after, [])[0])
+
+    def test_task_choice_without_a_ticked_task_is_not_judged(self):
+        self.assertIsNone(choose.task_choice(BACKLOG, BACKLOG, [])[0])
+
     def test_bad_input_is_harmless(self):
         self.assertEqual(choose.decide("", [], True, 3, now=NOW), ("deepseek", ""))
         self.assertEqual(self.decide(["junk", {"labels": "x"}, {}])[0], "deepseek")

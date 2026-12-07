@@ -17,10 +17,18 @@ or the real internet.
   keeps at most 32 ids, 100 genres and 1 000 credits; `kinora-library` reads no more than 4 MB of a
   file and ignores larger ones. Seven tests feed 50 MB, a million nesting levels, thousands of
   repeated tags, entity references, invalid UTF-8 and truncated XML (each fails without its cap).
-- [ ] M3U/M3U8 import (`crates/kinora-core/src/m3u.rs`): the same kind of robustness tests (huge
+- [x] M3U/M3U8 import (`crates/kinora-core/src/m3u.rs`): the same kind of robustness tests (huge
   files, very long lines, NUL bytes, `#EXTINF` without an entry, relative paths that climb out with
   `..`, URLs with unusual schemes). Decide and document what is accepted; never panic; cap the
   number of entries and say so in the import result.
+  Done: `m3u::parse` now returns `M3uParse { entries, skipped, truncated }`. It reads at most 8 MiB of a
+  file (`read_capped`), keeps 10 000 entries, skips (not cuts) lines over 4 096 bytes, refuses
+  NUL/control characters, relative paths that climb out of the playlist's folder with `..`, `file://`
+  URLs naming a host, and every URL scheme but http(s), rtsp, rtmp(s) and mms(h) (so `edl://`,
+  `lavf://`, `fd://`, `ftp://` are out). Absolute paths are kept. `import_playlist` returns the
+  playlist plus `skipped` and `truncated`, and the Playlists page says when lines were left out.
+  Thirteen new unit tests cover huge and linear-time input, long lines and titles, NUL bytes, invalid UTF-8,
+  lone `\r` line endings, orphan `#EXTINF`, odd durations, `..`, schemes and the file cap.
 - [x] File-name identification (`crates/kinora-media/src/identify.rs`): table-driven tests for hard
   names (years in titles such as `2001 A Space Odyssey (1968)`, `S01E01E02` multi-episode files,
   `1x02`, absolute anime numbering, release-group tags, Unicode titles, names without an extension,
