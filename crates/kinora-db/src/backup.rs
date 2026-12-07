@@ -32,20 +32,29 @@ impl Database {
             .read_only(true)
             .connect()
             .await?;
-        let ok: String = sqlx::query_scalar("PRAGMA integrity_check")
-            .fetch_one(&mut conn)
-            .await?;
-        if ok != "ok" {
-            return Err(DbError::Invalid(format!(
-                "backup failed the integrity check: {ok}"
-            )));
-        }
-        let version: Option<i64> =
-            sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1")
+        let checked = async {
+            let ok: String = sqlx::query_scalar("PRAGMA integrity_check")
                 .fetch_one(&mut conn)
-                .await
-                .map_err(|_| DbError::Invalid("not a Kinora database".into()))?;
-        conn.close().await?;
+                .await?;
+            if ok != "ok" {
+                return Err(DbError::Invalid(format!(
+                    "backup failed the integrity check: {ok}"
+                )));
+            }
+            sqlx::query_scalar::<_, Option<i64>>(
+                "SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1",
+            )
+            .fetch_one(&mut conn)
+            .await
+            .map_err(|_| DbError::Invalid("not a Kinora database".into()))
+        }
+        .await;
+        // Close the file on every path, before the caller renames or removes it: a connection
+        // that is only dropped is closed later on a background thread, and on Windows an open
+        // file cannot be renamed (a damaged staged restore would then never be set aside).
+        let closed = conn.close().await;
+        let version = checked?;
+        closed?;
         let version = version.ok_or_else(|| DbError::Invalid("not a Kinora database".into()))?;
         let supported = crate::MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0);
         if version > supported {
