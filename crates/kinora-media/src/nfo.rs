@@ -10,6 +10,50 @@
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
+/// The most of an NFO that is read. Kodi, Jellyfin and tinyMediaManager
+/// write a few kilobytes, so anything larger is not one: the rest is ignored
+/// and the library does not even read it.
+pub const MAX_BYTES: usize = 4 << 20;
+/// The most elements parsed. A cast list makes a few thousand; a file that
+/// repeats tags for ever is not an NFO, and parsing stops there.
+const MAX_ELEMENTS: usize = 20_000;
+/// The deepest nesting parsed. Kodi nests at most four levels (`movie`,
+/// `ratings`, `rating`, `value`); deeper input ends the parse.
+const MAX_DEPTH: usize = 32;
+/// The longest text kept for one element. A plot is a few kilobytes; the
+/// rest is dropped as the text arrives, so it is never held in memory.
+const MAX_VALUE: usize = 64 << 10;
+/// The most entries kept for one list, so a hostile file cannot grow the
+/// metadata (or the database it is written to) without end.
+const MAX_GENRES: usize = 100;
+const MAX_IDS: usize = 32;
+const MAX_CREDITS: usize = 1000;
+
+/// The first [`MAX_BYTES`] of `text`, cut on a character boundary.
+fn head(text: &str) -> &str {
+    if text.len() <= MAX_BYTES {
+        return text;
+    }
+    text.get(..MAX_BYTES).unwrap_or_else(|| {
+        let mut end = MAX_BYTES;
+        // At most three continuation bytes, so the loop always terminates.
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        &text[..end]
+    })
+}
+
+/// Append text to an element's value, up to [`MAX_VALUE`].
+fn push_capped(buf: &mut String, text: &str) {
+    let room = MAX_VALUE.saturating_sub(buf.len());
+    let mut end = room.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    buf.push_str(&text[..end]);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum NfoKind {
     Movie,
@@ -60,6 +104,9 @@ impl Nfo {
     fn add_id(&mut self, provider: &str, id: &str) {
         let id = id.trim();
         if id.is_empty() || id == "0" || self.id(provider).is_some() {
+            return;
+        }
+        if self.ids.len() >= MAX_IDS {
             return;
         }
         self.ids.push((provider.to_string(), id.to_string()));
@@ -113,9 +160,21 @@ fn clean(s: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
-/// Parse an NFO. Never fails: unreadable parts are skipped.
+/// Add one name to a list of credits, up to [`MAX_CREDITS`].
+fn push_list(list: &mut Vec<String>, value: &str) {
+    if list.len() >= MAX_CREDITS {
+        return;
+    }
+    if let Some(v) = clean(value) {
+        list.push(v);
+    }
+}
+
+/// Parse an NFO. Never fails: unreadable parts are skipped, and input past
+/// the limits above is ignored.
 pub fn parse(text: &str) -> Nfo {
     let text = text.trim_start_matches('\u{feff}');
+    let text = head(text);
     let mut nfo = Nfo::default();
     if !text.trim_start().starts_with('<') {
         ids_from_text(text, &mut nfo);
@@ -131,10 +190,16 @@ pub fn parse(text: &str) -> Nfo {
     let mut rating_name_default = false;
     let mut current_actor: Option<NfoActor> = None;
     let mut first_episode_done = false;
+    let mut elements = 0;
     let mut buf = String::new();
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
+                elements += 1;
+                // Past the caps the file is not an NFO: keep what was read.
+                if elements > MAX_ELEMENTS || path.len() >= MAX_DEPTH {
+                    break;
+                }
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
                 if root.is_none() {
                     root = Some(name.clone());
@@ -175,10 +240,10 @@ pub fn parse(text: &str) -> Nfo {
             }
             Ok(Event::Text(t)) => {
                 if let Ok(v) = t.xml_content() {
-                    buf.push_str(&v);
+                    push_capped(&mut buf, &v);
                 }
             }
-            Ok(Event::CData(t)) => buf.push_str(&String::from_utf8_lossy(&t)),
+            Ok(Event::CData(t)) => push_capped(&mut buf, &String::from_utf8_lossy(&t)),
             Ok(Event::GeneralRef(r)) => {
                 let name = String::from_utf8_lossy(&r).into_owned();
                 let ch = match name.as_str() {
@@ -193,7 +258,9 @@ pub fn parse(text: &str) -> Nfo {
                         .or_else(|| n.strip_prefix('#').and_then(|d| d.parse().ok()))
                         .and_then(char::from_u32),
                 };
-                buf.extend(ch);
+                if buf.len() < MAX_VALUE {
+                    buf.extend(ch);
+                }
             }
             Ok(Event::End(e)) => {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).to_lowercase();
@@ -210,6 +277,7 @@ pub fn parse(text: &str) -> Nfo {
                 }
                 buf.clear();
                 if name == "actor"
+                    && nfo.actors.len() < MAX_CREDITS
                     && let Some(a) = current_actor.take().filter(|a| !a.name.is_empty())
                 {
                     nfo.actors.push(a);
@@ -266,13 +334,16 @@ fn apply_field(
                         nfo.year = value.get(..4).and_then(|y| y.parse().ok());
                     }
                 }
-                "genre" => nfo.genres.extend(
-                    value
-                        .split(" / ")
-                        .filter_map(clean)
-                        .filter(|g| !nfo.genres.contains(g))
-                        .collect::<Vec<_>>(),
-                ),
+                "genre" => {
+                    for g in value.split(" / ").filter_map(clean) {
+                        if nfo.genres.len() >= MAX_GENRES {
+                            break;
+                        }
+                        if !nfo.genres.contains(&g) {
+                            nfo.genres.push(g);
+                        }
+                    }
+                }
                 "uniqueid" => {
                     let p = match uniqueid_type.as_deref() {
                         Some("themoviedb") => "tmdb",
@@ -296,8 +367,8 @@ fn apply_field(
                         nfo.add_id("tmdb", v);
                     }
                 }
-                "director" => nfo.directors.extend(clean(&value)),
-                "credits" | "writer" => nfo.writers.extend(clean(&value)),
+                "director" => push_list(&mut nfo.directors, &value),
+                "credits" | "writer" => push_list(&mut nfo.writers, &value),
                 "actor/name" => {
                     if let Some(a) = current_actor.as_mut() {
                         a.name = value.trim().to_string();
@@ -399,5 +470,141 @@ mod tests {
         let broken = parse("<movie><title>Half</title><plot>never closed");
         assert_eq!(broken.title.as_deref(), Some("Half"));
         assert!(parse("just some release notes").is_empty());
+    }
+
+    /// Generous: with the caps each of these parses in milliseconds; the
+    /// 50 MB file took minutes without them.
+    const BOUND: std::time::Duration = std::time::Duration::from_secs(10);
+
+    #[test]
+    fn a_50_mb_file_stops_at_the_size_cap() {
+        let start = std::time::Instant::now();
+        let mut text = String::from("<movie><title>Big</title>");
+        while text.len() < (50 << 20) - 32 {
+            text.push_str("<genre>Drama</genre>");
+        }
+        text.push_str("</movie>");
+        let nfo = parse(&text);
+        assert_eq!(nfo.title.as_deref(), Some("Big"));
+        assert_eq!(nfo.genres, ["Drama"]);
+
+        // A field past MAX_BYTES is not read, whatever lies before it.
+        let mut text = String::from("<movie><title>Big</title><unknown>");
+        text.push_str(&"x".repeat(5 << 20));
+        text.push_str("</unknown><plot>Late</plot></movie>");
+        let nfo = parse(&text);
+        assert_eq!(nfo.title.as_deref(), Some("Big"));
+        assert!(nfo.plot.is_none(), "input past MAX_BYTES is not read");
+        assert!(
+            start.elapsed() < BOUND,
+            "parsing 50 MB took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn deep_nesting_stops_at_the_depth_cap() {
+        let start = std::time::Instant::now();
+        // The rest of the file is dropped once an element sits at MAX_DEPTH:
+        // the path is never joined for nesting deeper than a real NFO has.
+        let deep = format!(
+            "<movie>{}<title>After</title>{}</movie>",
+            "<a>".repeat(MAX_DEPTH),
+            "</a>".repeat(MAX_DEPTH)
+        );
+        let nfo = parse(&deep);
+        assert_eq!(nfo.kind, NfoKind::Movie);
+        assert!(
+            nfo.title.is_none(),
+            "an element at MAX_DEPTH ends the parse"
+        );
+        let shallow = parse("<movie><title>Shallow</title></movie>");
+        assert_eq!(shallow.title.as_deref(), Some("Shallow"));
+        // A million levels costs at most MAX_ELEMENTS elements with the
+        // element cap, and MAX_DEPTH names per join with the depth cap.
+        let huge = format!("<movie>{}</movie>", "<a>".repeat(1_000_000));
+        assert_eq!(parse(&huge).kind, NfoKind::Movie);
+        assert!(
+            start.elapsed() < BOUND,
+            "parsing deep nesting took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn repeated_tags_stop_at_the_element_and_list_caps() {
+        let mut text = String::from("<movie><title>Many</title>");
+        for i in 0..5000 {
+            text.push_str(&format!("<uniqueid type=\"p{i}\">{i}</uniqueid>"));
+        }
+        for _ in 0..3000 {
+            text.push_str("<actor><name>A</name></actor>");
+        }
+        for i in 0..500 {
+            text.push_str(&format!("<genre>G{i}</genre>"));
+        }
+        text.push_str("</movie>");
+        let nfo = parse(&text);
+        assert_eq!(nfo.ids.len(), MAX_IDS);
+        assert_eq!(nfo.actors.len(), MAX_CREDITS);
+        assert_eq!(nfo.genres.len(), MAX_GENRES);
+
+        // Past the element cap the rest of the file is dropped.
+        let long = format!(
+            "<movie><title>T</title><year>1999</year>{}<plot>late</plot></movie>",
+            "<genre>X</genre>".repeat(MAX_ELEMENTS)
+        );
+        let nfo = parse(&long);
+        assert_eq!((nfo.title.as_deref(), nfo.year), (Some("T"), Some(1999)));
+        assert!(nfo.plot.is_none(), "elements past the cap are not parsed");
+    }
+
+    #[test]
+    fn a_long_value_stops_at_the_value_cap() {
+        let plot = "a".repeat(200_000);
+        let nfo = parse(&format!("<movie><plot>{plot}</plot></movie>"));
+        assert_eq!(nfo.plot.as_deref().map(str::len), Some(MAX_VALUE));
+    }
+
+    #[test]
+    fn entity_references_are_bounded() {
+        let nfo = parse(
+            "<movie><plot>a &amp; b &#233; &#x1F600; &unknown; &#x110000; &#99999999999999999999;</plot></movie>",
+        );
+        assert_eq!(nfo.plot.as_deref(), Some("a & b é 😀"));
+        let mixed = parse(
+            "<!DOCTYPE movie [<!ENTITY x \"y\">]><!-- c --><movie><title><![CDATA[T]]></title><empty/></movie>",
+        );
+        assert_eq!(mixed.title.as_deref(), Some("T"));
+        for broken in [
+            "<movie><title>Half &am",
+            "<movie><plot><![CDATA[open",
+            "<movie><title>X</title",
+            "<movie><title>X</title></movie",
+            "<",
+            "</",
+            "&#x110000;",
+        ] {
+            let _ = parse(broken);
+        }
+    }
+
+    #[test]
+    fn invalid_utf8_is_read_lossily() {
+        let bytes = b"<movie><title>Caf\xe9</title><plot>x\xffy</plot></movie>";
+        let nfo = parse(&String::from_utf8_lossy(bytes));
+        assert_eq!(nfo.title.as_deref(), Some("Caf\u{fffd}"));
+    }
+
+    #[test]
+    fn the_size_cap_lands_on_a_character_boundary() {
+        let mut text = String::from("<movie><title>X</title>");
+        while text.len() <= MAX_BYTES + 8 {
+            text.push('é');
+        }
+        let cut = head(&text);
+        assert!(cut.len() <= MAX_BYTES);
+        assert!(text.is_char_boundary(cut.len()));
+        let _ = parse(&text);
     }
 }
