@@ -202,7 +202,48 @@ fn push_filters(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery) {
     }
 }
 
+/// The `ORDER BY` of a page. Every tie-breaker follows the sort's own
+/// direction, so one index (read forwards or backwards) serves both
+/// directions: `i.sort_title DESC, i.year ASC` would need a second index.
+/// The item id comes last, so pages never repeat or skip an item.
+fn order_by(q: &ItemQuery) -> String {
+    let dir = if q.descending { "DESC" } else { "ASC" };
+    match q.sort {
+        ItemSort::Title => format!("i.sort_title {dir}, i.year {dir}, i.id {dir}"),
+        ItemSort::Added => format!("i.added_at {dir}, i.id {dir}"),
+        ItemSort::Year => format!("i.year {dir}, i.sort_title {dir}, i.id {dir}"),
+        ItemSort::Rating => format!("i.rating {dir}, i.sort_title {dir}, i.id {dir}"),
+        ItemSort::Number => format!(
+            "i.season_number {dir}, COALESCE(i.disc_number, 1) {dir}, i.episode_number {dir}, i.track_number {dir}, i.sort_title {dir}, i.id {dir}"
+        ),
+        ItemSort::LastPlayed => format!("u.last_played_at {dir}, i.sort_title {dir}, i.id {dir}"),
+    }
+}
+
+/// The filters, sort, limit and offset of a page: the part shared by
+/// [`Database::list_items`] and [`Database::page_ids_query`].
+fn push_page(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery) {
+    push_filters(b, q);
+    b.push(" ORDER BY ").push(order_by(q));
+    b.push(" LIMIT ")
+        .push_bind(q.limit.unwrap_or(500).clamp(1, 5000));
+    b.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
+}
+
 impl Database {
+    /// The ids of a page, in order, without their summaries: the inner
+    /// query of `list_items`, so a test can check the plan.
+    #[cfg(test)]
+    pub(crate) fn page_ids_query(&self, q: &ItemQuery) -> QueryBuilder<Sqlite> {
+        let mut b = QueryBuilder::new(format!(
+            "SELECT i.id FROM media_items i
+             LEFT JOIN user_item_data u ON u.item_id = i.id AND u.user_id = {}",
+            self.user_id
+        ));
+        push_page(&mut b, q);
+        b
+    }
+
     pub async fn list_items(&self, q: &ItemQuery) -> DbResult<Vec<ItemSummary>> {
         // The page's ids are chosen first, from the bare table, and only
         // they get the summary's subqueries (posters, counts, progress).
@@ -213,35 +254,25 @@ impl Database {
               LEFT JOIN user_item_data u ON u.item_id = i.id AND u.user_id = {}",
             self.user_id
         ));
-        push_filters(&mut b, q);
-        let dir = if q.descending { "DESC" } else { "ASC" };
-        let order = match q.sort {
-            ItemSort::Title => format!("i.sort_title {dir}, i.year, i.id"),
-            ItemSort::Added => format!("i.added_at {dir}, i.id {dir}"),
-            ItemSort::Year => format!("i.year {dir}, i.sort_title, i.id"),
-            ItemSort::Rating => format!("i.rating {dir}, i.sort_title, i.id"),
-            ItemSort::Number => format!(
-                "i.season_number {dir}, COALESCE(i.disc_number, 1) {dir}, i.episode_number {dir}, i.track_number {dir}, i.sort_title, i.id"
-            ),
-            ItemSort::LastPlayed => format!("u.last_played_at {dir}, i.sort_title, i.id"),
-        };
-        b.push(" ORDER BY ").push(&order);
-        b.push(" LIMIT ")
-            .push_bind(q.limit.unwrap_or(500).clamp(1, 5000));
-        b.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
-        b.push(") ORDER BY ").push(order);
+        push_page(&mut b, q);
+        b.push(") ORDER BY ").push(order_by(q));
         Ok(b.build_query_as().fetch_all(&self.pool).await?)
     }
 
     /// How many items [`Database::list_items`] would list without its
     /// limit and offset, so a page of them can say how many there are.
-    pub async fn count_items(&self, q: &ItemQuery) -> DbResult<i64> {
-        let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+    pub(crate) fn count_query(&self, q: &ItemQuery) -> QueryBuilder<Sqlite> {
+        let mut b = QueryBuilder::new(format!(
             "SELECT COUNT(*) FROM media_items i
              LEFT JOIN user_item_data u ON u.item_id = i.id AND u.user_id = {}",
             self.user_id
         ));
         push_filters(&mut b, q);
+        b
+    }
+
+    pub async fn count_items(&self, q: &ItemQuery) -> DbResult<i64> {
+        let mut b = self.count_query(q);
         Ok(b.build_query_scalar().fetch_one(&self.pool).await?)
     }
 
