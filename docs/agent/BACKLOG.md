@@ -57,6 +57,22 @@ or the real internet.
   `only_sidecars_of_that_video_are_found`, `at_most_max_sidecars_are_read`,
   `at_most_max_subtitles_are_listed`, `a_name_that_is_not_utf8_is_read_lossily` (Unix) and
   `a_path_without_a_name_finds_nothing`. TD-22 records the accepted names and the limits.
+- [ ] WebDAV listings (`crates/kinora-network/src/dav.rs`): robustness tests for the `PROPFIND`
+  answer a server sends (a huge body, thousands of entries, deep nesting, entity references,
+  missing or odd `href`s, `href`s that point outside the folder asked for, invalid UTF-8). Cap the
+  body read and the number of entries, document the caps in `TECHNICAL_DECISIONS.md`, never panic.
+- [ ] DLNA (`crates/kinora-network/src/dlna.rs`): the same for SSDP answers and the DIDL-Lite XML a
+  media server returns (huge or truncated XML, thousands of items, missing `res` elements, URLs with
+  schemes other than http). Test with canned answers only, no network.
+- [ ] ffprobe output (`crates/kinora-media/src/probe.rs`): table-driven tests with hand-written JSON
+  for odd files (no streams, hundreds of streams, missing or negative durations, unknown codecs,
+  absurd frame rates such as `0/0`, attached pictures, non-UTF-8 tags). Never panic; cap the
+  number of streams kept and say so in a comment.
+- [ ] Provider answers (`crates/kinora-metadata/src/tmdb.rs`, `tvmaze.rs`, `musicbrainz.rs`): tests
+  against the existing local API mocks with answers that have missing fields, wrong types, empty
+  or huge arrays (10 000 cast members) and very long strings. Matching must not panic, must not
+  store more than a documented number of credits or genres, and must leave the item `unmatched`
+  (not `failed`) when an answer cannot be read.
 
 ## Database and large libraries
 
@@ -75,6 +91,18 @@ or the real internet.
 - [ ] Search: matching that ignores diacritics and case for Swedish and other Latin letters
   (`Amélie` found by `amelie`, `Ålder` by `alder`), with tests, without slowing the 50 000-item
   test down. Document the behaviour in the user guide.
+- [ ] Keyset pagination for library grids (TD-19 "Not done yet"): deep pages continue after the
+  last sort key and id instead of using `OFFSET`. Extend `crates/kinora-db/tests/large_library.rs`
+  to show that every film is listed exactly once for each sort and that the last page of 50 000 is
+  not slower than the first by more than a documented factor. Keep `OFFSET` working for callers
+  that still use it.
+- [ ] Search results in pages: global search (`crates/kinora-db/src/search.rs`) returns a page and a
+  total count per kind instead of one capped list, and the search page shows "Show more" per kind.
+  Tests in `kinora-db` (counts, no duplicates across pages) and a Vitest test with the mock backend.
+- [ ] Library folders with symbolic links (`crates/kinora-library/src/scan.rs`, which follows links):
+  tests on Unix with a link loop, a link to a parent folder, a link to a file outside the library and
+  a dangling link. A scan must finish, list each file once and report the skipped links; document
+  the behaviour in the user guide. Skip the test on Windows.
 
 ## Metadata
 
@@ -103,3 +131,19 @@ or the real internet.
 - [ ] Dates and durations in the interface: unit tests for `src/lib/format.ts` in both languages
   (English and Swedish) for edge cases (0 s, over 24 h, negative or NaN input, far-future dates),
   and fixes for what they find.
+- [ ] Watch history export (`src-tauri/src/commands/app.rs`): unit tests for the CSV (titles with
+  commas, quotes, newlines and leading `=`, `+`, `-` or `@`, which spreadsheets run as formulas and
+  must be written so they are not) and for the JSON (a round trip through `serde_json`). Fix what
+  the tests find and note the CSV rules in the user guide.
+- [ ] Settings page and user guide in step: a Vitest test that lists the tabs of
+  `src/pages/Settings.tsx` and fails when `docs/USER_GUIDE.md` has no section for one of them; add
+  the missing sections.
+- [ ] Keyboard shortcuts: a Vitest test that the list shown under Settings → Shortcuts and the keys
+  the app actually handles are the same set (read both from their source, not from a copy), and fixes
+  for any difference.
+- [ ] Smart list rules: tests that the backend refuses invalid rules (unknown fields, a year range
+  that is reversed or absurdly wide, an empty rule set, a limit above the cap) with a clear message
+  in both languages, and that the editor in the interface shows it.
+- [ ] Playlist export (`crates/kinora-core/src/m3u.rs`): tests that titles and paths with newlines,
+  commas, `#` at the start and non-ASCII characters are written so that importing the file again
+  gives the same entries; fix what the round trip shows is lost.
