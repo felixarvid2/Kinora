@@ -16,8 +16,8 @@ other computers. No account, no subscription, no cloud.
 > [!NOTE]
 > **Early development.** Kinora runs and is tested on Linux. On Windows and macOS it is built and
 > its tests run in CI, but the app itself has not been run there yet. Nothing below is listed as
-> working unless a test or a run of the real app showed it working; [ROADMAP.md](ROADMAP.md) says
-> how each part was checked.
+> working unless a test or a run of the real app showed it working:
+> [docs/FEATURES.md](docs/FEATURES.md) lists every feature and how it was checked.
 
 ## Features
 
@@ -122,7 +122,8 @@ Kinora never changes your media files. Its own data is in `~/.local/share/kinora
 | Read | For |
 | --- | --- |
 | [User guide](docs/USER_GUIDE.md) | Using Kinora: libraries, playback, shares, the server, plugins, backups |
-| [Roadmap](ROADMAP.md) | What is done, how it was tested, and what comes next |
+| [Features](docs/FEATURES.md) | Every feature in detail, and how each one was tested |
+| [Roadmap](ROADMAP.md) | What is done and what comes next |
 | [Architecture](ARCHITECTURE.md) | Crates, subsystems and data flow |
 | [Technical decisions](TECHNICAL_DECISIONS.md) | Why each choice was made, and the alternatives |
 | [Database schema](DATABASE_SCHEMA.md) | Every table and why it exists |
