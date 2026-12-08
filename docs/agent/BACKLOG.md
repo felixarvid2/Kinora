@@ -73,9 +73,22 @@ or the real internet.
   outside-folder `href`s, invalid UTF-8, and an over-size answer with `Content-Length` and
   chunked against a loopback server);
   TD-23 records the rules and the caps.
-- [ ] DLNA (`crates/kinora-network/src/dlna.rs`): the same for SSDP answers and the DIDL-Lite XML a
+- [x] DLNA (`crates/kinora-network/src/dlna.rs`): the same for SSDP answers and the DIDL-Lite XML a
   media server returns (huge or truncated XML, thousands of items, missing `res` elements, URLs with
   schemes other than http). Test with canned answers only, no network.
+  Done: `parse_xml` reads at most 8 MiB, 50 000 elements, 32 levels of nesting and 32 attributes per
+  element, and keeps at most 10 000 entries; past a cap the answer is cut as if truncated, so what
+  was read is kept, and it is linear and never panics (invalid UTF-8 is read lossily). Titles keep an
+  entity or character reference it cannot resolve (`&bogus;`, `&#0;`); a `size`, `childCount` or
+  duration that is negative or too large is ignored instead of overflowing (`9223372036854775807:00:00`
+  used to panic the debug build). SSDP answers with bare `\n` line ends are read, and the 2 048-byte
+  receive buffer still cuts longer ones. Sixteen new unit tests (a huge listing and description, more
+  than 10 000 entries and 50 000 elements, more than 32 attributes, 100 000 levels of nesting,
+  truncated XML, missing `res`, `ftp:`/`file:`/`smb:`/`rtsp:`/`javascript:`/`data:` URLs, entities,
+  invalid UTF-8, huge and odd discovery answers, bare `\n`, negative and huge durations): the seven
+  that target a cap or the bare line feed fail with it removed (checked here), and the six with huge
+  input finish within 2 s. TD-24 records the rules and the caps. The minidlna test (`tests/dlna.rs`) is
+  unchanged and was not run here (`KINORA_TEST_DLNA` is not set).
 - [ ] ffprobe output (`crates/kinora-media/src/probe.rs`): table-driven tests with hand-written JSON
   for odd files (no streams, hundreds of streams, missing or negative durations, unknown codecs,
   absurd frame rates such as `0/0`, attached pictures, non-UTF-8 tags). Never panic; cap the
