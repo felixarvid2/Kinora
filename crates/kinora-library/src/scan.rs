@@ -558,4 +558,34 @@ mod tests {
         assert!(is_sample(Path::new("/m/Film/film-sample.mkv")));
         assert!(!is_sample(Path::new("/m/Film/Samples of Life (2001).mkv")));
     }
+
+    #[test]
+    fn cover_art_is_not_the_main_video_stream() {
+        // A cover stored as a `video` stream must not supply the file's
+        // resolution, or a 600 × 900 JPEG would decide the filters for a
+        // 1080p film.
+        let json = r#"{"streams":[
+            {"index":0,"codec_type":"video","codec_name":"mjpeg","width":600,
+             "height":900,"disposition":{"attached_pic":1}},
+            {"index":1,"codec_type":"video","codec_name":"h264","width":1920,
+             "height":1080,"disposition":{"default":1}}
+        ]}"#;
+        let probe = kinora_media::probe::parse(json.as_bytes()).unwrap();
+        let folder = LibraryFolder {
+            id: 1,
+            library_id: 1,
+            path: "/m/Film".into(),
+            last_scanned_at: None,
+        };
+        let f = Found {
+            path: PathBuf::from("/m/Film/Film.2020.mkv"),
+            size: 1,
+            mtime: 0,
+        };
+        let record = file_record(&folder, &f, Some(&probe), Vec::new());
+        assert_eq!((record.width, record.height), (Some(1920), Some(1080)));
+        assert_eq!(record.streams.len(), 2);
+        assert_eq!(record.streams[0].kind, "attachment");
+        assert_eq!(record.streams[1].kind, "video");
+    }
 }
