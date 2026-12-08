@@ -4,10 +4,12 @@
 //! plays directly, so no proxy and no credentials are involved.
 //!
 //! Everything a device on the network sends is untrusted: answers are read
-//! with size limits and timeouts, and Kinora only talks to the address the
-//! answer came from. A discovery answer whose description URL points at
-//! another host and a control URL on another host are refused; file URLs
-//! must be on the server's host or on a private (local network) address.
+//! with size limits and timeouts, their XML within the caps below (so a
+//! hostile description or listing cannot make discovery slow or hold more
+//! memory than that), and Kinora only talks to the address the answer came
+//! from. A discovery answer whose description URL points at another host
+//! and a control URL on another host are refused; file URLs must be on the
+//! server's host or on a private (local network) address.
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -25,13 +27,40 @@ use crate::{NetworkError, Result};
 const SSDP_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(239, 255, 255, 250)), 1900);
 const MEDIA_SERVER: &str = "urn:schemas-upnp-org:device:MediaServer:1";
 const CONTENT_DIRECTORY: &str = "urn:schemas-upnp-org:service:ContentDirectory:1";
-/// Largest device description or Browse answer read.
+/// Largest device description or Browse answer read, and the most of one
+/// that is parsed.
 const MAX_BODY: usize = 8 << 20;
 /// Most servers kept from one search.
 const MAX_SERVERS: usize = 64;
 /// Most entries read from one container.
 const MAX_ENTRIES: usize = 10_000;
+/// Most XML elements kept from one description or listing. An entry takes
+/// four (`item`, `title`, `class`, `res`), so a full [`MAX_ENTRIES`] page
+/// fits; an element past this is not built, which keeps a file of tiny
+/// elements from costing more memory than that.
+const MAX_ELEMENTS: usize = 50_000;
+/// Deepest XML nesting kept. A description nests four levels (`root`,
+/// `device`, `serviceList`, `service`) and an entry three; deeper input is
+/// cut, so the tree walk never recurses further either.
+const MAX_DEPTH: usize = 32;
+/// Most attributes kept on one element (`res` has eleven, an `item` four).
+const MAX_ATTRS: usize = 32;
 const PAGE: usize = 200;
+
+/// The first [`MAX_BODY`] bytes of `text`, cut on a character boundary.
+fn head(text: &str) -> &str {
+    if text.len() <= MAX_BODY {
+        return text;
+    }
+    text.get(..MAX_BODY).unwrap_or_else(|| {
+        let mut end = MAX_BODY;
+        // At most three continuation bytes, so the loop always terminates.
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        &text[..end]
+    })
+}
 
 /// A media server on the network.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -73,11 +102,13 @@ impl DlnaEntry {
 // ---------------------------------------------------------------- discovery
 
 /// The `LOCATION` of an SSDP answer, when it is an `http://` URL on the
-/// host that sent the answer.
+/// host that sent the answer. Both `\r\n` and a bare `\n` end a line; some
+/// servers send the latter. A datagram is cut at the receiver's buffer, so
+/// an answer too large to arrive whole names no location.
 fn answer_location(datagram: &[u8], from: IpAddr) -> Option<String> {
     let text = std::str::from_utf8(datagram).ok()?;
-    let mut lines = text.split("\r\n");
-    let status = lines.next()?;
+    let mut lines = text.split('\n').map(|l| l.trim_end_matches('\r'));
+    let status = lines.next()?.trim();
     if !status.starts_with("HTTP/1.1 200") && !status.starts_with("NOTIFY ") {
         return None;
     }
@@ -169,26 +200,31 @@ impl Node {
     }
 }
 
-fn entity(name: &[u8]) -> &'static str {
-    match name {
-        b"amp" => "&",
-        b"lt" => "<",
-        b"gt" => ">",
-        b"quot" => "\"",
-        b"apos" => "'",
-        _ => "",
-    }
+/// The name of a predefined entity.
+fn entity(name: &[u8]) -> Option<char> {
+    Some(match name {
+        b"amp" => '&',
+        b"lt" => '<',
+        b"gt" => '>',
+        b"quot" => '"',
+        b"apos" => '\'',
+        _ => return None,
+    })
 }
 
+/// Parse XML within the caps above. Input past a cap is cut, as a truncated
+/// answer is, so what was read is kept. Text that is not XML is only a text
+/// node, so it fails at the caller that needs an element and nowhere here.
 fn parse_xml(xml: &str) -> Result<Node> {
     let bad = |e: String| NetworkError::Unreachable(format!("the server sent invalid XML: {e}"));
-    let mut reader = Reader::from_str(xml);
+    let mut reader = Reader::from_str(head(xml));
     let mut stack = vec![Node::default()];
     let open = |e: &quick_xml::events::BytesStart| Node {
         name: String::from_utf8_lossy(e.local_name().as_ref()).into_owned(),
         attrs: e
             .attributes()
             .flatten()
+            .take(MAX_ATTRS)
             .map(|a| {
                 (
                     String::from_utf8_lossy(a.key.local_name().as_ref()).into_owned(),
@@ -200,15 +236,21 @@ fn parse_xml(xml: &str) -> Result<Node> {
             .collect(),
         ..Node::default()
     };
+    let mut elements = 0;
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
-                if stack.len() > 64 {
-                    return Err(bad("nested too deeply".into()));
+                if elements >= MAX_ELEMENTS || stack.len() > MAX_DEPTH {
+                    break;
                 }
+                elements += 1;
                 stack.push(open(&e));
             }
             Ok(Event::Empty(e)) => {
+                if elements >= MAX_ELEMENTS {
+                    break;
+                }
+                elements += 1;
                 let node = open(&e);
                 stack.last_mut().expect("root").children.push(node);
             }
@@ -228,12 +270,19 @@ fn parse_xml(xml: &str) -> Result<Node> {
             }
             Ok(Event::GeneralRef(r)) => {
                 let top = stack.last_mut().expect("root");
-                if r.is_char_ref() {
-                    if let Ok(Some(c)) = r.resolve_char_ref() {
-                        top.text.push(c);
-                    }
+                let resolved = if r.is_char_ref() {
+                    r.resolve_char_ref().ok().flatten()
                 } else {
-                    top.text.push_str(entity(r.as_ref()));
+                    entity(r.as_ref())
+                };
+                match resolved {
+                    Some(c) => top.text.push(c),
+                    // An invalid or unknown reference stays as written.
+                    None => {
+                        top.text.push('&');
+                        top.text.push_str(&String::from_utf8_lossy(&r));
+                        top.text.push(';');
+                    }
                 }
             }
             Ok(Event::Eof) => break,
@@ -332,7 +381,8 @@ pub(crate) fn parse_description(location: &str, xml: &str) -> Result<DlnaServer>
 
 // ---------------------------------------------------------------- browse
 
-/// `H:MM:SS(.fff)` as milliseconds.
+/// `H:MM:SS(.fff)` as milliseconds. A duration that is negative or too
+/// large to hold is not one.
 fn parse_duration(d: &str) -> Option<i64> {
     let mut parts = d.trim().split(':');
     let (h, m, s) = (parts.next()?, parts.next()?, parts.next()?);
@@ -342,8 +392,12 @@ fn parse_duration(d: &str) -> Option<i64> {
     let h: i64 = h.trim_start_matches('+').parse().ok()?;
     let m: i64 = m.parse().ok()?;
     let s: f64 = s.split('/').next()?.parse().ok()?;
-    (m < 60 && (0.0..61.0).contains(&s))
-        .then(|| h * 3_600_000 + m * 60_000 + (s * 1000.0).round() as i64)
+    if h < 0 || !(0..60).contains(&m) || !(0.0..61.0).contains(&s) {
+        return None;
+    }
+    h.checked_mul(3_600_000)?
+        .checked_add(m * 60_000)?
+        .checked_add((s * 1000.0).round() as i64)
 }
 
 fn kind_of(class: &str) -> Option<&'static str> {
@@ -359,8 +413,8 @@ fn kind_of(class: &str) -> Option<&'static str> {
     }
 }
 
-/// Parse DIDL-Lite. File URLs neither on `server`'s host nor on a local
-/// address are dropped.
+/// Parse DIDL-Lite, keeping at most [`MAX_ENTRIES`]. File URLs neither on
+/// `server`'s host nor on a local address are dropped.
 pub(crate) fn parse_didl(xml: &str, server: &Url) -> Result<Vec<DlnaEntry>> {
     let root = parse_xml(xml)?;
     let Some(didl) = root.child("DIDL-Lite") else {
@@ -370,6 +424,9 @@ pub(crate) fn parse_didl(xml: &str, server: &Url) -> Result<Vec<DlnaEntry>> {
     };
     let mut out = Vec::new();
     for n in &didl.children {
+        if out.len() >= MAX_ENTRIES {
+            break;
+        }
         let is_dir = match n.name.as_str() {
             "container" => true,
             "item" => false,
@@ -690,7 +747,277 @@ mod tests {
     fn durations() {
         assert_eq!(parse_duration("1:02:03.5"), Some(3_723_500));
         assert_eq!(parse_duration("0:00:10"), Some(10_000));
+        assert_eq!(parse_duration("10:00:00"), Some(36_000_000));
         assert_eq!(parse_duration("0:61:00"), None);
         assert_eq!(parse_duration("nonsense"), None);
+        // A negative or unreadably large duration does not overflow.
+        assert_eq!(parse_duration("-1:00:00"), None);
+        assert_eq!(parse_duration("1:-5:10"), None);
+        assert_eq!(parse_duration("9223372036854775807:00:00"), None);
+        assert_eq!(parse_duration("0:00:inf"), None);
+        assert_eq!(parse_duration("0:00:nan"), None);
+    }
+
+    fn server() -> Url {
+        Url::parse("http://10.0.0.2:8200/ctl/ContentDir").unwrap()
+    }
+
+    #[test]
+    fn discovery_answers_with_bare_line_feeds_are_read() {
+        let from: IpAddr = "192.168.1.5".parse().unwrap();
+        let lf = b"HTTP/1.1 200 OK\nST: urn:schemas-upnp-org:device:MediaServer:1\nLocation: http://192.168.1.5:8200/d.xml\n\n";
+        assert_eq!(
+            answer_location(lf, from).as_deref(),
+            Some("http://192.168.1.5:8200/d.xml")
+        );
+    }
+
+    #[test]
+    fn a_huge_discovery_answer_is_read_in_bounded_time() {
+        let from: IpAddr = "192.168.1.5".parse().unwrap();
+        let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
+        for i in 0..100_000 {
+            answer.extend_from_slice(format!("X-Header-{i}: value\r\n").as_bytes());
+        }
+        answer.extend_from_slice(b"LOCATION: http://192.168.1.5:8200/d.xml\r\n\r\n");
+        let started = std::time::Instant::now();
+        assert_eq!(
+            answer_location(&answer, from).as_deref(),
+            Some("http://192.168.1.5:8200/d.xml")
+        );
+        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+    }
+
+    #[test]
+    fn odd_discovery_answers_are_ignored() {
+        let from: IpAddr = "192.168.1.5".parse().unwrap();
+        for answer in [
+            &b"HTTP/1.1 404 Not Found\r\nLOCATION: http://192.168.1.5/x\r\n\r\n"[..],
+            b"HTTP/1.1 200 OK\r\nLOCATION: https://192.168.1.5/x\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nLOCATION: file:///etc/passwd\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nLOCATION: http:///x\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nLOCATION http://192.168.1.5/x\r\n\r\n",
+            b"HTTP/1.1 200 OK",
+            b"\xff\xfe\x00garbage",
+            b"",
+        ] {
+            assert_eq!(answer_location(answer, from), None, "{answer:?}");
+        }
+        // Thousands of answers in one datagram: the first location counts.
+        let mut many = b"HTTP/1.1 200 OK\r\n".to_vec();
+        for _ in 0..10_000 {
+            many.extend_from_slice(b"LOCATION: http://192.168.1.5:1/x\r\n");
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(
+            answer_location(&many, from).as_deref(),
+            Some("http://192.168.1.5:1/x")
+        );
+        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+    }
+
+    #[test]
+    fn a_huge_listing_is_cut_at_max_body() {
+        let mut xml = String::from(
+            r#"<DIDL-Lite><item id="first"><dc:title>First</dc:title><upnp:class>object.item.videoItem</upnp:class></item><x>"#,
+        );
+        xml.push_str(&"a".repeat(MAX_BODY));
+        xml.push_str(r#"</x><item id="last"><dc:title>Last</dc:title></item></DIDL-Lite>"#);
+        let started = std::time::Instant::now();
+        let e = parse_didl(&xml, &server()).unwrap();
+        assert_eq!(
+            e.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+            ["First"],
+            "an entry past the body cap is not read"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+    }
+
+    #[test]
+    fn more_than_max_entries_are_not_kept() {
+        let mut xml = String::from("<DIDL-Lite>");
+        for i in 0..(MAX_ENTRIES + 100) {
+            xml.push_str(&format!(
+                r#"<item id="{i}"><dc:title>{i}</dc:title><upnp:class>object.item.videoItem</upnp:class></item>"#
+            ));
+        }
+        xml.push_str("</DIDL-Lite>");
+        let started = std::time::Instant::now();
+        let e = parse_didl(&xml, &server()).unwrap();
+        assert_eq!(e.len(), MAX_ENTRIES);
+        assert_eq!(
+            (e[0].title.as_str(), e[MAX_ENTRIES - 1].title.as_str()),
+            ("0", "9999")
+        );
+        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+    }
+
+    #[test]
+    fn more_than_max_elements_are_not_read() {
+        let mut xml = String::from("<DIDL-Lite>");
+        xml.push_str(&"<a/>".repeat(MAX_ELEMENTS));
+        xml.push_str(r#"<item id="x"><dc:title>Hidden</dc:title></item></DIDL-Lite>"#);
+        let started = std::time::Instant::now();
+        let e = parse_didl(&xml, &server()).unwrap();
+        assert!(e.is_empty(), "an entry past the element cap is not read");
+        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+    }
+
+    #[test]
+    fn more_than_max_attributes_are_not_kept() {
+        let mut xml = String::from("<DIDL-Lite><item");
+        for i in 0..MAX_ATTRS {
+            xml.push_str(&format!(" a{i}=\"{i}\""));
+        }
+        xml.push_str(r#" id="late"><dc:title>Late</dc:title></item></DIDL-Lite>"#);
+        assert!(
+            parse_didl(&xml, &server()).unwrap().is_empty(),
+            "an id past the attribute cap is not read"
+        );
+    }
+
+    #[test]
+    fn deep_nesting_does_not_panic() {
+        let mut xml = String::from("<root>");
+        xml.push_str(&"<device>".repeat(100_000));
+        xml.push_str(
+            "<serviceList><service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>/ctl</controlURL></service></serviceList>",
+        );
+        xml.push_str(&"</device>".repeat(100_000));
+        xml.push_str("</root>");
+        let started = std::time::Instant::now();
+        // The walk over devices recurses, so without the depth cap this tree
+        // would overflow the stack.
+        let r = parse_description("http://10.0.0.2:8200/d.xml", &xml);
+        assert!(
+            matches!(r, Err(NetworkError::NotFound(_))),
+            "a service nested deeper than the cap is not read: {r:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+    }
+
+    #[test]
+    fn a_truncated_listing_keeps_what_was_read() {
+        let xml = r#"<DIDL-Lite><item id="1"><dc:title>Half</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:video/mp4:*">http://10.0.0.2:8200/a.mp4</res>"#;
+        let e = parse_didl(xml, &server()).unwrap();
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].title, "Half");
+        assert_eq!(e[0].url.as_deref(), Some("http://10.0.0.2:8200/a.mp4"));
+        assert!(e[0].playable());
+    }
+
+    #[test]
+    fn a_huge_description_is_cut_at_max_body() {
+        let mut xml = String::from("<root><device><friendlyName>Huge</friendlyName><x>");
+        xml.push_str(&"a".repeat(MAX_BODY));
+        xml.push_str(r#"</x><serviceList><service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>/ctl</controlURL></service></serviceList></device></root>"#);
+        let started = std::time::Instant::now();
+        let r = parse_description("http://10.0.0.2:8200/d.xml", &xml);
+        assert!(
+            matches!(r, Err(NetworkError::NotFound(_))),
+            "a service past the body cap is not read: {r:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+    }
+
+    #[test]
+    fn a_truncated_description_is_not_a_server() {
+        for xml in [
+            "<root><device><friendlyName>Half</friendlyName>",
+            "<root><device><serviceList><service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType>",
+        ] {
+            assert!(
+                matches!(
+                    parse_description("http://10.0.0.2:8200/d.xml", xml),
+                    Err(NetworkError::NotFound(_))
+                ),
+                "{xml:?}"
+            );
+        }
+        assert!(
+            parse_description("http://10.0.0.2:8200/d.xml", "not XML at all").is_err(),
+            "a body that is not a device description"
+        );
+    }
+
+    #[test]
+    fn a_truncated_browse_answer_is_not_a_listing() {
+        let xml = "<s:Envelope><s:Body><u:Browse";
+        assert!(matches!(
+            parse_browse_response(xml),
+            Err(NetworkError::Unreachable(_))
+        ));
+    }
+
+    #[test]
+    fn items_without_a_res_element_are_not_playable() {
+        let xml = r#"<DIDL-Lite>
+<item id="1"><dc:title>No file</dc:title><upnp:class>object.item.videoItem</upnp:class></item>
+<item id="2"><dc:title>Empty res</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:video/mp4:*"></res></item>
+<item id="3"><dc:title>Odd protocol</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="rtsp-rtp-udp:*:video/mpeg:*">http://10.0.0.2:8200/b.mpg</res></item>
+</DIDL-Lite>"#;
+        let e = parse_didl(xml, &server()).unwrap();
+        assert_eq!(e.len(), 3);
+        for entry in &e {
+            assert!(entry.url.is_none() && !entry.playable(), "{entry:?}");
+            assert_eq!(entry.kind, Some("video"));
+        }
+    }
+
+    #[test]
+    fn file_urls_with_other_schemes_are_dropped() {
+        let mut xml = String::from("<DIDL-Lite>");
+        for url in [
+            "ftp://10.0.0.2/a.mkv",
+            "file:///etc/passwd",
+            "smb://10.0.0.2/share/a.mkv",
+            "rtsp://10.0.0.2/a.mkv",
+            "javascript:alert(1)",
+            "data:video/mp4;base64,AAAA",
+        ] {
+            xml.push_str(&format!(
+                r#"<item id="{url}"><dc:title>Other</dc:title><upnp:class>object.item.videoItem</upnp:class><res>{url}</res></item>"#
+            ));
+        }
+        xml.push_str(
+            r#"<item id="ok"><dc:title>HTTP</dc:title><upnp:class>object.item.videoItem</upnp:class><res>https://10.0.0.2:8200/a.mkv</res></item></DIDL-Lite>"#,
+        );
+        let e = parse_didl(&xml, &server()).unwrap();
+        assert_eq!(e.len(), 7);
+        assert!(
+            e[..6].iter().all(|x| x.url.is_none() && !x.playable()),
+            "{e:?}"
+        );
+        assert_eq!(e[6].url.as_deref(), Some("https://10.0.0.2:8200/a.mkv"));
+    }
+
+    #[test]
+    fn entity_references_in_titles() {
+        let xml = r#"<DIDL-Lite>
+<item id="1"><dc:title>Tom &amp; Jerry&#32;II</dc:title></item>
+<item id="2"><dc:title>A&bogus;B</dc:title></item>
+<item id="3"><dc:title>a&#0;b</dc:title></item>
+<item id="4"><dc:title>Rock &lt; Roll &apos;n&apos; &quot;Roll&quot;</dc:title></item>
+</DIDL-Lite>"#;
+        let e = parse_didl(xml, &server()).unwrap();
+        assert_eq!(
+            e.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+            [
+                "Tom & Jerry II",
+                "A&bogus;B",
+                "a&#0;b",
+                "Rock < Roll 'n' \"Roll\""
+            ]
+        );
+    }
+
+    #[test]
+    fn a_title_that_is_not_utf8_is_read_lossily() {
+        let mut xml = b"<DIDL-Lite><item id=\"1\"><dc:title>Harbour".to_vec();
+        xml.push(0xff);
+        xml.extend_from_slice(b"Lights</dc:title></item></DIDL-Lite>");
+        let e = parse_didl(&String::from_utf8_lossy(&xml), &server()).unwrap();
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].title, "Harbour\u{fffd}Lights");
     }
 }

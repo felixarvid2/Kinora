@@ -177,7 +177,7 @@ Network shares do not deliver reliable change notifications, so folders on them 
 - **Resume keys.** History and resume points use the file's canonical `smb://host[:port]/share/path` address, not the proxy URL, whose port and token change on every start. `kinora-playback` takes the proxy URL as a separate `stream_url`, and its events keep reporting the address. An `smb://` address outside every saved location is passed to mpv unchanged (it plays only if mpv's FFmpeg has SMB support).
 - **Libraries on shares.** A library folder may be an `smb://` address inside a saved location. The scanner reads it through the `RemoteFs` trait (`kinora-core`), implemented by `NetworkFs` in `kinora-network`: listings over SMB or WebDAV, ffprobe and ffmpeg (thumbnails) through the proxy. Media files stay on the share and are stored by address. NFO files (up to 4 MB), images and subtitles (up to 40 MB) beside them are copied to `cache/network/<folder id>/`, keeping their modification times, and copied again only when size or time change; files gone from the share leave the mirror. The NFO and artwork code then reads the mirror like a local folder, and mpv loads subtitles from it. When a share cannot be read (offline, wrong password, location removed), the scan marks its files missing and keeps items, metadata, watch state and the mirror, as for an unplugged disk.
 - **WebDAV** uses the same pieces: `DavPool` lists folders with `PROPFIND` (Depth 1) and reads with ranged `GET` through `reqwest`, the proxy serves its files like SMB ones, and `NetworkFs` implements `RemoteFs` for both kinds, so libraries, mirrors and offline handling are shared. Addresses are kept unencoded (`https://nas/dav/Movies/Heat (1995)/Heat.mkv`) and encoded per request; addresses with credentials in them are refused. Only HTTP Basic authentication is supported (Digest is not), so `https://` is recommended; plain `http://` sends the password readable to anyone on the network. Redirects are not followed, so the password is never sent to another host. An `http(s)://` address outside every saved WebDAV location is handed to mpv unchanged, as before. A `PROPFIND` answer is untrusted: an answer over 8 MiB is refused, at most 10 001 responses are kept and only the direct children of the requested folder are listed ([TD-23](#td-23-webdav-listings)). Tested against WsgiDAV (`scripts/webdav-test-server.sh`, `crates/kinora-network/tests/webdav.rs`, run when `KINORA_TEST_DAV` is set) and in the real-app test; not yet against Nextcloud, Apache `mod_dav` or a NAS.
-- **DLNA/UPnP** (`kinora-network::dlna`): the Network page searches for media servers with an SSDP `M-SEARCH` (multicast TTL 2, so it stays on the local network) the first time it opens in a run and when asked; servers found are kept in memory only. Folders are listed with ContentDirectory `Browse` (paged, at most 10 000 entries per folder) and files play by their HTTP URLs directly in mpv, with the server's title given to mpv (`LoadOptions.title`, mpv's `force-media-title`) so the player, history and Recent streams show it instead of `25.mkv`. Resume and history use the file URL, so they are lost if the server renumbers its files (minidlna keeps numbers while its database is kept). Everything a device on the network sends is treated as untrusted: answers are size-limited and time-limited, a discovery answer is used only if its description URL is on the address that answered, the control URL must be on the description's host, and file URLs must be on that host or on a private (local network) address; redirects are not followed and the system proxy is bypassed for these requests. DLNA folders are not offered as library folders: they are the server's own views (by folder, by genre, by date) without file names, NFO files or artwork beside the media, so the scanner's rules do not apply; for a library, use the same NAS over SMB or WebDAV. Tested against minidlna 1.3 (`scripts/dlna-test-server.sh`, `crates/kinora-network/tests/dlna.rs`, run when `KINORA_TEST_DLNA` is set) and in the real-app test; not yet against Gerbera, Plex, Jellyfin or a NAS's own server.
+- **DLNA/UPnP** (`kinora-network::dlna`): the Network page searches for media servers with an SSDP `M-SEARCH` (multicast TTL 2, so it stays on the local network) the first time it opens in a run and when asked; servers found are kept in memory only. Folders are listed with ContentDirectory `Browse` (paged, at most 10 000 entries per folder) and files play by their HTTP URLs directly in mpv, with the server's title given to mpv (`LoadOptions.title`, mpv's `force-media-title`) so the player, history and Recent streams show it instead of `25.mkv`. Resume and history use the file URL, so they are lost if the server renumbers its files (minidlna keeps numbers while its database is kept). Everything a device on the network sends is treated as untrusted: answers are size-limited and time-limited, their XML is parsed within fixed caps ([TD-24](#td-24-dlna-answers)), a discovery answer is used only if its description URL is on the address that answered, the control URL must be on the description's host, and file URLs must be on that host or on a private (local network) address; redirects are not followed and the system proxy is bypassed for these requests. DLNA folders are not offered as library folders: they are the server's own views (by folder, by genre, by date) without file names, NFO files or artwork beside the media, so the scanner's rules do not apply; for a library, use the same NAS over SMB or WebDAV. Tested against minidlna 1.3 (`scripts/dlna-test-server.sh`, `crates/kinora-network/tests/dlna.rs`, run when `KINORA_TEST_DLNA` is set) and in the real-app test; not yet against Gerbera, Plex, Jellyfin or a NAS's own server.
 
 ## TD-13 Plugins (phase 7, first part built)
 
@@ -370,3 +370,62 @@ huge-body, response-cap and nesting tests have a 2 s bound. The real WsgiDAV tes
 
 **Revisit if** a library folder needs more than 10 000 children listed at once (then page the
 listing instead of cutting it), or a server sends answers over 8 MiB with fewer entries.
+
+## TD-24 DLNA answers
+
+**Context.** An SSDP answer, a device description and a DIDL-Lite listing are written by a
+device on the network, and browsing goes by what they say. A media server can be old, broken
+or hostile, and its folders can hold tens of thousands of items.
+
+**Limits.** In `crates/kinora-network/src/dlna.rs`:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| Answer read (`MAX_BODY`) | 8 MiB | A description is a few kilobytes and a listing of 10 000 items a few megabytes; an answer past this is refused with `Unreachable` as it is read, so a 2 GB answer is never held in memory. The HTTP client's own 60 s timeout still applies. |
+| Parser input (`MAX_BODY`) | 8 MiB | `parse_xml` cuts its input, so a caller (and a canned test) that passes a larger body cannot make the parser slower than one pass over 8 MiB. |
+| Elements kept (`MAX_ELEMENTS`) | 50 000 | An entry takes four (`item`, `title`, `class`, `res`), so a full `MAX_ENTRIES` page fits. A file of tiny elements is cut there instead of growing the tree without end. |
+| Nesting (`MAX_DEPTH`) | 32 | A description nests four levels and an entry three. The tree walk recurses, so a deeper tree is cut rather than overflowed. |
+| Attributes kept (`MAX_ATTRS`) | 32 | A `res` element has eleven and an `item` four; the rest of a hostile element's attributes are dropped. |
+| Entries kept (`MAX_ENTRIES`) | 10 000 | One folder is listed in full for the app; an answer with more is cut after the 10 000th entry, in document order. |
+| Servers found (`MAX_SERVERS`) | 64 | A search stops after the 64th distinct description URL, so a network that floods answers cannot grow the list. |
+
+**What is read.** Input past a cap is cut, like a truncated answer, so what was read is kept;
+the parser never panics (invalid UTF-8 is read lossily), and it is linear in the bytes it
+reads. An SSDP answer counts only when its first line is `HTTP/1.1 200` or `NOTIFY` and its
+`LOCATION` is an `http://` URL on the address that sent the answer; a name (`nas.local`),
+`https://`, another address or no `LOCATION` names nothing, and the first `LOCATION` counts.
+Lines end with `\r\n` or a bare `\n`. A datagram arrives cut at the 2 048-byte receive
+buffer, so a `LOCATION` past the first 2 048 bytes is lost.
+
+A DIDL-Lite `container` or `item` needs a non-empty `id`; its title (the `id` when there is
+none) is cut at 500 characters. A file must be an `http(s)` URL on the server's host or on a
+private (local network) address, with a `protocolInfo` that starts `http-get:` or none; an item
+without such a `res` is listed but not playable. A named or character reference is resolved
+(`&amp;`, `&#65;`), and an invalid or unknown one stays as written (`&#0;`, `&bogus;`). A
+description needs a `ContentDirectory` service whose `controlURL` is `http(s)` on the
+description's own host.
+
+**Tested.** Unit tests in `crates/kinora-network/src/dlna.rs`: a huge discovery answer and one
+with thousands of `LOCATION` lines (`a_huge_discovery_answer_is_read_in_bounded_time`), odd
+answers (`odd_discovery_answers_are_ignored`: a 404, `https://`, `file://`, no host, no colon,
+no headers, invalid UTF-8 and an empty datagram), answers with bare `\n`
+(`discovery_answers_with_bare_line_feeds_are_read`), a huge listing and a huge description
+(`a_huge_listing_is_cut_at_max_body`, `a_huge_description_is_cut_at_max_body`), more entries
+and more elements than the caps (`more_than_max_entries_are_not_kept`,
+`more_than_max_elements_are_not_read`), more attributes than the cap
+(`more_than_max_attributes_are_not_kept`), 100 000 levels of nesting
+(`deep_nesting_does_not_panic`), truncated XML (`a_truncated_listing_keeps_what_was_read`,
+`a_truncated_description_is_not_a_server`, `a_truncated_browse_answer_is_not_a_listing`),
+items without a `res` (`items_without_a_res_element_are_not_playable`), file URLs of other
+schemes (`file_urls_with_other_schemes_are_dropped`: `ftp://`, `file://`, `smb://`, `rtsp://`,
+`javascript:` and `data:`, with `https://` kept), entity and character references
+(`entity_references_in_titles`), a title that is not UTF-8
+(`a_title_that_is_not_utf8_is_read_lossily`) and negative or too large durations
+(`durations`, including `9223372036854775807:00:00`, which used to overflow). The tests for the
+body, element, entry, attribute, nesting and duration caps and for bare line feeds fail with
+their cap or fix removed (checked here); the huge-body, element, entry, nesting, description and
+discovery tests finish within 2 s. The real minidlna test (`tests/dlna.rs`, run when
+`KINORA_TEST_DLNA` is set) is unchanged and was not run here (`KINORA_TEST_DLNA` is not set).
+
+**Revisit if** a server sends more than 10 000 entries in one page (then page the listing) or
+legitimately over 8 MiB with fewer entries.
