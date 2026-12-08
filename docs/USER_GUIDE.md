@@ -31,7 +31,7 @@ of the repository also makes this package (Actions → the run → Artifacts →
 package is not signed, and there is no automatic update yet.
 
 Elsewhere Kinora is built from source: the
-[README](../README.md#installing-dependencies) lists what each system needs
+[README](../README.md#1-install-the-dependencies) lists what each system needs
 (libmpv and ffmpeg, plus the usual build tools) and the commands to build
 and start it.
 

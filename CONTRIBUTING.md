@@ -4,7 +4,7 @@ Thanks for helping. This guide covers setting up, the layout of the code, and th
 
 ## Setup
 
-1. Install the dependencies listed in [README.md](README.md#installing-dependencies): Rust 1.94 or newer, Node.js 20 or newer, libmpv, ffmpeg and the Tauri system libraries for your platform.
+1. Install the dependencies listed in [README.md](README.md#1-install-the-dependencies): Rust 1.94 or newer, Node.js 20 or newer, libmpv, ffmpeg and the Tauri system libraries for your platform.
 2. Then run:
 
    ```bash
