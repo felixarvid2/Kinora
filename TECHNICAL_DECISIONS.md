@@ -429,3 +429,53 @@ discovery tests finish within 2 s. The real minidlna test (`tests/dlna.rs`, run 
 
 **Revisit if** a server sends more than 10 000 entries in one page (then page the listing) or
 legitimately over 8 MiB with fewer entries.
+
+## TD-25 ffprobe answers
+
+**Context.** `probe` runs `ffprobe` on a media file and parses its JSON answer into
+`MediaProbe`. The file is untrusted input: a crafted or broken file (or a future
+`ffprobe` build) can name any number of streams, tags and chapters, and can put negative
+or absurd numbers in them. Every stream becomes a row in `media_streams`, so an answer
+must not be able to grow the library without bound.
+
+**Limits.** In `crates/kinora-media/src/probe.rs`:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| Streams kept (`MAX_STREAMS`) | 128 | A real file has a few dozen streams at most (audio, subtitle and attachment tracks); the first in document order are kept. |
+| Tags kept (`MAX_TAGS`) | 64 | The container and each stream keep the first 64 tags in document order; a real file has a few dozen (`title`, `artist`, `genre`, …). |
+| Side-data blocks (`MAX_SIDE_DATA`) | 32 | HDR detection needs at most two (`DOVI configuration record`); the rest of a hostile list is skipped. |
+| Chapters | None kept | The number is counted with `IgnoredAny`, so a long chapter list costs time in the answer but no memory. |
+
+**What is read.** Past a cap the rest of the list is skipped, not cut out of the JSON, so
+the fields after it are still read. An answer that is not UTF-8 is read lossily (a tag byte
+that is not UTF-8 becomes `�`) instead of failing the whole parse. A duration that is
+negative, `N/A`, `NaN` or too large for an `i64` (`1e308` seconds) is ignored; a bitrate,
+width, height, channel count, sample rate or bit depth that is negative or zero is ignored;
+and a frame rate that is zero, negative or not finite (`0/0`, `24000/0`, `1e308/1e-8`) is
+ignored. An unknown codec name is kept as it is, an unknown `codec_type` is `data`, and a
+`video` stream with `attached_pic` is an `attachment` (cover art). A stream without an
+`index` cannot be stored and is skipped instead of failing the answer. JSON that cannot be
+read is `ProbeError::Parse`; the parser never panics and is linear in the bytes it reads,
+and serde_json's recursion limit cuts deeply nested values. The subprocess output itself is
+still read whole (`probe` captures what `ffprobe` writes); the caps bound what is kept from
+it, not how many bytes the process may print.
+
+**Tested.** Unit tests in `crates/kinora-media/src/probe.rs`: `no_streams_or_format_is_an_empty_probe`,
+more streams than the cap (`more_than_max_streams_are_not_kept`, 20 000 streams within 2 s and
+the fields after the list still read), more tags than the cap for the container and a stream
+(`more_than_max_tags_are_not_kept`), a Dolby Vision block past the side-data cap
+(`more_than_max_side_data_is_not_kept`), a stream without an index
+(`a_stream_without_an_index_is_skipped`), negative and huge durations, bitrates, sizes, sample
+rates and bit depths (`durations_and_bitrates_are_sane`,
+`negative_and_huge_numbers_are_ignored`), absurd frame rates (`absurd_frame_rates_are_ignored`),
+cover art (`cover_art_is_an_attachment`), an unknown codec (`an_unknown_codec_is_kept`),
+malformed answers including a lone surrogate and wrong types
+(`malformed_answers_are_errors`), invalid UTF-8 (`an_answer_that_is_not_utf8_is_read_lossily`),
+100 000 levels of nesting (`deep_nesting_does_not_panic`) and 100 000 chapters counted
+without being kept (`a_huge_chapter_list_is_counted_without_being_kept`, within 2 s). The cap
+and sanitising tests fail with the cap or fix removed (checked here); the huge-stream,
+nesting and chapter tests finish within 2 s.
+
+**Revisit if** a real file has more than 128 streams or 64 tags, or a future `ffprobe` needs
+more side-data blocks than 32 for an HDR format.

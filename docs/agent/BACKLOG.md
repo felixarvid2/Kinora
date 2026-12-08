@@ -89,10 +89,21 @@ or the real internet.
   that target a cap or the bare line feed fail with it removed (checked here), and the six with huge
   input finish within 2 s. TD-24 records the rules and the caps. The minidlna test (`tests/dlna.rs`) is
   unchanged and was not run here (`KINORA_TEST_DLNA` is not set).
-- [ ] ffprobe output (`crates/kinora-media/src/probe.rs`): table-driven tests with hand-written JSON
+- [x] ffprobe output (`crates/kinora-media/src/probe.rs`): table-driven tests with hand-written JSON
   for odd files (no streams, hundreds of streams, missing or negative durations, unknown codecs,
   absurd frame rates such as `0/0`, attached pictures, non-UTF-8 tags). Never panic; cap the
   number of streams kept and say so in a comment.
+  Done: `parse` keeps at most 128 streams (`MAX_STREAMS`), 64 tags for the container and each
+  stream (`MAX_TAGS`) and 32 side-data blocks (`MAX_SIDE_DATA`), all the first in document
+  order, and counts chapters with `IgnoredAny` without keeping them; the fields after a cut
+  list are still read. A duration, bitrate, width, height, channels, sample rate or bit depth
+  that is negative, zero or too large is ignored, and so is a frame rate that is zero,
+  negative or not finite (`0/0`, `1e308/1e-8`). An answer that is not UTF-8 is read lossily,
+  a stream without an `index` is skipped instead of failing the answer, an unknown codec is
+  kept and a `video` stream with `attached_pic` is an `attachment`. Malformed JSON is
+  `ProbeError::Parse` (deep nesting is cut by serde_json's recursion limit); the parser never
+  panics. Fourteen new tests cover all of it, including 20 000 streams, 100 000 chapters and
+  100 000 levels of nesting within 2 s. TD-25 records the caps and the rules.
 - [ ] Provider answers (`crates/kinora-metadata/src/tmdb.rs`, `tvmaze.rs`, `musicbrainz.rs`): tests
   against the existing local API mocks with answers that have missing fields, wrong types, empty
   or huge arrays (10 000 cast members) and very long strings. Matching must not panic, must not
