@@ -57,10 +57,22 @@ or the real internet.
   `only_sidecars_of_that_video_are_found`, `at_most_max_sidecars_are_read`,
   `at_most_max_subtitles_are_listed`, `a_name_that_is_not_utf8_is_read_lossily` (Unix) and
   `a_path_without_a_name_finds_nothing`. TD-22 records the accepted names and the limits.
-- [ ] WebDAV listings (`crates/kinora-network/src/dav.rs`): robustness tests for the `PROPFIND`
+- [x] WebDAV listings (`crates/kinora-network/src/dav.rs`): robustness tests for the `PROPFIND`
   answer a server sends (a huge body, thousands of entries, deep nesting, entity references,
   missing or odd `href`s, `href`s that point outside the folder asked for, invalid UTF-8). Cap the
   body read and the number of entries, document the caps in `TECHNICAL_DECISIONS.md`, never panic.
+  Done: `parse_multistatus` reads at most 8 MiB of an answer (`MAX_BODY`) and keeps at most
+  10 001 responses (`MAX_RESPONSES`: 10 000 children plus the folder's own), and `list_at`
+  refuses an answer whose body or `Content-Length` is larger with `Unreachable`. An `href` is
+  accepted only as an absolute `http(s)` URL or an absolute path; a relative one, another scheme,
+  no path, a `.`, `..` or control character segment (also encoded), an empty name and an `href`
+  outside the requested folder or several folders down are skipped, and the name comes from the
+  path below the folder. Named and character references are resolved and an unknown reference is
+  kept; invalid UTF-8 is read lossily. Ten new unit tests (a huge and a more-than-10 001 answer,
+  more children than 10 000, 100 000 levels of nesting, entity references, odd `href`s,
+  outside-folder `href`s, invalid UTF-8, and an over-size answer with `Content-Length` and
+  chunked against a loopback server);
+  TD-23 records the rules and the caps.
 - [ ] DLNA (`crates/kinora-network/src/dlna.rs`): the same for SSDP answers and the DIDL-Lite XML a
   media server returns (huge or truncated XML, thousands of items, missing `res` elements, URLs with
   schemes other than http). Test with canned answers only, no network.

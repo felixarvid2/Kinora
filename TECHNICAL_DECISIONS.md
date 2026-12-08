@@ -176,7 +176,7 @@ Network shares do not deliver reliable change notifications, so folders on them 
 - **Tested** against Samba 4 started by `scripts/samba-test-server.sh` (port 4455, a throwaway user): listing, ranged reads, a wrong password reported as an authentication failure, and the proxy serving ranges to ffprobe while refusing a forged token (`crates/kinora-network/tests/samba.rs`, run when `KINORA_TEST_SMB` is set). The Linux Secret Service is tested with gnome-keyring in a private D-Bus session (`crates/kinora-network/tests/keychain.rs`, run when `KINORA_TEST_KEYCHAIN` is set), and the real-app test checks that the password ends up there and nowhere in the data folder. **Not yet tested:** a Windows share, the macOS Keychain and the Windows Credential Manager.
 - **Resume keys.** History and resume points use the file's canonical `smb://host[:port]/share/path` address, not the proxy URL, whose port and token change on every start. `kinora-playback` takes the proxy URL as a separate `stream_url`, and its events keep reporting the address. An `smb://` address outside every saved location is passed to mpv unchanged (it plays only if mpv's FFmpeg has SMB support).
 - **Libraries on shares.** A library folder may be an `smb://` address inside a saved location. The scanner reads it through the `RemoteFs` trait (`kinora-core`), implemented by `NetworkFs` in `kinora-network`: listings over SMB or WebDAV, ffprobe and ffmpeg (thumbnails) through the proxy. Media files stay on the share and are stored by address. NFO files (up to 4 MB), images and subtitles (up to 40 MB) beside them are copied to `cache/network/<folder id>/`, keeping their modification times, and copied again only when size or time change; files gone from the share leave the mirror. The NFO and artwork code then reads the mirror like a local folder, and mpv loads subtitles from it. When a share cannot be read (offline, wrong password, location removed), the scan marks its files missing and keeps items, metadata, watch state and the mirror, as for an unplugged disk.
-- **WebDAV** uses the same pieces: `DavPool` lists folders with `PROPFIND` (Depth 1) and reads with ranged `GET` through `reqwest`, the proxy serves its files like SMB ones, and `NetworkFs` implements `RemoteFs` for both kinds, so libraries, mirrors and offline handling are shared. Addresses are kept unencoded (`https://nas/dav/Movies/Heat (1995)/Heat.mkv`) and encoded per request; addresses with credentials in them are refused. Only HTTP Basic authentication is supported (Digest is not), so `https://` is recommended; plain `http://` sends the password readable to anyone on the network. Redirects are not followed, so the password is never sent to another host. An `http(s)://` address outside every saved WebDAV location is handed to mpv unchanged, as before. Tested against WsgiDAV (`scripts/webdav-test-server.sh`, `crates/kinora-network/tests/webdav.rs`, run when `KINORA_TEST_DAV` is set) and in the real-app test; not yet against Nextcloud, Apache `mod_dav` or a NAS.
+- **WebDAV** uses the same pieces: `DavPool` lists folders with `PROPFIND` (Depth 1) and reads with ranged `GET` through `reqwest`, the proxy serves its files like SMB ones, and `NetworkFs` implements `RemoteFs` for both kinds, so libraries, mirrors and offline handling are shared. Addresses are kept unencoded (`https://nas/dav/Movies/Heat (1995)/Heat.mkv`) and encoded per request; addresses with credentials in them are refused. Only HTTP Basic authentication is supported (Digest is not), so `https://` is recommended; plain `http://` sends the password readable to anyone on the network. Redirects are not followed, so the password is never sent to another host. An `http(s)://` address outside every saved WebDAV location is handed to mpv unchanged, as before. A `PROPFIND` answer is untrusted: an answer over 8 MiB is refused, at most 10 001 responses are kept and only the direct children of the requested folder are listed ([TD-23](#td-23-webdav-listings)). Tested against WsgiDAV (`scripts/webdav-test-server.sh`, `crates/kinora-network/tests/webdav.rs`, run when `KINORA_TEST_DAV` is set) and in the real-app test; not yet against Nextcloud, Apache `mod_dav` or a NAS.
 - **DLNA/UPnP** (`kinora-network::dlna`): the Network page searches for media servers with an SSDP `M-SEARCH` (multicast TTL 2, so it stays on the local network) the first time it opens in a run and when asked; servers found are kept in memory only. Folders are listed with ContentDirectory `Browse` (paged, at most 10 000 entries per folder) and files play by their HTTP URLs directly in mpv, with the server's title given to mpv (`LoadOptions.title`, mpv's `force-media-title`) so the player, history and Recent streams show it instead of `25.mkv`. Resume and history use the file URL, so they are lost if the server renumbers its files (minidlna keeps numbers while its database is kept). Everything a device on the network sends is treated as untrusted: answers are size-limited and time-limited, a discovery answer is used only if its description URL is on the address that answered, the control URL must be on the description's host, and file URLs must be on that host or on a private (local network) address; redirects are not followed and the system proxy is bypassed for these requests. DLNA folders are not offered as library folders: they are the server's own views (by folder, by genre, by date) without file names, NFO files or artwork beside the media, so the scanner's rules do not apply; for a library, use the same NAS over SMB or WebDAV. Tested against minidlna 1.3 (`scripts/dlna-test-server.sh`, `crates/kinora-network/tests/dlna.rs`, run when `KINORA_TEST_DLNA` is set) and in the real-app test; not yet against Gerbera, Plex, Jellyfin or a NAS's own server.
 
 ## TD-13 Plugins (phase 7, first part built)
@@ -323,3 +323,50 @@ which CI runs on every platform; the scan path that calls `find_for` is covered 
 
 **Revisit if** a library needs more than 32 variants of one video, or ISO 639-1 codes are needed
 (it currently accepts ISO 639-1 and 639-2 codes, but does not map one to the other).
+
+## TD-23 WebDAV listings
+
+**Context.** A `PROPFIND` answer is written by a server on the network, and the listing is what
+a library scan imports. A server can be old, broken or hostile, and a folder can hold tens of
+thousands of files.
+
+**Limits.** In `crates/kinora-network/src/dav.rs`:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| Answer read (`MAX_BODY`) | 8 MiB | A listing of 10 000 children is a few megabytes; an answer past this is refused with `Unreachable` instead of being held in memory, so a 2 GB answer is never read whole. The HTTP client's own 60 s timeout still applies. |
+| Responses kept (`MAX_RESPONSES`) | 10 001 | 10 000 children plus the folder's own response, which every `PROPFIND` answer has. An answer with more is cut after the 10 001st, in document order. `children_of` also stops after 10 000 children (`MAX_CHILDREN`), so a listing never holds more than 10 000 children. |
+| Parser input (`MAX_BODY`) | 8 MiB | `parse_multistatus` cuts its input, so a caller that passes a larger body (and a canned test) cannot make the parser slower than a linear pass over 8 MiB. It is also linear in the input, uses bounded memory and never panics: invalid UTF-8 is read lossily and broken or truncated XML keeps what was read. |
+
+**Which children.** An `href` is accepted only when it is an absolute path (`/media/Movies/Heat.mkv`)
+or an absolute `http(s)` URL; a relative `href`, a URL of another scheme (`ftp://…`, `file://…`)
+and a URL naming no path are skipped. Its path is percent-decoded, and an `href` with a `.` or
+`..` segment (also encoded, `%2E%2E`), a control character (`%00`, a tab) or an empty name is
+skipped, so a name can never climb out of the folder or name a file without a name. Only the
+direct children of the folder the listing asked for are kept (`children_of`): an `href` outside
+it (`/media/Movies2/…`), several folders down (`/media/Movies/Sub/…`) or for the folder itself
+is dropped, and the name is the last segment of the path below the folder. Named entities and
+character references in an `href` are resolved (`&amp;`, `&#65;`), an unknown reference stays
+as written (`&bogus;`) and an invalid character reference (`&#0;`) does not panic. A
+response without an `href` element, or with an empty one, is skipped. The servers' own `propstat` rules
+are unchanged: only a 2xx status counts, and a folder is a `<collection>`. WsgiDAV (paths
+from the server root, an `ns0:` prefix), Apache `mod_dav` and Nextcloud (`D:` prefix, absolute
+URLs, escaped `&`) are read.
+
+**Tested.** Unit tests in `crates/kinora-network/src/dav.rs`:
+`reads_multistatus_from_different_servers` (WsgiDAV and Apache/Nextcloud), a huge answer and
+more responses than the cap (`a_huge_answer_is_cut_at_max_body`,
+`more_than_max_responses_are_not_read`), 100 000 levels of nesting
+(`deep_nesting_does_not_panic`), entity and character references
+(`entity_references_in_hrefs`), odd `href`s (`odd_hrefs_are_skipped`: relative, another
+scheme, no path, the root, `..` and `%2E%2E`, a tab and `%00`), an `href` outside the folder
+and one several folders down (`only_direct_children_of_the_listed_folder_are_found`), more
+children than the cap (`more_than_max_children_are_not_kept`), invalid
+UTF-8 (`an_href_that_is_not_utf8_is_read_lossily`) and an answer over the body cap, once with
+`Content-Length` and once chunked (`an_answer_over_the_body_cap_is_refused`,
+`a_chunked_answer_over_the_body_cap_is_refused`), each against a loopback HTTP server; the
+huge-body, response-cap and nesting tests have a 2 s bound. The real WsgiDAV test (`tests/webdav.rs`, run when
+`KINORA_TEST_DAV` is set) is unchanged and was not run here (`KINORA_TEST_DAV` is not set).
+
+**Revisit if** a library folder needs more than 10 000 children listed at once (then page the
+listing instead of cutting it), or a server sends answers over 8 MiB with fewer entries.
