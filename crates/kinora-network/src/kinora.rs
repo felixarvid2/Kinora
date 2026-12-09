@@ -15,6 +15,20 @@ use crate::{NetworkError, Result};
 const MAX_JSON: usize = 32 << 20;
 /// The largest image downloaded.
 const MAX_IMAGE: usize = 20 << 20;
+/// The most JSON values (object members and array items) kept from one
+/// answer. A page holds at most 500 items, each a few dozen fields, so a
+/// real answer is far below this; a server that answers with millions is
+/// refused.
+const MAX_VALUES: usize = 500_000;
+/// The longest string or object key kept from one answer, in bytes.
+const MAX_STRING: usize = 1 << 20;
+/// The deepest nesting kept from one answer.
+const MAX_DEPTH: usize = 32;
+/// The most characters of a server's error text shown in an error.
+const MAX_MESSAGE_CHARS: usize = 200;
+/// The most characters kept of an account name from a sign-in answer (the
+/// server allows 64).
+const MAX_NAME_CHARS: usize = 64;
 
 /// `http(s)://host[:port]` from what a user typed (a trailing slash or
 /// `/api/...` path is dropped; credentials in the address are refused).
@@ -86,22 +100,66 @@ fn unreachable(e: reqwest::Error) -> NetworkError {
     NetworkError::Unreachable(e.without_url().to_string())
 }
 
+fn too_large() -> NetworkError {
+    NetworkError::Unreachable("the server's answer is too large".into())
+}
+
 async fn read_limited(mut r: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     if r.content_length().is_some_and(|l| l as usize > limit) {
-        return Err(NetworkError::Unreachable(
-            "the server's answer is too large".into(),
-        ));
+        return Err(too_large());
     }
     let mut out = Vec::new();
     while let Some(chunk) = r.chunk().await.map_err(unreachable)? {
         out.extend_from_slice(&chunk);
         if out.len() > limit {
-            return Err(NetworkError::Unreachable(
-                "the server's answer is too large".into(),
-            ));
+            return Err(too_large());
         }
     }
     Ok(out)
+}
+
+/// Whether an answer is small enough to keep: at most [`MAX_VALUES`]
+/// values, no string or key longer than [`MAX_STRING`] bytes, and nesting
+/// no deeper than [`MAX_DEPTH`]. The depth guard bounds the recursion, so
+/// a hostile answer cannot overflow the call stack.
+fn bounded(value: &Value, depth: usize, values: &mut usize) -> bool {
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    *values += 1;
+    if *values > MAX_VALUES {
+        return false;
+    }
+    match value {
+        Value::String(s) if s.len() > MAX_STRING => false,
+        Value::Array(items) => items.iter().all(|v| bounded(v, depth + 1, values)),
+        Value::Object(members) => members
+            .iter()
+            .all(|(key, v)| key.len() <= MAX_STRING && bounded(v, depth + 1, values)),
+        _ => true,
+    }
+}
+
+/// A server's error text as one short line: control characters become
+/// spaces and at most [`MAX_MESSAGE_CHARS`] characters are kept, so a
+/// server cannot fill the error shown to the user.
+fn one_line(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.trim().chars();
+    for _ in 0..MAX_MESSAGE_CHARS {
+        let Some(c) = chars.next() else { break };
+        out.push(if c.is_control() { ' ' } else { c });
+    }
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out.trim_end().to_string()
+}
+
+/// The `error` field of a parsed error answer, if it names one.
+fn error_message(value: &Value) -> Option<String> {
+    let message = one_line(value["error"].as_str()?);
+    (!message.is_empty()).then_some(message)
 }
 
 /// Turn an error answer into an error, with the server's message.
@@ -114,7 +172,7 @@ async fn check(r: reqwest::Response) -> Result<reqwest::Response> {
         .await
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v["error"].as_str().map(String::from))
+        .and_then(|v| error_message(&v))
         .unwrap_or_else(|| status.to_string());
     Err(match status {
         StatusCode::UNAUTHORIZED => NetworkError::AuthFailed,
@@ -229,9 +287,17 @@ impl ServerClient {
             .as_str()
             .filter(|t| !t.is_empty() && t.len() <= 128)
             .ok_or_else(|| NetworkError::Unreachable("the server sent no token".into()))?;
+        let user_name: String = v["user"]["name"]
+            .as_str()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(name)
+            .chars()
+            .take(MAX_NAME_CHARS)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
         Ok(SignedIn {
             token: token.to_string(),
-            user_name: v["user"]["name"].as_str().unwrap_or(name).to_string(),
+            user_name,
             is_admin: v["user"]["isAdmin"].as_bool().unwrap_or(false),
         })
     }
@@ -256,8 +322,13 @@ impl ServerClient {
         if r.status() == StatusCode::NO_CONTENT {
             return Ok(Value::Null);
         }
-        serde_json::from_slice(&read_limited(r, MAX_JSON).await?)
-            .map_err(|e| NetworkError::Unreachable(e.to_string()))
+        let value: Value = serde_json::from_slice(&read_limited(r, MAX_JSON).await?)
+            .map_err(|e| NetworkError::Unreachable(e.to_string()))?;
+        let mut values = 0;
+        if !bounded(&value, 0, &mut values) {
+            return Err(too_large());
+        }
+        Ok(value)
     }
 
     /// A text answer, such as an HLS playlist.

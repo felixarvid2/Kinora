@@ -139,10 +139,20 @@ or the real internet.
   size cap and one byte over it, a 5 100-file folder indexed to 5 000, a refused copy with no
   partial file left, and a small image copied whole; each fails with its cap removed. TD-31
   records the rules and the caps.
-- [ ] Answers from a Kinora server (`crates/kinora-network/src/kinora.rs`, the desktop app as a
+- [x] Answers from a Kinora server (`crates/kinora-network/src/kinora.rs`, the desktop app as a
   client): tests against a local test server that returns huge lists, missing fields, wrong types,
   very long strings and invalid UTF-8. Cap what is read and kept, keep the error message readable,
   never panic. Do not change how the token or the sign-in works.
+  Done: an answer is kept only when it holds at most 500 000 JSON values, no string or object key
+  over 1 MiB, and no nesting deeper than 32 (`bounded`, with the depth guard bounding its own
+  recursion); a larger one is refused with "the server's answer is too large". A server's error text
+  becomes one line of at most 200 characters, and a sign-in answer's account name keeps at most 64
+  characters (falling back to the typed name). Twelve tests in `tests/kinora_answers.rs` use a canned
+  loopback server: a 500 001-value list, a 1 MiB + 1 byte string, 100 and 100 000 levels of nesting
+  and invalid UTF-8 (refused or an error, never a panic), 500 items kept, missing fields and wrong
+  types passed through, a health answer that is not Kinora and a login without a token (readable
+  errors), the user-name cut, and a 60 000-character error shortened to one line (each of the three
+  caps fails its test with the cap removed here). TD-32 records the caps.
 - [ ] Downloads from a Kinora server (`crates/kinora-db/src/downloads.rs` and the download code in
   `src-tauri`): tests against a local test server that sends a wrong `Content-Length`, a
   `Content-Range` that does not match the request, more bytes than announced, or stops halfway. The
