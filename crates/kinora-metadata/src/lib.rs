@@ -145,28 +145,56 @@ impl ProviderConfig {
     }
 }
 
+/// The most credits kept for one item. A film or a show has a few dozen (the
+/// cast TMDB lists plus its crew), an album its artist; anything past this is
+/// dropped, so a hostile answer cannot grow `credits` (or the database behind
+/// it) without end.
+pub const MAX_CREDITS: usize = 100;
+/// The most genres kept for one item. TMDB and TVmaze list at most a dozen;
+/// MusicBrainz keeps its five best.
+pub const MAX_GENRES: usize = 20;
+/// The most search results taken from one answer, so the "Fix match" list and
+/// an automatic run stay bounded.
+pub const MAX_CANDIDATES: usize = 100;
+/// The longest text kept for one field, in characters: a title, an overview, a
+/// tagline, a name. Providers' longest overviews are a few kilobytes; the rest
+/// is cut before it is copied, so a hostile answer is never held whole.
+pub const MAX_TEXT: usize = 4_096;
+
+/// `s` trimmed and cut at [`MAX_TEXT`] characters.
+pub(crate) fn text(s: &str) -> String {
+    s.trim().chars().take(MAX_TEXT).collect()
+}
+
 /// Strip HTML tags and decode the few entities providers use (TVmaze
-/// summaries are HTML).
+/// summaries are HTML). The result is trimmed and cut at [`MAX_TEXT`].
 pub fn plain_text(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
+    let mut out = String::with_capacity(html.len().min(MAX_TEXT));
     let mut in_tag = false;
+    let mut kept = 0;
     for c in html.chars() {
         match c {
             '<' => in_tag = true,
             '>' if in_tag => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
+            _ if in_tag => {}
+            // A hostile summary is cut where it would grow past the cap, so
+            // the whole of it is never held.
+            _ if kept < MAX_TEXT => {
+                out.push(c);
+                kept += 1;
+            }
+            _ => break,
         }
     }
-    out.replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
-        .trim()
-        .to_string()
+    text(
+        &out.replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", " "),
+    )
 }
 
 /// "1999-03-31" → 1999.
@@ -176,11 +204,9 @@ pub fn year_of(date: Option<&str>) -> Option<i64> {
         .filter(|y| *y > 1800)
 }
 
-/// Empty strings become `None`.
+/// Empty strings become `None`; others are trimmed and cut at [`MAX_TEXT`].
 pub(crate) fn non_empty(s: Option<&str>) -> Option<String> {
-    s.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    s.map(text).filter(|s| !s.is_empty())
 }
 
 #[cfg(test)]
@@ -200,5 +226,24 @@ mod tests {
         assert_eq!(year_of(Some("1999-03-31")), Some(1999));
         assert_eq!(year_of(Some("")), None);
         assert_eq!(year_of(None), None);
+    }
+
+    #[test]
+    fn long_text_is_cut_at_the_cap() {
+        let long = "ö".repeat(MAX_TEXT * 2);
+        assert_eq!(non_empty(Some(&long)).unwrap().chars().count(), MAX_TEXT);
+        assert_eq!(
+            plain_text(&format!("<p>{long}</p>")).chars().count(),
+            MAX_TEXT
+        );
+        assert_eq!(
+            plain_text(&"<i>x</i>".repeat(MAX_TEXT * 2)).chars().count(),
+            MAX_TEXT
+        );
+        // Hostile text stays linear: a 4 MB summary is read in bounded time.
+        let start = std::time::Instant::now();
+        let stripped = plain_text(&"<p>text</p>".repeat(400_000));
+        assert!(stripped.chars().count() <= MAX_TEXT);
+        assert!(start.elapsed().as_secs() < 2, "took {:?}", start.elapsed());
     }
 }

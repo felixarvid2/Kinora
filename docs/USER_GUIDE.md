@@ -116,6 +116,12 @@ confident about.
   plugin finds them (see Plugins below).
 - You can turn online lookups off entirely in the same place.
 
+An answer Kinora cannot read, or an error from the service, says nothing about
+the item: it stays "not matched" and the next scan (or **Refresh metadata**)
+tries it again. A match you picked is never replaced. A service never stores
+more than 100 credits or 20 genres for one item, and cuts a title, description
+or name at 4 096 characters.
+
 If a match is wrong, open the item and use:
 
 - **Fix match**: search and pick the right entry. Your choice is kept, also

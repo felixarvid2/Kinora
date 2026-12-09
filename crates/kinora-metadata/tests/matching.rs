@@ -12,7 +12,10 @@ use kinora_metadata::http::Http;
 use kinora_metadata::musicbrainz::MusicBrainz;
 use kinora_metadata::tmdb::Tmdb;
 use kinora_metadata::tvmaze::Tvmaze;
-use kinora_metadata::{LookupKind, MatchOutcome, Matcher, ProviderConfig};
+use kinora_metadata::{
+    LookupKind, MAX_CREDITS, MAX_GENRES, MAX_TEXT, MatchOutcome, Matcher, MetadataError,
+    ProviderConfig,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -1027,4 +1030,192 @@ async fn extra_providers_match_what_the_built_in_one_cannot() {
         "{outcome:?}"
     );
     assert_eq!(*extras.asked.lock().unwrap(), ["Heat", "Ronin", "Ronin"]);
+}
+
+/// A well-formed but hostile TMDB movie answer: 10 000 cast members, 10 000
+/// crew entries, 10 000 genres, and text a megabyte long.
+fn hostile_movie_answer() -> Vec<u8> {
+    let cast: Vec<serde_json::Value> = (0..10_000)
+        .map(|i| {
+            serde_json::json!({
+                "id": i,
+                "name": format!("Actor {i}"),
+                "character": "c".repeat(1_000),
+            })
+        })
+        .collect();
+    let crew: Vec<serde_json::Value> = (0..10_000)
+        .map(|i| serde_json::json!({"id": i, "name": format!("Crew {i}"), "job": "Director"}))
+        .collect();
+    let genres: Vec<serde_json::Value> = (0..10_000)
+        .map(|i| serde_json::json!({"id": i, "name": format!("Genre {i}")}))
+        .collect();
+    serde_json::to_vec(&serde_json::json!({
+        "id": 329865,
+        "title": "Arrival",
+        "release_date": "2016-11-10",
+        "overview": "o".repeat(1 << 20),
+        "tagline": "t".repeat(1 << 20),
+        "genres": genres,
+        "credits": {"cast": cast, "crew": crew},
+    }))
+    .unwrap()
+}
+
+fn tmdb_matcher(db: &Database, paths: &AppPaths, base: &str) -> Matcher {
+    let config = ProviderConfig {
+        tmdb_api_key: Some("secret-v3-key".into()),
+        language: "en-US".into(),
+        enabled: vec![],
+    };
+    let mut m = Matcher::new(db.clone(), paths.clone(), config).unwrap();
+    // Without the response cache each answer comes from the server, so one
+    // hostile answer does not hide the next.
+    let mut http = Http::new(None).unwrap();
+    for p in ["tvmaze", "tmdb", "musicbrainz", "coverartarchive"] {
+        http = http.with_interval(p, Duration::ZERO);
+    }
+    m.http = http;
+    m.tmdb = Some(
+        Tmdb::with_base(&format!("{base}/3"), "secret-v3-key", "en-US")
+            .with_image_base(&format!("{base}/img")),
+    );
+    m
+}
+
+#[tokio::test]
+async fn hostile_answers_do_not_panic_and_are_capped() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Movies).await;
+    let movie = add(
+        &db,
+        lib,
+        folder,
+        "/media/Arrival.2016.mkv",
+        ItemPlacement::Movie {
+            title: "Arrival".into(),
+            year: Some(2016),
+        },
+    )
+    .await;
+    let (base, _) = serve(vec![
+        (
+            "/3/search/movie",
+            200,
+            fixture("tmdb-search-movie-arrival.json"),
+        ),
+        ("/3/movie/329865", 200, hostile_movie_answer()),
+    ])
+    .await;
+    let m = tmdb_matcher(&db, &paths, &base);
+
+    let outcome = m
+        .match_item(&db.match_target(movie).await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&outcome, MatchOutcome::Matched { id, .. } if id == "329865"),
+        "{outcome:?}"
+    );
+    let d = db.item_detail(movie).await.unwrap();
+    assert_eq!(d.match_status, "matched");
+    assert_eq!(d.credits.len(), MAX_CREDITS);
+    assert_eq!(d.genres.len(), MAX_GENRES);
+    assert_eq!(
+        d.summary.overview.as_deref().unwrap().chars().count(),
+        MAX_TEXT
+    );
+    assert_eq!(d.tagline.as_deref().unwrap().chars().count(), MAX_TEXT);
+    assert!(d.credits.iter().all(|c| c.name.chars().count() <= MAX_TEXT));
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_leaves_the_item_unmatched() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Movies).await;
+    let movie = add(
+        &db,
+        lib,
+        folder,
+        "/media/Arrival.2016.mkv",
+        ItemPlacement::Movie {
+            title: "Arrival".into(),
+            year: Some(2016),
+        },
+    )
+    .await;
+    // An earlier run found nothing and marked it failed.
+    db.mark_match_attempt(movie, "failed").await.unwrap();
+    assert_eq!(db.item_detail(movie).await.unwrap().match_status, "failed");
+
+    // Malformed JSON: an error, but the item is left unmatched so the next
+    // run tries it again.
+    let (base, _) = serve(vec![("/3/search/movie", 200, b"{not json".to_vec())]).await;
+    let m = tmdb_matcher(&db, &paths, &base);
+    let e = m.match_item(&db.match_target(movie).await.unwrap()).await;
+    assert!(matches!(e, Err(MetadataError::Parse(_))), "{e:?}");
+    let d = db.item_detail(movie).await.unwrap();
+    assert_eq!(d.match_status, "unmatched");
+    assert_eq!(d.summary.title, "Arrival", "nothing was applied");
+    assert_eq!(
+        db.match_targets(lib, false).await.unwrap().len(),
+        1,
+        "the next automatic run tries it again"
+    );
+
+    // An error status, through a full run: recorded as an error, not as
+    // "no match found".
+    let (base, _) = serve(vec![("/3/search/movie", 500, b"{}".to_vec())]).await;
+    let m = tmdb_matcher(&db, &paths, &base);
+    let r = m
+        .match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    assert_eq!((r.no_match, r.errors.len()), (0, 1), "{r:?}");
+    assert_eq!(
+        db.item_detail(movie).await.unwrap().match_status,
+        "unmatched"
+    );
+
+    // A result list of the wrong type is unreadable, not an empty search.
+    let (base, _) = serve(vec![(
+        "/3/search/movie",
+        200,
+        br#"{"results": "Arrival"}"#.to_vec(),
+    )])
+    .await;
+    let m = tmdb_matcher(&db, &paths, &base);
+    let e = m.match_item(&db.match_target(movie).await.unwrap()).await;
+    assert!(matches!(e, Err(MetadataError::Parse(_))), "{e:?}");
+    assert_eq!(
+        db.item_detail(movie).await.unwrap().match_status,
+        "unmatched"
+    );
+
+    // Details that cannot be read leave it unmatched too.
+    let (base, _) = serve(vec![
+        (
+            "/3/search/movie",
+            200,
+            fixture("tmdb-search-movie-arrival.json"),
+        ),
+        ("/3/movie/329865", 200, b"{not json".to_vec()),
+    ])
+    .await;
+    let m = tmdb_matcher(&db, &paths, &base);
+    let e = m.match_item(&db.match_target(movie).await.unwrap()).await;
+    assert!(matches!(e, Err(MetadataError::Parse(_))), "{e:?}");
+    assert_eq!(
+        db.item_detail(movie).await.unwrap().match_status,
+        "unmatched"
+    );
+
+    // A match the user picked is kept, as for every other error.
+    db.mark_manual_match(movie).await.unwrap();
+    let entries = m
+        .search(LookupKind::Movie, "Arrival", Some(2016), None)
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    let e = m.match_item(&db.match_target(movie).await.unwrap()).await;
+    assert!(e.is_err());
+    assert_eq!(db.item_detail(movie).await.unwrap().match_status, "manual");
 }

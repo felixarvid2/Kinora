@@ -485,3 +485,62 @@ within 2 s.
 
 **Revisit if** a real file has more than 128 streams or 64 tags, or a future `ffprobe` needs
 more side-data blocks than 32 for an HDR format.
+
+## TD-26 Provider answers
+
+**Context.** TMDB, TVmaze, MusicBrainz and the Cover Art Archive answer the
+matching run, and a wrong answer (a captive portal, a proxy, a provider that
+changed its API, a compromised mirror) is untrusted input. Every credit becomes a
+row in `credits` and every genre a row in `item_genres`, so an answer must not be
+able to grow either without bound, and it must never panic the matcher.
+
+**Limits.** In `crates/kinora-metadata/src/lib.rs`:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| Credits kept (`MAX_CREDITS`) | 100 | A film or show credits a few dozen people (TMDB's cast, capped at 30, plus the crew jobs Kinora keeps); the rest is dropped. |
+| Genres kept (`MAX_GENRES`) | 20 | TMDB and TVmaze list at most a dozen genres; MusicBrainz keeps its five highest-counted, chosen without holding the whole list. |
+| Search candidates (`MAX_CANDIDATES`) | 100 | One answer's result list, for "Fix match" and the automatic run; a page of results from each provider is far smaller. |
+| Text kept (`MAX_TEXT`) | 4 096 characters | A title, overview, tagline, name or genre. The providers' longest overviews are a few kilobytes; text is trimmed and cut before it is copied, so a hostile answer is never held whole. TVmaze HTML summaries are stripped and then cut. |
+
+A huge array is read through the cap: TMDB's cast stops at 30 and the crew and
+creators share the credit budget (a creator is not prepended past it), so parsing
+stays linear in the bytes it reads.
+
+**What is read.** An answer that is not JSON is `MetadataError::Parse`. So is one
+that is not the documented shape: a search without its result list (`results`,
+`release-groups`, `artists`), or a details entry without an id (TMDB and TVmaze
+ids are positive numbers, MusicBrainz ids are strings). An answer that cannot be
+read says nothing about the item: the matcher leaves it `unmatched` (never
+`failed`) and un-attempted, so the next run tries it again
+(`Database::mark_unreadable_answer`), and a match the user picked stays
+`manual`. A server error (a status other than 404 "not found") is treated the
+same way for the item and recorded in the run's report. A refresh of an item
+that is already matched keeps that match when its answer cannot be read (the
+error is reported), and "Fix match" only reports it, so a user's action never
+loses an earlier match. A rejected key (401 or 403) and a network failure leave
+the item as it was; the run stops on them, as before, so the user fixes the key
+or the network first. Missing or mistyped
+fields inside an entry drop that entry; an empty result list is a readable
+answer with no match, which marks the item `failed` as before.
+
+A malformed answer is not cached, because it is not JSON. An answer of the wrong
+shape is valid JSON and is cached like any other, so the item is left unmatched
+until its cache entry expires (7 days for a search, 14 for details) and the next
+run tries again.
+
+**Tested.** Unit tests in `tmdb.rs`, `tvmaze.rs` and `musicbrainz.rs`
+(`hostile_answers_are_capped_and_never_panic`: 10 000 cast members, crew
+entries, genres or results with megabytes of text, each parsed within 2 s;
+`missing_fields_and_wrong_types_are_read_or_refused`) and in `lib.rs`
+(`long_text_is_cut_at_the_cap`). `crates/kinora-metadata/tests/matching.rs`
+runs a hostile TMDB answer through the matcher against the local mock:
+`hostile_answers_do_not_panic_and_are_capped` stores exactly `MAX_CREDITS`
+credits, `MAX_GENRES` genres and `MAX_TEXT` characters, and
+`an_answer_that_cannot_be_read_leaves_the_item_unmatched` (malformed JSON, an
+HTTP 500, a wrong result list and unreadable details leave the item unmatched
+and retried, with the error in the report; a manual match is kept).
+`crates/kinora-db/tests/metadata_store.rs` checks the status change.
+
+**Revisit if** a real provider lists more than 100 credits (a long soap's cast),
+over 20 genres for one item, or an overview over 4 096 characters.
