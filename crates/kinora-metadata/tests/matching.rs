@@ -29,26 +29,50 @@ type Request = (String, HashMap<String, String>);
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<Request>>>);
 
+/// One answer of the mock server: status, an optional `Retry-After` header
+/// and the body.
+type Answer = (u16, Option<&'static str>, Vec<u8>);
+
+/// `Answer` with the header kept as text, ready to write.
+type Reply = (u16, Option<String>, Vec<u8>);
+
 /// A minimal HTTP/1.1 server: exact path → (status, body). Each body may
 /// contain `{BASE}`, replaced by the server's own address, and recorded
 /// TVmaze image URLs are rewritten to point at the server.
 async fn serve(routes: Vec<(&str, u16, Vec<u8>)>) -> (String, Log) {
+    let routes = routes
+        .into_iter()
+        .map(|(p, s, b)| (p, vec![(s, None, b)]))
+        .collect();
+    serve_all(routes).await
+}
+
+/// Like [`serve`], but a path may answer with several answers in turn (the
+/// last one repeats), so a service can rate-limit or fail a request first.
+async fn serve_all(routes: Vec<(&str, Vec<Answer>)>) -> (String, Log) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let routes: HashMap<String, (u16, Vec<u8>)> = routes
+    let routes: HashMap<String, Vec<Reply>> = routes
         .into_iter()
-        .map(|(p, s, b)| {
-            let text = String::from_utf8(b.clone())
-                .map(|t| {
-                    t.replace("{BASE}", &base)
-                        .replace("https://static.tvmaze.com", &base)
-                        .into_bytes()
+        .map(|(p, answers)| {
+            let answers = answers
+                .into_iter()
+                .map(|(s, header, b)| {
+                    let text = String::from_utf8(b.clone())
+                        .map(|t| {
+                            t.replace("{BASE}", &base)
+                                .replace("https://static.tvmaze.com", &base)
+                                .into_bytes()
+                        })
+                        .unwrap_or(b);
+                    (s, header.map(str::to_string), text)
                 })
-                .unwrap_or(b);
-            (p.to_string(), (s, text))
+                .collect();
+            (p.to_string(), answers)
         })
         .collect();
     let routes = Arc::new(routes);
+    let seen = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
     let log = Log::default();
     let log2 = log.clone();
     tokio::spawn(async move {
@@ -57,6 +81,7 @@ async fn serve(routes: Vec<(&str, u16, Vec<u8>)>) -> (String, Log) {
                 break;
             };
             let routes = routes.clone();
+            let seen = seen.clone();
             let log = log2.clone();
             tokio::spawn(async move {
                 let mut buf = Vec::new();
@@ -83,14 +108,27 @@ async fn serve(routes: Vec<(&str, u16, Vec<u8>)>) -> (String, Log) {
                     .collect();
                 log.0.lock().unwrap().push((target.clone(), headers));
                 let path = target.split('?').next().unwrap_or("/");
-                let (status, body) = routes.get(path).cloned().unwrap_or((404, b"{}".to_vec()));
+                let (status, retry_after, body) = {
+                    let mut seen = seen.lock().unwrap();
+                    let n = seen.entry(path.to_string()).or_insert(0);
+                    let answer = routes.get(path).filter(|a| !a.is_empty()).map(|a| {
+                        let answer = a[(*n).min(a.len() - 1)].clone();
+                        *n += 1;
+                        answer
+                    });
+                    answer.unwrap_or((404, None, b"{}".to_vec()))
+                };
                 let ctype = if body.starts_with(&[0xFF, 0xD8]) {
                     "image/jpeg"
                 } else {
                     "application/json"
                 };
+                let retry = match retry_after {
+                    Some(s) => format!("Retry-After: {s}\r\n"),
+                    None => String::new(),
+                };
                 let head = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {status} X\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n{retry}Connection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = sock.write_all(head.as_bytes()).await;
@@ -1218,4 +1256,160 @@ async fn an_answer_that_cannot_be_read_leaves_the_item_unmatched() {
     let e = m.match_item(&db.match_target(movie).await.unwrap()).await;
     assert!(e.is_err());
     assert_eq!(db.item_detail(movie).await.unwrap().match_status, "manual");
+}
+
+/// A service that accepts the connection but never answers.
+async fn silent_service() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = listener.accept().await {
+            held.push(sock);
+        }
+    });
+    base
+}
+
+/// A service that is busy (429) or fails (5xx) is waited for and retried
+/// through the provider's rate limiter, and the answer is then used.
+#[tokio::test]
+async fn a_429_or_5xx_answer_is_waited_for_and_retried() {
+    let (db, paths, _tmp, _lib, _folder) = setup(LibraryKind::Movies).await;
+    let (base, log) = serve_all(vec![(
+        "/3/search/movie",
+        vec![
+            (429, Some("1"), b"{}".to_vec()),
+            (500, None, b"{}".to_vec()),
+            (200, None, fixture("tmdb-search-movie-arrival.json")),
+        ],
+    )])
+    .await;
+    let m = tmdb_matcher(&db, &paths, &base);
+
+    let start = std::time::Instant::now();
+    let found = m
+        .search(LookupKind::Movie, "Arrival", Some(2016), None)
+        .await
+        .unwrap();
+    assert!(!found.is_empty(), "the third answer was not used");
+    assert_eq!(
+        log.0.lock().unwrap().len(),
+        3,
+        "the 429 and the 500 were not retried"
+    );
+    // Retry-After: 1, then the default wait of 2 s; both are real time
+    // here, so the run really paused between the tries.
+    assert!(
+        start.elapsed() >= Duration::from_secs(3),
+        "the retries did not wait: {:?}",
+        start.elapsed()
+    );
+}
+
+/// A timeout is one slow answer, not an outage: the item stays `unmatched`
+/// (never `failed`) for the next run, and the other items, looked up
+/// through another provider, are matched in the same run.
+#[tokio::test]
+async fn a_timeout_leaves_the_item_unmatched_and_does_not_stop_the_run() {
+    let (db, paths, _tmp, lib, folder) = setup(LibraryKind::Movies).await;
+    let movie = add(
+        &db,
+        lib,
+        folder,
+        "/media/Arrival.2016.mkv",
+        ItemPlacement::Movie {
+            title: "Arrival".into(),
+            year: Some(2016),
+        },
+    )
+    .await;
+    let track = add(
+        &db,
+        lib,
+        folder,
+        "/media/Radiohead/OK Computer/01 Airbag.flac",
+        ItemPlacement::Track {
+            artist: "Radiohead".into(),
+            album: "OK Computer".into(),
+            year: None,
+            disc: None,
+            track: Some(1),
+            title: "Airbag".into(),
+            genre: None,
+        },
+    )
+    .await;
+    let album = db.item_detail(track).await.unwrap().ancestors[1].id;
+    // The film is tried first, so the run is shown to go on after it.
+    sqlx::query("UPDATE media_items SET added_at = added_at + 1 WHERE id = ?")
+        .bind(movie)
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+    let slow = silent_service().await;
+    let (base, _log) = serve_all(vec![
+        (
+            "/ws/2/release-group",
+            vec![(200, None, fixture("mb-search-ok-computer.json"))],
+        ),
+        (
+            "/ws/2/release-group/b1392450-e666-3926-a536-22c65f834433",
+            vec![(200, None, fixture("mb-release-group-ok-computer.json"))],
+        ),
+        (
+            "/release-group/b1392450-e666-3926-a536-22c65f834433/front-500",
+            vec![(200, None, fixture("poster.jpg"))],
+        ),
+    ])
+    .await;
+    let config = ProviderConfig {
+        tmdb_api_key: Some("secret-v3-key".into()),
+        language: "en-US".into(),
+        enabled: vec![],
+    };
+    let mut m = Matcher::new(db.clone(), paths, config).unwrap();
+    m.http = fast_http(&db).with_timeout(Duration::from_millis(100));
+    m.tmdb = Some(Tmdb::with_base(
+        &format!("{slow}/3"),
+        "secret-v3-key",
+        "en-US",
+    ));
+    m.musicbrainz = MusicBrainz::new(&format!("{base}/ws/2"), &base);
+
+    let report = m
+        .match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.stopped.is_none(), report.errors.len()),
+        (true, 1),
+        "{report:?}"
+    );
+    assert_eq!(report.errors[0].0, "Arrival", "{report:?}");
+    assert!(
+        report.errors[0].1.contains("did not answer in time"),
+        "{report:?}"
+    );
+    // The song matched, after the film's timeout.
+    assert_eq!(report.matched, 1, "{report:?}");
+    assert_eq!(db.item_detail(album).await.unwrap().match_status, "matched");
+
+    // The film was not marked failed, so the next run tries it again and no
+    // answer after "no match" was recorded for it.
+    let d = db.item_detail(movie).await.unwrap();
+    assert_eq!(d.match_status, "unmatched");
+    assert_eq!(d.summary.title, "Arrival", "nothing was applied");
+    let pending = db.match_targets(lib, false).await.unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].id, movie);
+
+    // The second run tries it again, as promised.
+    let again = m
+        .match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    assert_eq!(again.errors.len(), 1, "{again:?}");
+    assert_eq!(again.errors[0].0, "Arrival", "{again:?}");
 }

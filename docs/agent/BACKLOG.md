@@ -226,9 +226,22 @@ or the real internet.
   an apostrophe (`Schindlers.List`) did not match a title with one (`Schindler's List`), so
   `normalize` now drops an apostrophe instead of splitting the word, with unit tests. The test is
   local only; the real TMDB service was not run here (no network or key).
-- [ ] Matching with a provider that answers slowly or with errors: tests that a 429 or 5xx
+- [x] Matching with a provider that answers slowly or with errors: tests that a 429 or 5xx
   answer backs off through the shared rate limiter, that a timeout leaves the item `unmatched`
   (not `failed`) so a later run retries it, and that one bad provider does not stop the others.
+  Done: `Http::get_text` retries a 429 or any 5xx answer at most twice, and the wait
+  (`Retry-After` seconds clamped to 30, else 2 s) is set on the provider's shared
+  `RateLimiter` (`back_off`), so every lookup of that service waits; `acquire` now takes its
+  slot under the lock and sleeps outside it. A request that exceeds the 20 s timeout is
+  `MetadataError::Timeout` (a refused connection is still `Network`): the item is marked
+  `unmatched` and un-attempted by `Database::mark_unreadable_answer` and the run records the
+  error and goes on, while an unreachable service or a rejected key still stops it.
+  `Http::with_timeout` is for tests. Tests: `back_off_holds_every_lookup_of_that_service`
+  (paused clock, waits 5 s), `a_429_or_5xx_answer_is_waited_for_and_retried` (429 with
+  `Retry-After: 1`, then 500, then the answer: 3 requests and at least 3 s) and
+  `a_timeout_leaves_the_item_unmatched_and_does_not_stop_the_run` (a never-answering TMDB
+  and a song MusicBrainz matches in the same run; the film stays `unmatched` and the next
+  run tries it again). TD-29 records it. The real services were not run here (no network).
 
 ## Media server
 

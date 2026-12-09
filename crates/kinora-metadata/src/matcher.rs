@@ -265,8 +265,22 @@ impl Matcher {
     }
 
     /// Match one item automatically: search, pick the best candidate if it
-    /// scores high enough, and apply it.
+    /// scores high enough, and apply it. An answer that cannot be read or
+    /// never came leaves the item `unmatched` and un-attempted (never
+    /// `failed`), so the next run tries it again and the other items are
+    /// matched meanwhile.
     pub async fn match_item(&self, t: &MatchTarget) -> Result<MatchOutcome> {
+        let outcome = self.match_item_inner(t).await;
+        if matches!(
+            &outcome,
+            Err(MetadataError::Parse(_) | MetadataError::Status(..) | MetadataError::Timeout(_))
+        ) {
+            self.db.mark_unreadable_answer(t.id).await?;
+        }
+        outcome
+    }
+
+    async fn match_item_inner(&self, t: &MatchTarget) -> Result<MatchOutcome> {
         let Some(kind) = LookupKind::from_item_kind(&t.kind) else {
             return Ok(MatchOutcome::Skipped {
                 reason: format!("{} items are not matched", t.kind),
@@ -305,16 +319,7 @@ impl Matcher {
         } else {
             None
         };
-        let candidates = match self.search(kind, &t.title, t.year, artist).await {
-            Ok(found) => found,
-            Err(e @ (MetadataError::Parse(_) | MetadataError::Status(..))) => {
-                // An answer that cannot be read says nothing about the item,
-                // so it is not recorded as failed: the next run tries again.
-                self.db.mark_unreadable_answer(t.id).await?;
-                return Err(e);
-            }
-            Err(e) => return Err(e),
-        };
+        let candidates = self.search(kind, &t.title, t.year, artist).await?;
         let best = candidates.into_iter().next().filter(|c| {
             let mut s = score(&t.title, t.year, &c.title, c.year);
             if let (Some(a), Some(credit)) = (artist, c.subtitle.as_deref()) {
@@ -323,14 +328,7 @@ impl Matcher {
             s >= ACCEPT
         });
         let details = match &best {
-            Some(best) => match self.details(&best.provider, kind, &best.id).await {
-                Ok(found) => found,
-                Err(e @ (MetadataError::Parse(_) | MetadataError::Status(..))) => {
-                    self.db.mark_unreadable_answer(t.id).await?;
-                    return Err(e);
-                }
-                Err(e) => return Err(e),
-            },
+            Some(best) => self.details(&best.provider, kind, &best.id).await?,
             None => None,
         };
         let (Some(best), Some(details)) = (best, details) else {
@@ -699,8 +697,11 @@ impl Matcher {
         }
     }
 
-    /// Match every pending item of a library. Stops early (leaving the rest
-    /// for next time) when the network is unreachable or a key is rejected.
+    /// Match every pending item of a library. An item whose provider answers
+    /// with an error, or not at all in time, costs that item one entry in the
+    /// report and the run goes on with the other items. Stops early (leaving
+    /// the rest for next time) only when the network is unreachable or a key
+    /// is rejected.
     pub async fn match_library(
         &self,
         library_id: i64,
@@ -729,6 +730,9 @@ impl Matcher {
                     report.stopped = Some(e.to_string());
                     break;
                 }
+                // A timeout, an error status or an unreadable answer says
+                // nothing about the other items: this one is reported and
+                // stays unmatched for the next run.
                 Err(e) => {
                     tracing::warn!(item = %t.title, error = %e, "matching failed");
                     report.errors.push((t.title.clone(), e.to_string()));

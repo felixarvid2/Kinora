@@ -30,6 +30,11 @@ pub use matcher::{BoxFuture, ExtraProviders, FetchedImage, MatchOutcome, MatchRe
 pub enum MetadataError {
     #[error("network error: {0}")]
     Network(String),
+    /// The service accepted the request but did not answer before the
+    /// request timeout. One slow answer says nothing about the network or
+    /// the item, so it does not stop a matching run.
+    #[error("{0} did not answer in time")]
+    Timeout(String),
     #[error("{0} rejected the API key")]
     Unauthorized(String),
     #[error("{0} answered with HTTP {1}")]
