@@ -245,9 +245,18 @@ or the real internet.
 
 ## Media server
 
-- [ ] `docs/SERVER_API.md`: a reference for every route in `kinora-server` (method, path,
+- [x] `docs/SERVER_API.md`: a reference for every route in `kinora-server` (method, path,
   authentication, request and response fields, error codes), written from the router, with a test
   that fails when a route exists in the router but not in the document.
+  Done: `docs/SERVER_API.md` lists the 23 method-and-path pairs `router()` registers (with
+  sign-in, limits and the answer or error of each) plus the shared error table, `Host` rules and
+  the request and response types. `crates/kinora-server/tests/api_docs.rs` tokenises
+  `src/lib.rs` (comments, strings and character literals are skipped), reads every
+  `.route(path, get(…).post(…))`, reads the document's marked route table and fails in both
+  directions: a route missing from the document and a documented route the router no longer has.
+  The test fails with the `/api/health` row removed (checked here), and four parser tests cover
+  commented-out and string route text, nested calls, a path that is not a string literal and the
+  table markers. The doc content was written from the handlers; it is not checked field by field.
 - [ ] `kinora-server list-libraries` and `list-users`: a `--json` option for scripts, with tests,
   documented in `docs/RASPBERRY_PI.md`.
 
