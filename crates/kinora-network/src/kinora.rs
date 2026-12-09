@@ -81,6 +81,7 @@ pub struct ServerClient {
 }
 
 /// A file being fetched from the server.
+#[derive(Debug)]
 pub struct Transfer {
     pub response: reqwest::Response,
     /// The whole file's size, when the server says.
@@ -88,6 +89,31 @@ pub struct Transfer {
     /// Whether the answer continues from the requested offset (`false`
     /// means it starts at byte 0).
     pub resumed: bool,
+    /// How many body bytes the answer's `Content-Range` names, when it
+    /// says: a body of another length is a failed download.
+    pub expected: Option<u64>,
+}
+
+/// The first and last byte a `Content-Range` header names, and the whole
+/// file's size when the server gives one (`None` for `*`). Anything else
+/// is refused: the answer is untrusted input.
+fn content_range(value: &str) -> Option<(u64, u64, Option<u64>)> {
+    let rest = value.trim().strip_prefix("bytes ")?;
+    let (range, total) = rest.rsplit_once('/')?;
+    let total = match total.trim() {
+        "*" => None,
+        n => Some(n.trim().parse::<u64>().ok()?),
+    };
+    let (start, end) = range.split_once('-')?;
+    let start = start.trim().parse::<u64>().ok()?;
+    let end = end.trim().parse::<u64>().ok()?;
+    // The range must hold at least one byte, and its end must be inside
+    // the file the server names.
+    end.checked_sub(start)?.checked_add(1)?;
+    if total.is_some_and(|t| end >= t) {
+        return None;
+    }
+    Some((start, end, total))
 }
 
 impl Default for ServerClient {
@@ -215,20 +241,38 @@ impl ServerClient {
         }
         let response = check(req.send().await.map_err(unreachable)?).await?;
         let resumed = response.status() == StatusCode::PARTIAL_CONTENT;
-        let total = if resumed {
+        let range = if resumed {
             response
                 .headers()
                 .get(reqwest::header::CONTENT_RANGE)
                 .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.rsplit_once('/'))
-                .and_then(|(_, t)| t.parse().ok())
+                .and_then(content_range)
         } else {
-            response.content_length()
+            None
+        };
+        if resumed {
+            // Appending an answer that starts somewhere else than the
+            // byte asked for would corrupt the copy.
+            let Some((start, _, _)) = range else {
+                return Err(NetworkError::Unreachable(
+                    "the server sent part of the file without saying which part".into(),
+                ));
+            };
+            if start != from {
+                return Err(NetworkError::Unreachable(format!(
+                    "the server sent the file from byte {start} instead of byte {from}"
+                )));
+            }
+        }
+        let (total, expected) = match range {
+            Some((start, end, total)) => (total, Some(end - start + 1)),
+            None => (response.content_length(), None),
         };
         Ok(Transfer {
             response,
             total,
             resumed,
+            expected,
         })
     }
 
@@ -414,5 +458,29 @@ mod tests {
         assert!(normalize_url("ftp://h").is_err());
         assert!(normalize_url("http://ada:pw@h:8686").is_err());
         assert!(normalize_url("http://").is_err());
+    }
+
+    #[test]
+    fn content_ranges_are_read_strictly() {
+        assert_eq!(
+            content_range("bytes 1000-1999/2000"),
+            Some((1000, 1999, Some(2000)))
+        );
+        assert_eq!(content_range("bytes 0-0/1"), Some((0, 0, Some(1))));
+        assert_eq!(content_range("bytes 10-19/*"), Some((10, 19, None)));
+        assert_eq!(content_range(" bytes 5-9/100 "), Some((5, 9, Some(100))));
+        // An end before its start, an end outside the file, a wrong unit,
+        // a missing part and numbers that overflow are refused.
+        assert_eq!(content_range("bytes 10-9/100"), None);
+        assert_eq!(content_range("bytes 0-100/100"), None);
+        assert_eq!(content_range("items 0-9/10"), None);
+        assert_eq!(content_range("bytes 0-9"), None);
+        assert_eq!(content_range("bytes 0-/10"), None);
+        assert_eq!(
+            content_range("bytes 18446744073709551615-18446744073709551615/1"),
+            None
+        );
+        assert_eq!(content_range("bytes 0-18446744073709551615/*"), None);
+        assert_eq!(content_range(""), None);
     }
 }
