@@ -26,6 +26,9 @@ pub fn normalize(title: &str) -> String {
                 s.push_str(" and ");
                 continue;
             }
+            // A release name usually drops an apostrophe (`Schindlers.List`),
+            // so it joins the word rather than splitting it.
+            '\'' | '’' => continue,
             c if c.is_alphanumeric() => c,
             _ => ' ',
         };
@@ -92,6 +95,8 @@ mod tests {
         );
         assert_eq!(normalize("Amélie"), "amelie");
         assert_eq!(normalize("Law & Order"), "law and order");
+        assert_eq!(normalize("Ocean's Eleven"), "oceans eleven");
+        assert_eq!(normalize("Schindlers List"), "schindlers list");
         assert_eq!(normalize("A"), "a");
     }
 
@@ -100,6 +105,8 @@ mod tests {
         assert_eq!(title_similarity("The Matrix", "Matrix"), 1.0);
         assert!(title_similarity("Star Wars", "Star Wars: Episode IV – A New Hope") >= 0.8);
         assert!(title_similarity("Heat", "Heathers") < 0.5);
+        assert_eq!(title_similarity("Oceans Eleven", "Ocean's Eleven"), 1.0);
+        assert_eq!(title_similarity("Pans Labyrinth", "Pan's Labyrinth"), 1.0);
         assert_eq!(title_similarity("", "x"), 0.0);
     }
 

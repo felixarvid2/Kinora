@@ -213,11 +213,19 @@ or the real internet.
 
 ## Metadata
 
-- [ ] Phase 4 acceptance, measured: a fixture of at least 100 correctly named films (title and
+- [x] Phase 4 acceptance, measured: a fixture of at least 100 correctly named films (title and
   year, including remakes with the same title and different years, and titles with punctuation)
   matched against the local TMDB mock used by the `kinora-metadata` tests; assert an automatic
   match rate of at least 95 % and no wrong match. Record the measured rate in `ROADMAP.md` as
   measured against the mock, not the real service.
+  Done: `crates/kinora-metadata/tests/acceptance.rs` reads a 115-film fixture with title, year and
+  release name, identifies each name with `kinora_media::identify` exactly as a scan does, and matches
+  the library against a local TMDB mock that returns every same-title result (remakes and sequels
+  listed first), so the year scoring has to keep them apart. All 115 matched (100 %) with no wrong
+  match: every item's stored `tmdb` id is its own film's. The run found that a release name without
+  an apostrophe (`Schindlers.List`) did not match a title with one (`Schindler's List`), so
+  `normalize` now drops an apostrophe instead of splitting the word, with unit tests. The test is
+  local only; the real TMDB service was not run here (no network or key).
 - [ ] Matching with a provider that answers slowly or with errors: tests that a 429 or 5xx
   answer backs off through the shared rate limiter, that a timeout leaves the item `unmatched`
   (not `failed`) so a later run retries it, and that one bad provider does not stop the others.

@@ -19,6 +19,9 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# The acceptance test identifies correctly named files the same way a scan
+# does before matching them. This is a workspace crate, not a new dependency.
+kinora-media.workspace = true
 tempfile.workspace = true
 sqlx.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -1,0 +1,337 @@
+//! Phase 4 acceptance, measured against the same local TMDB mock the other
+//! metadata tests use: a folder of correctly named films is identified and
+//! matched automatically.
+//!
+//! The fixture holds 115 films with their title and year, including remakes
+//! with the same title and different years, sequels that share a title
+//! prefix, and titles with punctuation and accents. The mock returns every
+//! title match for a query (remakes listed first), so keeping the right one
+//! apart is the matcher's job: its title and year scoring, not the mock's
+//! filtering, decides.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use kinora_core::{AppPaths, LibraryKind};
+use kinora_db::{Database, FileRecord, ItemPlacement};
+use kinora_media::{Identification, identify};
+use kinora_metadata::http::Http;
+use kinora_metadata::tmdb::Tmdb;
+use kinora_metadata::{Matcher, ProviderConfig};
+use serde::Deserialize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{FIXTURES}/{name}")).unwrap()
+}
+
+#[derive(Debug, Deserialize)]
+struct Film {
+    id: i64,
+    title: String,
+    year: i32,
+    file: String,
+}
+
+/// A search key that ignores case, accents, punctuation and a leading
+/// article, as TMDB's search does for the titles in the fixture.
+fn search_key(title: &str) -> String {
+    // TMDB's search finds "Ocean's Eleven" for "Oceans Eleven" and
+    // "Schindlers List" for "Schindler's List", so an apostrophe joins
+    // the word rather than splitting it.
+    let spaced = title.replace(['\'', '’'], "").replace('&', " and ");
+    let mut out = String::with_capacity(spaced.len());
+    for c in spaced.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => 'a',
+            'ç' | 'č' => 'c',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'š' => 's',
+            'ž' => 'z',
+            'æ' => {
+                out.push('a');
+                'e'
+            }
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        };
+        out.push(c);
+    }
+    let words: Vec<&str> = out.split_whitespace().collect();
+    let words = match words.first() {
+        Some(&"the") | Some(&"a") | Some(&"an") if words.len() > 1 => &words[1..],
+        _ => &words[..],
+    };
+    words.join(" ")
+}
+
+fn title_matches(query: &str, title: &str) -> bool {
+    let (q, t) = (search_key(query), search_key(title));
+    if q.is_empty() || t.is_empty() {
+        return false;
+    }
+    q == t || t.starts_with(&format!("{q} ")) || q.starts_with(&format!("{t} "))
+}
+
+fn hex(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push(hi * 16 + lo);
+            i += 3;
+            continue;
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn params(query: &str) -> HashMap<String, String> {
+    query
+        .split('&')
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (percent_decode(k), percent_decode(v)))
+        .collect()
+}
+
+fn respond(films: &[Film], path: &str, query: &str) -> (u16, Vec<u8>) {
+    if path == "/3/search/movie" {
+        let params = params(query);
+        let query = params.get("query").map(String::as_str).unwrap_or("");
+        // Every title match is returned, whatever year the search asked for,
+        // so the matcher has to keep remakes and sequels apart itself.
+        let results: Vec<&Film> = films
+            .iter()
+            .filter(|f| title_matches(query, &f.title))
+            .collect();
+        let body = serde_json::json!({
+            "page": 1,
+            "results": results.iter().map(|f| serde_json::json!({
+                "id": f.id,
+                "title": f.title,
+                "release_date": format!("{}-01-01", f.year),
+                "overview": "",
+            })).collect::<Vec<_>>(),
+            "total_results": results.len(),
+        });
+        return (200, serde_json::to_vec(&body).unwrap());
+    }
+    if let Some(id) = path
+        .strip_prefix("/3/movie/")
+        .and_then(|id| id.parse::<i64>().ok())
+    {
+        return match films.iter().find(|f| f.id == id) {
+            Some(f) => {
+                let body = serde_json::json!({
+                    "id": f.id,
+                    "title": f.title,
+                    "original_title": f.title,
+                    "release_date": format!("{}-01-01", f.year),
+                    "overview": "",
+                    "tagline": "",
+                    "vote_average": 7.0,
+                    "genres": [],
+                    "credits": {"cast": [], "crew": []},
+                    "release_dates": {"results": []},
+                });
+                (200, serde_json::to_vec(&body).unwrap())
+            }
+            None => (404, b"{}".to_vec()),
+        };
+    }
+    (404, b"{}".to_vec())
+}
+
+/// A minimal HTTP/1.1 server that answers as the TMDB routes the client
+/// calls.
+async fn serve(films: Arc<Vec<Film>>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let films = films.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.len() > 64 * 1024 {
+                        return;
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf);
+                let target = head
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split(' ')
+                    .nth(1)
+                    .unwrap_or("/");
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                let (status, body) = respond(&films, path, query);
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(&body).await;
+            });
+        }
+    });
+    base
+}
+
+fn fast_http(db: &Database) -> Http {
+    let mut http = Http::new(Some(db.clone())).unwrap();
+    for p in ["tvmaze", "tmdb", "musicbrainz", "coverartarchive"] {
+        http = http.with_interval(p, Duration::ZERO);
+    }
+    http
+}
+
+#[tokio::test]
+async fn a_folder_of_correctly_named_films_matches_automatically() {
+    let films: Vec<Film> = serde_json::from_slice(&fixture("acceptance/catalog.json")).unwrap();
+    assert!(
+        films.len() >= 100,
+        "the fixture must hold at least 100 films, it holds {}",
+        films.len()
+    );
+    let mut repeats: HashMap<&str, usize> = HashMap::new();
+    for f in &films {
+        *repeats.entry(f.title.as_str()).or_default() += 1;
+    }
+    assert!(
+        repeats.values().filter(|n| **n > 1).count() >= 10,
+        "the fixture must include remakes with the same title"
+    );
+    assert!(
+        films
+            .iter()
+            .any(|f| f.title.chars().any(|c| !c.is_alphanumeric() && c != ' ')),
+        "the fixture must include a title with punctuation"
+    );
+
+    let catalog = Arc::new(films);
+    let base = serve(catalog.clone()).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::at(tmp.path());
+    paths.ensure().unwrap();
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db
+        .create_library("Acceptance", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = db.add_library_folder(lib, "/media").await.unwrap().id;
+
+    // Identify each name exactly as a scan does, then place it.
+    let mut expected = Vec::with_capacity(catalog.len());
+    for film in catalog.iter() {
+        let identified = identify(LibraryKind::Movies, Path::new(&film.file), None);
+        let Identification::Movie { title, year } = identified else {
+            panic!("{} is not identified as a movie: {identified:?}", film.file);
+        };
+        let file = db
+            .upsert_file(&FileRecord {
+                library_id: lib,
+                folder_id: Some(folder),
+                path: format!("/media/{}", film.file),
+                size_bytes: 1,
+                modified_at: 1,
+                kind: "video".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let item = db
+            .place_file(lib, file, &ItemPlacement::Movie { title, year })
+            .await
+            .unwrap();
+        expected.push((item, film.id, film.title.as_str(), film.year));
+    }
+
+    let config = ProviderConfig {
+        tmdb_api_key: Some("mock-tmdb-key".into()),
+        language: "en-US".into(),
+        enabled: vec![],
+    };
+    let mut matcher = Matcher::new(db.clone(), paths.clone(), config).unwrap();
+    matcher.http = fast_http(&db);
+    matcher.tmdb = Some(
+        Tmdb::with_base(&format!("{base}/3"), "mock-tmdb-key", "en-US")
+            .with_image_base(&format!("{base}/img")),
+    );
+
+    let report = matcher
+        .match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(report.stopped.is_none(), "{:?}", report.stopped);
+    assert!(!report.cancelled);
+    let total = expected.len();
+    let rate = report.matched as f64 / total as f64;
+    assert!(
+        rate >= 0.95,
+        "{} of {} matched ({:.1} %): {report:?}",
+        report.matched,
+        total,
+        rate * 100.0
+    );
+
+    // No wrong match: every item carries the id of its own film.
+    for (item, id, title, year) in expected {
+        let detail = db.item_detail(item).await.unwrap();
+        assert_eq!(
+            detail.match_status, "matched",
+            "{title} ({year}) is {}",
+            detail.match_status
+        );
+        let stored = detail
+            .external_ids
+            .iter()
+            .find(|x| x.provider == "tmdb")
+            .map(|x| x.external_id.as_str());
+        let wanted = id.to_string();
+        assert_eq!(
+            stored,
+            Some(wanted.as_str()),
+            "wrong match for {title} ({year})"
+        );
+    }
+}
