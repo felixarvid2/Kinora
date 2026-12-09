@@ -289,7 +289,16 @@ Under **Settings → Data & backup** you can:
 - **Back up** the library database and check that a backup is intact.
 - **Restore** a backup. It is checked first and applied the next time Kinora
   starts. The library it replaces is kept in the `backups` folder.
-- **Export** your watch history as CSV or JSON.
+- **Export** your watch history as CSV or JSON. The CSV has one row per
+  session with the columns `started`, `ended`, `title`, `location`,
+  `position_seconds`, `duration_seconds` and `completed`: times in UTC,
+  seconds with one decimal and empty when unknown, and `completed` as
+  `true` or `false`. A comma, quote or line break in a title or a path
+  stays in its cell. A value a spreadsheet would run as a formula (one
+  starting with `=`, `+`, `-` or `@`, also after spaces, or starting with a
+  tab or a line break) is written with a leading `'`, so the sheet shows it
+  as text; that apostrophe is part of the cell. The JSON file holds the same
+  rows and any JSON reader can read it.
 
 ## When something goes wrong
 

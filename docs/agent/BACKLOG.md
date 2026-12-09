@@ -293,10 +293,19 @@ or the real internet.
   was in `relativeTime`: a non-finite timestamp or clock printed "Infinity years ago", and it now
   says "just now" for a value that is not a number, as it already did for NaN and for a clock that
   is ahead. TD-17 records the rules.
-- [ ] Watch history export (`src-tauri/src/commands/app.rs`): unit tests for the CSV (titles with
+- [x] Watch history export (`src-tauri/src/commands/app.rs`): unit tests for the CSV (titles with
   commas, quotes, newlines and leading `=`, `+`, `-` or `@`, which spreadsheets run as formulas and
   must be written so they are not) and for the JSON (a round trip through `serde_json`). Fix what
   the tests find and note the CSV rules in the user guide.
+  Done: the CSV is RFC 4180 (CRLF, every title and location quoted, `"` doubled) and a value a
+  spreadsheet would run as a formula gets a leading apostrophe — a leading `=`, `+`, `-` or `@`,
+  one after spaces, and a leading tab or line break, which the earlier check missed (`" =1+1"` was
+  written as a formula). `history_json` is the JSON export, tested by a round trip through
+  `serde_json`. New tests: `csv_keeps_commas_quotes_and_line_breaks_in_their_field` (7 titles,
+  every row 7 fields) and `a_value_a_spreadsheet_would_run_is_written_as_text` (9 dangerous
+  values in the title and the location, 5 harmless ones unchanged), read back with a small RFC
+  4180 reader, and `history_json_reads_back_with_serde_json`. TD-30 and the user guide record the
+  columns and the rules. The file chooser was not run here (no display).
 - [ ] Settings page and user guide in step: a Vitest test that lists the tabs of
   `src/pages/Settings.tsx` and fails when `docs/USER_GUIDE.md` has no section for one of them; add
   the missing sections.

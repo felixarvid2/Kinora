@@ -697,3 +697,46 @@ run here (no network).
 
 **Revisit if** a real provider limits for longer than 30 s, needs more than
 two retries, or sends `Retry-After` only as an HTTP date.
+
+## TD-30 Watch history export
+
+**Context.** Settings → Data & backup writes the whole watch history to a file
+the user picks: CSV for a spreadsheet, JSON for a script. Titles and locations
+come from media files, which are untrusted input. A name can hold a comma, a
+quote or a line break, which breaks a CSV row for a reader that does not
+follow the quoting, or start with `=`, `+`, `-` or `@`, which a spreadsheet
+runs as a formula — CSV injection, where a file name such as
+`=HYPERLINK(...)` becomes a live link or a command in the sheet.
+
+**Choice.** `history_csv` in `src-tauri/src/commands/app.rs` writes RFC 4180:
+CRLF line ends, a header row, and every text field (title and location)
+quoted, with `"` written twice. A text value a spreadsheet would run as a
+formula gets a leading apostrophe, which the sheet shows as text: one starting
+with `=`, `+`, `-` or `@`, one starting with one of them after spaces, and one
+starting with a tab or a line break (some spreadsheets strip those before they
+look for a formula). The apostrophe stays part of the cell on purpose: the file
+is for viewing, and the value reads back with it.
+
+Numbers (`position_seconds`, `duration_seconds`) are seconds with one decimal,
+empty when unknown. `started` and `ended` are RFC 3339 UTC times, `ended`
+empty for a session still running, and `completed` is `true` or `false`. The
+JSON file is the same rows as `serde_json` writes them, with the camelCase
+names the interface uses (`startedAt`, `durationMs`, …), read back by
+`HistoryEntry`'s `Deserialize`.
+
+**Tested.** Unit tests in `commands::app` read the CSV back with a small RFC
+4180 reader (`read_csv`): `csv_keeps_commas_quotes_and_line_breaks_in_their_field`
+writes seven titles — a comma, quotes, a CRLF, an LF, non-ASCII letters,
+leading spaces and an empty one — and every row still has its seven fields with
+the title and location unchanged; `a_value_a_spreadsheet_would_run_is_written_as_text`
+puts nine dangerous values in the title and in the location and finds the
+apostrophe on all of them, while five harmless ones (including one already
+starting with `'`) are left alone. The second test fails with the earlier
+`starts_with(['=', '+', '-', '@'])` check: `" =1+1"` was written as a formula
+(checked here). `history_json_reads_back_with_serde_json` round-trips two
+entries, one with every optional field missing, through `serde_json`. The file
+chooser and the toast were not run here (no display).
+
+**Revisit if** a spreadsheet still runs a value as a formula after the
+apostrophe, or a user needs the unmodified value in the cell (an export
+option that leaves the apostrophe out).
