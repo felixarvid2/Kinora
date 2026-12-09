@@ -126,12 +126,45 @@ fn summary_select(user_id: i64) -> String {
     SUMMARY_SELECT_TEMPLATE.replace("?1", &user_id.to_string())
 }
 
-/// Turn free text into an FTS5 prefix query: `star wa` → `"star"* "wa"*`.
+/// Fold the letters that are letters of their own (`æ` is `ae`, `ß` is `ss`)
+/// and that the FTS5 tokenizer's `remove_diacritics` does not fold, in both
+/// cases. The index is built over the same table
+/// (`0014_search_folds.sql`), so a query and the index compare the same
+/// text: `Søren` and `soren` both find *Søren*.
+pub(crate) fn fold(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'æ' => folded.push_str("ae"),
+            'œ' => folded.push_str("oe"),
+            'ø' => folded.push('o'),
+            'ß' => folded.push_str("ss"),
+            'þ' => folded.push_str("th"),
+            'ð' | 'đ' => folded.push('d'),
+            'ł' => folded.push('l'),
+            'ħ' => folded.push('h'),
+            'ı' => folded.push('i'),
+            'Æ' => folded.push_str("Ae"),
+            'Œ' => folded.push_str("Oe"),
+            'Ø' => folded.push('O'),
+            'ẞ' => folded.push_str("SS"),
+            'Þ' => folded.push_str("Th"),
+            'Ð' | 'Đ' => folded.push('D'),
+            'Ł' => folded.push('L'),
+            'Ħ' => folded.push('H'),
+            other => folded.push(other),
+        }
+    }
+    folded
+}
+
+/// Turn free text into an FTS5 prefix query: `star wa` → `"star"* "wa"*`,
+/// with every term folded as the index is.
 pub(crate) fn fts_query(text: &str) -> Option<String> {
     let terms: Vec<String> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
-        .map(|t| format!("\"{t}\"*"))
+        .map(|t| format!("\"{}\"*", fold(t)))
         .collect();
     (!terms.is_empty()).then(|| terms.join(" "))
 }

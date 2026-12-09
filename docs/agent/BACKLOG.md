@@ -140,9 +140,25 @@ or the real internet.
   sorting (LastPlayed and filtered grids excepted). Migration 0013 adds the date added, rating
   and number (expression) order indexes, and a sort's tie-breakers now follow its direction so
   one index serves both ways. The test fails with 0013 removed and with the old mixed order.
-- [ ] Search: matching that ignores diacritics and case for Swedish and other Latin letters
+- [x] Search: matching that ignores diacritics and case for Swedish and other Latin letters
   (`Amélie` found by `amelie`, `Ålder` by `alder`), with tests, without slowing the 50 000-item
   test down. Document the behaviour in the user guide.
+  Done: the letters `unicode61 remove_diacritics 2` keeps as letters of their own (`æ`, `œ`, `ø`,
+  `ß`, `þ`, `ð`, `đ`, `ł`, `ħ`, `ı`) are folded to `ae`, `oe`, `o`, `ss`, `th`, `d`, `d`, `l`,
+  `h`, `i` in both cases, on both sides of the index: migration `0014_search_folds.sql` adds
+  virtual generated columns `search_title`, `search_original_title` and `search_overview` and
+  rebuilds `media_items_fts` over them with the same tokenizer, weights and prefix rules, its
+  triggers insert and delete the folded text, and `browse::fold` folds each query term in
+  `fts_query`. The generated columns add no column data and rewrite no row; the index is rebuilt
+  once on upgrade and the query plans are unchanged (`query_plans.rs` still passes). New tests in
+  `kinora-db/tests/search.rs`: `finds_titles_without_their_accents_or_case` (14 titles, each found
+  without the letters, with them and in upper case, as the only result),
+  `folds_every_column_and_keeps_the_index_in_step_on_edit_and_delete` (title, original title and
+  overview, an edit and a delete, with FTS5 `integrity-check` clean after each),
+  `finds_a_title_with_a_capital_sharp_s` and `a_query_with_a_letter_finds_a_title_without_it`;
+  `fold` and `fts_query` unit tests in `lib.rs`. Three of the fold tests fail with the migration
+  removed and all four fail with the query fold removed (checked here). The 50 000-item test is
+  unchanged and passes (4.6 s, first page 16 ms, last page 59 ms in a debug build here).
 - [ ] Keyset pagination for library grids (TD-19 "Not done yet"): deep pages continue after the
   last sort key and id instead of using `OFFSET`. Extend `crates/kinora-db/tests/large_library.rs`
   to show that every film is listed exactly once for each sort and that the last page of 50 000 is

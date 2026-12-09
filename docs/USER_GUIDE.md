@@ -146,7 +146,9 @@ Large libraries load as you scroll. The count at the top is always the full
 number. The search box in the sidebar (**/** or **Ctrl+K**) searches every
 library at once. It shows the best 24 films, shows, episodes and so on, and
 says how many match in all; the search box on a library page lists every
-match.
+match. Search ignores case and accents, also for letters such as `ø`, `æ`, `ß`
+and `ł` that are letters of their own: `soren` finds *Søren*, `strasse` finds
+*Straße* and `lodz` finds *Łódź*.
 
 Item pages show the cast and crew; a name leads to everything that person is
 in. An item with several files (a 4K and a 1080p copy, for example) lists
