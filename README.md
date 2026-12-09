@@ -126,6 +126,7 @@ Kinora never changes your media files. Its own data is in `~/.local/share/kinora
 | [Roadmap](ROADMAP.md) | What is done and what comes next |
 | [Architecture](ARCHITECTURE.md) | Crates, subsystems and data flow |
 | [Technical decisions](TECHNICAL_DECISIONS.md) | Why each choice was made, and the alternatives |
+| [Server API](docs/SERVER_API.md) | Every route the media server answers, with sign-in, fields and error codes |
 | [Database schema](DATABASE_SCHEMA.md) | Every table and why it exists |
 | [Contributing](CONTRIBUTING.md) | Setting up, code style and testing rules |
 | [Writing a plugin](docs/PLUGINS.md) | The plugin interface and an example |

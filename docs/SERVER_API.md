@@ -1,0 +1,460 @@
+# Kinora server API
+
+This is the reference for the HTTP API of `kinora-server`, the optional media
+server. It is written from `router()` in
+[`crates/kinora-server/src/lib.rs`](../crates/kinora-server/src/lib.rs), and
+`crates/kinora-server/tests/api_docs.rs` fails when a route in that router has
+no row in the [route table](#routes) below, or when a row names a route the
+router no longer has. The server reads the same `library.db` as the desktop app;
+see [TD-14](TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built)
+for the security model and [RASPBERRY_PI.md](RASPBERRY_PI.md) for running it
+headless.
+
+The server speaks plain HTTP, never HTTPS. It listens on `127.0.0.1:8686` by
+default; another address needs `--allow-lan` and an administrator with a
+password. It is meant for a home network only and must never be reachable from
+the internet.
+
+```bash
+kinora-server add-user Ada --admin    # asks for a password (8+ characters)
+kinora-server                          # http://127.0.0.1:8686
+```
+
+## Reaching the server
+
+Every request must name the server with a `Host` header the server accepts: an
+IP address, `localhost`, a name without dots, a name under `.localhost`,
+`.local`, `.home.arpa`, `.lan` or `.internal`, or a name given with
+`--allow-host NAME`. Another name gets `421 Misdirected Request` and a request
+without a host gets `400 Bad Request`. This stops DNS rebinding (a web page
+pointing a name it controls at the server).
+
+Limits that apply to every request:
+
+- The body may be at most 64 KiB; a larger one is `413 Payload Too Large`.
+- A request must be complete within 60 seconds (`408 Request Timeout`); a
+  streamed response body may then take as long as it needs. A client has 15
+  seconds to send a request's headers (including on an idle kept-alive
+  connection); past that the connection is closed without an answer.
+- Requests are not answered across origins: no CORS headers are sent, so another
+  web page in a browser cannot read an answer.
+- Every answer carries `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: no-referrer`; `Cache-Control: no-store` is added unless
+  the route sets its own cache header.
+
+An unknown path is `404 Not Found` (the router's fallback). A known path with
+a method it does not serve is `405 Method Not Allowed`, with an `Allow`
+header naming the methods it does serve.
+
+## Signing in
+
+All routes except `GET /api/health` and `POST /api/auth/login` need a session
+token in the header:
+
+```
+Authorization: Bearer <token>
+```
+
+The token is returned by sign-in and lasts 30 days; a session that is not used
+for 14 days ends sooner. Tokens are only accepted in the header, never in a
+query string, a path or a cookie, so they do not end up in logs or browser
+history. `POST /api/auth/logout` ends the current session.
+
+A request without a valid token gets `401 Unauthorized` with
+`WWW-Authenticate: Bearer`. A valid token for an account that is not an
+administrator gets `403 Forbidden` on an administrator-only route.
+
+Sign-in runs Argon2id, at most as many checks at once as the machine has cores
+(1 to 8); a request waits up to 5 seconds for its turn and then gets `503
+Service Unavailable`. Five failures in 15 minutes for one user name, or ten from one
+address (IPv6: one `/64`), block that name or address for the rest of the
+window: `429 Too Many Requests` with `Retry-After` in seconds. A name longer
+than 64 characters is refused without any work. An unknown name and a wrong
+password get the same answer. Changing a password is throttled by account name
+the same way.
+
+## Errors
+
+An error a handler returns is JSON with one field:
+
+```json
+{ "error": "why" }
+```
+
+`401` answers carry `WWW-Authenticate: Bearer`, `429` answers carry
+`Retry-After` and `405` answers carry `Allow`. The framework's own answers
+around the handlers have no body or a short plain-text one: the `400`, `415`
+and `422` rejections of a malformed request (bad JSON syntax, the wrong media
+type, fields of the wrong type, a path value that does not parse), the `408`
+request timeout, the `413` body limit and the `405` wrong method.
+
+| Status | Meaning |
+| --- | --- |
+| `400 Bad Request` | The body or a value is not valid (also a JSON body whose fields do not fit). |
+| `401 Unauthorized` | No valid session token, or (on sign-in) a wrong name or password. |
+| `403 Forbidden` | The account is not an administrator. |
+| `404 Not Found` | No such item, user, image, file, transcode or endpoint. |
+| `408 Request Timeout` | The request did not arrive within 60 seconds. |
+| `413 Payload Too Large` | The body is over 64 KiB. |
+| `415 Unsupported Media Type` | A request body is not `application/json`. |
+| `421 Misdirected Request` | The `Host` header names a host the server does not accept. |
+| `422 Unprocessable Entity` | The JSON body does not have the expected fields. |
+| `429 Too Many Requests` | Too many failed sign-ins; wait for `Retry-After` seconds. |
+| `500 Internal Server Error` | The server's own failure; the answer only says `internal error` and the reason goes to its log. |
+| `502 Bad Gateway` | A saved network location holding the file could not be read. |
+| `503 Service Unavailable` | Busy: no Argon2 turn, too many sign-in attempts, or no free transcode slot. |
+
+## Routes
+
+Every `GET` route also answers `HEAD` (with the same headers and no body).
+
+<!-- routes:start -->
+| Method | Path | Sign-in |
+| --- | --- | --- |
+| `GET` | `/api/health` | none |
+| `POST` | `/api/auth/login` | none |
+| `POST` | `/api/auth/logout` | account |
+| `GET` | `/api/me` | account |
+| `POST` | `/api/me/password` | account |
+| `GET` | `/api/users` | administrator |
+| `POST` | `/api/users` | administrator |
+| `DELETE` | `/api/users/{id}` | administrator |
+| `GET` | `/api/playing` | administrator |
+| `GET` | `/api/libraries` | account |
+| `POST` | `/api/items/query` | account |
+| `POST` | `/api/items/count` | account |
+| `GET` | `/api/items/continue` | account |
+| `GET` | `/api/items/next-up` | account |
+| `GET` | `/api/items/{id}` | account |
+| `PUT` | `/api/items/{id}/watched` | account |
+| `PUT` | `/api/items/{id}/favorite` | account |
+| `POST` | `/api/items/{id}/progress` | account |
+| `GET` | `/api/items/{id}/image/{kind}` | account |
+| `GET` | `/api/items/{id}/stream` | account |
+| `POST` | `/api/items/{id}/transcode` | account |
+| `DELETE` | `/api/transcode/{session}` | account |
+| `GET` | `/api/transcode/{session}/{file}` | account |
+<!-- routes:end -->
+
+## Route reference
+
+### `GET /api/health`
+
+Sign-in: none. Answers whether the address is a Kinora server, so the desktop
+app checks it before sending a password.
+
+```json
+{ "name": "Kinora", "version": "0.1.0" }
+```
+
+### `POST /api/auth/login`
+
+Sign-in: none. Body:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The account's user name, compared without case. |
+| `password` | string | Its password. |
+| `client` | string, optional | The device's name, shown to administrators in "Playing now" (kept for at most 200 characters). |
+
+`200 OK`:
+
+```json
+{
+  "token": "…",
+  "user": { "id": 2, "name": "Ada", "isAdmin": true, "createdAt": 1767225600, "hasPassword": true },
+  "expiresIn": 2592000
+}
+```
+
+`expiresIn` is the session's lifetime in seconds. `401` for an unknown name,
+a wrong password, a name over 64 characters or the password-less local user;
+all of them get the same answer. `429` while the name or address is throttled,
+`503` when no Argon2 check can run or the throttle table is full.
+
+### `POST /api/auth/logout`
+
+Sign-in: any account. No body. Deletes the session the token belongs to.
+`204 No Content`. A token that is already invalid is `401`.
+
+### `GET /api/me`
+
+Sign-in: any account. Answers the signed-in [user](#user). `401` without a
+valid token.
+
+### `POST /api/me/password`
+
+Sign-in: any account. Body:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `current` | string | The account's password now. |
+| `new` | string | The new password: at least 8 characters, at most 1 024 bytes. |
+
+`204 No Content`; every session of the account, including this one, ends.
+`400` when the new password is too short or too long, or when `current` is
+wrong. `429` while the name is throttled, `503` when no Argon2 check can run.
+
+### `GET /api/users`
+
+Sign-in: administrator. Answers every [user](#user), ordered by name without
+case. `403` for another account.
+
+### `POST /api/users`
+
+Sign-in: administrator. Body:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | 1 to 64 printable characters, unique without case. |
+| `password` | string | At least 8 characters, at most 1 024 bytes. |
+| `isAdmin` | bool, optional | Defaults to `false`. |
+
+`201 Created` with the new [user](#user). `400` for an invalid name, a name
+that is taken or an invalid password. `403` for another account, `503` when no
+Argon2 check can run.
+
+### `DELETE /api/users/{id}`
+
+Sign-in: administrator. `204 No Content`. `400` for the caller's own account,
+for the desktop app's local user and for the last administrator who can sign
+in. `404` for an unknown user. `403` for another account.
+
+### `GET /api/playing`
+
+Sign-in: administrator. What every signed-in device last reported playing, at
+most 90 seconds old, ordered by account and title:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `user` | string | The account's name. |
+| `client` | string, absent | The name the device signed in with. |
+| `itemId` | number | The item. |
+| `title` | string | The item's title. |
+| `positionMs` | number | Where it is, in milliseconds. |
+| `durationMs` | number, absent | The item's length, in milliseconds. |
+| `transcoding` | bool | The server is transcoding it for that account. |
+| `secondsAgo` | number | Seconds since the device's last report. |
+
+Kept in memory, so a restart clears the list. `403` for another account.
+
+### `GET /api/libraries`
+
+Sign-in: any account. Every library:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | number | |
+| `name` | string | |
+| `kind` | string | `movies`, `tv`, `anime`, `music`, `home_videos` or `other`. |
+| `folders` | array of strings, absent | Absolute folders on the server; **administrators only**. |
+
+### `POST /api/items/query`
+
+Sign-in: any account. Body: an [item query](#item-query). Answers a page of
+[item summaries](#item-summary).
+
+`limit` defaults to 100 and is clamped to 1–500. `offset` defaults to 0 and
+is ignored when `afterId` is given. An `afterId` that is not a row of the
+same query gives an empty page.
+
+### `POST /api/items/count`
+
+Sign-in: any account. Body: an [item query](#item-query); `limit`, `offset`
+and `afterId` do not matter. Answers the number of items the query matches
+over all pages, as a bare JSON number.
+
+### `GET /api/items/continue`
+
+Sign-in: any account. Query: `limit` (default 20, clamped to 1–100). The
+items this account has a resume point in, most recently played first, as
+[item summaries](#item-summary).
+
+### `GET /api/items/next-up`
+
+Sign-in: any account. Query: `limit` (default 20, clamped to 1–100). For
+each show this account has watched an episode of, the first unwatched episode
+after the last watched one, most recently played show first, as
+[item summaries](#item-summary).
+
+### `GET /api/items/{id}`
+
+Sign-in: any account. An [item detail](#item-detail). `404` for an unknown
+item.
+
+### `PUT /api/items/{id}/watched`
+
+Sign-in: any account. Body: `{ "value": true }` or `{ "value": false }`.
+Sets the account's watched flag. `204 No Content`. `404` for an unknown item.
+
+### `PUT /api/items/{id}/favorite`
+
+Sign-in: any account. Body: `{ "value": true }` or `{ "value": false }`.
+Sets the account's favourite flag. `204 No Content`. `404` for an unknown
+item.
+
+### `POST /api/items/{id}/progress`
+
+Sign-in: any account. Body:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `positionMs` | number | Where playback is, in milliseconds; a negative value counts as 0. |
+| `durationMs` | number, optional | The item's length; a missing or non-positive value is ignored. |
+| `finished` | bool, optional | Playback reached the end (or far enough to count as watched). Defaults to `false`. |
+
+`204 No Content`. Without `finished`, the account's resume point is saved.
+With `finished`, the resume point is cleared and the item is marked watched.
+`404` when the item has no playable file for this account.
+
+### `GET /api/items/{id}/image/{kind}`
+
+Sign-in: any account. `kind` is `poster` or `backdrop`. Answers the selected
+image with HTTP ranges (`206 Partial Content` for a range). Images are served
+from the data folder's `cache/` only; a database path that resolves elsewhere
+is not served. `404` for an unknown item, another kind, an item without that
+image, or a missing file.
+
+### `GET /api/items/{id}/stream`
+
+Sign-in: any account. Answers the item's file (the account's chosen version,
+else the best present one) with HTTP ranges and `206 Partial Content` for a
+range. `404` for an unknown item, no playable file, or a file that is gone.
+
+A file on a saved SMB or WebDAV location is read through the desktop app's
+local stream proxy; its status and `Content-Type`, `Content-Length`,
+`Content-Range`, `Accept-Ranges` and `Last-Modified` are passed back.
+`502 Bad Gateway` when the location, its saved password or the file cannot be
+read; the answer does not name the location or its address.
+
+### `POST /api/items/{id}/transcode`
+
+Sign-in: any account. Starts an HLS session. Body:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `maxHeight` | number, optional | Largest picture height wanted, 144–4320. |
+| `maxVideoKbps` | number, optional | Largest video bitrate wanted in kbit/s, 100–200 000; it forces encoding. |
+| `start` | number, optional | Where to start, in seconds; a missing, negative or non-finite value means 0. |
+
+`200 OK`:
+
+```json
+{
+  "session": "…",
+  "playlist": "/api/transcode/…/index.m3u8",
+  "plan": { "copyVideo": true, "copyAudio": false, "scaleTo": null },
+  "start": 0.0
+}
+```
+
+`plan` says what the server does with each stream: `copyVideo` and `copyAudio`
+copy it as it is, otherwise it is encoded; `scaleTo` is the height it encodes
+to, or absent when it keeps the source's. The playlist is opened with the same
+`Authorization` header. `400` for `maxHeight` or `maxVideoKbps` outside its
+range, `404` when the item has no playable file or the file is missing. `502`
+when a file on a network location cannot be read. `503` when every transcode
+slot is in use, or when this account already holds its share (two, and never
+all of them unless the server has only one slot).
+
+### `DELETE /api/transcode/{session}`
+
+Sign-in: any account. Stops a session the account owns, deletes its files and
+answers `204 No Content`. `404` for another account's session or an unknown
+one.
+
+### `GET /api/transcode/{session}/{file}`
+
+Sign-in: any account. Serves a session's `index.m3u8` (as
+`application/vnd.apple.mpegurl`) or one of its `segNNNNN.ts` segments, with
+HTTP ranges. Only the account that started the session may read it. `404` for
+an unknown session, another account's session, or any other file name.
+
+## Data types
+
+### User
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | number | |
+| `name` | string | |
+| `isAdmin` | bool | May manage accounts and see what is playing. |
+| `createdAt` | number | Unix time in seconds. |
+| `hasPassword` | bool | `false` for the desktop app's local user, who cannot sign in. |
+
+### Item query
+
+Every field is optional.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `libraryId` | number | One library. |
+| `libraryIds` | array of numbers | Several libraries (with `libraryId`, both apply). |
+| `kinds` | array of strings | `movie`, `video`, `show`, `season`, `episode`, `artist`, `album` or `track`. |
+| `parentId` | number | Only this item's children. |
+| `sort` | string | `title` (default), `added`, `year`, `rating`, `number` or `last_played`. |
+| `descending` | bool | Reverse the order. Defaults to `false`. |
+| `unwatchedOnly` | bool | Only items this account has not watched. |
+| `favoritesOnly` | bool | Only this account's favourites. |
+| `genre` | string | Only items in this genre, without case. |
+| `minYear`, `maxYear` | number | Year range, inclusive. |
+| `minHeight` | number | Only items with a file at least this tall. |
+| `search` | string | Words to match in the title, original title and overview. |
+| `ids` | array of numbers | Only these items (collections, playlists). |
+| `personId` | number | Only items this person is credited on. |
+| `limit` | number | Page size; see each route for the default and the cap. |
+| `offset` | number | Rows to skip; ignored when `afterId` is set. |
+| `afterId` | number | Start the page after this item in the sort's order (keyset paging). |
+
+### Item summary
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | number | |
+| `libraryId` | number | |
+| `kind` | string | `movie`, `video`, `show`, `season`, `episode`, `artist`, `album` or `track`. |
+| `title` | string | |
+| `year` | number, absent | |
+| `parentId` | number, absent | |
+| `parentTitle` | string, absent | Show for seasons and episodes, artist for albums and tracks. |
+| `seasonNumber`, `episodeNumber`, `episodeNumberEnd`, `trackNumber`, `discNumber` | number, absent | |
+| `runtimeMs` | number, absent | |
+| `rating` | number, absent | |
+| `overview` | string, absent | |
+| `poster`, `backdrop` | string, absent | Image path relative to the data folder. |
+| `addedAt` | number | Unix time in seconds. |
+| `watched` | bool | This account's flag. |
+| `favorite` | bool | This account's flag. |
+| `playCount` | number | This account's play count. |
+| `positionMs` | number, absent | This account's resume point. |
+| `childCount` | number | Playable items below this one. |
+| `unwatchedCount` | number | Unwatched playable items below this one. |
+| `height` | number, absent | The main video stream's height. |
+| `missing` | bool | Every file of this item is currently missing. |
+
+### Item detail
+
+An item summary with these fields added:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `originalTitle` | string, absent | |
+| `tagline` | string, absent | |
+| `releaseDate` | string, absent | |
+| `contentRating` | string, absent | |
+| `matchStatus` | string | `unmatched`, `matched`, `manual` or `failed`. |
+| `lockedFields` | array of strings | Fields a manual edit or an NFO file locks against metadata refreshes. |
+| `genres` | array of strings | |
+| `credits` | array of objects | `personId`, `name`, `role`, `character` (absent) and `photoPath` (absent). |
+| `externalIds` | array of objects | `provider` and `externalId`. |
+| `ancestors` | array of objects | `id`, `kind` and `title`, from the top (show → season). |
+| `files` | array of objects | The item's files, each with `id`, `path`, `sizeBytes`, `container`, `durationMs`, `bitrate`, `width`, `height`, `missing`, `preferred`, plus `streams` and `subtitles`. |
+
+For an account that is not an administrator, every `path` in `files` and in
+their `subtitles` is only the file's name, never the server's path.
+
+A stream has `streamIndex`, `kind`, `codec`, `profile`, `language`, `title`,
+`width`, `height`, `frameRate`, `hdr`, `channels`, `channelLayout`,
+`sampleRate`, `bitDepth`, `isDefault` and `isForced`, each optional except
+`streamIndex`, `kind`, `isDefault` and `isForced`. A subtitle has `path`,
+`format`, `language` and `isForced`.
