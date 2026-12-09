@@ -50,6 +50,8 @@ import type {
   PluginOffer,
   RestoreStatus,
   PluginView,
+  SearchQuery,
+  SearchResults,
 } from "@/types/api";
 import { mockCall, mockListen } from "./mock";
 
@@ -118,6 +120,8 @@ export const backend = {
   openPluginLink: (url: string) => call<void>("open_plugin_link", { url }),
   countItems: (query: ItemQuery) => call<number>("count_items", { query }),
   search: (text: string, perKind?: number) => call<ItemSummary[]>("search", { text, perKind }),
+  /** A page per kind, with how many items of each match in all. */
+  searchPage: (query: SearchQuery) => call<SearchResults>("search_page", { query }),
   person: (id: number) => call<PersonDetail>("person", { id }),
   itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),
   homeRows: () => call<HomeRows>("home_rows"),

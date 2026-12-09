@@ -177,9 +177,24 @@ or the real internet.
   years, ratings and play times), ignores an offset and is empty after an item that is gone
   (`a_page_after_an_item_continues_in_the_same_order` in `library_model.rs`). The real-app E2E run was
   not run (no display here).
-- [ ] Search results in pages: global search (`crates/kinora-db/src/search.rs`) returns a page and a
+- [x] Search results in pages: global search (`crates/kinora-db/src/search.rs`) returns a page and a
   total count per kind instead of one capped list, and the search page shows "Show more" per kind.
   Tests in `kinora-db` (counts, no duplicates across pages) and a Vitest test with the mock backend.
+  Done: `Database::search` takes a `SearchQuery { text, kinds, limit, offset }` and returns
+  `SearchResults { items, counts }`: each requested kind's matches from `offset` to `offset + limit`
+  (at most 200 a page, at most 100 000 skipped), ordered by `bm25` rank, title and id, with the
+  whole match's total per kind computed by a second full-text query. `search_page` is the new Tauri
+  command; `search` stays for scripts that only want the list. The search page keeps the first 24 of
+  each group and asks for the next page when "Show more" is pressed; when every match is loaded the
+  button is gone. `crates/kinora-db/tests/search.rs` adds `pages_each_kind_and_counts_every_match`
+  (30 films, 1 show and 3 episodes: the first page holds 10 + 1 + 3, every page reports 30/1/3,
+  the pages of each kind list it exactly once, a page past the end is empty with the same counts,
+  and an unknown kind or a punctuation-only text has no results); `query_plans.rs` also plans the
+  count query and fails if it reads the whole `items` table. New Vitest tests in
+  `src/pages/Search.test.tsx`: the mock backend's pages join to the count without duplicates;
+  the page shows the full total and loads the rest of a group with "Show more", after which the
+  button is gone; and a kind filter lists only that kind. The real-app E2E run was not run (no display
+  here), and the protected `e2e/library.mjs` still expects the old "best 24" note.
 - [ ] Library folders with symbolic links (`crates/kinora-library/src/scan.rs`, which follows links):
   tests on Unix with a link loop, a link to a parent folder, a link to a file outside the library and
   a dangling link. A scan must finish, list each file once and report the skipped links; document

@@ -394,6 +394,28 @@ export interface ItemQuery {
   afterId?: number;
 }
 
+export interface SearchQuery {
+  text: string;
+  /** Only these kinds; every kind when empty. */
+  kinds?: ItemKind[];
+  /** The page size for each kind. */
+  limit?: number;
+  /** How many of each kind's matches the page before held. */
+  offset?: number;
+}
+
+/** How many items of one kind match a search. */
+export interface SearchCount {
+  kind: ItemKind;
+  total: number;
+}
+
+/** A page of global search results and the whole match's count per kind. */
+export interface SearchResults {
+  items: ItemSummary[];
+  counts: SearchCount[];
+}
+
 export interface StreamRecord {
   streamIndex: number;
   kind: string;
