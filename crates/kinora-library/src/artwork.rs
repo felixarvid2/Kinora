@@ -14,6 +14,15 @@ use kinora_db::{ArtworkSource, Database, DbResult};
 
 const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
+/// The largest image that is used, and the most of one that is copied. A
+/// hostile library can hold a file named `poster.jpg` of any size, and a
+/// poster is at most a few megabytes.
+const MAX_ARTWORK_BYTES: u64 = 32 * 1024 * 1024;
+
+/// How many entries of one folder are looked at. Past this, a folder is not
+/// an album's or a film's folder but a dump of files.
+const MAX_FILES_PER_FOLDER: usize = 5_000;
+
 /// One image to use for one item.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Found {
@@ -36,34 +45,116 @@ struct DirIndex(HashMap<PathBuf, HashMap<String, PathBuf>>);
 
 impl DirIndex {
     fn find(&mut self, dir: &Path, stems: &[&str]) -> Option<PathBuf> {
-        let images = self.0.entry(dir.to_path_buf()).or_insert_with(|| {
-            let mut map = HashMap::new();
-            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                let path = entry.path();
-                let is_image = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
-                if is_image
-                    && path.is_file()
-                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                {
-                    // jpg before png when both exist: read_dir order is arbitrary.
-                    map.entry(stem.to_lowercase())
-                        .and_modify(|p: &mut PathBuf| {
-                            if path < *p {
-                                *p = path.clone();
-                            }
-                        })
-                        .or_insert(path);
-                }
-            }
-            map
-        });
+        let images = self
+            .0
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| index_dir(dir));
         stems
             .iter()
             .find_map(|s| images.get(&s.to_lowercase()).cloned())
     }
+}
+
+/// Read at most `MAX_FILES_PER_FOLDER` entries, and keep an image only when
+/// it is a regular file of a sensible size with the first bytes of a real
+/// image. A text file or a folder named `poster.jpg` is not artwork.
+fn index_dir(dir: &Path) -> HashMap<String, PathBuf> {
+    let mut map = HashMap::new();
+    let entries = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(MAX_FILES_PER_FOLDER);
+    for entry in entries {
+        let path = entry.path();
+        let is_image = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+        if !is_image {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_ARTWORK_BYTES {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !looks_like_image(&path) {
+            continue;
+        }
+        // jpg before png when both exist: read_dir order is arbitrary.
+        map.entry(stem.to_lowercase())
+            .and_modify(|p: &mut PathBuf| {
+                if path < *p {
+                    *p = path.clone();
+                }
+            })
+            .or_insert(path);
+    }
+    map
+}
+
+/// Whether the first bytes are a JPEG, PNG or WebP header. At most 12 bytes
+/// of the file are read, so a huge or special file is cheap to refuse.
+fn looks_like_image(path: &Path) -> bool {
+    use std::io::Read;
+
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 12];
+    let mut len = 0;
+    while len < head.len() {
+        match file.read(&mut head[len..]) {
+            Ok(0) => break,
+            Ok(n) => len += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+    let head = &head[..len];
+    head.starts_with(&[0xFF, 0xD8, 0xFF])
+        || head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+        || (head.len() >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WEBP")
+}
+
+/// Copy at most `MAX_ARTWORK_BYTES`, into a temporary name renamed only
+/// when the whole image was written. A file that grew after it was listed is
+/// refused instead of filling the cache and the disk.
+async fn copy_capped(from: &Path, to: &Path) -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let copied = async {
+        let mut body = tokio::fs::File::open(from)
+            .await?
+            .take(MAX_ARTWORK_BYTES + 1);
+        let mut dest = tokio::fs::File::create(&part).await?;
+        let copied = tokio::io::copy(&mut body, &mut dest).await?;
+        dest.flush().await?;
+        if copied > MAX_ARTWORK_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "image larger than the artwork cap",
+            ));
+        }
+        // Windows will not rename over an image stored before.
+        if tokio::fs::try_exists(to).await.unwrap_or(false) {
+            let _ = tokio::fs::remove_file(to).await;
+        }
+        tokio::fs::rename(&part, to).await
+    }
+    .await;
+    if copied.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+    copied
 }
 
 pub(crate) fn is_season_dir(name: &str) -> bool {
@@ -286,8 +377,8 @@ pub async fn apply_local_artwork(
             tracing::warn!(error = %e, "cannot create the artwork cache");
             return Ok(stored);
         }
-        match tokio::fs::copy(&f.path, dir.join(&name)).await {
-            Ok(_) => {
+        match copy_capped(&f.path, &dir.join(&name)).await {
+            Ok(()) => {
                 let relative = format!("cache/artwork/local/{name}");
                 db.set_artwork(f.item_id, f.kind, "local", &relative, Some(&print))
                     .await?;
@@ -305,9 +396,24 @@ pub async fn apply_local_artwork(
 mod tests {
     use super::*;
 
-    fn touch(p: &Path) {
+    /// The first bytes of a real JPEG, so a file named `.jpg` is one.
+    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+
+    fn write_bytes(p: &Path, bytes: &[u8]) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, b"x").unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+
+    fn touch(p: &Path) {
+        write_bytes(p, JPEG);
+    }
+
+    /// A file of `len` bytes without writing them (on Unix).
+    #[cfg(unix)]
+    fn sparse(p: &Path, len: u64) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(p).unwrap();
+        file.set_len(len).unwrap();
     }
 
     fn src(
@@ -456,6 +562,159 @@ mod tests {
             names(&found, t.path()),
             vec![(2, "poster", "TV/Show/S02/folder.jpg".into())]
         );
+    }
+
+    #[test]
+    fn hostile_files_beside_a_movie_are_not_artwork() {
+        let t = tempfile::tempdir().unwrap();
+        let movies = t.path().join("Movies");
+        let film = movies.join("Heat (1995)");
+        touch(&film.join("Heat (1995).mkv"));
+        // An empty image, a text file with an image name and a folder with one.
+        write_bytes(&film.join("poster.jpg"), b"");
+        write_bytes(&film.join("folder.jpg"), b"this is not an image");
+        std::fs::create_dir_all(film.join("cover.jpg")).unwrap();
+        write_bytes(&film.join("movie.jpg"), b"not an image either");
+        // A 2 GB image: sparse on Unix, so the test writes nothing, with a
+        // JPEG header so only the size can refuse it.
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            let huge = film.join("backdrop.png");
+            sparse(&huge, 2 * 1024 * 1024 * 1024);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&huge)
+                .unwrap()
+                .write_all(JPEG)
+                .unwrap();
+        }
+        let sources = vec![src(
+            1,
+            "movie",
+            &film.join("Heat (1995).mkv"),
+            None,
+            None,
+            None,
+        )];
+        let found = find_local_artwork(&sources, std::slice::from_ref(&movies));
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn a_real_image_wins_over_a_hostile_one_with_a_better_name() {
+        let t = tempfile::tempdir().unwrap();
+        let movies = t.path().join("Movies");
+        let film = movies.join("Heat (1995)");
+        touch(&film.join("Heat (1995).mkv"));
+        // `poster.jpg` is looked for first but is a text file.
+        write_bytes(&film.join("poster.jpg"), b"not an image");
+        write_bytes(&film.join("folder.jpg"), JPEG);
+        let sources = vec![src(
+            1,
+            "movie",
+            &film.join("Heat (1995).mkv"),
+            None,
+            None,
+            None,
+        )];
+        let found = find_local_artwork(&sources, std::slice::from_ref(&movies));
+        assert_eq!(
+            names(&found, t.path()),
+            vec![(1, "poster", "Movies/Heat (1995)/folder.jpg".into())]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_image_at_the_size_cap_is_used_and_one_over_it_is_not() {
+        use std::io::Write;
+
+        let t = tempfile::tempdir().unwrap();
+        let movies = t.path().join("Movies");
+        let film = movies.join("Heat (1995)");
+        touch(&film.join("Heat (1995).mkv"));
+        // An image of exactly the cap is used, one byte more is not; both
+        // are sparse, and both start with a JPEG header so only the size
+        // decides.
+        let okay = film.join("poster.jpg");
+        sparse(&okay, MAX_ARTWORK_BYTES);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&okay)
+            .unwrap()
+            .write_all(JPEG)
+            .unwrap();
+        let too_big = film.join("backdrop.jpg");
+        sparse(&too_big, MAX_ARTWORK_BYTES + 1);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&too_big)
+            .unwrap()
+            .write_all(JPEG)
+            .unwrap();
+        let sources = vec![src(
+            1,
+            "movie",
+            &film.join("Heat (1995).mkv"),
+            None,
+            None,
+            None,
+        )];
+        let found = find_local_artwork(&sources, std::slice::from_ref(&movies));
+        assert_eq!(
+            names(&found, t.path()),
+            vec![(1, "poster", "Movies/Heat (1995)/poster.jpg".into())]
+        );
+    }
+
+    #[test]
+    fn at_most_max_files_per_folder_are_looked_at() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("Ocean of files");
+        for i in 0..MAX_FILES_PER_FOLDER + 100 {
+            touch(&dir.join(format!("extra{i:05}.jpg")));
+        }
+        let images = index_dir(&dir);
+        assert_eq!(images.len(), MAX_FILES_PER_FOLDER);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn copying_stops_at_the_size_cap() {
+        let t = tempfile::tempdir().unwrap();
+        let from = t.path().join("poster.jpg");
+        sparse(&from, MAX_ARTWORK_BYTES + 1);
+        let to = t.path().join("cache/1-poster.jpg");
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        let err = copy_capped(&from, &to).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{err}");
+        assert!(!to.exists());
+        let part = t.path().join("cache/1-poster.jpg.part");
+        assert!(!part.exists(), "the partial file is removed");
+    }
+
+    #[tokio::test]
+    async fn a_small_image_is_copied_whole() {
+        let t = tempfile::tempdir().unwrap();
+        let from = t.path().join("poster.jpg");
+        write_bytes(&from, JPEG);
+        let to = t.path().join("cache/1-poster.jpg");
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        copy_capped(&from, &to).await.unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), JPEG);
+        assert!(!t.path().join("cache/1-poster.jpg.part").exists());
+    }
+
+    #[tokio::test]
+    async fn a_changed_image_replaces_the_one_stored_before() {
+        let t = tempfile::tempdir().unwrap();
+        let from = t.path().join("poster.jpg");
+        write_bytes(&from, JPEG);
+        let to = t.path().join("cache/1-poster.jpg");
+        write_bytes(&to, b"the image from the scan before");
+        copy_capped(&from, &to).await.unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), JPEG);
     }
 
     #[test]
