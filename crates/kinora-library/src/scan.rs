@@ -25,6 +25,13 @@ use tokio::task::JoinSet;
 /// How many ffprobe processes run at once.
 const PROBE_CONCURRENCY: usize = 4;
 
+/// How many folders below a library folder the walk descends into. A real
+/// library is a few levels deep; the cap stops a hostile tree of links.
+const MAX_SCAN_DEPTH: usize = 64;
+
+/// How many skipped links a report lists, the first in path order.
+const MAX_SKIPPED_LINKS: usize = 100;
+
 #[derive(Debug, Clone, Default)]
 pub struct ScanOptions {
     /// Extract a frame for videos without artwork.
@@ -53,6 +60,10 @@ pub struct ScanReport {
     pub removed_items: u64,
     /// Files that could not be read, with the reason.
     pub errors: Vec<(String, String)>,
+    /// Symbolic links that were not followed, with the reason: `dangling`,
+    /// `outside the library`, `loop` or `too deep`. The first
+    /// `MAX_SKIPPED_LINKS` in path order.
+    pub skipped_links: Vec<(String, String)>,
     pub cancelled: bool,
     pub duration_ms: u128,
 }
@@ -189,15 +200,14 @@ async fn scan_folder(
     let remote = is_remote(&folder.path);
     let walked = if remote {
         match &options.remote {
-            Some(fs) => {
-                crate::remote::walk(
-                    fs.as_ref(),
-                    &folder.path,
-                    kind,
-                    &mirror_dir(paths, folder.id),
-                )
-                .await
-            }
+            Some(fs) => crate::remote::walk(
+                fs.as_ref(),
+                &folder.path,
+                kind,
+                &mirror_dir(paths, folder.id),
+            )
+            .await
+            .map(|(media, subs)| (media, subs, Vec::new())),
             None => Err(std::io::Error::other("network folders cannot be read here")),
         }
     } else {
@@ -206,7 +216,7 @@ async fn scan_folder(
             .await
             .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
     };
-    let (media, subtitle_files) = match walked {
+    let (media, subtitle_files, skipped_links) = match walked {
         Ok(v) => v,
         Err(e) => {
             // The folder is unreachable (unplugged drive, offline share):
@@ -223,6 +233,8 @@ async fn scan_folder(
             return Ok(());
         }
     };
+    report.skipped_links.extend(skipped_links);
+    report.skipped_links.truncate(MAX_SKIPPED_LINKS);
 
     let seen: HashSet<String> = media.iter().map(|f| f.path.display().to_string()).collect();
     let mut to_probe = Vec::new();
@@ -327,55 +339,146 @@ async fn scan_folder(
 /// Subtitle files grouped by the directory they are in.
 pub(crate) type SubtitlesByDir = HashMap<PathBuf, Vec<PathBuf>>;
 
-/// Walk a folder; returns the media files a library of `kind` indexes and
-/// the subtitle files found next to them.
-fn walk(root: &Path, kind: LibraryKind) -> std::io::Result<(Vec<Found>, SubtitlesByDir)> {
-    std::fs::read_dir(root)?; // fail early when the folder is unreachable
+/// Symbolic links that were not followed, with the reason.
+pub(crate) type SkippedLinks = Vec<(String, String)>;
+
+/// What a walk found.
+type Walked = (Vec<Found>, SubtitlesByDir, SkippedLinks);
+
+/// Walk a folder; returns the media files a library of `kind` indexes, the
+/// subtitle files found next to them and the links that were not followed.
+fn walk(root: &Path, kind: LibraryKind) -> std::io::Result<Walked> {
+    // A folder that cannot be resolved is unreachable, as before.
+    let canonical_root = std::fs::canonicalize(root)?;
+    let root_meta = std::fs::metadata(&canonical_root)?;
+    let mut seen_dirs: HashSet<FileId> = HashSet::new();
+    seen_dirs.insert(identity(&root_meta, &canonical_root));
+    let mut seen_files: HashSet<FileId> = HashSet::new();
     let mut media = Vec::new();
     let mut subs: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    let entries = walkdir::WalkDir::new(root)
-        .follow_links(true)
-        .into_iter()
-        .filter_entry(|e| !ignored(e));
-    for entry in entries.filter_map(Result::ok) {
-        if !entry.file_type().is_file() {
+    let mut skipped_links = Vec::new();
+    // Each link is resolved only when its target is inside this library
+    // folder, so a scan cannot index another folder or leave the library.
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
-        }
-        let path = entry.path();
-        match MediaKind::from_path(path) {
-            Some(MediaKind::Subtitle) => {
-                subs.entry(path.parent().unwrap_or(root).to_path_buf())
-                    .or_default()
-                    .push(path.to_path_buf());
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let path = entry.path();
+            let Ok(link_meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let is_link = link_meta.file_type().is_symlink();
+            let Ok(target) = (if is_link {
+                std::fs::metadata(&path)
+            } else {
+                Ok(link_meta)
+            }) else {
+                skip_link(&mut skipped_links, &path, "dangling");
+                continue;
+            };
+            let is_dir = target.is_dir();
+            if ignored_name(&name.to_string_lossy(), is_dir) {
+                continue;
             }
-            Some(k) if kind.accepts(k) && !is_sample(path) => {
-                let Ok(meta) = entry.metadata() else { continue };
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_secs() as i64);
-                media.push(Found {
-                    path: path.to_path_buf(),
-                    size: meta.len() as i64,
-                    mtime,
-                });
+            let canonical = if is_link {
+                match std::fs::canonicalize(&path) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        skip_link(&mut skipped_links, &path, "dangling");
+                        continue;
+                    }
+                }
+            } else {
+                path.clone()
+            };
+            let inside = !is_link || canonical.starts_with(&canonical_root);
+            if !inside {
+                skip_link(&mut skipped_links, &path, "outside the library");
+                continue;
             }
-            _ => {}
+            // Store the target's path under the library folder, so a link to a
+            // file inside is the same file as the one reached directly.
+            let stored = if is_link {
+                root.join(
+                    canonical
+                        .strip_prefix(&canonical_root)
+                        .unwrap_or(Path::new("")),
+                )
+            } else {
+                path.clone()
+            };
+            if is_dir {
+                if depth >= MAX_SCAN_DEPTH {
+                    if is_link {
+                        skip_link(&mut skipped_links, &path, "too deep");
+                    }
+                    continue;
+                }
+                if !seen_dirs.insert(identity(&target, &canonical)) {
+                    if is_link {
+                        skip_link(&mut skipped_links, &path, "loop");
+                    }
+                    continue;
+                }
+                stack.push((stored, depth + 1));
+            } else if target.is_file() {
+                if !seen_files.insert(identity(&target, &canonical)) {
+                    continue; // a second link to the same file
+                }
+                match MediaKind::from_path(&stored) {
+                    Some(MediaKind::Subtitle) => {
+                        subs.entry(stored.parent().unwrap_or(root).to_path_buf())
+                            .or_default()
+                            .push(stored);
+                    }
+                    Some(k) if kind.accepts(k) && !is_sample(&stored) => {
+                        let mtime = target
+                            .modified()
+                            .ok()
+                            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                            .map_or(0, |d| d.as_secs() as i64);
+                        media.push(Found {
+                            path: stored,
+                            size: target.len() as i64,
+                            mtime,
+                        });
+                    }
+                    _ => {}
+                }
+            }
         }
     }
-    Ok((media, subs))
+    Ok((media, subs, skipped_links))
+}
+
+/// A file's identity within the file system, so a link to it is found once.
+#[cfg(unix)]
+type FileId = (u64, u64);
+
+#[cfg(unix)]
+fn identity(meta: &std::fs::Metadata, _path: &Path) -> FileId {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+#[cfg(not(unix))]
+type FileId = PathBuf;
+
+#[cfg(not(unix))]
+fn identity(_meta: &std::fs::Metadata, path: &Path) -> FileId {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn skip_link(skipped: &mut SkippedLinks, path: &Path, reason: &str) {
+    if skipped.len() < MAX_SKIPPED_LINKS {
+        skipped.push((path.display().to_string(), reason.to_string()));
+    }
 }
 
 /// Hidden folders and NAS/OS housekeeping folders are skipped.
-fn ignored(entry: &walkdir::DirEntry) -> bool {
-    entry.depth() > 0
-        && ignored_name(
-            &entry.file_name().to_string_lossy(),
-            entry.file_type().is_dir(),
-        )
-}
-
 pub(crate) fn ignored_name(name: &str, is_dir: bool) -> bool {
     name.starts_with('.')
         || (is_dir

@@ -96,7 +96,7 @@ This crate has no database access. It works on single files.
 This crate turns folders into database rows.
 
 - **`scan_library`** works in these steps:
-  1. Walk each folder, skipping hidden folders, NAS housekeeping folders (`@eaDir`, `#recycle`, …) and sample files.
+  1. Walk each folder, skipping hidden folders, NAS housekeeping folders (`@eaDir`, `#recycle`, …) and sample files. A symbolic link is followed only when its target is inside the folder, each folder and file is counted once (a loop is skipped and reported), and the skipped links are in the report ([TD-28](TECHNICAL_DECISIONS.md#td-28-symbolic-links-in-library-folders)).
   2. Compare every file with its database row by path, size and mtime.
   3. Probe new or changed files with up to 4 concurrent ffprobe processes.
   4. Upsert them, place newly found files in the item hierarchy, mark vanished files as missing (restoring them if they reappear), and prune empty items.

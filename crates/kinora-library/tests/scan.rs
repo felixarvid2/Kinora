@@ -336,3 +336,88 @@ async fn concurrent_scans_share_the_database() {
     assert_eq!((a.added, a.errors.len()), (6, 0), "{a:?}");
     assert_eq!((b.added, b.errors.len()), (6, 0), "{b:?}");
 }
+
+/// Links are followed only inside the folder, counted once and reported.
+#[cfg(unix)]
+#[tokio::test]
+async fn symbolic_links_inside_a_folder_are_followed_once() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, paths, lib) = setup(LibraryKind::Movies, tmp.path()).await;
+    let media = tmp.path().join("media");
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(media.join("Real.2010.mkv"), "not a video").unwrap();
+    std::fs::create_dir_all(media.join("dir")).unwrap();
+    std::fs::write(media.join("dir/Inside.2011.mkv"), "not a video").unwrap();
+    std::fs::write(outside.join("Outside.2012.mkv"), "not a video").unwrap();
+
+    symlink(".", media.join("dir/loop")).unwrap();
+    symlink("..", media.join("dir/parent")).unwrap();
+    symlink(
+        outside.join("Outside.2012.mkv"),
+        media.join("Outside.2012.mkv"),
+    )
+    .unwrap();
+    symlink(
+        media.join("Missing.2013.mkv"),
+        media.join("Dangling.2013.mkv"),
+    )
+    .unwrap();
+    symlink(media.join("Real.2010.mkv"), media.join("Alias.2014.mkv")).unwrap();
+
+    let opts = ScanOptions::default();
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        scan_library(&db, &paths, lib, &opts, &|_| {}),
+    )
+    .await
+    .expect("the scan finishes")
+    .unwrap();
+    assert_eq!(
+        (r.added, r.updated, r.unchanged, r.missing),
+        (2, 0, 0, 0),
+        "{r:?}"
+    );
+    assert_eq!(
+        r.errors.len(),
+        2,
+        "both files fail to probe: {:?}",
+        r.errors
+    );
+    let folder = db.get_library(lib).await.unwrap().folders[0].id;
+    assert_eq!(db.files_in_folder(folder).await.unwrap().len(), 2);
+
+    let mut skipped = r.skipped_links.clone();
+    skipped.sort();
+    let mut expected = vec![
+        (
+            media.join("Dangling.2013.mkv").display().to_string(),
+            "dangling".to_string(),
+        ),
+        (
+            media.join("Outside.2012.mkv").display().to_string(),
+            "outside the library".to_string(),
+        ),
+        (
+            media.join("dir/loop").display().to_string(),
+            "loop".to_string(),
+        ),
+        (
+            media.join("dir/parent").display().to_string(),
+            "loop".to_string(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(skipped, expected);
+
+    // A rescan follows and skips the same links again.
+    let r = scan_library(&db, &paths, lib, &opts, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!((r.added, r.updated, r.unchanged), (0, 0, 2), "{r:?}");
+    let mut again = r.skipped_links;
+    again.sort();
+    assert_eq!(again, skipped);
+}

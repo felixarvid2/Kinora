@@ -500,6 +500,8 @@ export interface ScanReport {
   nfoFiles: number;
   removedItems: number;
   errors: [string, string][];
+  /** Symbolic links that were not followed, with the reason. */
+  skippedLinks: [string, string][];
   cancelled: boolean;
   durationMs: number;
 }

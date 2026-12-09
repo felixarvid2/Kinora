@@ -195,10 +195,23 @@ or the real internet.
   the page shows the full total and loads the rest of a group with "Show more", after which the
   button is gone; and a kind filter lists only that kind. The real-app E2E run was not run (no display
   here), and the protected `e2e/library.mjs` still expects the old "best 24" note.
-- [ ] Library folders with symbolic links (`crates/kinora-library/src/scan.rs`, which follows links):
+- [x] Library folders with symbolic links (`crates/kinora-library/src/scan.rs`, which follows links):
   tests on Unix with a link loop, a link to a parent folder, a link to a file outside the library and
   a dangling link. A scan must finish, list each file once and report the skipped links; document
   the behaviour in the user guide. Skip the test on Windows.
+  Done: `walk` resolves each link itself instead of letting `walkdir` follow every one: a link is
+  followed only when its target canonicalises inside the library folder, folders and files are
+  identified by device and inode (path elsewhere), so a link to a folder already walked is reported
+  as `loop` and a link to a file already found adds no row (a linked file is stored under the path
+  it points to), a dangling link is reported as `dangling`, an outside one as `outside the library`,
+  and the walk descends at most 64 folders and lists at most 100 skipped links
+  (`MAX_SCAN_DEPTH`, `MAX_SKIPPED_LINKS`). `ScanReport.skipped_links` is shown as "N links
+  skipped" with the paths and reasons under "details" in Settings. The new Unix test
+  `symbolic_links_inside_a_folder_are_followed_once` scans a loop, a parent link, an outside file
+  link, a dangling link and an inside file link twice: 2 files added, 2 files in the folder, the
+  four links reported both times, and it fails with the containment check removed (the outside file
+  is indexed) or the loop check removed (the scan does not finish in 30 s); it was not run on
+  Windows. TD-28 records the rules and the caps.
 
 ## Metadata
 

@@ -595,3 +595,33 @@ and `fts_query` also have unit tests in `lib.rs`. Three of the four fold tests
 fail with the migration removed (the reversed one still passes, because the raw
 title is plain ASCII), and all four fail with the query fold removed (checked
 here).
+
+## TD-28 Symbolic links in library folders
+
+**Context.** The scan followed every symbolic link (`walkdir(...).follow_links(true)`).
+A link loop or a link to a parent folder made the walk visit the same folder again, a link
+to a file outside the library indexed that file into the library, and a dangling link was
+dropped without a word. A library folder is untrusted input like any other.
+
+**Choice.** The walk (`crates/kinora-library/src/scan.rs`) resolves each link itself:
+
+- **Inside only.** A link is followed when `canonicalize` puts its target inside the
+  library folder (the same canonical folder the link is in). A link to a file or folder
+  outside is skipped and reported as `outside the library`; it is never read.
+- **Once.** A folder or file is identified by its device and inode (by its path where the
+  system has no inode), so a link to a folder already walked is reported as `loop` and not
+  entered again, and a link to a file already found adds no second row. A linked file is
+  stored under the path it points to, so it is the same item as the file reached directly.
+- **Dangling.** A link whose target cannot be resolved is reported as `dangling`.
+- **Bounded.** The walk descends at most 64 folders below the library folder, so a hostile
+  tree finishes; a link past that is reported as `too deep` and a plain folder is left out.
+  A report lists the first 100 skipped links (`MAX_SKIPPED_LINKS`), in path order.
+  Skipping a link does not fail the scan; a folder that cannot be read at all keeps the
+  previous "unreachable" behaviour.
+
+**Tested.** `crates/kinora-library/tests/scan.rs` (Unix only) adds a loop, a link to the
+parent folder, a link to a file outside the library, a dangling link and a link to a file
+inside, then scans twice: 2 files are added and stay 2 on the rescan, no file goes missing,
+and the four skipped links are reported each time. It fails with the containment check removed
+(the outside file is indexed) and with the identity check removed (the loop does not finish).
+On Windows the test is skipped; the walk compiles there with the path as a file's identity.
