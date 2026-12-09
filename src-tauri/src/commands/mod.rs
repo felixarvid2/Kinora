@@ -33,6 +33,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         browse::list_items,
         browse::count_items,
         browse::search,
+        browse::search_page,
         browse::person,
         browse::set_preferred_file,
         browse::merge_items,

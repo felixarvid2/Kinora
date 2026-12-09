@@ -395,11 +395,19 @@ async fn a_page_after_a_key_reads_off_an_index() {
 #[tokio::test]
 async fn a_search_does_not_scan_the_items_table() {
     let (_dir, db, _, _) = filled().await;
+    let kinds: Vec<String> = [
+        "movie", "video", "show", "episode", "artist", "album", "track",
+    ]
+    .iter()
+    .map(|k| (*k).to_string())
+    .collect();
     for (text, per_kind) in [("item", 24), ("film", 1), ("item 0042", 200)] {
         let Some(fts) = crate::browse::fts_query(text) else {
             continue;
         };
-        let plan = plan(&db, db.search_ids_query(&fts, per_kind)).await;
-        assert_no_table_scan(text, &plan);
+        let items = plan(&db, db.search_ids_query(&fts, &kinds, per_kind, 0)).await;
+        assert_no_table_scan(text, &items);
+        let counts = plan(&db, db.search_counts_query(&fts, &kinds)).await;
+        assert_no_table_scan(text, &counts);
     }
 }

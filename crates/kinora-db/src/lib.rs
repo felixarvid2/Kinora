@@ -55,6 +55,7 @@ pub use playback::PositionUpdate;
 pub use plugins::InstalledPlugin;
 pub use queue::QueueRow;
 pub use remote::RemoteServer;
+pub use search::{SearchCount, SearchQuery, SearchResults};
 pub use users::{SESSION_IDLE_SECS, User};
 
 /// The local user that exists in every database.

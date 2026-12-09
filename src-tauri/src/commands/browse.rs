@@ -1,4 +1,6 @@
-use kinora_db::{ItemDetail, ItemEdit, ItemQuery, ItemSort, ItemSummary};
+use kinora_db::{
+    ItemDetail, ItemEdit, ItemQuery, ItemSort, ItemSummary, SearchQuery, SearchResults,
+};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::library::LibraryService;
@@ -19,17 +21,30 @@ pub async fn count_items(state: State<'_, AppState>, query: ItemQuery) -> Comman
     Ok(state.db.count_items(&query).await?)
 }
 
-/// Search every library: titles, original titles and descriptions.
+/// Search every library: titles, original titles and descriptions. The list
+/// only (the search page pages with `search_page`).
 #[tauri::command]
 pub async fn search(
     state: State<'_, AppState>,
     text: String,
     per_kind: Option<i64>,
 ) -> CommandResult<Vec<ItemSummary>> {
-    Ok(state
-        .db
-        .search(&text, per_kind.unwrap_or(24).clamp(1, 200))
-        .await?)
+    let query = SearchQuery {
+        text,
+        limit: per_kind,
+        ..Default::default()
+    };
+    Ok(state.db.search(&query).await?.items)
+}
+
+/// A page of a search per kind, with how many items of each kind match in
+/// all. `offset` is how many of each kind's matches the page before held.
+#[tauri::command]
+pub async fn search_page(
+    state: State<'_, AppState>,
+    query: SearchQuery,
+) -> CommandResult<SearchResults> {
+    Ok(state.db.search(&query).await?)
 }
 
 /// A person and everything in the library they are credited on.

@@ -2,7 +2,7 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
+import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
@@ -304,12 +304,13 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(lib.listItems(args.query as ItemQuery));
     case "count_items":
       return r(lib.countItems(args.query as ItemQuery));
+    case "search_page":
+      return r(lib.search(args.query as SearchQuery));
+    // The list only, kept for scripts that search without paging.
     case "search": {
-      const words = String(args.text ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-      if (!words.length) return r([]);
-      const hit = (t: string | null) => !!t && words.every((w) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w)));
-      const kinds = ["movie", "video", "show", "episode", "artist", "album", "track"];
-      return r([...lib.items.filter((i) => kinds.includes(i.kind) && hit(i.title)), ...lib.items.filter((i) => kinds.includes(i.kind) && !hit(i.title) && hit(i.overview))]);
+      const query: SearchQuery = { text: String(args.text ?? "") };
+      if (args.perKind !== undefined) query.limit = Number(args.perKind);
+      return r(lib.search(query).items);
     }
     case "person":
       return r(lib.person(Number(args.id)));

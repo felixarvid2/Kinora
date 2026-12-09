@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Search as SearchIcon } from "lucide-react";
-import { EmptyState, PageHeader, Section } from "@/components/ui";
+import { Button, EmptyState, PageHeader, Section } from "@/components/ui";
 import { MediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import type { ItemKind, ItemSummary } from "@/types/api";
@@ -9,7 +9,7 @@ import { usePlayItem } from "@/hooks/usePlayItem";
 import { useScans } from "@/stores/scans";
 import { msg, t, tn } from "@/i18n";
 
-/** Results shown per group; the counts say how many there are in all. */
+/** Results shown per group at first; "Show more" adds another page. */
 const PER_KIND = 24;
 
 const GROUPS: { title: string; kinds: ItemKind[] }[] = [
@@ -21,36 +21,80 @@ const GROUPS: { title: string; kinds: ItemKind[] }[] = [
   { title: msg("Tracks"), kinds: ["track"] },
 ];
 
+interface Results {
+  q: string;
+  items: ItemSummary[];
+  counts: Partial<Record<ItemKind, number>>;
+  /** Pages of "Show more" loaded for each group. */
+  pages: Record<string, number>;
+}
+
+function countsByKind(counts: { kind: ItemKind; total: number }[]): Partial<Record<ItemKind, number>> {
+  const out: Partial<Record<ItemKind, number>> = {};
+  for (const c of counts) out[c.kind] = c.total;
+  return out;
+}
+
 export function SearchPage() {
   const [params] = useSearchParams();
   const q = (params.get("q") ?? "").trim();
-  const [results, setResults] = useState<{ q: string; items: ItemSummary[]; counts: number[] } | null>(null);
+  const [results, setResults] = useState<Results | null>(null);
+  const [loadingMore, setLoadingMore] = useState<string | null>(null);
   const revision = useScans((s) => s.revision);
   const play = usePlayItem();
   useEffect(() => {
     if (!q) return;
     let stale = false;
-    // Each group shows its best PER_KIND; the counts use the same text match.
-    void Promise.all([backend.search(q, PER_KIND), Promise.all(GROUPS.map((g) => backend.countItems({ search: q, kinds: g.kinds })))])
-      .then(([items, counts]) => !stale && setResults({ q, items, counts }))
-      .catch(() => !stale && setResults({ q, items: [], counts: [] }));
+    // The first page holds the best PER_KIND of every kind; the counts
+    // say how many match in all.
+    void backend
+      .searchPage({ text: q, limit: PER_KIND })
+      .then((r) => !stale && setResults({ q, items: r.items, counts: countsByKind(r.counts), pages: {} }))
+      .catch(() => !stale && setResults({ q, items: [], counts: {}, pages: {} }));
     return () => {
       stale = true;
     };
   }, [q, revision]);
 
-  const items = results?.q === q ? results.items : null;
+  // The next page of one group. All of the group's kinds hold the same
+  // number of pages, so their page number gives the offset for each of them.
+  async function loadMore(title: string, kinds: ItemKind[], pages: number) {
+    setLoadingMore(title);
+    try {
+      const r = await backend.searchPage({ text: q, kinds, limit: PER_KIND, offset: (pages + 1) * PER_KIND });
+      setResults((prev) =>
+        prev?.q === q
+          ? {
+              ...prev,
+              items: [...prev.items, ...r.items],
+              counts: { ...prev.counts, ...countsByKind(r.counts) },
+              pages: { ...prev.pages, [title]: pages + 1 },
+            }
+          : prev,
+      );
+    } finally {
+      setLoadingMore(null);
+    }
+  }
+
+  const current = results?.q === q ? results : null;
+  const items = current?.items ?? [];
+  const counts = current?.counts ?? {};
+  const total = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
   // Groups in the order of their best result, so the closest match is on top.
-  const counts = results?.q === q ? results.counts : [];
-  const total = items ? Math.max(items.length, counts.reduce((a, b) => a + b, 0)) : 0;
-  const groups = GROUPS.map((g, n) => ({ ...g, items: (items ?? []).filter((i) => g.kinds.includes(i.kind)), count: counts[n] ?? 0 }))
-    .filter((g) => g.items.length)
-    .sort((a, b) => (items ?? []).indexOf(a.items[0]!) - (items ?? []).indexOf(b.items[0]!));
+  const groups = GROUPS.map((g) => ({
+    ...g,
+    items: items.filter((i) => g.kinds.includes(i.kind)),
+    count: g.kinds.reduce((n, k) => n + (counts[k] ?? 0), 0),
+    page: current?.pages[g.title] ?? 0,
+  }))
+    .filter((g) => g.items.length || g.count > 0)
+    .sort((a, b) => items.indexOf(a.items[0]!) - items.indexOf(b.items[0]!));
   return (
     <>
       <PageHeader
         title={q ? t("Results for “{q}”", { q }) : t("Search")}
-        subtitle={items ? tn(total, "{n} match across your libraries", "{n} matches across your libraries") : undefined}
+        subtitle={current ? tn(total, "{n} match across your libraries", "{n} matches across your libraries") : undefined}
       />
       {!q && (
         <EmptyState icon={SearchIcon} title={t("Search your libraries")}>
@@ -66,19 +110,28 @@ export function SearchPage() {
             )}
         </EmptyState>
       )}
-      {q && items && items.length === 0 && (
+      {q && current && items.length === 0 && (
         <EmptyState icon={SearchIcon} title={t("Nothing found")}>
           {t("No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.", { q })}
         </EmptyState>
       )}
       {groups.map((g) => (
-        <Section key={g.title} title={t(g.title)}>
+        <Section
+          key={g.title}
+          title={t(g.title)}
+          action={
+            g.count > g.items.length ? (
+              <Button
+                variant="ghost"
+                disabled={loadingMore === g.title}
+                onClick={() => void loadMore(g.title, g.kinds, g.page)}
+              >
+                {loadingMore === g.title ? t("Loading…") : t("Show more")}
+              </Button>
+            ) : undefined
+          }
+        >
           <MediaGrid items={g.items} onPlay={(i) => void play(i)} />
-          {g.count > g.items.length && (
-            <p role="note" className="mt-4 text-sm text-muted">
-              {t("The best {n} of {total}. Search inside a library to see them all.", { n: g.items.length, total: g.count })}
-            </p>
-          )}
         </Section>
       ))}
     </>

@@ -144,9 +144,10 @@ Library pages have:
 
 Large libraries load as you scroll. The count at the top is always the full
 number. The search box in the sidebar (**/** or **Ctrl+K**) searches every
-library at once. It shows the best 24 films, shows, episodes and so on, and
-says how many match in all; the search box on a library page lists every
-match. Search ignores case and accents, also for letters such as `ø`, `æ`, `ß`
+library at once. It shows the best 24 films, shows, episodes and so on and
+says how many match in all; **Show more** adds the next 24 of a group. The
+search box on a library page lists every match. Search ignores case and
+accents, also for letters such as `ø`, `æ`, `ß`
 and `ł` that are letters of their own: `soren` finds *Søren*, `strasse` finds
 *Straße* and `lodz` finds *Łódź*.
 

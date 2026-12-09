@@ -1,6 +1,6 @@
 // Sample catalogue for the in-browser mock backend. Titles are invented.
 
-import type { ArtworkChoices, Candidate, ImageCandidate, PickableArt, HomeRows, ItemDetail, ItemKind, ItemQuery, ItemSummary, LibraryKind } from "@/types/api";
+import type { ArtworkChoices, Candidate, ImageCandidate, PickableArt, HomeRows, ItemDetail, ItemKind, ItemQuery, ItemSummary, LibraryKind, SearchCount, SearchQuery, SearchResults } from "@/types/api";
 
 let nextId = 1000;
 export const items: ItemSummary[] = [];
@@ -87,6 +87,39 @@ export function listItems(q: ItemQuery): ItemSummary[] {
 
 export function countItems(q: ItemQuery): number {
   return matching(q).length;
+}
+
+/** Kinds global search looks in, in the database's order. */
+const SEARCH_KINDS: ItemKind[] = ["movie", "video", "show", "episode", "artist", "album", "track"];
+
+const MAX_PER_KIND = 200;
+const MAX_OFFSET = 100_000;
+
+/**
+ * A page per kind, with how many items of each kind match in all. The
+ * page is bounded like the database's, so a hostile caller gains nothing.
+ */
+export function search(q: SearchQuery): SearchResults {
+  const words = q.text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!words.length) return { items: [], counts: [] };
+  const hit = (t: string | null) => !!t && words.every((w) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w)));
+  const kinds = q.kinds?.length ? SEARCH_KINDS.filter((k) => q.kinds!.includes(k)) : SEARCH_KINDS;
+  const limit = Math.min(MAX_PER_KIND, Math.max(1, Math.floor(q.limit ?? 24)));
+  const offset = Math.min(MAX_OFFSET, Math.max(0, Math.floor(q.offset ?? 0)));
+  const page: ItemSummary[] = [];
+  const counts: SearchCount[] = [];
+  for (const kind of kinds) {
+    const matches = itemsOf(kind).filter((i) => hit(i.title) || hit(i.overview));
+    // A title match ranks above one that only matches the description.
+    const ranked = [...matches.filter((i) => hit(i.title)), ...matches.filter((i) => !hit(i.title))];
+    if (matches.length) counts.push({ kind, total: matches.length });
+    page.push(...ranked.slice(offset, offset + limit));
+  }
+  return { items: page, counts };
+}
+
+function itemsOf(kind: ItemKind): ItemSummary[] {
+  return items.filter((i) => i.kind === kind);
 }
 
 function matching(q: ItemQuery): ItemSummary[] {
