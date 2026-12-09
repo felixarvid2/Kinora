@@ -271,9 +271,19 @@ or the real internet.
 
 ## Interface
 
-- [ ] Every page has exactly one `h1`: a Vitest test that renders each page component with the
+- [x] Every page has exactly one `h1`: a Vitest test that renders each page component with the
   mock backend and checks it, and fixes for pages that have none or more than one (page names are
   what screen readers announce on a page change, see `src/hooks/useRouteFocus.ts`).
+  Done: `src/pages/headings.test.tsx` renders each page the router mounts (`App.tsx`) in the states
+  it opens in against the in-memory mock (home, search with and without a query and with no match,
+  the player idle and playing, each library section with a library and with none, an item and a
+  person found and not found, the collection and playlist list and detail, the network list, a
+  sourced folder, a folder that cannot be opened, a DLNA folder, a Kinora server added and not
+  there, downloads, plugins and every settings tab), waits for the mock's answers, asserts exactly
+  one `h1` named as expected, then lets a short settle pass and checks again. No page needed a fix:
+  every page already draws exactly one. Not vacuous, checked here and restored: removing `h1` from
+  `PageHeader` fails 11 of the 14 cases, adding a second `<h1>` to Downloads fails its case and
+  dropping `page` from the player's empty state fails its case. TD-18 records the test.
 - [ ] Dates and durations in the interface: unit tests for `src/lib/format.ts` in both languages
   (English and Swedish) for edge cases (0 s, over 24 h, negative or NaN input, far-future dates),
   and fixes for what they find.
