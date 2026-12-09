@@ -62,7 +62,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 
 | Table | Purpose |
 | --- | --- |
-| `media_items` | Everything that can be browsed: `movie`, `show`, `season`, `episode`, `artist`, `album`, `track`, `video`. Hierarchies use `parent_id` (episode → season → show; track → album → artist), and a delete cascades down the tree. Numbers (`season_number`, `episode_number`, `episode_number_end`, `track_number`, `disc_number`) give the natural order. `sort_title` strips leading articles ("The", "A", "An") so that *The Cartographer* sorts under C. |
+| `media_items` | Everything that can be browsed: `movie`, `show`, `season`, `episode`, `artist`, `album`, `track`, `video`. Hierarchies use `parent_id` (episode → season → show; track → album → artist), and a delete cascades down the tree. Numbers (`season_number`, `episode_number`, `episode_number_end`, `track_number`, `disc_number`) give the natural order. `sort_title` strips leading articles ("The", "A", "An") so that *The Cartographer* sorts under C. `search_title`, `search_original_title` and `search_overview` (migration 0014) are virtual generated columns with the folded text of `title`, `original_title` and `overview` for the search index; they are computed when read, so no row is rewritten. |
 | `media_items.match_status` | `unmatched` (named from the file only), `matched` (from a provider), `manual` (the user picked the match with "Fix match"; automatic runs leave it alone) or `failed` (a provider answered and nothing matched). An answer that cannot be read leaves the item `unmatched`, so the next run tries it again. |
 | `media_items.match_attempted_at` | When matching last ran for the item (migration 0002), so an item that found no match is not looked up again on every scan. "Match unmatched items" in Settings and "Refresh metadata" still retry. |
 | `item_aliases` | Names an item was known by before a provider or the user renamed it (migration 0002). Scans compare new files with these too, so a show renamed by TVmaze keeps collecting its episodes instead of growing a duplicate. |
@@ -98,7 +98,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | `network_sources` | Saved SMB, NFS, HTTP, FTP, WebDAV and DLNA locations. **No secrets**: `credential_ref` names an entry in the OS keychain. |
 | `plugins` | Installed plugins: manifest (as JSON), version, enabled flag and the JSON array of permissions the user granted (`["network:api.example.org"]`). The plugin host lets a plugin reach only the granted hosts; an update replaces the grants. The plugin's files are in `plugins/<id>/` below the data folder. |
 | `artwork.source = 'user'` | An image the user chose in the artwork picker or from a file. Automatic matching and local artwork never replace it; "Use automatic" deletes these rows and selects the newest earlier image whose file still exists. |
-| `media_items_fts` | An FTS5 external-content index over `title`, `original_title` and `overview`, with the `unicode61 remove_diacritics 2` tokenizer. Triggers keep it in sync on insert, delete and update. Searches use prefix queries, so "nor lig" finds "Northern Lights". Global search ranks with `bm25` and weights title 10, original title 6, overview 1. |
+| `media_items_fts` | An FTS5 external-content index over the virtual generated columns `search_title`, `search_original_title` and `search_overview` (migration 0014), which hold `title`, `original_title` and `overview` with the letters the tokenizer cannot fold replaced (`æ`→`ae`, `ß`→`ss`, `ı`→`i`, …), with the `unicode61 remove_diacritics 2` tokenizer. Triggers keep it in sync on insert, delete and update. Searches use prefix queries, so "nor lig" finds "Northern Lights". Global search ranks with `bm25` and weights title 10, original title 6, overview 1. |
 
 ## How the UI reads data
 
@@ -123,10 +123,11 @@ A page of one library's grid is read in the sort's order straight off an index, 
 - `0011_grid_order_indexes.sql` adds indexes for the library grid's sort orders.
 - `0012_downloaded_subtitles.sql` adds `downloaded_subtitles`.
 - `0013_grid_sort_indexes.sql` adds indexes for the grid's date added, rating and number sort orders.
+- `0014_search_folds.sql` adds the three folded search columns and rebuilds `media_items_fts` over them.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
-- New schema changes go into new files (`0014_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- New schema changes go into new files (`0015_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
-- Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
+- Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration. `0014` only rebuilds the derived search index and changes no user row.
 
 ## Backups
 

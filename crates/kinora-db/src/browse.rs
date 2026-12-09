@@ -1,5 +1,7 @@
 //! Read models for browsing the library.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite};
 
@@ -126,8 +128,57 @@ fn summary_select(user_id: i64) -> String {
     SUMMARY_SELECT_TEMPLATE.replace("?1", &user_id.to_string())
 }
 
+/// Letters the FTS5 tokenizer (`unicode61 remove_diacritics 2`) cannot fold,
+/// because they are letters of their own and not an accented Latin letter,
+/// with what search looks for instead: Danish, Norwegian and French `æ`, `œ`
+/// and `ø`, German `ß`, Icelandic `þ` and `ð`, Croatian and Vietnamese `đ`,
+/// Polish `ł`, Maltese `ħ`, and the Turkish dotless `ı`. The generated
+/// columns in migration 0014 apply the same replacements to the indexed text.
+const FOLDS: &[(char, &str)] = &[
+    ('æ', "ae"),
+    ('Æ', "ae"),
+    ('œ', "oe"),
+    ('Œ', "oe"),
+    ('ø', "o"),
+    ('Ø', "o"),
+    ('ß', "ss"),
+    ('ẞ', "ss"),
+    ('þ', "th"),
+    ('Þ', "th"),
+    ('ð', "d"),
+    ('Ð', "d"),
+    ('đ', "d"),
+    ('Đ', "d"),
+    ('ł', "l"),
+    ('Ł', "l"),
+    ('ħ', "h"),
+    ('Ħ', "h"),
+    ('ı', "i"),
+];
+
+/// Replace [`FOLDS`] in `text`; the caller leaves the case to the tokenizer.
+pub(crate) fn fold(text: &str) -> Cow<'_, str> {
+    if !text
+        .chars()
+        .any(|c| FOLDS.iter().any(|(from, _)| *from == c))
+    {
+        return Cow::Borrowed(text);
+    }
+    let mut folded = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        match FOLDS.iter().find(|(from, _)| *from == c) {
+            Some((_, to)) => folded.push_str(to),
+            None => folded.push(c),
+        }
+    }
+    Cow::Owned(folded)
+}
+
 /// Turn free text into an FTS5 prefix query: `star wa` → `"star"* "wa"*`.
+/// The text is folded first, so search ignores diacritics and case also for
+/// the letters the tokenizer keeps: "Søren" is found by `soren`.
 pub(crate) fn fts_query(text: &str) -> Option<String> {
+    let text = fold(text);
     let terms: Vec<String> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
@@ -604,4 +655,39 @@ pub struct ItemEdit {
     pub rating: Option<f64>,
     pub content_rating: Option<String>,
     pub genres: Option<Vec<String>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folds_the_letters_the_tokenizer_keeps() {
+        for (from, to) in FOLDS {
+            assert_eq!(fold(&from.to_string()), *to, "{from}");
+        }
+        // Other letters keep their case; the tokenizer lowercases them.
+        assert_eq!(fold("Ærø"), "aero");
+        assert_eq!(fold("SØREN"), "SoREN");
+        assert_eq!(fold("Straße"), "Strasse");
+        assert_eq!(fold("Łódź"), "lódź");
+        assert_eq!(fold("Þór"), "thór");
+        assert_eq!(fold("Kılıç"), "Kiliç");
+    }
+
+    #[test]
+    fn keeps_accented_letters_for_the_tokenizer() {
+        // `unicode61 remove_diacritics 2` folds these itself.
+        assert_eq!(fold("Amélie"), "Amélie");
+        assert_eq!(fold("Ålder"), "Ålder");
+        assert!(matches!(fold("Quiet Days"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn queries_are_folded_before_they_are_quoted() {
+        assert_eq!(fts_query("Søren"), Some("\"Soren\"*".to_owned()));
+        assert_eq!(fts_query("Ærø"), Some("\"aero\"*".to_owned()));
+        assert_eq!(fts_query("  "), None);
+        assert_eq!(fts_query(""), None);
+    }
 }

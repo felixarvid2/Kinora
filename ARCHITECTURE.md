@@ -69,7 +69,7 @@ This crate is the only one that writes SQL. It wraps a `sqlx::SqlitePool` behind
 | `metadata.rs` | Match targets and status, applying provider metadata (respecting `locked_fields`), the provider response cache, selected artwork |
 | `queue.rs` | What gets queued when an item is played: the rest of a show, an album, an artist's albums, in play order |
 | `lists.rs` | Collections and playlists. Smart ones store an `ItemQuery` and are evaluated when read |
-| `search.rs` | Search across libraries, ranked with FTS5 `bm25` (title above original title above overview) |
+| `search.rs` | Search across libraries, ranked with FTS5 `bm25` (title above original title above overview) over the folded text |
 | `playback.rs` | Resume points and watch history |
 | `backup.rs` | `VACUUM INTO` backups and verification |
 

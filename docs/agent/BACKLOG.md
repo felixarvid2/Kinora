@@ -140,9 +140,21 @@ or the real internet.
   sorting (LastPlayed and filtered grids excepted). Migration 0013 adds the date added, rating
   and number (expression) order indexes, and a sort's tie-breakers now follow its direction so
   one index serves both ways. The test fails with 0013 removed and with the old mixed order.
-- [ ] Search: matching that ignores diacritics and case for Swedish and other Latin letters
+- [x] Search: matching that ignores diacritics and case for Swedish and other Latin letters
   (`Amélie` found by `amelie`, `Ålder` by `alder`), with tests, without slowing the 50 000-item
   test down. Document the behaviour in the user guide.
+  Done: the FTS5 tokenizer already folded case and accents (`Amélie`, `Ålder`, `Dvořák`), but
+  `æ`, `œ`, `ø`, `ß`, `þ`, `ð`, `đ`, `ł`, `ħ` and the dotless `ı` are letters of their own.
+  Migration 0014 adds the virtual generated columns `search_title`, `search_original_title` and
+  `search_overview` (replacing each of those letters, both cases) and builds `media_items_fts` over
+  them, and `browse::fold` replaces the same letters in the query. The columns are virtual, so the
+  migration rewrites no row: it drops the old index, creates the new one and rebuilds it from the
+  generated text. Six new tests in `crates/kinora-db/tests/search.rs` cover the accents and case
+  (ten titles, two or three forms each), every folded letter (18 rows, searched by the folded form and by the
+  title), the original title and the overview, a title edit, the library grid's `search` filter, and
+  an upgrade of a database made by 0013 with an item already in it (the rebuild indexes it without
+  rewriting it; this test fails without the rebuild). Three unit tests cover `fold` and `fts_query`.
+  The 50 000-item test takes the same time (4.7 s with the folding, 4.5 s without).
 - [ ] Keyset pagination for library grids (TD-19 "Not done yet"): deep pages continue after the
   last sort key and id instead of using `OFFSET`. Extend `crates/kinora-db/tests/large_library.rs`
   to show that every film is listed exactly once for each sort and that the last page of 50 000 is
