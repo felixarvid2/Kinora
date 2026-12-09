@@ -104,6 +104,13 @@ are Kodi `.nfo` files (`movie.nfo`, `tvshow.nfo`, `album.nfo` and the like).
 A year in a title is kept as part of it: `2001 A Space Odyssey (1968)` is the 1968
 film, and `1917` or `2012` is a title, not a year.
 
+Links inside a library folder are followed only when they point inside that
+same folder, and each file or folder is used once. A link that points outside
+the folder, loops back on itself, is broken, or leads more than 64 folders
+deep is skipped: the scan does not read it, and the last scan's **details**
+lists its path and the reason. A link to a file inside the folder is the same
+item as the file itself, not a second copy.
+
 ### Metadata and artwork
 
 After each scan Kinora looks items up online. It only accepts a match it is

@@ -195,10 +195,21 @@ or the real internet.
   the page shows the full total and loads the rest of a group with "Show more", after which the
   button is gone; and a kind filter lists only that kind. The real-app E2E run was not run (no display
   here), and the protected `e2e/library.mjs` still expects the old "best 24" note.
-- [ ] Library folders with symbolic links (`crates/kinora-library/src/scan.rs`, which follows links):
+- [x] Library folders with symbolic links (`crates/kinora-library/src/scan.rs`, which follows links):
   tests on Unix with a link loop, a link to a parent folder, a link to a file outside the library and
   a dangling link. A scan must finish, list each file once and report the skipped links; document
   the behaviour in the user guide. Skip the test on Windows.
+  Done: `scan::walk` resolves links itself instead of `walkdir` with `follow_links(true)`. A link is
+  followed only when its target canonicalises inside the library folder (others are reported
+  `outside the library`), mapped back into the folder's own path form so a link and its target share
+  one row, followed once (`loop` on the path that led to it, `already found` otherwise) and
+  reported when it cannot be resolved (`dangling`). The walk enters at most 64 folders below the
+  library folder (`too deep`) and lists the first 100 skipped paths (`MAX_SKIPPED`) in
+  `ScanReport.skipped`; Settings adds "{n} paths skipped" to the summary and shows the paths and
+  reasons in "details". Three Unix tests in `crates/kinora-library/tests/scan.rs`: the full link
+  tree (two scans under a 30 s timeout, 2 files added once, every reason reported), 65 nested
+  folders (`too deep`, nothing added) and 110 dangling links (100 listed). TD-28 and the user guide
+  record the rules. The Windows build was not run here.
 
 ## Metadata
 

@@ -29,6 +29,7 @@ export function summarise(r: ScanReport): string {
     r.missing && t("{n} missing", { n: r.missing }),
     r.restored && t("{n} restored", { n: r.restored }),
     r.nfoFiles && tn(r.nfoFiles, "{n} NFO file read", "{n} NFO files read"),
+    r.skipped.length && tn(r.skipped.length, "{n} path skipped", "{n} paths skipped"),
     r.errors.length && t("{n} unreadable", { n: r.errors.length }),
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : t("No changes");

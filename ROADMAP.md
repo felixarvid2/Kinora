@@ -48,6 +48,7 @@ Status key:
 
 - [x] Libraries of six kinds with several folders each
 - [x] Incremental scanning, missing and restored files, unreachable folders handled without data loss, cancellation, progress UI
+- [x] Symbolic links inside a library folder followed only inside it and once, with loops, dangling and outside links reported; at most 64 folders deep and 100 skipped paths listed ([TD-28](TECHNICAL_DECISIONS.md#td-28-scanning-symbolic-links); tests in `crates/kinora-library/tests/scan.rs`)
 - [x] Probing (streams, HDR, chapters, tags; at most 128 streams and 64 tags per object from a hostile answer, [TD-25](TECHNICAL_DECISIONS.md#td-25-ffprobe-answers)) and identification of movies, episodes (including multi-episode files) and music
 - [x] External subtitle sidecars by name and language, at most 32 per video from the first 1 000 subtitle files looked at ([TD-22](TECHNICAL_DECISIONS.md#td-22-subtitle-discovery); tests in `crates/kinora-media/src/subtitles.rs`)
 - [x] Item hierarchy (show → season → episode, artist → album → track) with pruning of empty items

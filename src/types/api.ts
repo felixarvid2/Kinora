@@ -486,6 +486,12 @@ export interface HomeRows {
   favorites: ItemSummary[];
 }
 
+/** A link or folder a scan left out, and why. */
+export interface SkippedPath {
+  path: string;
+  reason: string;
+}
+
 export interface ScanReport {
   libraryId: number;
   added: number;
@@ -500,6 +506,8 @@ export interface ScanReport {
   nfoFiles: number;
   removedItems: number;
   errors: [string, string][];
+  /** Links and folders the walk left out, with the reason. */
+  skipped: SkippedPath[];
   cancelled: boolean;
   durationMs: number;
 }

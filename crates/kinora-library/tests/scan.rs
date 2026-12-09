@@ -295,6 +295,128 @@ async fn music_library_uses_tags() {
     assert_eq!(db.genres(Some(lib)).await.unwrap(), ["Electronic"]);
 }
 
+/// A library folder is untrusted: links in it must stay inside, be followed
+/// once and be reported, and a loop must not make the scan run forever.
+#[cfg(unix)]
+#[tokio::test]
+async fn symbolic_links_inside_a_folder_are_followed_once() {
+    use std::os::unix::fs::symlink;
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, paths, lib) = setup(LibraryKind::Movies, tmp.path()).await;
+    let media = tmp.path().join("media");
+    std::fs::write(media.join("Film.2020.mkv"), "not a video").unwrap();
+    std::fs::create_dir_all(media.join("Show")).unwrap();
+    std::fs::write(media.join("Show/Episode.S01E01.mkv"), "not a video").unwrap();
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.mkv"), "not a video").unwrap();
+
+    symlink("Show", media.join("Alias Show")).unwrap();
+    symlink("Film.2020.mkv", media.join("alias.mkv")).unwrap();
+    symlink("missing.mkv", media.join("dangling.mkv")).unwrap();
+    symlink(".", media.join("loop")).unwrap();
+    symlink("../outside/secret.mkv", media.join("outside.mkv")).unwrap();
+    symlink("..", media.join("parent")).unwrap();
+    symlink("Show", media.join("zz-alias-dir")).unwrap();
+    symlink("Film.2020.mkv", media.join("zz-alias.mkv")).unwrap();
+
+    let opts = ScanOptions::default();
+    let r = tokio::time::timeout(
+        Duration::from_secs(30),
+        scan_library(&db, &paths, lib, &opts, &|_| {}),
+    )
+    .await
+    .expect("a link loop must not make the scan run forever")
+    .unwrap();
+    assert_eq!((r.added, r.updated, r.unchanged), (2, 0, 0), "{r:?}");
+    let skipped: Vec<_> = r
+        .skipped
+        .iter()
+        .map(|s| {
+            (
+                Path::new(&s.path)
+                    .strip_prefix(&media)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                s.reason.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("alias.mkv".to_string(), "already found"),
+            ("dangling.mkv".to_string(), "dangling"),
+            ("loop".to_string(), "loop"),
+            ("outside.mkv".to_string(), "outside the library"),
+            ("parent".to_string(), "outside the library"),
+            ("zz-alias-dir".to_string(), "already found"),
+            ("zz-alias.mkv".to_string(), "already found"),
+        ],
+        "{r:?}"
+    );
+
+    // A second scan still finds each file once and reports the same links.
+    let r = tokio::time::timeout(
+        Duration::from_secs(30),
+        scan_library(&db, &paths, lib, &opts, &|_| {}),
+    )
+    .await
+    .expect("a link loop must not make the scan run forever")
+    .unwrap();
+    assert_eq!((r.added, r.updated, r.unchanged), (0, 0, 2), "{r:?}");
+    assert_eq!(r.skipped.len(), 7);
+}
+
+/// The walk stops after MAX_DEPTH folders instead of following an endless
+/// chain of nested folders.
+#[cfg(unix)]
+#[tokio::test]
+async fn folders_below_max_depth_are_not_entered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, paths, lib) = setup(LibraryKind::Movies, tmp.path()).await;
+    let media = tmp.path().join("media");
+    let mut deep = media.clone();
+    for i in 0..=64 {
+        deep = deep.join(format!("{i}"));
+    }
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(deep.join("Film.2020.mkv"), "not a video").unwrap();
+
+    let r = scan_library(&db, &paths, lib, &ScanOptions::default(), &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(r.added, 0, "{r:?}");
+    assert_eq!(r.skipped.len(), 1, "{r:?}");
+    assert_eq!(r.skipped[0].reason, "too deep");
+}
+
+/// A folder full of links is bounded in the report as well.
+#[cfg(unix)]
+#[tokio::test]
+async fn at_most_max_skipped_are_listed() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, paths, lib) = setup(LibraryKind::Movies, tmp.path()).await;
+    let media = tmp.path().join("media");
+    for i in 0..110 {
+        symlink(
+            format!("missing-{i}.mkv"),
+            media.join(format!("link-{i:03}.mkv")),
+        )
+        .unwrap();
+    }
+    let r = scan_library(&db, &paths, lib, &ScanOptions::default(), &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(r.skipped.len(), 100, "{r:?}");
+    assert!(r.skipped.iter().all(|s| s.reason == "dangling"));
+}
+
 /// Two libraries scanning at the same time against one file database: write
 /// transactions must wait for each other instead of failing with
 /// "database is locked" (found when testing the real app).
