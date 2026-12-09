@@ -98,7 +98,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | `network_sources` | Saved SMB, NFS, HTTP, FTP, WebDAV and DLNA locations. **No secrets**: `credential_ref` names an entry in the OS keychain. |
 | `plugins` | Installed plugins: manifest (as JSON), version, enabled flag and the JSON array of permissions the user granted (`["network:api.example.org"]`). The plugin host lets a plugin reach only the granted hosts; an update replaces the grants. The plugin's files are in `plugins/<id>/` below the data folder. |
 | `artwork.source = 'user'` | An image the user chose in the artwork picker or from a file. Automatic matching and local artwork never replace it; "Use automatic" deletes these rows and selects the newest earlier image whose file still exists. |
-| `media_items_fts` | An FTS5 external-content index over `title`, `original_title` and `overview`, with the `unicode61 remove_diacritics 2` tokenizer. Triggers keep it in sync on insert, delete and update. Searches use prefix queries, so "nor lig" finds "Northern Lights". Global search ranks with `bm25` and weights title 10, original title 6, overview 1. |
+| `media_items_fts` | An FTS5 external-content index over `search_title`, `search_original_title` and `search_overview`, with the `unicode61 remove_diacritics 2` tokenizer. Those are virtual generated columns (migration 0014) holding `title`, `original_title` and `overview` with the letters the tokenizer keeps folded (`æ`→`ae`, `œ`→`oe`, `ø`→`o`, `ß`→`ss`, `þ`→`th`, `ð`/`đ`→`d`, `ł`→`l`, `ħ`→`h`, `ı`→`i`, both cases), so `soren` finds *Søren* ([TD-27](TECHNICAL_DECISIONS.md#td-27-search-folds-the-letters-the-tokenizer-keeps)). Triggers insert and delete the folded columns, so every write keeps the index in step. Searches use prefix queries, so "nor lig" finds "Northern Lights". Global search ranks with `bm25` and weights title 10, original title 6, overview 1. |
 
 ## How the UI reads data
 
@@ -123,8 +123,9 @@ A page of one library's grid is read in the sort's order straight off an index, 
 - `0011_grid_order_indexes.sql` adds indexes for the library grid's sort orders.
 - `0012_downloaded_subtitles.sql` adds `downloaded_subtitles`.
 - `0013_grid_sort_indexes.sql` adds indexes for the grid's date added, rating and number sort orders.
+- `0014_search_folds.sql` adds the virtual generated columns `search_title`, `search_original_title` and `search_overview`, rebuilds `media_items_fts` over them and recreates its triggers over the folded columns ([TD-27](TECHNICAL_DECISIONS.md#td-27-search-folds-the-letters-the-tokenizer-keeps)).
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
-- New schema changes go into new files (`0014_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- New schema changes go into new files (`0015_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

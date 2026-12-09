@@ -53,7 +53,7 @@ Status key:
 - [x] Item hierarchy (show → season → episode, artist → album → track) with pruning of empty items
 - [x] Thumbnails from video; generated title cards when there is no artwork
 - [x] Folder watching with debounced rescans
-- [x] Grids with sorting, filters and full-text search; detail pages for every kind; home rows (continue watching, next up, recently added, favourites)
+- [x] Grids with sorting, filters and full-text search; detail pages for every kind; home rows (continue watching, next up, recently added, favourites). Search ignores case and accents, also for `ø`, `æ`, `ß` and `ł` ([TD-27](TECHNICAL_DECISIONS.md#td-27-search-folds-the-letters-the-tokenizer-keeps); tests in `crates/kinora-db/tests/search.rs`)
 - [x] Watched and favourite state (recursive for shows and seasons); manual edits with field locking
 - [x] Concurrent scans of several libraries (`BEGIN IMMEDIATE` write transactions; regression test)
 - [x] Tests: DB unit and integration tests, scan tests on generated media, real-app WebDriver test (`e2e/library.mjs`)

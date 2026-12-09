@@ -217,4 +217,37 @@ mod tests {
         .unwrap();
         assert_eq!(hits, 1, "diacritics are folded");
     }
+
+    #[test]
+    fn folds_the_letters_the_tokenizer_keeps() {
+        assert_eq!(crate::browse::fold("Søren"), "Soren");
+        assert_eq!(crate::browse::fold("Ærøskøbing"), "Aeroskobing");
+        assert_eq!(crate::browse::fold("Straße"), "Strasse");
+        assert_eq!(crate::browse::fold("STRAẞE"), "STRASSE");
+        assert_eq!(crate::browse::fold("Þingvellir"), "Thingvellir");
+        assert_eq!(crate::browse::fold("Đakovo"), "Dakovo");
+        assert_eq!(crate::browse::fold("Łódź"), "Lódź");
+        assert_eq!(crate::browse::fold("Ħal Saflieni"), "Hal Saflieni");
+        assert_eq!(crate::browse::fold("Kılıç"), "Kiliç");
+        assert_eq!(crate::browse::fold("Œuvre"), "Oeuvre");
+        assert_eq!(
+            crate::browse::fold("æœøßþðđłħı ÆŒØẞÞÐĐŁĦ"),
+            "aeoeossthddlhi AeOeOSSThDDLH"
+        );
+        assert_eq!(crate::browse::fold("Amélie"), "Amélie");
+    }
+
+    #[test]
+    fn a_query_term_is_folded_and_quoted_as_a_prefix_query() {
+        assert_eq!(
+            crate::browse::fts_query("Søren stra"),
+            Some("\"Soren\"* \"stra\"*".into())
+        );
+        assert_eq!(crate::browse::fts_query(" ÆØ "), Some("\"AeO\"*".into()));
+        assert_eq!(crate::browse::fts_query(" ;\" "), None);
+        assert_eq!(
+            crate::browse::fts_query("\"; DROP"),
+            Some("\"DROP\"*".into())
+        );
+    }
 }

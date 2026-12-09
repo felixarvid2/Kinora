@@ -84,7 +84,7 @@ The webview itself cannot host a native video surface. Options (b) and (c) mean 
 
 - **No ORM.** We use runtime-checked queries. Compile-time `query!` macros would need a database at build time, which complicates contributor setup and CI. Dynamic SQL is wrapped in `sqlx::AssertSqlSafe` only where the parts are built in code, never from user input. User values are always bound.
 - **WAL mode, foreign keys and a 5 s busy timeout.** Write transactions use `BEGIN IMMEDIATE`; see ARCHITECTURE.md for the failure this prevents and the test that reproduces it.
-- **FTS5** (`unicode61 remove_diacritics 2`) for search, kept in sync with triggers. Searching for "amelie" finds "Amélie".
+- **FTS5** (`unicode61 remove_diacritics 2`) for search, kept in sync with triggers. Searching for "amelie" finds "Amélie"; the letters the tokenizer cannot fold are folded by a table of their own ([TD-27](#td-27-search-folds-the-letters-the-tokenizer-keeps)).
 - **Embedded migrations**, applied at start. Backups use `VACUUM INTO`, which produces a consistent copy while the app runs.
 - **Resume points are keyed by location** (a canonical path or URL), with an optional file id. Files that were never indexed can still resume.
 
@@ -544,3 +544,54 @@ and retried, with the error in the report; a manual match is kept).
 
 **Revisit if** a real provider lists more than 100 credits (a long soap's cast),
 over 20 genres for one item, or an overview over 4 096 characters.
+
+## TD-27 Search folds the letters the tokenizer keeps
+
+**Context.** `unicode61 remove_diacritics 2` folds an accented Latin letter by
+decomposing it (`é` is `e` and an accent), but `æ`, `œ`, `ø`, `ß`, `þ`, `ð`,
+`đ`, `ł`, `ħ` and the Turkish dotless `ı` are letters of their own with no
+decomposition, so the tokenizer keeps them. A user who typed `soren` did not find
+*Søren*, in global search or in a library grid.
+
+**Choice.** Fold those letters to the Latin letters they stand for, on both sides
+of the index:
+
+- **The table.** `æ`→`ae`, `œ`→`oe`, `ø`→`o`, `ß`→`ss`, `þ`→`th`, `ð` and
+  `đ`→`d`, `ł`→`l`, `ħ`→`h`, `ı`→`i`, in both cases (`Æ→Ae`) so an upper-case
+  title folds too; the tokenizer then lower-cases the result.
+- **The index.** `crates/kinora-db/migrations/0014_search_folds.sql` adds three
+  virtual generated columns to `media_items` (`search_title`,
+  `search_original_title`, `search_overview`) holding the folded text, and
+  rebuilds `media_items_fts` over them with the same tokenizer, `bm25` weights
+  and prefix queries. Its triggers insert and delete the folded columns, so every
+  write path (scan, match, manual edit, organisation) keeps the index in step.
+- **The query.** `browse::fold` applies the same table to each term in
+  `fts_query`, so `Søren` typed with the letters as they are and `soren` reach
+  the folded index.
+
+**Why not fold only the query.** A query that only folds its own text cannot
+find `soren` in an index that stores `søren`; the index has to hold the folded
+text. Folding only the index would lose a query typed with the letters.
+
+**Why not the tokenizer.** FTS5's `unicode61` has no option for these letters,
+and SQLite cannot give a virtual table a custom tokenizer without loading an
+extension at every connection.
+
+**Cost.** The generated columns are virtual, so the migration stores no column
+data and rewrites no item row: it drops and recreates the derived index and
+rebuilds it from the generated text, once, on upgrade. The index itself is the
+same size. Query plans are unchanged (`crates/kinora-db/src/query_plans.rs`).
+
+**Tested.** `crates/kinora-db/tests/search.rs`:
+`finds_titles_without_their_accents_or_case` (14 titles with the letters, each
+found without them, with them and in upper case; the title has to be the only
+result, so a fold that does not happen shows),
+`folds_every_column_and_keeps_the_index_in_step_on_edit_and_delete` (title,
+original title and overview; an edit and a delete with FTS5's `integrity-check`
+clean after each, so a delete that does not pass the folded old text is caught),
+`finds_a_title_with_a_capital_sharp_s` and
+`a_query_with_a_letter_finds_a_title_without_it` (the other direction). `fold`
+and `fts_query` also have unit tests in `lib.rs`. Three of the four fold tests
+fail with the migration removed (the reversed one still passes, because the raw
+title is plain ASCII), and all four fail with the query fold removed (checked
+here).
