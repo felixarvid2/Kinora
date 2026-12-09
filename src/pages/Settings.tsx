@@ -409,10 +409,14 @@ function ScanStatus({ progress, report, lastScanned }: { progress?: ScanProgress
     );
   }
   if (report) {
+    const details = [
+      ...report.errors.map(([p, e]) => `${p}: ${e}`),
+      ...report.skipped.map((s) => `${s.path}: ${s.reason}`),
+    ];
     return (
       <p className="mb-3 text-xs text-muted" role="status">
         {t("Last scan: {summary} · {seconds} s", { summary: summarise(report), seconds: (report.durationMs / 1000).toFixed(1) })}
-        {report.errors.length > 0 && <span title={report.errors.map(([p, e]) => `${p}: ${e}`).join("\n")} className="ml-1 text-danger underline decoration-dotted">{t("details")}</span>}
+        {details.length > 0 && <span title={details.join("\n")} className="ml-1 text-danger underline decoration-dotted">{t("details")}</span>}
       </p>
     );
   }

@@ -595,3 +595,49 @@ and `fts_query` also have unit tests in `lib.rs`. Three of the four fold tests
 fail with the migration removed (the reversed one still passes, because the raw
 title is plain ASCII), and all four fail with the query fold removed (checked
 here).
+
+## TD-28 Scanning symbolic links
+
+**Context.** A library folder is untrusted input. `walkdir` with
+`follow_links(true)` walked a link loop until the disk filled, followed a link
+to a parent folder out of the library, and added a file outside the library
+through a link, with nothing in the scan report to say what was left out.
+
+**Choice.** `scan::walk` resolves links itself and reports every path it does
+not follow, within fixed caps:
+
+- **Inside only.** A link whose target canonicalises outside the library
+  folder is skipped as `outside the library` and its target is never read. A
+  link that cannot be resolved is `dangling`.
+- **Once.** Links are resolved against the canonical library folder and mapped
+  back into the folder's own form, so a link and the file or folder reached
+  directly share one stored path (the database rows of an existing library do
+  not move when the library folder is itself a link). A folder on the path
+  that led to it is a `loop`; a folder or file already found is
+  `already found` and adds no second row.
+- **Bounded.** The walk enters at most 64 folders below the library folder
+  (`MAX_DEPTH`; deeper folders are `too deep`), which also stops a chain of
+  nested links that does not loop. Directory entries are sorted by name so
+  the report is deterministic.
+- **Reported.** `ScanReport.skipped` lists the first 100 skipped paths
+  (`MAX_SKIPPED`) across the library, in each folder's path order, each with
+  its reason.
+  Settings adds "{n} paths skipped" to the last-scan summary and shows the
+  paths and reasons in the existing "details" tooltip, next to unreadable
+  files.
+
+**Why not `walkdir`.** `follow_links(true)` has no way to reject a target
+outside the root or to tell the caller which links were skipped, and the
+caller cannot stop a loop before it repeats. Resolving each link is linear in
+the number of entries and keeps the same stored-path form.
+
+**Tested.** `crates/kinora-library/tests/scan.rs` (Unix only):
+`symbolic_links_inside_a_folder_are_followed_once` makes two real media
+files, a link to a folder followed first, a duplicate file link, a duplicate
+folder link, a link to the root, a link to a file outside the library, a
+link to the parent folder and a dangling link; two scans under a 30 s timeout
+add 2 files, report each skipped path with its reason and add no second row.
+`folders_below_max_depth_are_not_entered` makes 65 nested folders and adds
+none, reporting `too deep`. `at_most_max_skipped_are_listed` makes 110
+dangling links and lists 100. The Windows tests are skipped because creating
+links there needs a privilege the job does not have.
