@@ -159,11 +159,24 @@ or the real internet.
   `fold` and `fts_query` unit tests in `lib.rs`. Three of the fold tests fail with the migration
   removed and all four fail with the query fold removed (checked here). The 50 000-item test is
   unchanged and passes (4.6 s, first page 16 ms, last page 59 ms in a debug build here).
-- [ ] Keyset pagination for library grids (TD-19 "Not done yet"): deep pages continue after the
+- [x] Keyset pagination for library grids (TD-19 "Not done yet"): deep pages continue after the
   last sort key and id instead of using `OFFSET`. Extend `crates/kinora-db/tests/large_library.rs`
   to show that every film is listed exactly once for each sort and that the last page of 50 000 is
   not slower than the first by more than a documented factor. Keep `OFFSET` working for callers
   that still use it.
+  Done: `ItemQuery.after_id` starts a page after the last item of the page before it, comparing the
+  sort's terms as one row value over `COALESCE` expressions (a missing value is ordered as the
+  smallest one, where SQLite already puts `NULL`), so migration `0015` rebuilds the title, year,
+  rating and number order indexes over those expressions and `query_plans.rs` shows such a page still
+  reads off an index in both directions; `OFFSET` still serves a page asked for by number, and the
+  app's library grid now asks with `afterId`. In `large_library.rs`, walking the pages with
+  `after_id` lists each of the 50 000 films exactly once for all six sorts (ten pages of 5 000) and
+  the last page is at most 5× the first, measured between 206 and 255 ms for both in a debug build
+  here; with pages of 200 the first page took 35 ms and `OFFSET` 49 800 took 101 ms. A page that
+  continues after an item follows the full order exactly (all six sorts, both directions, with missing
+  years, ratings and play times), ignores an offset and is empty after an item that is gone
+  (`a_page_after_an_item_continues_in_the_same_order` in `library_model.rs`). The real-app E2E run was
+  not run (no display here).
 - [ ] Search results in pages: global search (`crates/kinora-db/src/search.rs`) returns a page and a
   total count per kind instead of one capped list, and the search page shows "Show more" per kind.
   Tests in `kinora-db` (counts, no duplicates across pages) and a Vitest test with the mock backend.

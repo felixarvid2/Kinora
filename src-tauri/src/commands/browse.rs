@@ -12,7 +12,8 @@ pub async fn list_items(
     Ok(state.db.list_items(&query).await?)
 }
 
-/// How many items `list_items` would list without its limit and offset.
+/// How many items `list_items` would list without its limit, offset or
+/// `after_id` (the count of the whole grid, not of the page after a key).
 #[tauri::command]
 pub async fn count_items(state: State<'_, AppState>, query: ItemQuery) -> CommandResult<i64> {
     Ok(state.db.count_items(&query).await?)

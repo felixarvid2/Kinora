@@ -390,6 +390,8 @@ export interface ItemQuery {
   personId?: number;
   limit?: number;
   offset?: number;
+  /** Continue after this item (the last of the page before it) instead of `offset`. */
+  afterId?: number;
 }
 
 export interface StreamRecord {
