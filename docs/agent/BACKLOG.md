@@ -153,11 +153,24 @@ or the real internet.
   types passed through, a health answer that is not Kinora and a login without a token (readable
   errors), the user-name cut, and a 60 000-character error shortened to one line (each of the three
   caps fails its test with the cap removed here). TD-32 records the caps.
-- [ ] Downloads from a Kinora server (`crates/kinora-db/src/downloads.rs` and the download code in
+- [x] Downloads from a Kinora server (`crates/kinora-db/src/downloads.rs` and the download code in
   `src-tauri`): tests against a local test server that sends a wrong `Content-Length`, a
   `Content-Range` that does not match the request, more bytes than announced, or stops halfway. The
   download is marked failed or paused (never complete), the partial file is kept so it can resume,
   and nothing panics.
+  Done: `ServerClient::transfer` reads a `206` answer's `Content-Range` strictly (`content_range`:
+  a first byte, a last byte and a total or `*`) and refuses a range that starts at another byte
+  than the one asked for, or that is missing or malformed, with `the server sent part of the file
+  without saying which part`/`instead of byte N`; `Transfer.expected` names the body's length. The
+  download job stops at the announced size and never finishes a copy whose body is longer or
+  shorter than its range or does not reach the announced total; the `.part` file keeps what
+  arrived. Five tests in `src-tauri/src/downloads.rs` against a canned loopback server (a body cut
+  off before its `Content-Length`, a chunked body without its last chunk, a body larger and one
+  shorter than its `Content-Range`, and a range starting at byte 0 instead of 1000) show each
+  download failed and never done, with its `.part` kept (the truncated one then resumes and
+  finishes), and three tests in `crates/kinora-network/tests/kinora_answers.rs` cover the range
+  checks. TD-32 records the rules. The real app and a real server were not run here (the existing
+  real-server tests passed).
 
 ## Database and large libraries
 

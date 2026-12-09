@@ -56,6 +56,40 @@ async fn canned(answers: Vec<(u16, Vec<u8>)>) -> String {
 
 /// An answer that must be refused; a kept answer is a failed test without
 /// printing the (possibly huge) value.
+/// Start a server that answers the next request with `status`, the
+/// extra `headers` and `body`, then stops; return its base URL.
+async fn canned_with(status: u16, headers: Vec<(String, String)>, body: Vec<u8>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = normalize_url(&format!("{}/", listener.local_addr().unwrap())).unwrap();
+    tokio::spawn(async move {
+        let Ok((mut sock, _)) = listener.accept().await else {
+            return;
+        };
+        let mut head = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            head.extend_from_slice(&buf[..n]);
+        }
+        let extra: String = headers
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}\r\n"))
+            .collect();
+        let answer = format!(
+            "HTTP/1.1 {status} X\r\nContent-Type: application/octet-stream\r\n\
+             Content-Length: {}\r\n{extra}Connection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = sock.write_all(answer.as_bytes()).await;
+        let _ = sock.write_all(&body).await;
+        let _ = sock.shutdown().await;
+    });
+    base
+}
+
 fn refused<T>(result: Result<T, NetworkError>) -> NetworkError {
     match result {
         Ok(_) => panic!("the client kept an answer that is too large"),
@@ -280,5 +314,70 @@ async fn a_server_error_is_one_readable_line() {
     assert_eq!(
         unreachable_text(err),
         "the server answered: 400 Bad Request"
+    );
+}
+
+#[tokio::test]
+async fn a_partial_answer_that_starts_elsewhere_is_refused() {
+    // Asked for byte 1000, the server answers from byte 0. Appending it
+    // would corrupt the copy, so it is refused before anything is written.
+    let base = canned_with(
+        206,
+        vec![("Content-Range".into(), "bytes 0-499/1000".into())],
+        vec![7; 500],
+    )
+    .await;
+    let err = ServerClient::new()
+        .transfer(&base, "token", "/api/items/1/stream", 1_000)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        unreachable_text(err),
+        "the server sent the file from byte 0 instead of byte 1000"
+    );
+}
+
+#[tokio::test]
+async fn a_partial_answer_without_a_range_is_refused() {
+    let base = canned_with(206, vec![], vec![7; 500]).await;
+    let err = ServerClient::new()
+        .transfer(&base, "token", "/api/items/1/stream", 1_000)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        unreachable_text(err),
+        "the server sent part of the file without saying which part"
+    );
+}
+
+#[tokio::test]
+async fn a_partial_answer_says_how_many_bytes_follow() {
+    let base = canned_with(
+        206,
+        vec![("Content-Range".into(), "bytes 1000-1499/2000".into())],
+        vec![7; 500],
+    )
+    .await;
+    let transfer = ServerClient::new()
+        .transfer(&base, "token", "/api/items/1/stream", 1_000)
+        .await
+        .unwrap();
+    assert!(transfer.resumed);
+    assert_eq!(transfer.total, Some(2000));
+    assert_eq!(transfer.expected, Some(500));
+    // A range the server cannot read is refused the same way as no range.
+    let base = canned_with(
+        206,
+        vec![("Content-Range".into(), "bytes 1000-999/2000".into())],
+        vec![7; 500],
+    )
+    .await;
+    let err = ServerClient::new()
+        .transfer(&base, "token", "/api/items/1/stream", 1_000)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        unreachable_text(err),
+        "the server sent part of the file without saying which part"
     );
 }

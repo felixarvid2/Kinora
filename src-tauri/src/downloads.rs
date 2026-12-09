@@ -382,6 +382,11 @@ impl Job {
             .db
             .set_download_progress(self.id, received as i64, total)
             .await;
+        // The server must send exactly the body its `Content-Range` names,
+        // and stop at the size it announced. A broken answer never becomes
+        // a finished copy: the bytes that did arrive are kept to resume.
+        let expected_end = t.expected.map(|n| received.saturating_add(n));
+        let limit = expected_end.or(t.total);
         let mut last = Instant::now();
         while let Some(chunk) = t
             .response
@@ -389,6 +394,9 @@ impl Job {
             .await
             .map_err(|e| e.without_url().to_string())?
         {
+            if limit.is_some_and(|end| received.saturating_add(chunk.len() as u64) > end) {
+                return Err("the server sent more bytes than it announced".into());
+            }
             out.write_all(&chunk).await.map_err(|e| e.to_string())?;
             received += chunk.len() as u64;
             if last.elapsed() >= PROGRESS_EVERY {
@@ -406,6 +414,15 @@ impl Job {
             .db
             .set_download_progress(self.id, received as i64, None)
             .await;
+        if let Some(end) = expected_end
+            && received != end
+        {
+            return Err(format!(
+                "the server sent {} of the {} bytes it announced; resume to fetch the rest",
+                received.saturating_sub(have),
+                end.saturating_sub(have)
+            ));
+        }
         if let Some(total) = t.total
             && received != total
         {
@@ -629,6 +646,95 @@ mod tests {
         panic!("the download did not finish");
     }
 
+    /// Start a server whose answers are `(head, body, pieces)`: the raw
+    /// status line and headers, the body bytes, and how many pieces the
+    /// body is written in (with a short pause between, so a test can see
+    /// the `.part` file mid-answer). Returns its URL and the `Range`
+    /// headers it was asked with, in order.
+    async fn answers(
+        replies: Vec<(String, Vec<u8>, usize)>,
+    ) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let ranges = Arc::new(Mutex::new(Vec::new()));
+        let seen = ranges.clone();
+        tokio::spawn(async move {
+            for (head, body, pieces) in replies {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let text = String::from_utf8_lossy(&request);
+                let range = text.lines().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("range")
+                        .then(|| value.trim().to_string())
+                });
+                seen.lock().unwrap().push(range);
+                let _ = sock.write_all(head.as_bytes()).await;
+                let size = body.len().div_ceil(pieces.max(1));
+                for piece in body.chunks(size.max(1)) {
+                    if sock.write_all(piece).await.is_err() {
+                        break;
+                    }
+                    let _ = sock.flush().await;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let _ = sock.shutdown().await;
+            }
+        });
+        (url, ranges)
+    }
+
+    /// An app database with one saved server, its token in a memory
+    /// keychain, and an empty download of item 7.
+    async fn download_of(
+        dir: &Path,
+        url: &str,
+        part: Option<&[u8]>,
+    ) -> (Database, AppPaths, RemoteService, Download) {
+        use kinora_network::{CredentialStore, MemoryStore};
+        let paths = AppPaths::at(dir.join("app"));
+        paths.ensure().unwrap();
+        let db = Database::open(&paths.database()).await.unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store.set("ref", "token").unwrap();
+        let remote = RemoteService::with_store(store);
+        let server = db
+            .add_remote_server("Studio", url, "Ada", "ref")
+            .await
+            .unwrap();
+        let path = format!("downloads/{}/7-Film.mkv", server.id);
+        let d = db
+            .add_download(&NewDownload {
+                server_id: server.id,
+                item_id: 7,
+                title: "Film",
+                subtitle: None,
+                kind: "movie",
+                poster: None,
+                path: &path,
+                max_height: None,
+            })
+            .await
+            .unwrap();
+        if let Some(bytes) = part {
+            let file = paths.root().join(&d.path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(part_of(&file), bytes).unwrap();
+            db.set_download_status(d.id, "paused", None).await.unwrap();
+        }
+        (db, paths, remote, d)
+    }
+
     #[tokio::test]
     async fn downloads_finish_resume_play_and_go() {
         use kinora_network::MemoryStore;
@@ -758,6 +864,173 @@ mod tests {
         assert!(db.list_downloads().await.unwrap().is_empty());
         assert!(!paths.downloads().join(server.id.to_string()).exists());
         let _ = server_db;
+    }
+
+    /// A server that stops before the size it announced leaves a copy
+    /// marked failed, never done; the bytes that arrived are kept and the
+    /// next try asks for the rest.
+    #[tokio::test]
+    async fn a_truncated_answer_fails_and_resumes_from_the_part() {
+        let film: Vec<u8> = (0..5_000u32).map(|i| (i % 251) as u8).collect();
+        let (url, ranges) = answers(vec![
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n".into(),
+                film[..1_000].to_vec(),
+                1,
+            ),
+            (
+                format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\
+                     Content-Range: bytes 1000-{}/{}\r\nConnection: close\r\n\r\n",
+                    film.len() - 1_000,
+                    film.len() - 1,
+                    film.len()
+                ),
+                film[1_000..].to_vec(),
+                2,
+            ),
+        ])
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (db, paths, remote, d) = download_of(dir.path(), &url, None).await;
+        let service = DownloadService::default();
+
+        service.resume(&db, &paths, &remote, d.id).await.unwrap();
+        let d = finished(&db, d.id).await;
+        assert_eq!(d.status, "failed", "{:?}", d.error);
+        assert!(d.error.is_some(), "the failure is recorded");
+        let part = part_of(&paths.root().join(&d.path));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 1_000);
+        assert!(!paths.root().join(&d.path).exists());
+
+        service.resume(&db, &paths, &remote, d.id).await.unwrap();
+        let d = finished(&db, d.id).await;
+        assert_eq!(d.status, "done", "{:?}", d.error);
+        assert_eq!(std::fs::read(paths.root().join(&d.path)).unwrap(), film);
+        assert_eq!(
+            ranges.lock().unwrap().as_slice(),
+            [None, Some("bytes=1000-".to_string())]
+        );
+    }
+
+    /// A chunked answer that ends without its last chunk is a protocol
+    /// error: failed, with the bytes that arrived kept.
+    #[tokio::test]
+    async fn a_stream_that_stops_without_its_last_chunk_fails() {
+        let body = vec![9u8; 500];
+        let raw = format!("{:x}\r\n", body.len()).into_bytes();
+        let mut chunked = raw;
+        chunked.extend_from_slice(&body);
+        chunked.extend_from_slice(b"\r\n");
+        // No `0\r\n\r\n` terminator: the connection closes mid-body.
+        let (url, _) = answers(vec![(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".into(),
+            chunked,
+            1,
+        )])
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (db, paths, remote, d) = download_of(dir.path(), &url, None).await;
+        let service = DownloadService::default();
+
+        service.resume(&db, &paths, &remote, d.id).await.unwrap();
+        let d = finished(&db, d.id).await;
+        assert_eq!(d.status, "failed", "{:?}", d.error);
+        let part = part_of(&paths.root().join(&d.path));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 500);
+        assert!(!paths.root().join(&d.path).exists());
+    }
+
+    /// A server that sends more than the range it announced is refused;
+    /// the announced range's bytes are kept.
+    #[tokio::test]
+    async fn a_body_larger_than_its_range_fails_and_keeps_the_part() {
+        let seed = vec![0xEEu8; 1_000];
+        let (url, _) = answers(vec![(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 1500\r\n\
+             Content-Range: bytes 1000-1999/2000\r\nConnection: close\r\n\r\n"
+                .into(),
+            vec![7u8; 1_500],
+            3,
+        )])
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (db, paths, remote, d) = download_of(dir.path(), &url, Some(&seed)).await;
+        let service = DownloadService::default();
+
+        service.resume(&db, &paths, &remote, d.id).await.unwrap();
+        let d = finished(&db, d.id).await;
+        assert_eq!(d.status, "failed", "{:?}", d.error);
+        assert!(d.error.as_deref().unwrap_or("").contains("more bytes"));
+        let part = part_of(&paths.root().join(&d.path));
+        let got = std::fs::read(&part).unwrap();
+        assert_eq!(
+            got.len(),
+            2_000,
+            "the announced range is kept, the rest not"
+        );
+        assert!(got[..1_000].iter().all(|b| *b == 0xEE));
+        assert!(!paths.root().join(&d.path).exists());
+    }
+
+    /// A body shorter than the range it answers is refused; the bytes
+    /// that did arrive are kept.
+    #[tokio::test]
+    async fn a_body_shorter_than_its_range_fails_and_keeps_the_part() {
+        let seed = vec![0xEEu8; 1_000];
+        let (url, _) = answers(vec![(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 500\r\n\
+             Content-Range: bytes 1000-1999/2000\r\nConnection: close\r\n\r\n"
+                .into(),
+            vec![7u8; 500],
+            1,
+        )])
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (db, paths, remote, d) = download_of(dir.path(), &url, Some(&seed)).await;
+        let service = DownloadService::default();
+
+        service.resume(&db, &paths, &remote, d.id).await.unwrap();
+        let d = finished(&db, d.id).await;
+        assert_eq!(d.status, "failed", "{:?}", d.error);
+        let part = part_of(&paths.root().join(&d.path));
+        let got = std::fs::read(&part).unwrap();
+        assert_eq!(got.len(), 1_500);
+        assert!(got[..1_000].iter().all(|b| *b == 0xEE));
+        assert!(!paths.root().join(&d.path).exists());
+    }
+
+    /// A range that starts somewhere else than the byte asked for is
+    /// refused before the `.part` file is touched.
+    #[tokio::test]
+    async fn a_range_that_starts_elsewhere_fails_and_keeps_the_part() {
+        let seed = vec![0xEEu8; 1_000];
+        let (url, _) = answers(vec![(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 1000\r\n\
+             Content-Range: bytes 0-999/2000\r\nConnection: close\r\n\r\n"
+                .into(),
+            vec![7u8; 1_000],
+            1,
+        )])
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (db, paths, remote, d) = download_of(dir.path(), &url, Some(&seed)).await;
+        let service = DownloadService::default();
+
+        service.resume(&db, &paths, &remote, d.id).await.unwrap();
+        let d = finished(&db, d.id).await;
+        assert_eq!(d.status, "failed", "{:?}", d.error);
+        assert!(
+            d.error
+                .as_deref()
+                .unwrap_or("")
+                .contains("instead of byte 1000"),
+            "{:?}",
+            d.error
+        );
+        let part = part_of(&paths.root().join(&d.path));
+        assert_eq!(std::fs::read(&part).unwrap(), seed);
+        assert!(!paths.root().join(&d.path).exists());
     }
 
     #[test]
