@@ -515,12 +515,11 @@ read says nothing about the item: the matcher leaves it `unmatched` (never
 `failed`) and un-attempted, so the next run tries it again
 (`Database::mark_unreadable_answer`), and a match the user picked stays
 `manual`. A server error (a status other than 404 "not found") is treated the
-same way for the item and recorded in the run's report. A refresh of an item
-that is already matched keeps that match when its answer cannot be read (the
-error is reported), and "Fix match" only reports it, so a user's action never
-loses an earlier match. A rejected key (401 or 403) and a network failure leave
-the item as it was; the run stops on them, as before, so the user fixes the key
-or the network first. Missing or mistyped
+same way for the item and recorded in the run's report, after up to two retries
+with a wait (TD-29). A request that times out leaves the item unmatched the same
+way and does not stop the run; a rejected key (401 or 403) and a network failure
+leave the item as it was; the run stops on them, as before, so the user fixes the
+key or the network first. Missing or mistyped
 fields inside an entry drop that entry; an empty result list is a readable
 answer with no match, which marks the item `failed` as before.
 
@@ -641,3 +640,57 @@ add 2 files, report each skipped path with its reason and add no second row.
 none, reporting `too deep`. `at_most_max_skipped_are_listed` makes 110
 dangling links and lists 100. The Windows tests are skipped because creating
 links there needs a privilege the job does not have.
+
+## TD-29 A provider that answers slowly or with errors
+
+**Context.** A matching run asks TMDB, TVmaze, MusicBrainz and the Cover Art
+Archive one request at a time. A service can answer "too many requests" (429),
+fail (any 5xx) or accept the connection and then not answer at all. Stopping
+the whole run at the first of these lost every later item to one slow
+service, and retrying without a pause sent more requests into a service that
+was already busy.
+
+**Choice.** In `crates/kinora-metadata/src/http.rs`:
+
+- **Retry with a wait.** A 429 or any 5xx answer is retried at most twice
+  (`MAX_RETRIES`). The wait is the `Retry-After` header in seconds, clamped
+  to 30 s (`MAX_BACKOFF`), or 2 s (`DEFAULT_BACKOFF`) when it is missing or
+  not a number. The header's HTTP-date form is not read; it falls back to the
+  2 s wait, which is enough for these services.
+- **Through the shared limiter.** The wait is set on the provider's
+  `RateLimiter` (`back_off`), not slept in the request, so every other
+  lookup of the same service waits too: a burst of items never reaches a
+  service that has just refused one. `acquire` takes its slot under the lock
+  and sleeps outside it, so a running lookup can hold the service back
+  without waiting for the one in front of it.
+- **A timeout is not an outage.** The client stops a request after 20 s
+  (`REQUEST_TIMEOUT`) and reports `MetadataError::Timeout`; a refused
+  connection or a send that fails is still `MetadataError::Network`. A
+  timeout leaves the item `unmatched` and un-attempted (never `failed`), like
+  an unreadable answer (TD-26), and the run records it and goes on with the
+  next item, so the other providers still match theirs and the next run
+  tries it again. A rejected key (401 or 403) and a network failure still
+  stop the run.
+- `Http::with_timeout` changes the request timeout, for the tests only; the
+  app always uses 20 s.
+
+**Why not stop the run on any error.** One slow or busy provider costs the
+whole library its metadata, and the user sees nothing matched until they run
+it again. Why not retry forever or without a cap: a service that is down
+would be asked for every item, and a hostile `Retry-After` (hours) would stall
+the run.
+
+**Tested.** `http.rs`: `back_off_holds_every_lookup_of_that_service` (a
+paused clock: a 5 s back off makes the next acquire wait 4 s or more) and
+the existing `limiter_spaces_requests`. `crates/kinora-metadata/tests/matching.rs`,
+against the local mock: `a_429_or_5xx_answer_is_waited_for_and_retried` answers
+a TMDB search with 429 `Retry-After: 1`, then 500, then the recorded answer;
+the search makes 3 requests, waits at least 3 s and returns the candidates.
+`a_timeout_leaves_the_item_unmatched_and_does_not_stop_the_run` puts a film
+whose TMDB never answers and a song in one library: the song is matched by
+MusicBrainz in the same run, the film is reported once and stays `unmatched`
+(not `failed`), and the next run tries it again. The real services were not
+run here (no network).
+
+**Revisit if** a real provider limits for longer than 30 s, needs more than
+two retries, or sends `Retry-After` only as an HTTP date.

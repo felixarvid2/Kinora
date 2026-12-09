@@ -33,13 +33,33 @@ impl RateLimiter {
         }
     }
 
+    /// Take the next slot, waiting for it without holding the lock, so a
+    /// [`RateLimiter::back_off`] from another task is never delayed.
     pub async fn acquire(&self) {
-        let mut next = self.next.lock().await;
-        let now = Instant::now();
-        if *next > now {
-            tokio::time::sleep_until(*next).await;
+        let wake = {
+            let mut next = self.next.lock().await;
+            let now = Instant::now();
+            if *next <= now {
+                *next = now + self.interval;
+                None
+            } else {
+                let wake = *next;
+                *next = wake + self.interval;
+                Some(wake)
+            }
+        };
+        if let Some(wake) = wake {
+            tokio::time::sleep_until(wake).await;
         }
-        *next = Instant::now().max(*next) + self.interval;
+    }
+
+    /// Hold back every request to this service for `wait`, because it said
+    /// it is busy (429) or failed (5xx). The wait is on the shared limiter,
+    /// so the other lookups of the same service wait with this one instead
+    /// of sending their requests into the outage.
+    pub async fn back_off(&self, wait: Duration) {
+        let mut next = self.next.lock().await;
+        *next = (*next).max(Instant::now() + wait);
     }
 }
 
@@ -74,19 +94,23 @@ pub struct Http {
 
 impl Http {
     pub fn new(cache: Option<Database>) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| MetadataError::Network(e.to_string()))?;
         Ok(Self {
-            client,
+            client: build_client(REQUEST_TIMEOUT)?,
             cache,
             limiters: Default::default(),
             intervals: HashMap::new(),
             read_cache: true,
         })
+    }
+
+    /// Use a different request timeout (tests: a service that answers too
+    /// slowly).
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        match build_client(timeout) {
+            Ok(client) => self.client = client,
+            Err(e) => tracing::warn!(error = %e, "keeping the previous HTTP client"),
+        }
+        self
     }
 
     /// A clone that ignores cached responses (but still stores new ones),
@@ -164,16 +188,11 @@ impl Http {
             for (k, v) in headers {
                 req = req.header(*k, *v);
             }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| MetadataError::Network(redact(&e.to_string())))?;
+            let resp = req.send().await.map_err(|e| network_error(provider, &e))?;
             let status = resp.status();
             if status.is_success() {
                 return Ok(Some(
-                    resp.text()
-                        .await
-                        .map_err(|e| MetadataError::Network(e.to_string()))?,
+                    resp.text().await.map_err(|e| network_error(provider, &e))?,
                 ));
             }
             if status.as_u16() == 404 {
@@ -182,16 +201,17 @@ impl Http {
             if status.as_u16() == 401 || status.as_u16() == 403 {
                 return Err(MetadataError::Unauthorized(provider.to_string()));
             }
-            if (status.as_u16() == 429 || status.as_u16() == 503) && attempt < 2 {
-                let wait = resp
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.trim().parse::<u64>().ok())
-                    .unwrap_or(2)
-                    .min(30);
-                tracing::info!(provider, wait, "rate limited; retrying");
-                tokio::time::sleep(Duration::from_secs(wait)).await;
+            // "I am busy" (429) and "I failed" (5xx) are usually for the
+            // moment, so the request is retried; anything else is final.
+            if (status.as_u16() == 429 || status.is_server_error()) && attempt < MAX_RETRIES {
+                let wait = retry_after(&resp).unwrap_or(DEFAULT_BACKOFF);
+                tracing::info!(
+                    provider,
+                    wait,
+                    status = status.as_u16(),
+                    "backing off; retrying"
+                );
+                limiter.back_off(Duration::from_secs(wait)).await;
                 attempt += 1;
                 continue;
             }
@@ -208,7 +228,7 @@ impl Http {
             .get(url)
             .send()
             .await
-            .map_err(|e| MetadataError::Network(redact(&e.to_string())))?;
+            .map_err(|e| network_error(provider, &e))?;
         if resp.status().as_u16() == 404 {
             return Ok(None);
         }
@@ -221,9 +241,56 @@ impl Http {
         Ok(Some(
             resp.bytes()
                 .await
-                .map_err(|e| MetadataError::Network(e.to_string()))?
+                .map_err(|e| network_error(provider, &e))?
                 .to_vec(),
         ))
+    }
+}
+
+/// How many times a 429 or 5xx answer is retried, and the default wait
+/// (seconds) between tries when the service does not send `Retry-After`.
+const MAX_RETRIES: u32 = 2;
+const DEFAULT_BACKOFF: u64 = 2;
+/// The longest wait taken from `Retry-After`; a hostile service cannot
+/// stall a matching run for longer than this.
+const MAX_BACKOFF: u64 = 30;
+
+/// The request timeout: a service that has not answered by then is
+/// [`MetadataError::Timeout`], which does not stop the run.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn build_client(timeout: Duration) -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(timeout)
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| MetadataError::Network(e.to_string()))
+}
+
+/// `Retry-After` in seconds, clamped to [`MAX_BACKOFF`]. The header's other
+/// form (an HTTP date) is not read: a wait of [`DEFAULT_BACKOFF`] is used
+/// instead, which is enough for the services Kinora talks to.
+fn retry_after(resp: &reqwest::Response) -> Option<u64> {
+    let seconds = resp
+        .headers()
+        .get("retry-after")?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    Some(seconds.min(MAX_BACKOFF))
+}
+
+/// A request that could not be sent or answered. A timeout is told apart
+/// from an unreachable service: the first is one slow answer, the second
+/// says the network (or the service) is down.
+fn network_error(provider: &str, e: &reqwest::Error) -> MetadataError {
+    if e.is_timeout() {
+        MetadataError::Timeout(provider.to_string())
+    } else {
+        MetadataError::Network(redact(&e.to_string()))
     }
 }
 
@@ -312,5 +379,21 @@ mod tests {
         // First call is immediate, then one per second.
         assert!(start.elapsed() >= Duration::from_secs(2));
         assert!(start.elapsed() < Duration::from_millis(2100));
+    }
+
+    /// A 429 or 5xx answer holds back the whole service, so the lookups
+    /// sharing the limiter wait too, not only the one that was refused.
+    #[tokio::test(start_paused = true)]
+    async fn back_off_holds_every_lookup_of_that_service() {
+        let l = RateLimiter::new(Duration::ZERO);
+        l.acquire().await;
+        l.back_off(Duration::from_secs(5)).await;
+        let start = Instant::now();
+        l.acquire().await;
+        assert!(
+            start.elapsed() >= Duration::from_secs(4),
+            "the shared limiter did not wait: {:?}",
+            start.elapsed()
+        );
     }
 }
