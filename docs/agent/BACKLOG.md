@@ -133,6 +133,11 @@ or the real internet.
   client): tests against a local test server that returns huge lists, missing fields, wrong types,
   very long strings and invalid UTF-8. Cap what is read and kept, keep the error message readable,
   never panic. Do not change how the token or the sign-in works.
+- [ ] Downloads from a Kinora server (`crates/kinora-db/src/downloads.rs` and the download code in
+  `src-tauri`): tests against a local test server that sends a wrong `Content-Length`, a
+  `Content-Range` that does not match the request, more bytes than announced, or stops halfway. The
+  download is marked failed or paused (never complete), the partial file is kept so it can resume,
+  and nothing panics.
 
 ## Database and large libraries
 
