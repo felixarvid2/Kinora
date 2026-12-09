@@ -348,6 +348,49 @@ async fn a_single_library_grid_reads_its_page_off_an_index() {
     }
 }
 
+/// A page that continues after the item the one before it ended at reads
+/// its page off an index too, in both directions, for every sort but the
+/// last played: the cursor is a row value compared against the same
+/// expressions the order indexes are built over.
+#[tokio::test]
+async fn a_page_after_a_key_reads_off_an_index() {
+    let (_dir, db, libraries, ctx) = filled().await;
+    for (kind, library) in [
+        ("movie", libraries[0]),
+        ("video", libraries[0]),
+        ("show", libraries[1]),
+        ("episode", libraries[1]),
+        ("album", libraries[2]),
+        ("track", libraries[2]),
+    ] {
+        for sort in SORTS {
+            if sort == ItemSort::LastPlayed {
+                continue;
+            }
+            for descending in [false, true] {
+                let q = ItemQuery {
+                    library_id: Some(library),
+                    kinds: vec![kind.into()],
+                    sort,
+                    descending,
+                    limit: Some(PAGE),
+                    ..Default::default()
+                };
+                let cursor = db
+                    .page_cursor(&q, ctx.item)
+                    .await
+                    .unwrap()
+                    .expect("the item exists");
+                let label = format!("{kind} {sort:?} {descending} after a key");
+                assert_no_sort(
+                    &label,
+                    &plan(&db, db.page_ids_query_after(&q, Some(&cursor))).await,
+                );
+            }
+        }
+    }
+}
+
 /// Search reads its matches from the full-text index and the items by id.
 #[tokio::test]
 async fn a_search_does_not_scan_the_items_table() {

@@ -148,7 +148,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
       genre: genre || undefined,
       search: debounced || undefined,
     };
-    void Promise.all([backend.listItems({ ...q, limit: PAGE, offset: 0 }), backend.countItems(q)])
+    void Promise.all([backend.listItems({ ...q, limit: PAGE }), backend.countItems(q)])
       .then(([page, count]) => {
         if (run !== generation.current) return;
         setQuery(q);
@@ -166,10 +166,14 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
 
   const loadMore = useCallback(() => {
     if (!query || !items || loadingMore || items.length >= total) return;
+    const last = items[items.length - 1];
+    if (!last) return;
     const run = generation.current;
     setLoadingMore(true);
+    // The next page continues after the last film shown, so a deep page
+    // costs what the first one does instead of counting every row before it.
     void backend
-      .listItems({ ...query, limit: PAGE, offset: items.length })
+      .listItems({ ...query, limit: PAGE, afterId: last.id })
       .then((page) => {
         if (run !== generation.current) return;
         // A page shorter than asked means the library changed meanwhile.

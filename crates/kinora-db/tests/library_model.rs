@@ -463,3 +463,98 @@ async fn a_chosen_version_plays_until_it_goes_missing() {
             .any(|f| f.file.preferred)
     );
 }
+
+/// A page asked for after an item continues exactly where the full order
+/// continues, for every sort and both directions, also where the sort's
+/// terms are missing; an offset is not applied to such a page, and a page
+/// after an item that is gone is empty.
+#[tokio::test]
+async fn a_page_after_an_item_continues_in_the_same_order() {
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db
+        .create_library("Movies", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = db.add_library_folder(lib, "/m").await.unwrap().id;
+    for (title, year) in [
+        ("Alpha", Some(2001)),
+        ("Beta", None),
+        ("Gamma", Some(1999)),
+        ("Delta", None),
+        ("Epsilon", Some(2010)),
+    ] {
+        let f = file(&db, lib, folder, &format!("/m/{title}.mkv"), None).await;
+        db.place_file(
+            lib,
+            f,
+            &ItemPlacement::Movie {
+                title: title.into(),
+                year,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let query = ItemQuery {
+        library_id: Some(lib),
+        kinds: vec!["movie".into()],
+        ..Default::default()
+    };
+    for sort in [
+        ItemSort::Title,
+        ItemSort::Added,
+        ItemSort::Year,
+        ItemSort::Rating,
+        ItemSort::Number,
+        ItemSort::LastPlayed,
+    ] {
+        for descending in [false, true] {
+            let full: Vec<i64> = db
+                .list_items(&ItemQuery {
+                    sort,
+                    descending,
+                    limit: Some(100),
+                    ..query.clone()
+                })
+                .await
+                .unwrap()
+                .iter()
+                .map(|i| i.id)
+                .collect();
+            assert_eq!(full.len(), 5, "{sort:?}");
+            let mut walked = Vec::new();
+            let mut after = None;
+            loop {
+                // The offset is there to show that a page after a key
+                // does not apply it.
+                let page = db
+                    .list_items(&ItemQuery {
+                        sort,
+                        descending,
+                        limit: Some(2),
+                        // A page that continues after a key ignores it.
+                        offset: after.map(|_| 3),
+                        after_id: after,
+                        ..query.clone()
+                    })
+                    .await
+                    .unwrap();
+                if page.is_empty() {
+                    break;
+                }
+                after = page.last().map(|i| i.id);
+                walked.extend(page.iter().map(|i| i.id));
+            }
+            assert_eq!(walked, full, "{sort:?} {descending}");
+        }
+    }
+    let gone = db
+        .list_items(&ItemQuery {
+            after_id: Some(i64::MAX),
+            ..query.clone()
+        })
+        .await
+        .unwrap();
+    assert!(gone.is_empty(), "a page after a gone item is empty");
+}

@@ -1,7 +1,7 @@
 //! Read models for browsing the library.
 
 use serde::{Deserialize, Serialize};
-use sqlx::{QueryBuilder, Sqlite};
+use sqlx::{QueryBuilder, Row, Sqlite};
 
 use crate::media::{StreamRecord, SubtitleRecord, sort_title};
 use crate::{Database, DbError, DbResult, now};
@@ -79,6 +79,10 @@ pub struct ItemQuery {
     pub person_id: Option<i64>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
+    /// The id of the last item of the page just read: the next page starts
+    /// after it in the sort's order, instead of skipping `offset` rows,
+    /// which is then ignored.
+    pub after_id: Option<i64>,
 }
 
 const SUMMARY_SELECT_TEMPLATE: &str = "
@@ -235,32 +239,132 @@ fn push_filters(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery) {
     }
 }
 
+/// The type of a sort's term, so a cursor can bind it back the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyKind {
+    Int,
+    Real,
+    Text,
+}
+
+/// A missing term is ordered as the smallest value: SQLite puts `NULL`
+/// first when ascending and last when descending, which is where an integer
+/// below every year, number or play time goes. With no term left `NULL`, a
+/// page can compare the whole sort as one row value, and the row value is
+/// exactly the order SQLite already uses.
+const MIN_INT: &str = "-9223372036854775808";
+const MIN_REAL: &str = "-1e300";
+
+/// The terms of a page's order, without the id [`order_by`] adds last: the
+/// SQL expression and the type of its value. The expressions are the ones
+/// the order indexes in `0015_keyset_order_indexes.sql` are built over.
+fn order_terms(q: &ItemQuery) -> Vec<(String, KeyKind)> {
+    let int = |column: &str| format!("COALESCE({column}, {MIN_INT})");
+    match q.sort {
+        ItemSort::Title => vec![
+            ("i.sort_title".into(), KeyKind::Text),
+            (int("i.year"), KeyKind::Int),
+        ],
+        ItemSort::Added => vec![("i.added_at".into(), KeyKind::Int)],
+        ItemSort::Year => vec![
+            (int("i.year"), KeyKind::Int),
+            ("i.sort_title".into(), KeyKind::Text),
+        ],
+        ItemSort::Rating => vec![
+            (format!("COALESCE(i.rating, {MIN_REAL})"), KeyKind::Real),
+            ("i.sort_title".into(), KeyKind::Text),
+        ],
+        ItemSort::Number => vec![
+            (int("i.season_number"), KeyKind::Int),
+            ("COALESCE(i.disc_number, 1)".into(), KeyKind::Int),
+            (int("i.episode_number"), KeyKind::Int),
+            (int("i.track_number"), KeyKind::Int),
+            ("i.sort_title".into(), KeyKind::Text),
+        ],
+        ItemSort::LastPlayed => vec![
+            (int("u.last_played_at"), KeyKind::Int),
+            ("i.sort_title".into(), KeyKind::Text),
+        ],
+    }
+}
+
 /// The `ORDER BY` of a page. Every tie-breaker follows the sort's own
 /// direction, so one index (read forwards or backwards) serves both
 /// directions: `i.sort_title DESC, i.year ASC` would need a second index.
 /// The item id comes last, so pages never repeat or skip an item.
 fn order_by(q: &ItemQuery) -> String {
     let dir = if q.descending { "DESC" } else { "ASC" };
-    match q.sort {
-        ItemSort::Title => format!("i.sort_title {dir}, i.year {dir}, i.id {dir}"),
-        ItemSort::Added => format!("i.added_at {dir}, i.id {dir}"),
-        ItemSort::Year => format!("i.year {dir}, i.sort_title {dir}, i.id {dir}"),
-        ItemSort::Rating => format!("i.rating {dir}, i.sort_title {dir}, i.id {dir}"),
-        ItemSort::Number => format!(
-            "i.season_number {dir}, COALESCE(i.disc_number, 1) {dir}, i.episode_number {dir}, i.track_number {dir}, i.sort_title {dir}, i.id {dir}"
-        ),
-        ItemSort::LastPlayed => format!("u.last_played_at {dir}, i.sort_title {dir}, i.id {dir}"),
-    }
+    let mut terms: Vec<String> = order_terms(q)
+        .iter()
+        .map(|(expr, _)| format!("{expr} {dir}"))
+        .collect();
+    terms.push(format!("i.id {dir}"));
+    terms.join(", ")
 }
 
-/// The filters, sort, limit and offset of a page: the part shared by
-/// [`Database::list_items`] and [`Database::page_ids_query`].
-fn push_page(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery) {
+/// The value of one sort term, read from the row a page ends at.
+#[derive(Debug, Clone, PartialEq)]
+enum SortKey {
+    Int(i64),
+    Real(f64),
+    Text(String),
+}
+
+/// Where the next page of a grid continues: the sort's terms and the id of
+/// the item the previous page ended at. A page asked for this way seeks
+/// straight to that point, however deep it is, where an `OFFSET` walks
+/// every row before it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Cursor {
+    keys: Vec<SortKey>,
+    id: i64,
+}
+
+/// The `AND` that keeps only the rows after `cursor` in the sort's order.
+fn push_after(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery, cursor: &Cursor) {
+    let terms = order_terms(q);
+    debug_assert_eq!(terms.len(), cursor.keys.len());
+    // Ascending, after the cursor is the larger row value; descending, the
+    // smaller one, as every term of the order flipped with it.
+    let op = if q.descending { "<" } else { ">" };
+    b.push(" AND (");
+    for (expr, _) in &terms {
+        b.push(expr.clone()).push(", ");
+    }
+    b.push("i.id) ").push(op).push(" (");
+    let mut values = b.separated(", ");
+    for key in &cursor.keys {
+        match key {
+            SortKey::Int(v) => {
+                values.push_bind(*v);
+            }
+            SortKey::Real(v) => {
+                values.push_bind(*v);
+            }
+            SortKey::Text(v) => {
+                values.push_bind(v.clone());
+            }
+        }
+    }
+    values.push_bind(cursor.id);
+    b.push(")");
+}
+
+/// The filters, sort, limit and offset (or cursor) of a page: the part
+/// shared by [`Database::list_items`] and [`Database::page_ids_query`].
+fn push_page(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery, cursor: Option<&Cursor>) {
     push_filters(b, q);
+    if let Some(cursor) = cursor {
+        push_after(b, q, cursor);
+    }
     b.push(" ORDER BY ").push(order_by(q));
     b.push(" LIMIT ")
         .push_bind(q.limit.unwrap_or(500).clamp(1, 5000));
-    b.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
+    // A page that continues after a key does not skip anything, so an
+    // offset is only used by a page asked for by number.
+    if cursor.is_none() {
+        b.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
+    }
 }
 
 impl Database {
@@ -268,16 +372,85 @@ impl Database {
     /// query of `list_items`, so a test can check the plan.
     #[cfg(test)]
     pub(crate) fn page_ids_query(&self, q: &ItemQuery) -> QueryBuilder<Sqlite> {
+        self.page_ids_query_after(q, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn page_ids_query_after(
+        &self,
+        q: &ItemQuery,
+        cursor: Option<&Cursor>,
+    ) -> QueryBuilder<Sqlite> {
         let mut b = QueryBuilder::new(format!(
             "SELECT i.id FROM media_items i
              LEFT JOIN user_item_data u ON u.item_id = i.id AND u.user_id = {}",
             self.user_id
         ));
-        push_page(&mut b, q);
+        push_page(&mut b, q, cursor);
         b
     }
 
+    /// Where the page after the item with this id continues, in `q`'s sort
+    /// order, or `None` when the item is gone: its place in that order is
+    /// unknown then, so the page after it is empty rather than a repeat.
+    #[cfg(test)]
+    pub(crate) async fn page_cursor(&self, q: &ItemQuery, id: i64) -> DbResult<Option<Cursor>> {
+        self.cursor_at(q, id).await
+    }
+
+    /// The sort's terms and the id of one item, read for the next page.
+    async fn cursor_at(&self, q: &ItemQuery, id: i64) -> DbResult<Option<Cursor>> {
+        let terms = order_terms(q);
+        let columns: Vec<String> = terms
+            .iter()
+            .map(|(expr, kind)| {
+                let cast = match kind {
+                    KeyKind::Int => "INTEGER",
+                    KeyKind::Real => "REAL",
+                    KeyKind::Text => "TEXT",
+                };
+                format!("CAST({expr} AS {cast})")
+            })
+            .collect();
+        let sql = format!(
+            "SELECT {}, i.id FROM media_items i
+             LEFT JOIN user_item_data u ON u.item_id = i.id AND u.user_id = {}
+             WHERE i.id = ?",
+            columns.join(", "),
+            self.user_id
+        );
+        let Some(row) = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let mut keys = Vec::with_capacity(terms.len());
+        for (index, (_, kind)) in terms.iter().enumerate() {
+            keys.push(match kind {
+                KeyKind::Int => SortKey::Int(row.try_get(index)?),
+                KeyKind::Real => SortKey::Real(row.try_get(index)?),
+                KeyKind::Text => SortKey::Text(row.try_get(index)?),
+            });
+        }
+        Ok(Some(Cursor {
+            keys,
+            id: row.try_get(terms.len())?,
+        }))
+    }
+
+    /// One page of a grid. A page asked for with [`ItemQuery::after_id`]
+    /// continues straight after that item instead of skipping `offset` rows,
+    /// so a deep page costs about what the first one does.
     pub async fn list_items(&self, q: &ItemQuery) -> DbResult<Vec<ItemSummary>> {
+        let cursor = match q.after_id {
+            Some(id) => match self.cursor_at(q, id).await? {
+                Some(cursor) => Some(cursor),
+                None => return Ok(Vec::new()),
+            },
+            None => None,
+        };
         // The page's ids are chosen first, from the bare table, and only
         // they get the summary's subqueries (posters, counts, progress).
         // Otherwise SQLite works those out for every row it sorts or skips.
@@ -287,7 +460,7 @@ impl Database {
               LEFT JOIN user_item_data u ON u.item_id = i.id AND u.user_id = {}",
             self.user_id
         ));
-        push_page(&mut b, q);
+        push_page(&mut b, q, cursor.as_ref());
         b.push(") ORDER BY ").push(order_by(q));
         Ok(b.build_query_as().fetch_all(&self.pool).await?)
     }

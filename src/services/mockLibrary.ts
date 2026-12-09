@@ -73,7 +73,16 @@ export function removeLibrary(libraryId: number) {
 }
 
 export function listItems(q: ItemQuery): ItemSummary[] {
-  return matching(q).slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 500));
+  const all = matching(q);
+  let start = q.offset ?? 0;
+  if (q.afterId !== undefined) {
+    // The page continues after that item, as the database does; an item
+    // that is gone leaves no page rather than repeating the ones before.
+    const at = all.findIndex((i) => i.id === q.afterId);
+    if (at < 0) return [];
+    start = at + 1;
+  }
+  return all.slice(start, start + (q.limit ?? 500));
 }
 
 export function countItems(q: ItemQuery): number {

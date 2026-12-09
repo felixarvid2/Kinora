@@ -9,6 +9,14 @@ use kinora_db::{Database, ItemQuery, ItemSort};
 
 const FILMS: i64 = 50_000;
 
+/// How much slower the last page of a grid may be than the first. The
+/// summary of a page (posters, counts, progress) costs the same wherever
+/// the page is, and a cursor finds its first row off the index, so only
+/// that lookup grows with the depth: in a debug build here the last page
+/// took about as long as the first for every sort (206–255 ms for 5 000
+/// films per page), where `OFFSET` took 46 ms against 2 ms (TD-19).
+const SLOWER: u32 = 5;
+
 #[tokio::test]
 async fn fifty_thousand_films_page_quickly_and_completely() {
     let dir = tempfile::tempdir().unwrap();
@@ -126,5 +134,54 @@ async fn fifty_thousand_films_page_quickly_and_completely() {
             }
         }
         assert_eq!(seen.len() as i64, FILMS, "{sort:?}");
+    }
+
+    // A page that continues after the last item of the one before it
+    // lists every film once too, for every sort, and its last page is not
+    // slower than its first by more than `SLOWER`: the page itself costs
+    // the same wherever it is, and the cursor finds where it starts.
+    for sort in [
+        ItemSort::Title,
+        ItemSort::Year,
+        ItemSort::Added,
+        ItemSort::Rating,
+        ItemSort::Number,
+        ItemSort::LastPlayed,
+    ] {
+        let mut seen = HashSet::new();
+        let mut after = None;
+        let mut pages = Vec::new();
+        loop {
+            let started = Instant::now();
+            let page = db
+                .list_items(&ItemQuery {
+                    sort,
+                    limit: Some(5000),
+                    offset: None,
+                    after_id: after,
+                    ..query.clone()
+                })
+                .await
+                .unwrap();
+            if page.is_empty() {
+                break;
+            }
+            pages.push(started.elapsed());
+            let end = page.last().expect("the page is not empty");
+            after = Some(end.id);
+            for item in page {
+                assert!(seen.insert(item.id), "{sort:?}: {} listed twice", item.id);
+            }
+        }
+        // Pages of 5000, so 50 000 films come in ten.
+        assert_eq!(pages.len() as i64, FILMS / 5000, "{sort:?}");
+        assert_eq!(seen.len() as i64, FILMS, "{sort:?}");
+        let first = *pages.first().expect("a page");
+        let last = *pages.last().expect("a page");
+        println!("{sort:?}: first page {first:?}, last page {last:?}");
+        assert!(
+            last <= first * SLOWER,
+            "{sort:?}: the last page took {last:?}, more than {SLOWER} times the first ({first:?})"
+        );
     }
 }

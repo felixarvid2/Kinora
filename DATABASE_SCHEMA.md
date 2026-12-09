@@ -112,6 +112,8 @@ Filters (library, kinds, parent, unwatched, favourites, genre, year range, minim
 
 A page of one library's grid is read in the sort's order straight off an index, in both directions: `media_items_title_order` and `media_items_year_order` (0011), and `media_items_added_order`, `media_items_rating_order` and `media_items_number_order` (0013, whose last one uses the same `COALESCE(disc_number, 1)` expression as the sort). The tie-breakers a sort adds follow the sort's direction, so one index serves ascending and descending pages. "All libraries", the movies view (movie and video), the home rows and the last-played order merge or join several sources and are sorted; `crates/kinora-db/src/query_plans.rs` checks both with `EXPLAIN QUERY PLAN`.
 
+A deep page does not skip the rows before it. `ItemQuery.after_id` is the id of the last item of the page before it, and `list_items` reads that item's sort terms and starts after them, comparing `(term, …, i.id)` as one row value; `OFFSET` still serves a page asked for by number (`ItemQuery.offset`). A term that can be missing (`year`, `rating`, `season_number`, `episode_number`, `track_number`, a play time) is compared as the smallest value, the place where SQLite already orders `NULL` (first ascending, last descending), so the order does not change; `0015` recreates the title, year, rating and number order indexes over the same expressions, or the page would be sorted.
+
 ## Migrations
 
 - `0005_provider_collections.sql` adds `collections.provider`, `external_id` and `hidden`.
@@ -124,6 +126,7 @@ A page of one library's grid is read in the sort's order straight off an index, 
 - `0012_downloaded_subtitles.sql` adds `downloaded_subtitles`.
 - `0013_grid_sort_indexes.sql` adds indexes for the grid's date added, rating and number sort orders.
 - `0014_search_folds.sql` adds the virtual generated columns `search_title`, `search_original_title` and `search_overview`, rebuilds `media_items_fts` over them and recreates its triggers over the folded columns ([TD-27](TECHNICAL_DECISIONS.md#td-27-search-folds-the-letters-the-tokenizer-keeps)).
+- `0015_keyset_order_indexes.sql` recreates the title, year, rating and number order indexes over the `COALESCE` expressions a page after a key compares ([TD-19](TECHNICAL_DECISIONS.md#td-19-large-libraries)); it adds no column and rewrites no row.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
 - New schema changes go into new files (`0015_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
