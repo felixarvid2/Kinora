@@ -125,10 +125,20 @@ or the real internet.
   `hostile_answers_do_not_panic_and_are_capped` (exactly the caps stored) and
   `an_answer_that_cannot_be_read_leaves_the_item_unmatched` against the local
   mock, and `match_targets_and_attempts` in `kinora-db`. TD-26 records the caps and the rules.
-- [ ] Local artwork (`crates/kinora-library/src/artwork.rs`): tests with hostile files beside the
+- [x] Local artwork (`crates/kinora-library/src/artwork.rs`): tests with hostile files beside the
   media (a 2 GB `poster.jpg`, an empty one, a folder named `poster.jpg`, a text file with an image
   name, thousands of `*-poster.jpg` files). Cap the size of an image that is copied and the number
   of files looked at per folder, document both in `TECHNICAL_DECISIONS.md`, never panic.
+  Done: an image is used only when it is a regular file of 1 byte to 32 MiB
+  (`MAX_ARTWORK_BYTES`) whose first 12 bytes are a JPEG, PNG or WebP header, so an empty
+  file, a text file and a folder with an image's name are ignored and the next name looked
+  for is used instead; the copy into the cache (`copy_capped`) reads one byte over the cap,
+  writes under `.part` and renames only when it fits, so a file that grew after it was listed
+  is refused without touching the image stored before. At most 5 000 entries of a folder are
+  looked at (`MAX_FILES_PER_FOLDER`). Six new tests cover a 2 GB sparse image, the exact
+  size cap and one byte over it, a 5 100-file folder indexed to 5 000, a refused copy with no
+  partial file left, and a small image copied whole; each fails with its cap removed. TD-31
+  records the rules and the caps.
 - [ ] Answers from a Kinora server (`crates/kinora-network/src/kinora.rs`, the desktop app as a
   client): tests against a local test server that returns huge lists, missing fields, wrong types,
   very long strings and invalid UTF-8. Cap what is read and kept, keep the error message readable,

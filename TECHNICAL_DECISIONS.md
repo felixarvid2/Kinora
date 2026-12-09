@@ -740,3 +740,48 @@ chooser and the toast were not run here (no display).
 **Revisit if** a spreadsheet still runs a value as a formula after the
 apostrophe, or a user needs the unmodified value in the cell (an export
 option that leaves the apostrophe out).
+
+## TD-31 Artwork files beside the media
+
+**Context.** Artwork beside a film or an album (`poster.jpg`, `folder.jpg`,
+`fanart.jpg`, `<file>-poster.jpg` and the like) is untrusted input like the
+NFO files and the subtitle lists (TD-22 to TD-25). A library folder can hold
+a 2 GB `poster.jpg`, an empty file, a text file with an image name, a folder
+with that name, or thousands of `*-poster.jpg` files. Copying a 2 GB file
+into the artwork cache filled the data directory, and indexing a huge folder
+read every entry in it.
+
+**Choice.** In `crates/kinora-library/src/artwork.rs`:
+
+- **Size.** An image is used only when it holds between 1 byte and 32 MiB
+  (`MAX_ARTWORK_BYTES`). The copy into the cache reads at most one byte more
+  than the cap (`copy_capped`), so a file that grows after it was listed is
+  refused instead of filling the disk. The copy is written under a `.part`
+  name and renamed when it is complete, so a refused copy never replaces the
+  image stored before, and the partial file is removed.
+- **Count.** At most 5 000 entries of one folder are looked at
+  (`MAX_FILES_PER_FOLDER`); past that the rest of the folder is not read.
+  Which images are found past the cap follows the order `read_dir` returns
+  and is not defined; below the cap the folder's order does not matter.
+  A folder with more entries than that is not a film's or an album's folder.
+- **Real images.** A file is used only when it is a regular file (not a
+  folder or a device) and its first 12 bytes are a JPEG, PNG or WebP header.
+  A text file named `poster.jpg` is ignored, and the next name looked for
+  (`folder.jpg`) is used instead.
+
+**Why not the extension alone.** A text file, an HTML error page or a
+thumbnail cache saved as `poster.jpg` would be copied into the cache and
+shown as a broken image. The header is cheap to read and is only read for
+files that already have an image name.
+
+**Tested.** Unit tests in `artwork.rs`: `hostile_files_beside_a_movie_are_not_artwork`
+(an empty file, a text file, a folder and a 2 GB sparse file with a JPEG
+header), `a_real_image_wins_over_a_hostile_one_with_a_better_name`
+(`folder.jpg` used when `poster.jpg` is text), `an_image_at_the_size_cap_is_used_and_one_over_it_is_not`,
+`at_most_max_files_per_folder_are_looked_at` (5 100 images, 5 000 indexed),
+`copying_stops_at_the_size_cap` (a sparse file one byte over the cap:
+`InvalidData`, no destination and no `.part` left) and `a_small_image_is_copied_whole`.
+Each fails with its own cap removed here.
+
+**Revisit if** a real poster is larger than 32 MiB, or a library keeps more
+than 5 000 files in one folder and its artwork is missed.
