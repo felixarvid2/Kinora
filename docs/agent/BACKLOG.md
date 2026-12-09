@@ -125,6 +125,19 @@ or the real internet.
   `hostile_answers_do_not_panic_and_are_capped` (exactly the caps stored) and
   `an_answer_that_cannot_be_read_leaves_the_item_unmatched` against the local
   mock, and `match_targets_and_attempts` in `kinora-db`. TD-26 records the caps and the rules.
+- [ ] Local artwork (`crates/kinora-library/src/artwork.rs`): tests with hostile files beside the
+  media (a 2 GB `poster.jpg`, an empty one, a folder named `poster.jpg`, a text file with an image
+  name, thousands of `*-poster.jpg` files). Cap the size of an image that is copied and the number
+  of files looked at per folder, document both in `TECHNICAL_DECISIONS.md`, never panic.
+- [ ] Answers from a Kinora server (`crates/kinora-network/src/kinora.rs`, the desktop app as a
+  client): tests against a local test server that returns huge lists, missing fields, wrong types,
+  very long strings and invalid UTF-8. Cap what is read and kept, keep the error message readable,
+  never panic. Do not change how the token or the sign-in works.
+- [ ] Downloads from a Kinora server (`crates/kinora-db/src/downloads.rs` and the download code in
+  `src-tauri`): tests against a local test server that sends a wrong `Content-Length`, a
+  `Content-Range` that does not match the request, more bytes than announced, or stops halfway. The
+  download is marked failed or paused (never complete), the partial file is kept so it can resume,
+  and nothing panics.
 
 ## Database and large libraries
 
@@ -210,6 +223,19 @@ or the real internet.
   tree (two scans under a 30 s timeout, 2 files added once, every reason reported), 65 nested
   folders (`too deep`, nothing added) and 110 dangling links (100 listed). TD-28 and the user guide
   record the rules. The Windows build was not run here.
+- [ ] Merge, split and move (`crates/kinora-db/src/organise.rs`, tests in
+  `crates/kinora-db/tests/organise.rs`): edge cases: merging an item into itself, merging a film
+  into a show (refused), both items with locked fields, splitting the last file of an item, moving
+  an episode onto a season and number that is taken, and a rescan after each. Each is refused with a
+  clear error or has a documented result; nothing is lost.
+- [ ] Deleting a library (`delete_library` in `crates/kinora-db/src/libraries.rs`): a test that
+  it removes the library's items, files, watch state, list entries and artwork rows, and leaves
+  other libraries, loose files in playlists and the history of other items alone. Fix what is
+  left behind.
+- [ ] Settings files (`crates/kinora-core/src/settings.rs`): tests that loading settings with
+  unknown keys, wrong types or values out of range (volume 1000, speed -1, an empty language)
+  keeps every other setting and falls back to the default only for the bad field, and that the
+  ranges are enforced in one place.
 
 ## Metadata
 
@@ -242,6 +268,14 @@ or the real internet.
   `a_timeout_leaves_the_item_unmatched_and_does_not_stop_the_run` (a never-answering TMDB
   and a song MusicBrainz matches in the same run; the film stays `unmatched` and the next
   run tries it again). TD-29 records it. The real services were not run here (no network).
+- [ ] Title normalisation (`crates/kinora-metadata/src/normalize.rs`): table-driven tests for
+  `normalize`, `title_similarity` and `score` (leading articles in English, Swedish, German and
+  French, `&` and `and`, Roman numerals and digits such as `Rocky II` and `Rocky 2`, subtitles after
+  a colon, punctuation, diacritics). Fix what is wrong without lowering the 115-film acceptance test.
+- [ ] TV acceptance, measured: like the film fixture in `crates/kinora-metadata/tests/acceptance.rs`,
+  at least 60 correctly named shows (with remakes such as `Battlestar Galactica (1978)` and `(2004)`,
+  country versions such as `The Office (US)` and `(UK)`) matched against the local TVmaze mock.
+  Assert the rate and no wrong match, and record it in `ROADMAP.md` as measured against the mock.
 
 ## Media server
 
@@ -268,6 +302,17 @@ or the real internet.
   empty array, an administrator and the local user, a library with a local folder and one with a
   folder on a share, and the refusal; `docs/RASPBERRY_PI.md` documents the fields and TD-20
   records the test.
+- [ ] Range requests (`crates/kinora-server`): tests in `tests/api.rs` for direct play of a local
+  file and of a file on a share (`tests/shares.rs`): suffix ranges (`bytes=-500`), open ranges,
+  a start past the end (416), several ranges, numbers that overflow, and a missing or malformed
+  header. Both paths must answer the same way.
+- [ ] Transcoding sessions are cleaned up (`crates/kinora-server`, HLS): tests that a session's
+  ffmpeg process stops and its temporary folder is removed when the client stops, after the idle
+  timeout and when the server shuts down, and that a client cannot exceed the number of sessions
+  per account. Do not change authentication.
+- [ ] `docs/RASPBERRY_PI.md` in step with the server's command line: a test that every subcommand
+  and option `kinora-server --help` lists is documented there (like the route test for
+  `docs/SERVER_API.md`), and the missing ones documented.
 
 ## Interface
 
@@ -318,3 +363,24 @@ or the real internet.
 - [ ] Playlist export (`crates/kinora-core/src/m3u.rs`): tests that titles and paths with newlines,
   commas, `#` at the start and non-ASCII characters are written so that importing the file again
   gives the same entries; fix what the round trip shows is lost.
+- [ ] Empty pages: a Vitest test with the mock backend returning nothing that each page (libraries,
+  collections, playlists, search, downloads, history, people) shows an empty state that says what to
+  do, in both languages, instead of a blank area. Add the missing ones.
+- [ ] Errors on pages: a Vitest test where the mock backend fails each page's first command, and
+  the page shows a readable message and a way to try again instead of a blank page or an uncaught
+  error. Fix the pages that do not.
+
+## Playback
+
+- [ ] Queue (`crates/kinora-playback/src/queue.rs`, no libmpv needed): a test that runs long random
+  sequences of operations (replace, insert next, add, remove, reorder, jump, skip forward and back,
+  end of file, shuffle, every repeat mode) with a fixed seed and checks after each step that the
+  current index is valid or empty, no entry is lost or duplicated, and shuffle keeps the current
+  entry. Fix what it finds.
+
+## Documentation
+
+- [ ] The user guide in Swedish: `docs/USER_GUIDE.sv.md`, translated from `docs/USER_GUIDE.md`
+  with the interface's Swedish words (from `src/i18n/sv.ts`) for every button and menu, a link to
+  it at the top of the English guide, and a test that both guides have the same headings in the same
+  order, so they stay in step.
