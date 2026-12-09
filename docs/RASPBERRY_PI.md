@@ -108,6 +108,13 @@ The kind is one of `movies`, `tv`, `anime`, `music`, `home_videos` and
 `other`. `list-libraries`, `remove-library NAME` and `scan NAME` manage them
 later.
 
+For a script, `kinora list-users --json` and `kinora list-libraries --json`
+print one JSON array instead of the lines. A user has `id`, `name`,
+`isAdmin`, `createdAt` and `hasPassword`; a library has `id`, `name`,
+`kind`, `folders` (their full paths) and `scannable` (`false` for a
+library with a folder on a share, which only the desktop app scans, so
+`scan` leaves it alone).
+
 Titles, descriptions and posters come from NFO files and images next to
 your media, and online:
 
@@ -213,6 +220,9 @@ the server to the internet.
 - The steps of section 3, as the `kinora` user: an administrator, a
   library, the service's exact command, a scan at start, signing in and
   streaming over the network address.
+- The `--json` arrays: the `cli.rs` tests drive the binary and read a user,
+  an empty list, a library with a local folder and one with a folder on a
+  share back as JSON.
 - The hardware encoder's fallback: an encoder whose device is missing is
   refused at start with ffmpeg's reason, and one that fails a stream is
   replaced by the processor's for that stream and after. `systemd-analyze
