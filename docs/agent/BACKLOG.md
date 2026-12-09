@@ -271,9 +271,18 @@ or the real internet.
 
 ## Interface
 
-- [ ] Every page has exactly one `h1`: a Vitest test that renders each page component with the
+- [x] Every page has exactly one `h1`: a Vitest test that renders each page component with the
   mock backend and checks it, and fixes for pages that have none or more than one (page names are
   what screen readers announce on a page change, see `src/hooks/useRouteFocus.ts`).
+  Done: `src/pages/headings.test.tsx` renders every page component from `App.tsx` with the mock
+  backend (Home, Player idle and playing, the three library sections with and without a library,
+  Search, item detail with an item and a missing one, person found and not found, the collections and
+  playlists lists plus a detail and a missing one, network, a network folder found and not, a DLNA
+  folder, a server found and not, Downloads, Plugins and three Settings tabs), waits for its answers
+  and asserts one `level 1` heading, also after a short settle. No page needed a fix: every page
+  already draws one `h1`. The test fails when a page draws a second one (checked by adding one to
+  Downloads) and when it draws none (checked by removing `page` from the player's empty state), both
+  restored after the check.
 - [ ] Dates and durations in the interface: unit tests for `src/lib/format.ts` in both languages
   (English and Swedish) for edge cases (0 s, over 24 h, negative or NaN input, far-future dates),
   and fixes for what they find.
