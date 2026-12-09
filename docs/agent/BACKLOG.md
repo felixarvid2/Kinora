@@ -257,8 +257,17 @@ or the real internet.
   The test fails with the `/api/health` row removed (checked here), and four parser tests cover
   commented-out and string route text, nested calls, a path that is not a string literal and the
   table markers. The doc content was written from the handlers; it is not checked field by field.
-- [ ] `kinora-server list-libraries` and `list-users`: a `--json` option for scripts, with tests,
+- [x] `kinora-server list-libraries` and `list-users`: a `--json` option for scripts, with tests,
   documented in `docs/RASPBERRY_PI.md`.
+  Done: `list-users --json` prints the accounts as the API already serialises them (`id`, `name`,
+  `isAdmin`, `createdAt`, `hasPassword`), and `list-libraries --json` prints `id`, `name`, `kind`,
+  `folders` (the full paths) and `scannable` (false when a folder is on a share), both as one
+  indented JSON array; any other command refuses `--json` instead of ignoring it. The text tables
+  are unchanged. The new test `the_list_commands_speak_json_for_scripts` in
+  `crates/kinora-server/tests/cli.rs` drives the binary (no ffmpeg needed) and reads back an
+  empty array, an administrator and the local user, a library with a local folder and one with a
+  folder on a share, and the refusal; `docs/RASPBERRY_PI.md` documents the fields and TD-20
+  records the test.
 
 ## Interface
 

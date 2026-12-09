@@ -17,10 +17,10 @@ Usage:
   kinora-server add-user NAME [--admin] [--password-stdin]
   kinora-server set-password NAME [--password-stdin]
   kinora-server delete-user NAME
-  kinora-server list-users
+  kinora-server list-users [--json]
   kinora-server add-library NAME --kind KIND FOLDER...
   kinora-server remove-library NAME
-  kinora-server list-libraries
+  kinora-server list-libraries [--json]
   kinora-server scan [NAME] [--no-thumbnails]
   kinora-server match [NAME] [--retry] [--language TAG]
 
@@ -47,6 +47,12 @@ Libraries (for a server that runs on its own, such as on a Raspberry Pi):
   a key in the KINORA_TMDB_API_KEY environment variable); `--retry` tries
   items that found nothing before again. `serve --scan-every N --match`
   does it after every scan. TAG is the metadata language (default en-US).
+
+  `list-users --json` and `list-libraries --json` print a JSON array for a
+  script instead of the lines above: users have id, name, isAdmin, createdAt
+  and hasPassword; libraries have id, name, kind, folders (the full paths)
+  and scannable (false when a folder is on a share, which only the desktop
+  app scans).
 
 Options for every command:
   --data-dir DIR   the Kinora data folder (default: KINORA_DATA_DIR, else the
@@ -83,6 +89,7 @@ struct Args {
     retry: bool,
     language: String,
     hw_encoder: hwenc::Choice,
+    json: bool,
 }
 
 fn parse_args() -> anyhow::Result<Args> {
@@ -104,6 +111,7 @@ fn parse_args() -> anyhow::Result<Args> {
         match_after_scan: false,
         retry: false,
         language: "en-US".into(),
+        json: false,
         hw_encoder: match std::env::var("KINORA_HW_ENCODER") {
             Ok(k) if !k.is_empty() => hwenc::Choice::parse(&k)
                 .with_context(|| format!("KINORA_HW_ENCODER={k} is not a --hw-encoder value"))?,
@@ -167,6 +175,7 @@ fn parse_args() -> anyhow::Result<Args> {
             }
             "--admin" => args.admin = true,
             "--password-stdin" => args.password_stdin = true,
+            "--json" => args.json = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -185,6 +194,9 @@ fn parse_args() -> anyhow::Result<Args> {
         && let Some(extra) = args.rest.first()
     {
         bail!("unexpected argument {extra}\n\n{USAGE}");
+    }
+    if args.json && !matches!(args.command.as_str(), "list-users" | "list-libraries") {
+        bail!("--json goes with list-users or list-libraries\n\n{USAGE}");
     }
     Ok(args)
 }
@@ -208,6 +220,18 @@ fn read_password(from_stdin: bool) -> anyhow::Result<String> {
 
 async fn hash(password: String) -> anyhow::Result<String> {
     tokio::task::spawn_blocking(move || auth::hash_password(&password)).await?
+}
+
+/// A library as `list-libraries --json` prints it: its folders as paths,
+/// and whether this server can scan it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LibraryJson {
+    id: i64,
+    name: String,
+    kind: kinora_core::LibraryKind,
+    folders: Vec<String>,
+    scannable: bool,
 }
 
 async fn find_user(db: &Database, name: &str) -> anyhow::Result<kinora_db::User> {
@@ -448,18 +472,23 @@ async fn main() -> anyhow::Result<()> {
             println!("deleted {}", user.name);
         }
         "list-users" => {
-            for u in db.list_users().await? {
-                println!(
-                    "{:>4}  {}{}{}",
-                    u.id,
-                    u.name,
-                    if u.is_admin { "  (administrator)" } else { "" },
-                    if u.has_password {
-                        ""
-                    } else {
-                        "  (cannot sign in)"
-                    }
-                );
+            let users = db.list_users().await?;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&users)?);
+            } else {
+                for u in &users {
+                    println!(
+                        "{:>4}  {}{}{}",
+                        u.id,
+                        u.name,
+                        if u.is_admin { "  (administrator)" } else { "" },
+                        if u.has_password {
+                            ""
+                        } else {
+                            "  (cannot sign in)"
+                        }
+                    );
+                }
             }
         }
         "add-library" => {
@@ -485,13 +514,28 @@ async fn main() -> anyhow::Result<()> {
             );
         }
         "list-libraries" => {
-            for l in db.list_libraries().await? {
-                println!("{:>4}  {}  ({})", l.id, l.name, l.kind.as_str());
-                for f in &l.folders {
-                    println!("        {}", f.path);
-                }
-                if !libraries::scannable(&l) {
-                    println!("        (on a share: scanned by the desktop app)");
+            let listed = db.list_libraries().await?;
+            if args.json {
+                let view: Vec<LibraryJson> = listed
+                    .iter()
+                    .map(|l| LibraryJson {
+                        id: l.id,
+                        name: l.name.clone(),
+                        kind: l.kind,
+                        folders: l.folders.iter().map(|f| f.path.clone()).collect(),
+                        scannable: libraries::scannable(l),
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&view)?);
+            } else {
+                for l in &listed {
+                    println!("{:>4}  {}  ({})", l.id, l.name, l.kind.as_str());
+                    for f in &l.folders {
+                        println!("        {}", f.path);
+                    }
+                    if !libraries::scannable(l) {
+                        println!("        (on a share: scanned by the desktop app)");
+                    }
                 }
             }
         }

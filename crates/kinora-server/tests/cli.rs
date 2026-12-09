@@ -250,6 +250,128 @@ async fn a_server_on_its_own_manages_and_scans_its_libraries() {
     );
 }
 
+/// The `--json` forms of `list-users` and `list-libraries`, for scripts. No
+/// ffmpeg: nothing is scanned, so this runs everywhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_commands_speak_json_for_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let films = dir.path().join("media/Films");
+    std::fs::create_dir_all(&films).unwrap();
+    AppPaths::at(&data).ensure().unwrap();
+    {
+        let db = Database::open(&AppPaths::at(&data).database())
+            .await
+            .unwrap();
+        db.create_user(
+            "Ada",
+            &kinora_server::auth::hash_password("ada password").unwrap(),
+            true,
+        )
+        .await
+        .unwrap();
+        db.close().await;
+    }
+
+    // With no libraries yet, a script still gets a JSON array, not no output.
+    let empty = server(&data, &["list-libraries", "--json"]);
+    assert!(empty.status.success(), "{}", text(&empty));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&empty.stdout).unwrap(),
+        serde_json::json!([])
+    );
+
+    let users = server(&data, &["list-users", "--json"]);
+    assert!(users.status.success(), "{}", text(&users));
+    let users: serde_json::Value = serde_json::from_slice(&users.stdout).unwrap();
+    let users = users.as_array().unwrap();
+    assert_eq!(users.len(), 2, "{users:?}");
+    let ada = users.iter().find(|u| u["name"] == "Ada").unwrap();
+    assert!(ada["id"].is_i64() && ada["createdAt"].is_i64(), "{ada}");
+    assert_eq!(ada["isAdmin"], true, "{ada}");
+    assert_eq!(ada["hasPassword"], true, "{ada}");
+    let local = users.iter().find(|u| u["name"] == "local").unwrap();
+    assert_eq!(local["isAdmin"], true, "{local}");
+    assert_eq!(local["hasPassword"], false, "{local}");
+
+    // The table a person reads is unchanged.
+    let table = text(&server(&data, &["list-users"]));
+    assert!(
+        table.contains("Ada  (administrator)")
+            && table.contains("local  (administrator)  (cannot sign in)"),
+        "{table}"
+    );
+
+    // A library's folder is the full path, and the kind is the one used.
+    let added = server(
+        &data,
+        &[
+            "add-library",
+            "Films",
+            "--kind",
+            "movies",
+            films.to_str().unwrap(),
+        ],
+    );
+    assert!(added.status.success(), "{}", text(&added));
+    let listed = server(&data, &["list-libraries", "--json"]);
+    assert!(listed.status.success(), "{}", text(&listed));
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let listed = listed.as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let film_library = &listed[0];
+    assert_eq!(film_library["name"], "Films");
+    assert_eq!(film_library["kind"], "movies");
+    assert_eq!(film_library["scannable"], true, "{film_library}");
+    let full = films.canonicalize().unwrap().to_string_lossy().into_owned();
+    assert_eq!(
+        film_library["folders"],
+        serde_json::json!([full]),
+        "{film_library}"
+    );
+
+    // A library with a folder on a share (as the desktop app adds them) says
+    // that this server cannot scan it.
+    {
+        let db = Database::open(&AppPaths::at(&data).database())
+            .await
+            .unwrap();
+        let lib = db
+            .create_library("On the NAS", LibraryKind::Tv)
+            .await
+            .unwrap();
+        db.add_library_folder(lib.id, "smb://nas/media/tv")
+            .await
+            .unwrap();
+        db.close().await;
+    }
+    let listed = server(&data, &["list-libraries", "--json"]);
+    assert!(listed.status.success(), "{}", text(&listed));
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let nas = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == "On the NAS")
+        .unwrap();
+    assert_eq!(nas["kind"], "tv", "{nas}");
+    assert_eq!(nas["scannable"], false, "{nas}");
+    assert_eq!(
+        nas["folders"],
+        serde_json::json!(["smb://nas/media/tv"]),
+        "{nas}"
+    );
+
+    // --json is only for those two commands.
+    let refused = server(&data, &["scan", "--json"]);
+    assert!(
+        !refused.status.success()
+            && text(&refused).contains("--json goes with list-users or list-libraries"),
+        "{}",
+        text(&refused)
+    );
+}
+
 /// Online lookup through the real TVmaze (no key needed); opt-in, as it
 /// depends on the network and a third-party service:
 /// `cargo test -p kinora-server --test cli -- --ignored`.
