@@ -284,9 +284,15 @@ or the real internet.
   every page already draws exactly one. Not vacuous, checked here and restored: removing `h1` from
   `PageHeader` fails 11 of the 14 cases, adding a second `<h1>` to Downloads fails its case and
   dropping `page` from the player's empty state fails its case. TD-18 records the test.
-- [ ] Dates and durations in the interface: unit tests for `src/lib/format.ts` in both languages
+- [x] Dates and durations in the interface: unit tests for `src/lib/format.ts` in both languages
   (English and Swedish) for edge cases (0 s, over 24 h, negative or NaN input, far-future dates),
   and fixes for what they find.
+  Done: `src/lib/format.test.ts` now covers `formatTime` and `relativeTime` in English and Swedish
+  (16 cases): 0 s, every unit and the second before its boundary, hours past 24, negative, NaN,
+  infinite and far-future input, and that the clock is read in seconds. The only fix they needed
+  was in `relativeTime`: a non-finite timestamp or clock printed "Infinity years ago", and it now
+  says "just now" for a value that is not a number, as it already did for NaN and for a clock that
+  is ahead. TD-17 records the rules.
 - [ ] Watch history export (`src-tauri/src/commands/app.rs`): unit tests for the CSV (titles with
   commas, quotes, newlines and leading `=`, `+`, `-` or `@`, which spreadsheets run as formulas and
   must be written so they are not) and for the JSON (a round trip through `serde_json`). Fix what
