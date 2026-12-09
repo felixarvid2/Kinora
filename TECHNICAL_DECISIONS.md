@@ -127,7 +127,7 @@ How it is built (`kinora-metadata`):
 
 - One HTTP client with a rate limiter per provider, shared across every matching run and the fix-match dialog, so concurrent runs cannot exceed a provider's limit.
 - Responses are cached in `metadata_cache` (7 days for searches, 14 for details). **Empty results are not cached**: otherwise a show added to a provider today would stay "not found" for a week. A manual refresh bypasses the cache.
-- Matching runs in the background after each scan, only for items that are not matched yet (and, once they failed, only on request). A candidate is applied automatically only above a similarity threshold that combines title similarity (whole-word prefixes count) and year distance; everything else is left for "Fix match".
+- Matching runs in the background after each scan, only for items that are not matched yet (and, once they failed, only on request). A candidate is applied automatically only above a similarity threshold that combines title similarity (whole-word prefixes count, and an apostrophe is dropped, so the release name `Schindlers.List` matches `Schindler's List`) and year distance; everything else is left for "Fix match".
 - A match the user picked is stored as `manual` and never replaced by an automatic run; fields the user edited (`locked_fields`) are never overwritten; a changed title keeps the old name as an alias so scans keep finding the item.
 - Artwork is downloaded only when its URL changed; images next to the media (`local`) and user choices are never replaced.
 - With the network off, a run stops at the first connection error and leaves the remaining items for next time; nothing blocks the UI.
