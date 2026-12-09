@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use crate::http::{DETAILS_TTL, Http, SEARCH_TTL, encode};
 use crate::{
-    Candidate, ChildMeta, Details, ImageCandidate, LookupKind, Result, non_empty, plain_text,
-    year_of,
+    Candidate, ChildMeta, Details, ImageCandidate, LookupKind, MAX_CANDIDATES, MAX_GENRES,
+    MetadataError, Result, non_empty, plain_text, year_of,
 };
 
 pub const PROVIDER: &str = "tvmaze";
@@ -45,7 +45,7 @@ impl Tvmaze {
         else {
             return Ok(vec![]);
         };
-        Ok(parse_search(&v))
+        parse_search(&v)
     }
 
     /// The TVmaze id for a TVDB or IMDb id (`/lookup/shows`).
@@ -114,7 +114,10 @@ impl Tvmaze {
                 DETAILS_TTL,
             )
             .await?;
-        Ok(v.as_ref().map(parse_show))
+        match v.as_ref() {
+            Some(v) => parse_show(v).map(Some),
+            None => Ok(None),
+        }
     }
 }
 
@@ -135,17 +138,22 @@ fn summary(v: &Value) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub(crate) fn parse_search(v: &Value) -> Vec<Candidate> {
-    v.as_array()
-        .into_iter()
-        .flatten()
+pub(crate) fn parse_search(v: &Value) -> Result<Vec<Candidate>> {
+    // `/search/shows` answers with a list; a document of another shape was
+    // not read, rather than an empty search.
+    let results = v.as_array().ok_or_else(|| {
+        MetadataError::Parse(format!("{PROVIDER} answered without a result list"))
+    })?;
+    Ok(results
+        .iter()
+        .take(MAX_CANDIDATES)
         .filter_map(|r| {
             let s = &r["show"];
             Some(Candidate {
                 provider: PROVIDER.into(),
                 id: s["id"].as_i64()?.to_string(),
                 kind: LookupKind::Show,
-                title: s["name"].as_str()?.to_string(),
+                title: non_empty(s["name"].as_str())?,
                 year: year_of(s["premiered"].as_str()),
                 overview: summary(s),
                 image_url: thumbnail(s),
@@ -154,14 +162,16 @@ pub(crate) fn parse_search(v: &Value) -> Vec<Candidate> {
                 provider_score: r["score"].as_f64(),
             })
         })
-        .collect()
+        .collect())
 }
 
-pub(crate) fn parse_show(v: &Value) -> Details {
-    let mut ids = vec![(
-        PROVIDER.to_string(),
-        v["id"].as_i64().unwrap_or_default().to_string(),
-    )];
+pub(crate) fn parse_show(v: &Value) -> Result<Details> {
+    let id = v["id"]
+        .as_i64()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| MetadataError::Parse(format!("{PROVIDER} answered without an id")))?
+        .to_string();
+    let mut ids = vec![(PROVIDER.to_string(), id.clone())];
     if let Some(imdb) = non_empty(v["externals"]["imdb"].as_str()) {
         ids.push(("imdb".into(), imdb));
     }
@@ -175,7 +185,7 @@ pub(crate) fn parse_show(v: &Value) -> Details {
         .take(30)
         .filter_map(|c| {
             Some(CreditInput {
-                name: c["person"]["name"].as_str()?.to_string(),
+                name: non_empty(c["person"]["name"].as_str())?,
                 role: "actor".into(),
                 character: non_empty(c["character"]["name"].as_str()),
                 provider: Some(PROVIDER.into()),
@@ -191,7 +201,8 @@ pub(crate) fn parse_show(v: &Value) -> Details {
         rating: v["rating"]["average"].as_f64(),
         genres: v["genres"].as_array().map(|g| {
             g.iter()
-                .filter_map(|x| x.as_str().map(String::from))
+                .filter_map(|x| non_empty(x.as_str()))
+                .take(MAX_GENRES)
                 .collect()
         }),
         credits,
@@ -239,14 +250,14 @@ pub(crate) fn parse_show(v: &Value) -> Details {
             image_url: image(e),
         });
     }
-    Details {
+    Ok(Details {
         provider: PROVIDER.into(),
-        id: v["id"].as_i64().unwrap_or_default().to_string(),
+        id,
         meta,
         poster_url: image(v),
         backdrop_url: None,
         children,
-    }
+    })
 }
 
 /// `/shows/{id}/images`: posters and backgrounds (banners are not used).
@@ -301,4 +312,100 @@ pub(crate) fn parse_season_images(v: &Value, number: i64) -> Vec<ImageCandidate>
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MAX_CREDITS, MAX_TEXT};
+
+    #[test]
+    fn hostile_answers_are_capped_and_never_panic() {
+        // 10 000 cast members, 10 000 genres and text a hundred times longer
+        // than TVmaze writes.
+        let cast: Vec<Value> = (0..10_000)
+            .map(|i| {
+                serde_json::json!({
+                    "person": {"id": i, "name": format!("Actor {i}")},
+                    "character": {"name": "c".repeat(10_000)},
+                })
+            })
+            .collect();
+        let genres: Vec<Value> = (0..10_000)
+            .map(|i| Value::from(format!("Genre {i}")))
+            .collect();
+        let v = serde_json::json!({
+            "id": 42,
+            "name": "n".repeat(1 << 20),
+            "summary": format!("<p>{}</p>", "s".repeat(1 << 20)),
+            "genres": genres,
+            "_embedded": {
+                "cast": cast,
+                "seasons": (0..10_000).map(|i| serde_json::json!({"number": i, "name": "Season"})).collect::<Vec<Value>>(),
+                "episodes": (0..10_000).map(|i| serde_json::json!({"season": 1, "number": i, "name": "Episode"})).collect::<Vec<Value>>(),
+            },
+        });
+        let start = std::time::Instant::now();
+        let d = parse_show(&v).unwrap();
+        assert!(start.elapsed().as_secs() < 2, "took {:?}", start.elapsed());
+        assert_eq!(d.id, "42");
+        assert_eq!(d.meta.title.as_ref().unwrap().chars().count(), MAX_TEXT);
+        assert_eq!(d.meta.overview.as_ref().unwrap().chars().count(), MAX_TEXT);
+        assert_eq!(d.meta.genres.as_ref().unwrap().len(), MAX_GENRES);
+        assert!(d.meta.credits.len() <= MAX_CREDITS);
+        assert!(
+            d.meta
+                .credits
+                .iter()
+                .all(|c| c.name.chars().count() <= MAX_TEXT)
+        );
+
+        let search: Vec<Value> = (0..10_000)
+            .map(|i| serde_json::json!({"score": 1.0, "show": {"id": i, "name": format!("Show {i}")}}))
+            .collect();
+        let found = parse_search(&Value::Array(search)).unwrap();
+        assert_eq!(found.len(), MAX_CANDIDATES);
+    }
+
+    #[test]
+    fn missing_fields_and_wrong_types_are_read_or_refused() {
+        // Only the entry with both an id and a name is a candidate.
+        let v = serde_json::json!([
+            {},
+            {"score": 1.0, "show": {"id": 7}},
+            {"score": 1.0, "show": {"id": 8, "name": 9}},
+            {"score": 1.0, "show": {"id": 9, "name": "Northern Lights", "premiered": 2015}},
+        ]);
+        let found = parse_search(&v).unwrap();
+        let ids: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["9"]);
+        assert_eq!(found[0].year, None);
+
+        assert!(parse_search(&serde_json::json!([])).unwrap().is_empty());
+        for bad in [serde_json::json!({}), serde_json::json!({"show": []})] {
+            assert!(
+                matches!(parse_search(&bad), Err(MetadataError::Parse(_))),
+                "{bad}"
+            );
+        }
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"id": "42"}),
+            serde_json::json!({"id": -1}),
+            serde_json::json!([]),
+        ] {
+            assert!(
+                matches!(parse_show(&bad), Err(MetadataError::Parse(_))),
+                "{bad}"
+            );
+        }
+        let d = parse_show(&serde_json::json!({
+            "id": 42, "name": 7, "rating": "x", "genres": 3, "externals": [],
+        }))
+        .unwrap();
+        assert_eq!(d.id, "42");
+        assert!(d.meta.title.is_none());
+        assert!(d.meta.genres.is_none());
+        assert!(d.meta.rating.is_none());
+    }
 }

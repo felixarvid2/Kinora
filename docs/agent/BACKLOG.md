@@ -107,11 +107,24 @@ or the real internet.
   in `probe.rs` cover all of it, including 20 000 streams, 100 000 real levels of nesting and
   100 000 chapters within 2 s, and `cover_art_is_not_the_main_video_stream` in `kinora-library`
   runs a parsed answer through the file record. TD-25 records the caps and the rules.
-- [ ] Provider answers (`crates/kinora-metadata/src/tmdb.rs`, `tvmaze.rs`, `musicbrainz.rs`): tests
+- [x] Provider answers (`crates/kinora-metadata/src/tmdb.rs`, `tvmaze.rs`, `musicbrainz.rs`): tests
   against the existing local API mocks with answers that have missing fields, wrong types, empty
   or huge arrays (10 000 cast members) and very long strings. Matching must not panic, must not
   store more than a documented number of credits or genres, and must leave the item `unmatched`
   (not `failed`) when an answer cannot be read.
+  Done: `MAX_CREDITS` (100), `MAX_GENRES` (20), `MAX_CANDIDATES` (100) and `MAX_TEXT` (4 096
+  characters, trimmed and cut before copying, HTML stripped for TVmaze summaries) bound what a
+  provider answer can store; MusicBrainz's top five genres are chosen without holding the whole
+  list. An answer that is not JSON, lacks a result list or a details id is `Parse`, and the
+  matcher then leaves the item `unmatched` and un-attempted (`Database::mark_unreadable_answer`,
+  a manual match kept), recording the error in the report; an HTTP 500 does the same. Missing or
+  mistyped fields inside an entry drop that entry, and an empty list still marks the item
+  `failed`. New tests: `hostile_answers_are_capped_and_never_panic` and
+  `missing_fields_and_wrong_types_are_read_or_refused` in each provider,
+  `long_text_is_cut_at_the_cap` in the crate, the matcher's
+  `hostile_answers_do_not_panic_and_are_capped` (exactly the caps stored) and
+  `an_answer_that_cannot_be_read_leaves_the_item_unmatched` against the local
+  mock, and `match_targets_and_attempts` in `kinora-db`. TD-26 records the caps and the rules.
 
 ## Database and large libraries
 

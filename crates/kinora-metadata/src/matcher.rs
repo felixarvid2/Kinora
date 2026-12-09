@@ -305,7 +305,16 @@ impl Matcher {
         } else {
             None
         };
-        let candidates = self.search(kind, &t.title, t.year, artist).await?;
+        let candidates = match self.search(kind, &t.title, t.year, artist).await {
+            Ok(found) => found,
+            Err(e @ (MetadataError::Parse(_) | MetadataError::Status(..))) => {
+                // An answer that cannot be read says nothing about the item,
+                // so it is not recorded as failed: the next run tries again.
+                self.db.mark_unreadable_answer(t.id).await?;
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         let best = candidates.into_iter().next().filter(|c| {
             let mut s = score(&t.title, t.year, &c.title, c.year);
             if let (Some(a), Some(credit)) = (artist, c.subtitle.as_deref()) {
@@ -314,7 +323,14 @@ impl Matcher {
             s >= ACCEPT
         });
         let details = match &best {
-            Some(best) => self.details(&best.provider, kind, &best.id).await?,
+            Some(best) => match self.details(&best.provider, kind, &best.id).await {
+                Ok(found) => found,
+                Err(e @ (MetadataError::Parse(_) | MetadataError::Status(..))) => {
+                    self.db.mark_unreadable_answer(t.id).await?;
+                    return Err(e);
+                }
+                Err(e) => return Err(e),
+            },
             None => None,
         };
         let (Some(best), Some(details)) = (best, details) else {

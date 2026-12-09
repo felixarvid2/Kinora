@@ -10,7 +10,8 @@ use serde_json::Value;
 
 use crate::http::{DETAILS_TTL, Http, SEARCH_TTL, encode};
 use crate::{
-    Candidate, ChildMeta, Details, ImageCandidate, LookupKind, Result, non_empty, year_of,
+    Candidate, ChildMeta, Details, ImageCandidate, LookupKind, MAX_CANDIDATES, MAX_CREDITS,
+    MAX_GENRES, MetadataError, Result, non_empty, year_of,
 };
 
 pub const PROVIDER: &str = "tmdb";
@@ -100,7 +101,7 @@ impl Tmdb {
         let Some(v) = self.get(http, &path, SEARCH_TTL).await? else {
             return Ok(vec![]);
         };
-        Ok(parse_search(&v, kind, &self.image_base))
+        parse_search(&v, kind, &self.image_base)
     }
 
     /// The TMDB id for an IMDb (`tt…`) or TVDB id, via `/find`.
@@ -160,11 +161,10 @@ impl Tmdb {
             "/movie/{}?append_to_response=credits,release_dates",
             encode(id)
         );
-        Ok(self
-            .get(http, &path, DETAILS_TTL)
-            .await?
-            .as_ref()
-            .map(|v| parse_movie(v, &self.language, &self.image_base)))
+        match self.get(http, &path, DETAILS_TTL).await? {
+            Some(v) => parse_movie(&v, &self.language, &self.image_base).map(Some),
+            None => Ok(None),
+        }
     }
 
     pub async fn show(&self, http: &Http, id: &str) -> Result<Option<Details>> {
@@ -175,7 +175,7 @@ impl Tmdb {
         let Some(v) = self.get(http, &path, DETAILS_TTL).await? else {
             return Ok(None);
         };
-        let mut details = parse_show(&v, &self.language, &self.image_base);
+        let mut details = parse_show(&v, &self.language, &self.image_base)?;
         // Episodes come per season.
         let seasons: Vec<i64> = v["seasons"]
             .as_array()
@@ -249,22 +249,27 @@ fn certification<'a>(
         .map(|(_, c)| c.to_string())
 }
 
-pub(crate) fn parse_search(v: &Value, kind: LookupKind, img: &str) -> Vec<Candidate> {
+pub(crate) fn parse_search(v: &Value, kind: LookupKind, img: &str) -> Result<Vec<Candidate>> {
     let (title_key, date_key) = match kind {
         LookupKind::Movie => ("title", "release_date"),
         _ => ("name", "first_air_date"),
     };
-    let results = v["results"].as_array().cloned().unwrap_or_default();
+    // An answer without the documented result list was not read: an empty
+    // list and a wrong type are different things.
+    let results = v["results"].as_array().ok_or_else(|| {
+        MetadataError::Parse(format!("{PROVIDER} answered without a result list"))
+    })?;
     let n = results.len().max(1) as f64;
-    results
+    Ok(results
         .iter()
         .enumerate()
+        .take(MAX_CANDIDATES)
         .filter_map(|(i, r)| {
             Some(Candidate {
                 provider: PROVIDER.into(),
                 id: r["id"].as_i64()?.to_string(),
                 kind,
-                title: r[title_key].as_str()?.to_string(),
+                title: non_empty(r[title_key].as_str())?,
                 year: year_of(r[date_key].as_str()),
                 overview: non_empty(r["overview"].as_str()),
                 image_url: image(img, r["poster_path"].as_str(), "w154"),
@@ -273,19 +278,33 @@ pub(crate) fn parse_search(v: &Value, kind: LookupKind, img: &str) -> Vec<Candid
                 provider_score: Some(1.0 - i as f64 / n),
             })
         })
-        .collect()
+        .collect())
 }
 
 fn genres(v: &Value) -> Option<Vec<String>> {
     v["genres"].as_array().map(|g| {
         g.iter()
-            .filter_map(|x| x["name"].as_str().map(String::from))
+            .filter_map(|x| non_empty(x["name"].as_str()))
+            .take(MAX_GENRES)
             .collect()
     })
 }
 
 fn credits(v: &Value, include_crew: &[(&str, &str)]) -> Vec<CreditInput> {
-    let mut out: Vec<CreditInput> = Vec::new();
+    let mut out: Vec<CreditInput> = Vec::with_capacity(MAX_CREDITS);
+    let mut add = |c: &Value, role: &str, character: Option<String>| {
+        if out.len() < MAX_CREDITS
+            && let Some(name) = non_empty(c["name"].as_str())
+        {
+            out.push(CreditInput {
+                name,
+                role: role.into(),
+                character,
+                provider: Some(PROVIDER.into()),
+                external_id: c["id"].as_i64().map(|i| i.to_string()),
+            });
+        }
+    };
     for (job, role) in include_crew {
         for c in v["credits"]["crew"]
             .as_array()
@@ -293,15 +312,7 @@ fn credits(v: &Value, include_crew: &[(&str, &str)]) -> Vec<CreditInput> {
             .flatten()
             .filter(|c| c["job"].as_str() == Some(job))
         {
-            if let Some(name) = c["name"].as_str() {
-                out.push(CreditInput {
-                    name: name.into(),
-                    role: (*role).into(),
-                    character: None,
-                    provider: Some(PROVIDER.into()),
-                    external_id: c["id"].as_i64().map(|i| i.to_string()),
-                });
-            }
+            add(c, role, None);
         }
     }
     for c in v["credits"]["cast"]
@@ -310,21 +321,23 @@ fn credits(v: &Value, include_crew: &[(&str, &str)]) -> Vec<CreditInput> {
         .flatten()
         .take(30)
     {
-        if let Some(name) = c["name"].as_str() {
-            out.push(CreditInput {
-                name: name.into(),
-                role: "actor".into(),
-                character: non_empty(c["character"].as_str()),
-                provider: Some(PROVIDER.into()),
-                external_id: c["id"].as_i64().map(|i| i.to_string()),
-            });
-        }
+        add(c, "actor", non_empty(c["character"].as_str()));
     }
     out
 }
 
-pub(crate) fn parse_movie(v: &Value, language: &str, img: &str) -> Details {
-    let id = v["id"].as_i64().unwrap_or_default().to_string();
+/// An answer must carry a TMDB id, a positive number. An answer without one
+/// is unreadable, rather than an entry without metadata.
+fn answer_id(v: &Value) -> Result<String> {
+    v["id"]
+        .as_i64()
+        .filter(|id| *id > 0)
+        .map(|id| id.to_string())
+        .ok_or_else(|| MetadataError::Parse(format!("{PROVIDER} answered without an id")))
+}
+
+pub(crate) fn parse_movie(v: &Value, language: &str, img: &str) -> Result<Details> {
+    let id = answer_id(v)?;
     let mut ids = vec![(PROVIDER.to_string(), id.clone())];
     if let Some(imdb) = non_empty(v["imdb_id"].as_str()) {
         ids.push(("imdb".into(), imdb));
@@ -369,18 +382,18 @@ pub(crate) fn parse_movie(v: &Value, language: &str, img: &str) -> Details {
             })
         }),
     };
-    Details {
+    Ok(Details {
         provider: PROVIDER.into(),
         id,
         meta,
         poster_url: image(img, v["poster_path"].as_str(), "w780"),
         backdrop_url: image(img, v["backdrop_path"].as_str(), "w1280"),
         children: vec![],
-    }
+    })
 }
 
-pub(crate) fn parse_show(v: &Value, language: &str, img: &str) -> Details {
-    let id = v["id"].as_i64().unwrap_or_default().to_string();
+pub(crate) fn parse_show(v: &Value, language: &str, img: &str) -> Result<Details> {
+    let id = answer_id(v)?;
     let mut ids = vec![(PROVIDER.to_string(), id.clone())];
     if let Some(imdb) = non_empty(v["external_ids"]["imdb_id"].as_str()) {
         ids.push(("imdb".into(), imdb));
@@ -400,11 +413,16 @@ pub(crate) fn parse_show(v: &Value, language: &str, img: &str) -> Details {
         });
     let mut credits = credits(v, &[]);
     for c in v["created_by"].as_array().into_iter().flatten() {
-        if let Some(name) = c["name"].as_str() {
+        // Inserting at the front is quadratic if the answer names thousands
+        // of creators, so the list stops at the same budget as `credits`.
+        if credits.len() >= MAX_CREDITS {
+            break;
+        }
+        if let Some(name) = non_empty(c["name"].as_str()) {
             credits.insert(
                 0,
                 CreditInput {
-                    name: name.into(),
+                    name,
                     role: "creator".into(),
                     character: None,
                     provider: Some(PROVIDER.into()),
@@ -446,14 +464,14 @@ pub(crate) fn parse_show(v: &Value, language: &str, img: &str) -> Details {
             })
         })
         .collect();
-    Details {
+    Ok(Details {
         provider: PROVIDER.into(),
         id,
         meta,
         poster_url: image(img, v["poster_path"].as_str(), "w780"),
         backdrop_url: image(img, v["backdrop_path"].as_str(), "w1280"),
         children,
-    }
+    })
 }
 
 pub(crate) fn parse_season_episodes(v: &Value, img: &str) -> Vec<ChildMeta> {
@@ -486,6 +504,7 @@ pub(crate) fn parse_season_episodes(v: &Value, img: &str) -> Vec<ChildMeta> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MAX_TEXT;
 
     #[test]
     fn images_are_sized_like_automatic_artwork_and_sorted_by_votes() {
@@ -526,7 +545,7 @@ mod tests {
             "id": 348, "title": "Alien", "release_date": "1979-05-25",
             "belongs_to_collection": {"id": 8091, "name": "Alien Collection", "poster_path": "/p.jpg"}
         });
-        let d = parse_movie(&v, "en-US", "https://image.tmdb.org/t/p");
+        let d = parse_movie(&v, "en-US", "https://image.tmdb.org/t/p").unwrap();
         let c = d.meta.collection.unwrap();
         assert_eq!(
             (c.provider.as_str(), c.external_id.as_str(), c.name.as_str()),
@@ -536,7 +555,104 @@ mod tests {
             &serde_json::json!({"id": 1, "belongs_to_collection": null}),
             "en-US",
             "",
-        );
+        )
+        .unwrap();
         assert!(none.meta.collection.is_none());
+    }
+
+    #[test]
+    fn hostile_answers_are_capped_and_never_panic() {
+        // 10 000 cast members, 10 000 crew entries and 10 000 genres, with
+        // text far longer than any real overview.
+        let cast: Vec<Value> = (0..10_000)
+            .map(|i| serde_json::json!({"id": i, "name": format!("Actor {i}"), "character": "x".repeat(1000)}))
+            .collect();
+        let crew: Vec<Value> = (0..10_000)
+            .map(|i| serde_json::json!({"id": i, "name": format!("Crew {i}"), "job": "Director"}))
+            .collect();
+        let genres: Vec<Value> = (0..10_000)
+            .map(|i| serde_json::json!({"id": i, "name": format!("Genre {i}")}))
+            .collect();
+        let v = serde_json::json!({
+            "id": 603,
+            "title": "t".repeat(1 << 20),
+            "overview": "o".repeat(1 << 20),
+            "tagline": "g".repeat(1 << 20),
+            "genres": genres,
+            "credits": {"cast": cast, "crew": crew},
+        });
+        let start = std::time::Instant::now();
+        let d = parse_movie(&v, "en-US", "").unwrap();
+        assert!(start.elapsed().as_secs() < 2, "took {:?}", start.elapsed());
+        assert_eq!(d.meta.credits.len(), MAX_CREDITS);
+        assert_eq!(d.meta.genres.as_ref().unwrap().len(), MAX_GENRES);
+        assert_eq!(d.meta.title.as_ref().unwrap().chars().count(), MAX_TEXT);
+        assert_eq!(d.meta.overview.as_ref().unwrap().chars().count(), MAX_TEXT);
+        assert_eq!(d.meta.tagline.as_ref().unwrap().chars().count(), MAX_TEXT);
+        assert!(
+            d.meta
+                .credits
+                .iter()
+                .all(|c| c.name.chars().count() <= MAX_TEXT)
+        );
+    }
+
+    #[test]
+    fn missing_fields_and_wrong_types_are_read_or_refused() {
+        // A result without an id or a title cannot be a candidate; a usable
+        // one next to it still is.
+        let v = serde_json::json!({"results": [
+            {"title": "Dune"},
+            {"id": 12, "title": 5},
+            {"id": 13, "title": "Dune", "release_date": 1990, "overview": []},
+            {"id": 14, "title": "Dune", "release_date": "2021-09-15"},
+        ]});
+        let found = parse_search(&v, LookupKind::Movie, "").unwrap();
+        let ids: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["13", "14"]);
+        assert_eq!(found[1].year, Some(2021));
+
+        // An answer without the result list, an id-less entry and an
+        // entry that is not an object were not read as a document.
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"results": "Dune"}),
+            serde_json::json!(["Dune"]),
+        ] {
+            assert!(
+                matches!(
+                    parse_search(&bad, LookupKind::Movie, ""),
+                    Err(MetadataError::Parse(_))
+                ),
+                "{bad}"
+            );
+        }
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"id": "603", "title": "Alien"}),
+            serde_json::json!({"id": 0, "title": "Alien"}),
+            serde_json::json!([{"id": 603}]),
+        ] {
+            assert!(
+                matches!(parse_movie(&bad, "en-US", ""), Err(MetadataError::Parse(_))),
+                "{bad}"
+            );
+            assert!(
+                matches!(parse_show(&bad, "en-US", ""), Err(MetadataError::Parse(_))),
+                "{bad}"
+            );
+        }
+        // Missing and mistyped fields inside an entry are just absent.
+        let d = parse_movie(
+            &serde_json::json!({"id": 1, "title": 7, "year": "x", "release_date": true, "genres": 3, "credits": "no"}),
+            "en-US",
+            "",
+        )
+        .unwrap();
+        assert_eq!(d.id, "1");
+        assert!(d.meta.title.is_none());
+        assert!(d.meta.year.is_none());
+        assert!(d.meta.genres.is_none());
+        assert!(d.meta.credits.is_empty());
     }
 }

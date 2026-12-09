@@ -218,6 +218,18 @@ async fn match_targets_and_attempts() {
         1,
         "a manual refresh retries"
     );
+    // An answer that cannot be read leaves it unmatched, not failed: the next
+    // automatic run tries it again.
+    db.mark_unreadable_answer(movie).await.unwrap();
+    assert_eq!(
+        db.item_detail(movie).await.unwrap().match_status,
+        "unmatched"
+    );
+    assert_eq!(db.match_targets(lib, false).await.unwrap().len(), 1);
+    // A manual match is never demoted by an unreadable answer.
+    db.mark_manual_match(movie).await.unwrap();
+    db.mark_unreadable_answer(movie).await.unwrap();
+    assert_eq!(db.item_detail(movie).await.unwrap().match_status, "manual");
 }
 
 #[tokio::test]

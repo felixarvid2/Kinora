@@ -7,7 +7,10 @@ use kinora_db::ItemMetadata;
 use serde_json::Value;
 
 use crate::http::{DETAILS_TTL, Http, SEARCH_TTL, encode};
-use crate::{Candidate, Details, ImageCandidate, LookupKind, Result, non_empty, year_of};
+use crate::{
+    Candidate, Details, ImageCandidate, LookupKind, MAX_CANDIDATES, MAX_TEXT, MetadataError,
+    Result, non_empty, text, year_of,
+};
 
 pub const PROVIDER: &str = "musicbrainz";
 
@@ -57,7 +60,7 @@ impl MusicBrainz {
         let Some(v) = self.get(http, &path, SEARCH_TTL).await? else {
             return Ok(vec![]);
         };
-        Ok(parse_album_search(&v, &self.cover_base))
+        parse_album_search(&v, &self.cover_base)
     }
 
     pub async fn search_artists(&self, http: &Http, artist: &str) -> Result<Vec<Candidate>> {
@@ -68,7 +71,7 @@ impl MusicBrainz {
         let Some(v) = self.get(http, &path, SEARCH_TTL).await? else {
             return Ok(vec![]);
         };
-        Ok(parse_artist_search(&v))
+        parse_artist_search(&v)
     }
 
     /// Every image the Cover Art Archive has for an album, front covers
@@ -93,48 +96,66 @@ impl MusicBrainz {
             "/release-group/{}?inc=genres+artist-credits&fmt=json",
             encode(release_group)
         );
-        let v = self.get(http, &path, DETAILS_TTL).await?;
-        Ok(v.as_ref().map(|v| parse_album(v, &self.cover_base)))
+        match self.get(http, &path, DETAILS_TTL).await? {
+            Some(v) => parse_album(&v, &self.cover_base).map(Some),
+            None => Ok(None),
+        }
     }
 
     pub async fn artist(&self, http: &Http, id: &str) -> Result<Option<Details>> {
         let path = format!("/artist/{}?inc=genres&fmt=json", encode(id));
-        Ok(self
-            .get(http, &path, DETAILS_TTL)
-            .await?
-            .as_ref()
-            .map(parse_artist))
+        match self.get(http, &path, DETAILS_TTL).await? {
+            Some(v) => parse_artist(&v).map(Some),
+            None => Ok(None),
+        }
     }
 }
 
 fn artist_credit(v: &Value) -> Option<String> {
-    let parts: Vec<String> = v["artist-credit"]
-        .as_array()?
-        .iter()
-        .map(|c| {
-            format!(
-                "{}{}",
-                c["name"].as_str().unwrap_or(""),
-                c["joinphrase"].as_str().unwrap_or("")
-            )
-        })
-        .collect();
-    non_empty(Some(&parts.concat()))
+    let mut out = String::new();
+    let mut kept = 0;
+    for c in v["artist-credit"].as_array()? {
+        for part in [
+            c["name"].as_str().unwrap_or(""),
+            c["joinphrase"].as_str().unwrap_or(""),
+        ] {
+            for ch in part.chars() {
+                if kept >= MAX_TEXT {
+                    break;
+                }
+                out.push(ch);
+                kept += 1;
+            }
+        }
+        // A hostile answer with a million credited artists stops at the cap.
+        if kept >= MAX_TEXT {
+            break;
+        }
+    }
+    non_empty(Some(&out))
 }
 
+/// The five genres with the highest count, without holding the whole list: a
+/// hostile answer can name a million genres.
 fn top_genres(v: &Value) -> Option<Vec<String>> {
-    let mut g: Vec<(i64, String)> = v["genres"]
-        .as_array()?
-        .iter()
-        .filter_map(|x| {
-            Some((
-                x["count"].as_i64().unwrap_or(0),
-                title_case(x["name"].as_str()?),
-            ))
-        })
-        .collect();
-    g.sort_by_key(|x| std::cmp::Reverse(x.0));
-    let names: Vec<String> = g.into_iter().take(5).map(|(_, n)| n).collect();
+    let mut best: Vec<(i64, String)> = Vec::with_capacity(5);
+    for x in v["genres"].as_array()? {
+        let Some(name) = x["name"].as_str() else {
+            continue;
+        };
+        let count = x["count"].as_i64().unwrap_or(0);
+        if best.len() == 5 && count <= best[4].0 {
+            continue;
+        }
+        let name = title_case(&text(name));
+        if name.is_empty() {
+            continue;
+        }
+        let pos = best.partition_point(|(c, _)| *c >= count);
+        best.insert(pos, (count, name));
+        best.truncate(5);
+    }
+    let names: Vec<String> = best.into_iter().map(|(_, n)| n).collect();
     (!names.is_empty()).then_some(names)
 }
 
@@ -160,17 +181,19 @@ fn cover_thumbnail(cover_base: &str, release_group: &str) -> String {
     format!("{cover_base}/release-group/{release_group}/front-250")
 }
 
-pub(crate) fn parse_album_search(v: &Value, cover_base: &str) -> Vec<Candidate> {
-    v["release-groups"]
-        .as_array()
-        .into_iter()
-        .flatten()
+pub(crate) fn parse_album_search(v: &Value, cover_base: &str) -> Result<Vec<Candidate>> {
+    let results = v["release-groups"].as_array().ok_or_else(|| {
+        MetadataError::Parse(format!("{PROVIDER} answered without a result list"))
+    })?;
+    Ok(results
+        .iter()
+        .take(MAX_CANDIDATES)
         .filter_map(|r| {
-            let id = r["id"].as_str()?.to_string();
+            let id = non_empty(r["id"].as_str())?;
             Some(Candidate {
                 provider: PROVIDER.into(),
                 kind: LookupKind::Album,
-                title: r["title"].as_str()?.to_string(),
+                title: non_empty(r["title"].as_str())?,
                 year: year_of(r["first-release-date"].as_str()),
                 overview: non_empty(r["primary-type"].as_str()),
                 image_url: Some(cover_thumbnail(cover_base, &id)),
@@ -179,20 +202,22 @@ pub(crate) fn parse_album_search(v: &Value, cover_base: &str) -> Vec<Candidate> 
                 id,
             })
         })
-        .collect()
+        .collect())
 }
 
-pub(crate) fn parse_artist_search(v: &Value) -> Vec<Candidate> {
-    v["artists"]
-        .as_array()
-        .into_iter()
-        .flatten()
+pub(crate) fn parse_artist_search(v: &Value) -> Result<Vec<Candidate>> {
+    let results = v["artists"].as_array().ok_or_else(|| {
+        MetadataError::Parse(format!("{PROVIDER} answered without a result list"))
+    })?;
+    Ok(results
+        .iter()
+        .take(MAX_CANDIDATES)
         .filter_map(|a| {
             Some(Candidate {
                 provider: PROVIDER.into(),
-                id: a["id"].as_str()?.to_string(),
+                id: non_empty(a["id"].as_str())?,
                 kind: LookupKind::Artist,
-                title: a["name"].as_str()?.to_string(),
+                title: non_empty(a["name"].as_str())?,
                 year: year_of(a["life-span"]["begin"].as_str()),
                 overview: non_empty(a["type"].as_str()),
                 image_url: None,
@@ -201,12 +226,19 @@ pub(crate) fn parse_artist_search(v: &Value) -> Vec<Candidate> {
                 provider_score: a["score"].as_f64().map(|s| s / 100.0),
             })
         })
-        .collect()
+        .collect())
 }
 
-pub(crate) fn parse_album(v: &Value, cover_base: &str) -> Details {
-    let id = v["id"].as_str().unwrap_or_default().to_string();
-    Details {
+/// An answer must carry a MusicBrainz id, a string. An answer without one is
+/// unreadable, rather than an entry without metadata.
+fn answer_id(v: &Value) -> Result<String> {
+    non_empty(v["id"].as_str())
+        .ok_or_else(|| MetadataError::Parse(format!("{PROVIDER} answered without an id")))
+}
+
+pub(crate) fn parse_album(v: &Value, cover_base: &str) -> Result<Details> {
+    let id = answer_id(v)?;
+    Ok(Details {
         provider: PROVIDER.into(),
         meta: ItemMetadata {
             title: non_empty(v["title"].as_str()),
@@ -220,12 +252,12 @@ pub(crate) fn parse_album(v: &Value, cover_base: &str) -> Details {
         backdrop_url: None,
         children: vec![],
         id,
-    }
+    })
 }
 
-pub(crate) fn parse_artist(v: &Value) -> Details {
-    let id = v["id"].as_str().unwrap_or_default().to_string();
-    Details {
+pub(crate) fn parse_artist(v: &Value) -> Result<Details> {
+    let id = answer_id(v)?;
+    Ok(Details {
         provider: PROVIDER.into(),
         meta: ItemMetadata {
             title: non_empty(v["name"].as_str()),
@@ -240,7 +272,7 @@ pub(crate) fn parse_artist(v: &Value) -> Details {
         backdrop_url: None,
         children: vec![],
         id,
-    }
+    })
 }
 
 /// A Cover Art Archive listing: the 500 px rendition, front covers first.
@@ -308,5 +340,132 @@ mod tests {
     #[test]
     fn genre_case() {
         assert_eq!(title_case("alternative rock"), "Alternative Rock");
+    }
+
+    fn many_genres() -> Value {
+        Value::Array(
+            (0..10_000)
+                .map(|i| serde_json::json!({"name": format!("Genre {i}"), "count": i}))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn hostile_answers_are_capped_and_never_panic() {
+        let v = serde_json::json!({
+            "id": "rg",
+            "title": "t".repeat(1 << 20),
+            "first-release-date": "2000-01-01",
+            "genres": many_genres(),
+        });
+        let start = std::time::Instant::now();
+        let d = parse_album(&v, "https://coverartarchive.org").unwrap();
+        assert!(start.elapsed().as_secs() < 2, "took {:?}", start.elapsed());
+        assert_eq!(d.meta.title.unwrap().chars().count(), MAX_TEXT);
+        assert_eq!(
+            d.meta.genres.unwrap(),
+            [
+                "Genre 9999",
+                "Genre 9998",
+                "Genre 9997",
+                "Genre 9996",
+                "Genre 9995"
+            ]
+        );
+
+        // 10 000 credited artists, and a credit name a megabyte long.
+        let credit: Vec<Value> = (0..10_000)
+            .map(|i| serde_json::json!({"name": format!("Artist {i}"), "joinphrase": " & "}))
+            .collect();
+        let v = serde_json::json!({
+            "release-groups": [{
+                "id": "rg",
+                "title": "OK Computer",
+                "artist-credit": credit,
+                "first-release-date": "1997-05-21",
+            }],
+        });
+        let found = parse_album_search(&v, "https://coverartarchive.org").unwrap();
+        assert_eq!(found.len(), 1);
+        let subtitle = found[0].subtitle.as_ref().unwrap();
+        // The trailing " & " is trimmed, so the credit stops just under the cap.
+        assert!(subtitle.chars().count() <= MAX_TEXT, "{:?}", subtitle.len());
+        assert!(
+            subtitle.chars().count() >= MAX_TEXT - 10,
+            "{:?}",
+            subtitle.len()
+        );
+
+        // 10 000 results are taken up to the cap.
+        let releases: Vec<Value> = (0..10_000)
+            .map(|i| serde_json::json!({"id": format!("rg{i}"), "title": format!("Album {i}")}))
+            .collect();
+        let found =
+            parse_album_search(&serde_json::json!({"release-groups": releases}), "").unwrap();
+        assert_eq!(found.len(), MAX_CANDIDATES);
+        let artists: Vec<Value> = (0..10_000)
+            .map(|i| serde_json::json!({"id": format!("a{i}"), "name": format!("Artist {i}")}))
+            .collect();
+        let found = parse_artist_search(&serde_json::json!({"artists": artists})).unwrap();
+        assert_eq!(found.len(), MAX_CANDIDATES);
+    }
+
+    #[test]
+    fn missing_fields_and_wrong_types_are_read_or_refused() {
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"id": 42, "title": "OK Computer"}),
+            serde_json::json!({"id": "", "title": "OK Computer"}),
+            serde_json::json!(["OK Computer"]),
+        ] {
+            assert!(
+                matches!(parse_album(&bad, ""), Err(MetadataError::Parse(_))),
+                "{bad}"
+            );
+            assert!(
+                matches!(parse_artist(&bad), Err(MetadataError::Parse(_))),
+                "{bad}"
+            );
+        }
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"release-groups": "OK Computer"}),
+            serde_json::json!({"artists": {}}),
+        ] {
+            assert!(
+                matches!(parse_album_search(&bad, ""), Err(MetadataError::Parse(_))),
+                "{bad}"
+            );
+            assert!(
+                matches!(parse_artist_search(&bad), Err(MetadataError::Parse(_))),
+                "{bad}"
+            );
+        }
+        // Entries without an id or a title are dropped, the rest kept; an
+        // empty list is a readable answer with no results.
+        let v = serde_json::json!({"release-groups": [
+            {"title": "OK Computer"},
+            {"id": "rg1"},
+            {"id": "rg2", "title": 7},
+            {"id": "rg3", "title": "OK Computer", "score": 90},
+        ]});
+        let found = parse_album_search(&v, "").unwrap();
+        let ids: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["rg3"]);
+        assert!(
+            parse_album_search(&serde_json::json!({"release-groups": []}), "")
+                .unwrap()
+                .is_empty()
+        );
+
+        // Missing and mistyped fields inside an album are just absent.
+        let d = parse_album(
+            &serde_json::json!({"id": "rg", "title": 7, "genres": 3, "first-release-date": 1997}),
+            "",
+        )
+        .unwrap();
+        assert!(d.meta.title.is_none());
+        assert!(d.meta.genres.is_none());
+        assert!(d.meta.year.is_none());
     }
 }

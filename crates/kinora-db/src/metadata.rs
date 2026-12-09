@@ -183,6 +183,21 @@ impl Database {
         Ok(())
     }
 
+    /// A provider answered with something that cannot be read (malformed JSON,
+    /// an error status). That says nothing about the item, so it is left
+    /// `unmatched` and un-attempted rather than `failed`: the next run tries
+    /// it again. A manual match is kept.
+    pub async fn mark_unreadable_answer(&self, item_id: i64) -> DbResult<()> {
+        sqlx::query(
+            "UPDATE media_items SET match_status = CASE WHEN match_status = 'manual' THEN 'manual' ELSE 'unmatched' END,
+                 match_attempted_at = NULL WHERE id = ?",
+        )
+        .bind(item_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// The user chose this item's match: automatic runs leave it alone.
     pub async fn mark_manual_match(&self, item_id: i64) -> DbResult<()> {
         sqlx::query(
