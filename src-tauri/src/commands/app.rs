@@ -98,7 +98,7 @@ pub async fn export_history(
 ) -> CommandResult<usize> {
     let entries = state.db.all_history().await?;
     let text = if destination.to_ascii_lowercase().ends_with(".json") {
-        serde_json::to_string_pretty(&entries).map_err(|e| CommandError::Internal(e.to_string()))?
+        history_json(&entries).map_err(|e| CommandError::Internal(e.to_string()))?
     } else {
         history_csv(&entries)
     };
@@ -119,10 +119,21 @@ fn utc(secs: i64) -> String {
         .unwrap_or_default()
 }
 
+/// The exported watch history as JSON, in the camelCase form the interface
+/// uses. Read back by a script with any JSON reader.
+pub fn history_json(entries: &[kinora_db::HistoryEntry]) -> Result<String, serde_json::Error> {
+    serde_json::to_string_pretty(entries)
+}
+
+/// Quote a CSV text field (RFC 4180: quoted, with `"` doubled). A value a
+/// spreadsheet would run as a formula gets a leading apostrophe: one that
+/// starts with `=`, `+`, `-` or `@`, also after spaces, and one that starts
+/// with a tab or a line break, which spreadsheets strip before they look for
+/// a formula. See TD-30.
 fn csv_field(s: &str) -> String {
-    // Quote every text field; a leading =, +, - or @ is prefixed so a
-    // spreadsheet does not run it as a formula.
-    let s = if s.starts_with(['=', '+', '-', '@']) {
+    let first = s.trim_start_matches(' ').chars().next();
+    let dangerous = matches!(first, Some('=' | '+' | '-' | '@' | '\t' | '\r' | '\n'));
+    let s = if dangerous {
         format!("'{s}")
     } else {
         s.to_string()
@@ -157,6 +168,52 @@ pub fn history_csv(entries: &[kinora_db::HistoryEntry]) -> String {
 mod tests {
     use super::*;
 
+    fn entry(location: &str, title: Option<&str>) -> kinora_db::HistoryEntry {
+        kinora_db::HistoryEntry {
+            id: 1,
+            location: location.into(),
+            title: title.map(str::to_string),
+            file_id: None,
+            item_id: None,
+            started_at: 1_700_000_000,
+            ended_at: Some(1_700_000_600),
+            position_ms: Some(600_000),
+            duration_ms: Some(7_200_000),
+            completed: false,
+        }
+    }
+
+    /// Read RFC 4180 rows back: quoted fields, doubled quotes, CRLF line ends.
+    fn read_csv(text: &str) -> Vec<Vec<String>> {
+        let mut rows = Vec::new();
+        let mut row = Vec::new();
+        let mut field = String::new();
+        let mut quoted = false;
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' if quoted && chars.peek() == Some(&'"') => {
+                    chars.next();
+                    field.push('"');
+                }
+                '"' => quoted = !quoted,
+                ',' if !quoted => row.push(std::mem::take(&mut field)),
+                '\r' if !quoted && chars.peek() == Some(&'\n') => {
+                    chars.next();
+                    row.push(std::mem::take(&mut field));
+                    rows.push(std::mem::take(&mut row));
+                }
+                c => field.push(c),
+            }
+        }
+        assert!(!quoted, "unbalanced quote in {text:?}");
+        assert!(
+            field.is_empty() && row.is_empty(),
+            "row without CRLF: {text:?}"
+        );
+        rows
+    }
+
     #[test]
     fn history_exports_as_safe_csv() {
         let e = kinora_db::HistoryEntry {
@@ -181,5 +238,96 @@ mod tests {
             lines.next().unwrap(),
             "2023-11-14T22:13:20Z,2023-11-14T22:23:20Z,\"'=HYPERLINK(\"\"x\"\")\",\"/films/Heat, \"\"1995\"\".mkv\",600.0,,false"
         );
+    }
+
+    #[test]
+    fn csv_keeps_commas_quotes_and_line_breaks_in_their_field() {
+        let titles = [
+            "Heat, 1995",
+            "The \"Big\" Lebowski",
+            "Line one\r\nLine two",
+            "Line one\nLine two",
+            "Örn äter 日本語",
+            "  leading spaces",
+            "",
+        ];
+        let entries: Vec<_> = titles
+            .iter()
+            .map(|t| entry("/films/A, \"B\".mkv", Some(t)))
+            .collect();
+        let rows = read_csv(&history_csv(&entries));
+        assert_eq!(rows.len(), titles.len() + 1);
+        assert_eq!(
+            rows[0],
+            [
+                "started",
+                "ended",
+                "title",
+                "location",
+                "position_seconds",
+                "duration_seconds",
+                "completed"
+            ]
+        );
+        for (row, title) in rows[1..].iter().zip(titles) {
+            assert_eq!(row.len(), 7);
+            assert_eq!(row[2], title);
+            assert_eq!(row[3], "/films/A, \"B\".mkv");
+            assert_eq!(row[4], "600.0");
+            assert_eq!(row[5], "7200.0");
+            assert_eq!(row[6], "false");
+        }
+    }
+
+    #[test]
+    fn a_value_a_spreadsheet_would_run_is_written_as_text() {
+        // A leading `=`, `+`, `-` or `@`, also after spaces, and a leading
+        // tab or line break: what a spreadsheet runs as a formula.
+        let dangerous = [
+            "=1+1", "+A1", "-A1", "@SUM(A1)", " =1+1", "  \t=1+1", "\t=1+1", "\r=1+1", "\n=1+1",
+        ];
+        for value in dangerous {
+            let rows = read_csv(&history_csv(&[entry("/films/a.mkv", Some(value))]));
+            assert_eq!(
+                rows[1][2],
+                format!("'{value}"),
+                "{value:?} was not written as text"
+            );
+            let rows = read_csv(&history_csv(&[entry(value, None)]));
+            assert_eq!(
+                rows[1][3],
+                format!("'{value}"),
+                "{value:?} in the location was not written as text"
+            );
+        }
+        for harmless in ["Heat", "  Heat", "Älder", "Title = 1", "'=1+1"] {
+            let rows = read_csv(&history_csv(&[entry("/films/a.mkv", Some(harmless))]));
+            assert_eq!(rows[1][2], harmless);
+        }
+    }
+
+    #[test]
+    fn history_json_reads_back_with_serde_json() {
+        let entries = vec![
+            entry("/films/Heat.mkv", Some("Heat")),
+            kinora_db::HistoryEntry {
+                id: 7,
+                location: "/shows/1923/S01E01\u{e4}\r\n.mkv".into(),
+                title: None,
+                file_id: Some(4),
+                item_id: Some(9),
+                started_at: 0,
+                ended_at: None,
+                position_ms: None,
+                duration_ms: None,
+                completed: true,
+            },
+        ];
+        let json = history_json(&entries).unwrap();
+        let back: Vec<kinora_db::HistoryEntry> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, entries);
+        // The interface reads the camelCase names, as the CSV columns name them.
+        assert!(json.contains("\"startedAt\""));
+        assert!(json.contains("\"durationMs\""));
     }
 }
