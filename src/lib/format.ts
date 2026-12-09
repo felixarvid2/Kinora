@@ -82,6 +82,13 @@ export function languageName(code: string): string {
 
 /** `1700000000` → a short relative description such as `3 days ago`. */
 export function relativeTime(unixSeconds: number, now = Date.now() / 1000): string {
+  // A stored row can hold anything (a timestamp from a network server, a value
+  // written by an older version), so a value that is not a number is shown like
+  // the present rather than as "Infinity years ago".
+  if (!Number.isFinite(unixSeconds) || !Number.isFinite(now)) return t("just now");
+  // A clock that is ahead of the timestamp (clock skew, or a network server whose
+  // clock is wrong) leaves the difference negative; "just now" is the closest the
+  // elapsed form can say for a date that is not in the past.
   const diff = Math.max(0, now - unixSeconds);
   if (diff < 60) return t("just now");
   const units: [number, (n: number) => string][] = [
