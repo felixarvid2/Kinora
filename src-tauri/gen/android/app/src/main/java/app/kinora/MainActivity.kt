@@ -13,6 +13,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 
 /**
  * The one activity: Kinora's page in a WebView, and under it the surface mpv
@@ -21,13 +22,40 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
 
+  /** Where the page was, when Android has made this activity anew. */
+  private var place: String? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Before the page starts: Rust needs to know where its files are.
     Bridge.start(this)
     // The page is always dark, so the bars' icons are light.
     enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+    place = savedInstanceState?.getString(PLACE)
     super.onCreate(savedInstanceState)
     if (savedInstanceState == null) open(intent)
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    // Until the page is back where it was, that is still where it should go.
+    val now = place ?: page?.url?.substringAfter('#', "")
+    if (!now.isNullOrEmpty()) outState.putString(PLACE, now)
+  }
+
+  /** Go on where the page was, as soon as it has started. */
+  private fun goBackTo(webView: WebView, place: String, tries: Int = 100) {
+    if (webView !== page) return
+    val hash = JSONObject.quote("#$place")
+    // A page that is somewhere already has been given a film to open.
+    webView.evaluateJavascript(
+      "!!window.__kinoraBack && (/^(#\\/?)?$/.test(location.hash) && (location.hash = $hash), true)",
+    ) { started ->
+      if (started == "true" || tries == 0) {
+        this.place = null
+      } else {
+        webView.postDelayed({ goBackTo(webView, place, tries - 1) }, 200)
+      }
+    }
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -35,6 +63,7 @@ class MainActivity : TauriActivity() {
     // Stays so only while tauri.android.conf.json gives the window no colour.
     webView.setBackgroundColor(Color.TRANSPARENT)
     webView.post { putVideoUnder(webView) }
+    place?.let { goBackTo(webView, it) }
     ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
       // The page stays clear of the bars, the camera and the keyboard; the
       // video under it has the whole screen.
@@ -106,11 +135,17 @@ class MainActivity : TauriActivity() {
 
   override fun onStop() {
     super.onStop()
-    Bridge.event("visible", "false")
+    // Not when the same screen gets a new activity at once.
+    if (!isChangingConfigurations) Bridge.event("visible", "false")
   }
 
   override fun onDestroy() {
+    page = null
     Bridge.gone(this)
     super.onDestroy()
+  }
+
+  private companion object {
+    const val PLACE = "place"
   }
 }

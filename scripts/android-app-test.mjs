@@ -437,6 +437,33 @@ await part("Away from a film and back", async () => {
   await until("where it stopped is remembered", 15, async () => (await invoke("home_rows")).continueWatching.some((i) => i.id === dune.id && i.positionMs > 50_000));
 });
 
+await part("The window made anew", async () => {
+  // Another wallpaper gives Android other colours.
+  const theme = "settings put secure theme_customization_overlay_packages";
+  const colour = (c) => shell(`${theme} '{"android.theme.customization.system_palette":"${c}","android.theme.customization.color_source":"preset"}'`);
+  await go("/movies");
+  await until("the films are there", 20, async () => /Dune/.test(await text()));
+  await evaluate("void (window.__same = true)");
+  colour("FF0000");
+  await sleep(5000);
+  colour("00FF00");
+  await sleep(5000);
+  check((await evaluate("window.__same")) === true, "other colours in Android leave the page alone");
+  // Android may throw away an app nobody sees; it comes back to its place.
+  shell("settings put global always_finish_activities 1");
+  try {
+    shell("input keyevent KEYCODE_HOME");
+    await sleep(4000);
+    launch();
+    await connect();
+    await until("it is a new page", 30, async () => (await evaluate("window.__same !== true && !!window.__kinoraBack")) === true);
+    await until("at the place it was", 30, async () => (await evaluate("location.hash")) === "#/movies" && /Dune/.test(await text()));
+  } finally {
+    shell("settings put global always_finish_activities 0");
+  }
+  await go("/");
+});
+
 await part("Music with the app away", async () => {
   const tracks = await invoke("list_items", { query: { kinds: ["track"], sort: "number" } });
   await invoke("play_items", { ids: tracks.map((t) => t.id), start: 0 });
