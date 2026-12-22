@@ -972,3 +972,31 @@ in `crates/kinora-media/src/identify.rs`, and 130 films in
 `crates/kinora-metadata/tests/acceptance.rs`, against the mock in CI and
 against the real TMDB with
 `KINORA_TMDB_KEY=... cargo test -p kinora-metadata --test acceptance -- --ignored --nocapture`.
+
+## TD-41 Windows installer
+
+**Context.** Windows has neither libmpv nor ffmpeg, and there is no system
+package manager to leave them to.
+
+**Choice.** One NSIS setup program (about 100 MB) with libmpv, ffmpeg,
+ffprobe and the Vulkan loader inside; libmpv does not load without the last,
+and a computer without a graphics driver lacks it.
+`scripts/windows-dependencies.sh` fetches fixed versions and checks their
+SHA-256. It installs for one user, without administrator rights. The ffmpeg
+and libmpv builds are GPL; `licenses/THIRD-PARTY.txt` in the package says what
+they are and where their source is. It is **not signed**, so SmartScreen warns
+until there is a certificate.
+
+**Paths.** `std::fs::canonicalize` answers `\\?\C:\...` on Windows, and the
+player and the library then named the same file differently.
+`kinora_core::paths::canonical` gives the plain form, and is used instead.
+
+**Tested.** `windows-package` in CI builds it and runs the playback tests with
+its libmpv. `windows-app.yml` installs it on a machine that did not build it
+and drives the app through WebView2's debugging port
+(`scripts/windows-app-test.mjs`), then uninstalls it. The port is opened by
+that machine's registry, never by Kinora: a WebView2 app run as administrator
+did not take it from the environment variable. The workflow can be started by
+hand with the number of an earlier run.
+Not tested: a computer with sound and a graphics card, embedded video, and a
+computer where the installer has to fetch WebView2 first.

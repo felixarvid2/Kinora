@@ -17,6 +17,14 @@ same with your own files.*
 
 ## Installing
 
+**Windows (64-bit):** a setup program with everything Kinora needs inside,
+libmpv and ffmpeg included. On GitHub, open Actions → the latest green `ci`
+run → Artifacts → `kinora-windows-x64-setup`, unzip it and run the setup
+program. It installs Kinora for your own account, without administrator
+rights. Windows warns that the publisher is unknown, because the program is
+not signed: choose **More info → Run anyway**. Remove it like any other app,
+under Settings → Apps in Windows. There is no automatic update yet.
+
 **Ubuntu 24.04 and other Debian-based systems:** a `.deb` package. Build it
 from the source folder, then install it with apt, which also installs libmpv
 and ffmpeg:
@@ -39,9 +47,11 @@ and start it.
 
 - **Linux** is where the whole application is built and tested, including
   the installed `.deb` (Ubuntu 24.04).
-- **macOS and Windows:** every part except playback (which needs libmpv) is
-  compiled and tested there by CI. The application itself has not yet been
-  run on either.
+- **Windows:** the setup program is installed and used by an automatic test,
+  which scans a folder and plays a film. That machine has no sound and no
+  graphics card, and Kinora has not been tried on ordinary computers yet.
+- **macOS:** every part except playback (which needs libmpv) is compiled and
+  tested there by CI. The application itself has not yet been run there.
 
 ## Playing something straight away
 

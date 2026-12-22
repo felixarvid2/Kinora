@@ -14,8 +14,9 @@ other computers. No account, no subscription, no cloud.
 </div>
 
 > [!NOTE]
-> **Early development.** Kinora runs and is tested on Linux. On Windows and macOS it is built and
-> its tests run in CI, but the app itself has not been run there yet. Nothing below is listed as
+> **Early development.** Kinora is developed and most thoroughly tested on Linux. The Windows
+> installer is installed and used by a test in CI, but has not been tried on ordinary computers yet.
+> On macOS only the tests run, not the app. Nothing below is listed as
 > working unless a test or a run of the real app showed it working:
 > [docs/FEATURES.md](docs/FEATURES.md) lists every feature and how it was checked.
 
@@ -35,6 +36,8 @@ other computers. No account, no subscription, no cloud.
 
 - The video plays in a **separate mpv window** by default. Showing it inside the Kinora window is
   experimental and only tested on Linux with X11.
+- **Nothing is signed and there are no automatic updates yet.** Windows warns before it runs the
+  installer.
 - **Movies need a TMDB API key** (free, under Settings → Metadata). TV and music need no key.
 - Network shares are tested against Samba, WsgiDAV and minidlna on Linux, **not yet against a
   Windows share or a NAS**.
@@ -42,6 +45,19 @@ other computers. No account, no subscription, no cloud.
   Raspberry Pi**.
 
 ## Getting started
+
+### Ready-made packages
+
+CI builds them on every push: **Actions → the latest green `ci` run → Artifacts** (sign in to GitHub; kept for
+14 days).
+
+| System | Artifact | |
+| --- | --- | --- |
+| Windows (64-bit) | `kinora-windows-x64-setup` | Unzip and run the setup program. Everything it needs is inside. |
+| Ubuntu 24.04 | `kinora-linux-amd64-deb` | Unzip and run `sudo apt install ./Kinora_0.1.0_amd64.deb`. |
+
+Windows shows *Windows protected your PC*, because the installer is not signed: choose **More info →
+Run anyway**. To build Kinora yourself instead:
 
 ### 1. Install the dependencies
 
@@ -54,7 +70,7 @@ Kinora needs **libmpv** to play and **ffmpeg/ffprobe** to scan, plus **Rust 1.94
 | Fedora | `sudo dnf install mpv-libs-devel ffmpeg webkit2gtk4.1-devel` (ffmpeg from RPM Fusion) |
 | Arch | `sudo pacman -S mpv ffmpeg webkit2gtk-4.1` |
 | macOS *(untested)* | `brew install mpv ffmpeg` |
-| Windows *(untested)* | `libmpv-2.dll` (and `mpv.lib`) from an mpv dev build beside the app or on `PATH`; `ffmpeg.exe` and `ffprobe.exe` on `PATH` or in `KINORA_FFMPEG_DIR` |
+| Windows | The Visual Studio C++ build tools, then `bash scripts/windows-dependencies.sh` (Git Bash): it fetches libmpv, ffmpeg and the Vulkan loader into `src-tauri/windows` |
 
 ### 2. Run it
 
@@ -64,8 +80,9 @@ npm install
 npm run tauri dev
 ```
 
-Open a file directly with `kinora /path/to/film.mkv`. On Ubuntu 24.04 you can instead install the
-`.deb` package that CI builds on every push (artifact `kinora-linux-amd64-deb`).
+Open a file directly with `kinora /path/to/film.mkv`. On Windows, building needs
+`RUSTFLAGS=-L native=<full path of src-tauri/windows/lib>` and running needs `src-tauri/windows/bin`
+on `PATH`; the `windows-package` job in [ci.yml](.github/workflows/ci.yml) shows every step.
 
 <details>
 <summary><b>More commands</b></summary>
