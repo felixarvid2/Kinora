@@ -128,7 +128,7 @@ This crate wraps libmpv through the `libmpv2` crate.
   - The event thread reads events with the raw C API (`mpv_wait_event`), because the safe wrapper turns `END_FILE` errors into a bare `Err` and loses the reason.
   - It observes the properties the UI needs and keeps a `PlaybackSnapshot`, which it sends as `PlayerEvent::State` at most every 100 ms. It also sends `FileLoaded`, `Ended {reason, position, duration, error}` and `Shutdown`.
   - Commands are methods (`load`, `seek_to`, `set_audio_track`, `cycle_ab_loop`, `screenshot`, …) that validate their input before calling mpv.
-  - The event thread follows a frame step to its pause (`follow_step`): mpv forgets one asked for during a seek or an audio track change, and would play on.
+  - The event thread follows a frame step to its pause (`follow_step`): older mpv (0.37) forgets one asked for during a seek or an audio track change, and would play on.
 - **`Queue`** is pure bookkeeping (entries, current index, repeat mode): advance after end of file, skip, jump, play next, append, remove, move and shuffle the upcoming entries. Kinora loads one file at a time and advances itself instead of handing mpv a playlist, so resume points and history stay per entry.
 - **mpv needs `LC_NUMERIC=C`.** The Tauri layer sets it before the player is created.
 - **`gpu-context` is set explicitly** (`wayland` or `x11egl`, from the session). Letting mpv probe it made it try DRM and close file descriptor 0 several times on teardown, which closed the app's X11 connection and ended the process. See [TD-2](TECHNICAL_DECISIONS.md#td-2-playback-engine-libmpv-through-libmpv2).

@@ -588,10 +588,10 @@ fn a_stream_started_part_way_reports_film_time() {
     assert!(s.position < 1.0, "{}", s.position);
 }
 
-/// mpv forgets a step asked for during a seek or an audio track change, and
-/// would play on.
+/// Older mpv (0.37) forgets a step asked for during a seek or an audio track
+/// change, and would play on. Newer mpv (0.42) may stay paused all along.
 #[test]
-fn a_frame_step_right_after_a_seek_still_pauses() {
+fn a_frame_step_right_after_a_seek_ends_paused() {
     let dir = tempfile::tempdir().unwrap();
     let (clip, _) = fixture(dir.path());
     let (p, rx) = player(dir.path());
@@ -604,23 +604,45 @@ fn a_frame_step_right_after_a_seek_still_pauses() {
     )
     .unwrap();
     wait_state(&rx, "loaded", |s| s.width.is_some() && s.duration.is_some());
+    // Paused near `from`, and still at the same place a little later. A film
+    // that plays on never is.
+    let stands_still_at = |what: &str, from: f64| {
+        let started = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let a = p.snapshot();
+            std::thread::sleep(Duration::from_millis(200));
+            let b = p.snapshot();
+            if a.paused
+                && b.paused
+                && a.position == b.position
+                && (from - 0.02..from + 0.5).contains(&b.position)
+            {
+                return;
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "{what}: at {} s, paused {}",
+                b.position,
+                b.paused
+            );
+        }
+    };
     for i in 0..4 {
         p.seek_to(1.0).unwrap();
-        wait_state(&rx, "seek to 1s", |s| (s.position - 1.0).abs() < 0.02);
-        if i % 2 == 0 {
+        stands_still_at("seek to 1 s", 1.0);
+        let from = if i % 2 == 0 {
             p.seek_to(2.0).unwrap();
+            2.0
         } else {
             p.set_audio_track(Some(1 + i / 2)).unwrap();
-        }
+            1.0
+        };
         p.frame_step().unwrap();
-        wait_state(&rx, "the step runs", |s| !s.paused);
-        // The step may also be done before the seek; it stands still after both.
-        let from = if i % 2 == 0 { 2.0 } else { 1.0 };
-        wait_state(&rx, "the step pauses where the seek went", |s| {
-            s.paused && (from - 0.02..from + 0.5).contains(&s.position)
-        });
+        stands_still_at(&format!("step {i}"), from);
     }
     // Playing afterwards is not taken for a step.
+    while rx.try_recv().is_ok() {}
     p.play().unwrap();
     wait_state(&rx, "plays on", |s| !s.paused && s.position > 2.5);
 }
