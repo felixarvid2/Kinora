@@ -9,7 +9,7 @@
 // builds only on test devices ("userdebug", such as the emulator). A WebDAV
 // server from scripts/webdav-test-server.sh is used when it runs.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -68,6 +68,11 @@ function share(file, fits) {
  * Android's messages are pale.
  */
 const filmShare = (file) => share(file, (...p) => Math.max(...p) - Math.min(...p) > 100);
+/** A PNG has its width and height at the same place always. */
+function isUpright(file) {
+  const png = readFileSync(file);
+  return png.readUInt32BE(20) > png.readUInt32BE(16);
+}
 /** Light text on Kinora's dark page. */
 const textShare = (file) => share(file, (...p) => Math.min(...p) > 150);
 
@@ -337,7 +342,7 @@ await part("A film", async () => {
   check((await evaluate("location.hash")) === "#/player", "the film has the whole screen");
   await filmShows("film");
   // Android 16 leaves that to the user on a large screen.
-  if (!TABLET) await until("the phone turns to the side", 10, () => /ROTATION_(90|270)|mCurrentRotation=[13]/.test(quiet("dumpsys window displays | grep -i rotation")));
+  if (!TABLET) await until("the phone turns to the side", 10, () => !isUpright(screen("film")));
   const before = (await state()).position;
   await sleep(3000);
   const after = (await state()).position;
@@ -396,8 +401,8 @@ await part("Away from a film and back", async () => {
   shell("input keyevent KEYCODE_BACK");
   await until("back leaves the film", 15, async () => (await evaluate("location.hash")) !== "#/player");
   await until("the bottom bar is back", 10, () => evaluate(`!!document.querySelector("nav a")`));
-  if (!TABLET) await until("the phone may be upright again", 15, () => /ROTATION_0|mCurrentRotation=0/.test(quiet("dumpsys window displays | grep -i 'mCurrentRotation\\|mRotation='")));
   await until("the film no longer covers the page", 20, () => filmShare(screen("mini-player")) < 0.2);
+  if (!TABLET) await until("the phone is upright again", 15, () => isUpright(screen("mini-player")));
   await invoke("player_command", { command: { type: "stop" } });
   await until("where it stopped is remembered", 15, async () => (await invoke("home_rows")).continueWatching.some((i) => i.id === dune.id && i.positionMs > 50_000));
 });
