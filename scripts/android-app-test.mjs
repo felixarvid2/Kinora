@@ -510,7 +510,10 @@ if (TV) {
     await until("and stop stops", 10, async () => !(await state())?.location);
   });
   await part("A television's files", async () => {
-    shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE deny`);
+    // As in a new installation. Denied for the user id instead, it would stay
+    // so on Android 14, whose switch is only for the package.
+    shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE default`);
+    shell(`appops set ${APP} MANAGE_EXTERNAL_STORAGE default`);
     await sleep(1500);
     launch();
     await connect();
@@ -519,6 +522,7 @@ if (TV) {
     await go("/");
     await walkTo("Open file", `(n) => n === "Open file"`);
     await press("DPAD_CENTER");
+    check((await invoke("storage_access")) === false, "Kinora has no access to the files yet");
     await walkTo("Allow access", `(n) => n === "Allow access"`);
     await press("DPAD_CENTER");
     await until("Android's settings open", 20, () => /settings/i.test(quiet("dumpsys window | grep mCurrentFocus")));
@@ -536,13 +540,9 @@ if (TV) {
     check(onKinora(), "down leads to Kinora's switch");
     await press("DPAD_CENTER");
     await until("OK turns it on", 10, () => /allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`)));
-    const access = () => shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`).trim().replace(/\s*\n\s*/g, " | ");
-    console.log(`      Android: ${access()}`);
     screen("tv-access-given");
     const list = () => evaluate(`document.querySelector("dialog[open]")?.innerText ?? ""`);
     await press("BACK");
-    await sleep(1500);
-    console.log(`      Android: ${access()}; Kinora: ${await invoke("storage_access")}`);
     await until("back leads to the files in Kinora", 20, async () => (await list()).includes("Movies"));
     await walkTo("the folder of films", `(n) => n.startsWith("Movies")`);
     await press("DPAD_CENTER");
