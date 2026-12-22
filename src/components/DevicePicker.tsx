@@ -57,6 +57,12 @@ function Picker({ request, onPick }: { request: PickRequest; onPick: (path: stri
       window.removeEventListener("focus", back);
     };
   }, [check]);
+  // On a television that page lies over Kinora, which then never went away.
+  useEffect(() => {
+    if (allowed !== false) return;
+    const again = setInterval(() => void check(), 1000);
+    return () => clearInterval(again);
+  }, [allowed, check]);
   useEffect(() => {
     if (!allowed) return;
     const start = lastFolder;

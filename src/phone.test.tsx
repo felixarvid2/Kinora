@@ -128,6 +128,16 @@ describe("the file picker", () => {
     await expect(picked!).resolves.toBe(FILM);
   });
 
+  it("sees an access given without Kinora ever going away, as on a television", async () => {
+    resetDevice(false);
+    await start();
+    act(() => void pickMediaFile());
+    await screen.findByRole("button", { name: "Allow access", hidden: true });
+    resetDevice(true);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Allow access", hidden: true })).toBeNull(), { timeout: 3000 });
+    expect(await screen.findByRole("button", { name: "Up one folder", hidden: true })).toBeInTheDocument();
+  });
+
   it("goes up a folder with back, and closes at the top", async () => {
     await start();
     let picked: Promise<string | null>;
