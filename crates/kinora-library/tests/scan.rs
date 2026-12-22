@@ -417,6 +417,29 @@ async fn at_most_max_skipped_are_listed() {
     assert!(r.skipped.iter().all(|s| s.reason == "dangling"));
 }
 
+/// A folder the system does not let Kinora read is an error in the report, not
+/// an empty folder. (Nothing is closed to root, so root has nothing to test.)
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_that_cannot_be_read_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, paths, lib) = setup(LibraryKind::Movies, tmp.path()).await;
+    let closed = tmp.path().join("media/closed");
+    std::fs::create_dir(&closed).unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let root = std::fs::read_dir(&closed).is_ok();
+    let r = scan_library(&db, &paths, lib, &ScanOptions::default(), &|_| {})
+        .await
+        .unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !root {
+        assert_eq!(r.errors.len(), 1, "{r:?}");
+        assert_eq!(r.errors[0].0, closed.display().to_string());
+    }
+}
+
 /// Two libraries scanning at the same time against one file database: write
 /// transactions must wait for each other instead of failing with
 /// "database is locked" (found when testing the real app).

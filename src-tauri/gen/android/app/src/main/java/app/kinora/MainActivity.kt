@@ -63,7 +63,10 @@ class MainActivity : TauriActivity() {
     page = webView
     // Stays so only while tauri.android.conf.json gives the window no colour.
     webView.setBackgroundColor(Color.TRANSPARENT)
-    webView.post { putVideoUnder(webView) }
+    webView.post {
+      putVideoUnder(webView)
+      if (Bridge.isTv(this)) webView.requestFocus()
+    }
     place?.let { goBackTo(webView, it) }
     ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
       // The page stays clear of the bars, the camera and the keyboard; the
@@ -146,6 +149,12 @@ class MainActivity : TauriActivity() {
     val winds = what == "forward" || what == "rewind"
     if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || winds)) Bridge.event("media", what)
     return true
+  }
+
+  /** A television gives nothing the focus by itself: the first press would only do that. */
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus && Bridge.isTv(this)) page?.requestFocus()
   }
 
   override fun onStart() {

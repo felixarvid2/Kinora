@@ -72,7 +72,7 @@ object Bridge {
   }
 
   /** A television or a box beside one. */
-  private fun isTv(context: Context) =
+  fun isTv(context: Context) =
     context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
       context.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 

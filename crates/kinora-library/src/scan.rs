@@ -218,6 +218,7 @@ async fn scan_folder(
                 media,
                 subtitles,
                 skipped: Vec::new(),
+                unreadable: Vec::new(),
             }),
             None => Err(std::io::Error::other("network folders cannot be read here")),
         }
@@ -247,6 +248,10 @@ async fn scan_folder(
     // The report covers the first MAX_SKIPPED paths of the whole scan.
     let room = MAX_SKIPPED.saturating_sub(report.skipped.len());
     report.skipped.extend(walked.skipped.into_iter().take(room));
+    for (path, error) in &walked.unreadable {
+        tracing::warn!(path = %path, error = %error, "cannot be read");
+    }
+    report.errors.extend(walked.unreadable);
     let Walked {
         media,
         subtitles: subtitle_files,
@@ -361,6 +366,8 @@ pub(crate) struct Walked {
     pub(crate) media: Vec<Found>,
     pub(crate) subtitles: SubtitlesByDir,
     pub(crate) skipped: Vec<SkippedPath>,
+    /// What the system did not let the scan read, and what it said.
+    pub(crate) unreadable: Vec<(String, String)>,
 }
 
 /// Walk a folder; returns the media files a library of `kind` indexes, the
@@ -388,6 +395,7 @@ fn walk(root: &Path, kind: LibraryKind) -> std::io::Result<Walked> {
             media: Vec::new(),
             subtitles: HashMap::new(),
             skipped: Vec::new(),
+            unreadable: Vec::new(),
         },
         seen: HashSet::from([root.to_path_buf()]),
         ancestors: vec![root.to_path_buf()],
@@ -409,10 +417,17 @@ struct Walker<'a> {
 
 impl Walker<'_> {
     fn descend(&mut self, dir: &Path, depth: usize) {
-        let Ok(read) = std::fs::read_dir(dir) else {
-            return;
+        let read = match std::fs::read_dir(dir) {
+            Ok(read) => read,
+            Err(e) => return self.unreadable(dir, &e),
         };
-        let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
+        let mut entries = Vec::new();
+        for entry in read {
+            match entry {
+                Ok(entry) => entries.push(entry),
+                Err(e) => self.unreadable(dir, &e),
+            }
+        }
         // A stable order keeps the report's first MAX_SKIPPED paths the same.
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
@@ -420,10 +435,14 @@ impl Walker<'_> {
             if name.starts_with('.') {
                 continue;
             }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
             let path = entry.path();
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(e) => {
+                    self.unreadable(&path, &e);
+                    continue;
+                }
+            };
             if file_type.is_symlink() {
                 self.follow_link(&path, &name, depth);
             } else if file_type.is_dir() {
@@ -438,7 +457,13 @@ impl Walker<'_> {
                     self.ancestors.pop();
                 }
             } else if file_type.is_file() {
-                let Ok(meta) = entry.metadata() else { continue };
+                let meta = match entry.metadata() {
+                    Ok(meta) => meta,
+                    Err(e) => {
+                        self.unreadable(&path, &e);
+                        continue;
+                    }
+                };
                 if self.seen.insert(path.clone()) {
                     self.add(&path, &meta);
                 }
@@ -507,6 +532,12 @@ impl Walker<'_> {
             }
             _ => {}
         }
+    }
+
+    fn unreadable(&mut self, path: &Path, error: &std::io::Error) {
+        self.out
+            .unreadable
+            .push((path.display().to_string(), error.to_string()));
     }
 
     fn skip(&mut self, path: &Path, reason: &str) {

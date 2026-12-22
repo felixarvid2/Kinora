@@ -296,6 +296,8 @@ await part("It starts", async () => {
   if (TV) {
     const entry = shell(`cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER ${APP}`);
     check(entry.includes(`${APP}/.MainActivity`), "it is on the television's home screen", entry);
+    // The parts below need the films; "A television's files" gives the access with the remote control.
+    shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
   }
   console.log(launch().replace(/^/gm, "    "));
   // Before Kinora's page there is an empty one that goes away.
@@ -316,6 +318,7 @@ await part("It starts", async () => {
   check(info.os === "android", "the app says it runs on Android", info);
   const nav = await evaluate(`[...document.querySelectorAll("nav a")].map((a) => a.innerText.trim())`);
   check(TABLET || TV ? nav.length >= 10 : nav.length === 5, "every place is in the menu", nav);
+  if (TV) await until("the first press of the remote control counts", 10, () => evaluate("document.hasFocus()"));
   screen("home");
 });
 if (failures.length) {
@@ -505,6 +508,7 @@ if (TV) {
     launch();
     await connect();
     await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
+    await until("the page has the focus", 10, () => evaluate("document.hasFocus()"));
     await go("/");
     await walkTo("Open file", `(n) => n === "Open file"`);
     await press("DPAD_CENTER");
