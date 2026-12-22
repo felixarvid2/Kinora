@@ -67,7 +67,13 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          yes | "$sdk/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null || true
+          # A download is broken now and then.
+          image="$ANDROID_HOME/$(echo "$IMAGE" | tr ';' '/')"
+          for try in 1 2 3; do
+            yes | "$sdk/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null || true
+            [ -x "$ANDROID_HOME/emulator/emulator" ] && [ -f "$image/system.img" ] && break
+            echo "the emulator did not arrive, try $try"; sleep 5
+          done
           mkdir -p "$ANDROID_AVD_HOME"
           # Makes the key the televisions' locked emulators let in.
           "$ANDROID_HOME/platform-tools/adb" start-server
