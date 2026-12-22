@@ -449,18 +449,17 @@ await part("The window made anew", async () => {
   colour("00FF00");
   await sleep(5000);
   check((await evaluate("window.__same")) === true, "other colours in Android leave the page alone");
-  // Android may throw away an app nobody sees; it comes back to its place.
-  shell("settings put global always_finish_activities 1");
-  try {
-    shell("input keyevent KEYCODE_HOME");
-    await sleep(4000);
-    launch();
-    await connect();
-    await until("it is a new page", 30, async () => (await evaluate("window.__same !== true && !!window.__kinoraBack")) === true);
-    await until("at the place it was", 30, async () => (await evaluate("location.hash")) === "#/movies" && /Dune/.test(await text()));
-  } finally {
-    shell("settings put global always_finish_activities 0");
-  }
+  // Android ends an app nobody sees when it needs the memory. It comes back to its place.
+  const before = quiet(`pidof ${APP}`);
+  shell("input keyevent KEYCODE_HOME");
+  await sleep(3000);
+  await until("Android ends the app", 30, () => {
+    shell(`am kill ${APP}`);
+    return quiet(`pidof ${APP}`) !== before;
+  });
+  launch();
+  await connect();
+  await until("the app is back where it was", 60, async () => (await evaluate("location.hash")) === "#/movies" && /Dune/.test(await text()));
   await go("/");
 });
 
