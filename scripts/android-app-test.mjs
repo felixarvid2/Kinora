@@ -159,6 +159,7 @@ async function part(name, fn) {
     console.log(`  FAILED: ${e.message}`);
     try {
       screen(`failed-${failures.length}`);
+      processes(`failed-${failures.length}`);
       if (/got no answer/.test(e.message)) {
         stacks(`failed-${failures.length}`);
         console.log("\nThe app hangs, so the other parts are left out.");
@@ -166,7 +167,13 @@ async function part(name, fn) {
         writeFileSync(join(shots, "kinora.log"), quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`));
         process.exit(1);
       }
-      await evaluate("location.reload()"); // The next part starts without what is open.
+      // The next part has its access again (which ends the app if it had
+      // none) and starts without what is open.
+      shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+      await sleep(1000);
+      launch();
+      await connect();
+      await evaluate("location.reload()");
       await sleep(2000);
       await connect();
     } catch {}
@@ -195,7 +202,7 @@ const media = mkdtempSync(join(tmpdir(), "kinora-"));
 for (const d of ["Movies/Mina filmer åäö", "Music/Kinora"]) mkdirSync(join(media, d), { recursive: true });
 const films = join(media, "Movies/Mina filmer åäö");
 const ffmpeg = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
-for (const [name, seconds] of [["Dune Part Two (2024)", 120], ["Gräns (2018)", 5]]) {
+for (const [name, seconds] of [["Dune Part Two (2024)", 120], ["Gräns (2018)", 60]]) {
   ffmpeg("-f", "lavfi", "-i", `testsrc2=size=640x360:rate=25:duration=${seconds}`, "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`,
     "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", join(films, `${name}.mkv`));
 }
@@ -224,6 +231,18 @@ const DUNE = `${FILMS}/Dune Part Two (2024).mkv`;
 function stacks(name) {
   const pid = quiet(`pidof ${APP}`);
   if (pid) writeFileSync(join(shots, `${name}-stacks.txt`), quiet(`su 0 debuggerd -b ${pid}`));
+}
+/** The app and the programs it has started (ffprobe, ffmpeg), and what they wait for. */
+function processes(name) {
+  const all = quiet("su 0 ps -A -o PID,PPID,STAT,ETIME,WCHAN:24,ARGS").split("\n");
+  const app = quiet(`pidof ${APP}`);
+  const own = all.filter((l, i) => i === 0 || l.includes(APP) || /libff(probe|mpeg)/.test(l) || (app && l.trim().split(/\s+/)[1] === app));
+  const threads = own
+    .slice(1)
+    .map((l) => l.trim().split(/\s+/)[0])
+    .filter((pid) => pid !== app)
+    .map((pid) => `\n== ${pid}\n${quiet(`su 0 sh -c 'cat /proc/${pid}/status /proc/${pid}/wchan; cat /proc/${pid}/stack; ls -l /proc/${pid}/fd'`)}`);
+  writeFileSync(join(shots, `${name}-processes.txt`), own.join("\n") + threads.join("\n"));
 }
 
 await part("It starts", async () => {
