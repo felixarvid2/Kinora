@@ -33,9 +33,8 @@ jobs:
           - { api: 36, abi: x86_64, device: medium_tablet }
           # Android TV, with the keys of a remote control only.
           - { api: 36, abi: x86_64, device: tv_1080p, image: android-tv;x86_64 }
-          # The 32-bit package for television boxes, translated too, by
-          # different translators.
-          - { api: 33, abi: armeabi-v7a, device: tv_1080p, image: android-tv;x86 }
+          # The 32-bit package for television boxes, translated too, by two
+          # different translators. (Android 13's image has none that works.)
           - { api: 34, abi: armeabi-v7a, device: tv_1080p, image: android-tv;x86 }
           - { api: 36, abi: armeabi-v7a, device: tv_1080p, image: android-tv;x86 }
     name: use (Android API ${{ matrix.api }}, ${{ matrix.abi }}, ${{ matrix.device }})

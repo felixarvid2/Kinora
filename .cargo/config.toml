@@ -1,0 +1,6 @@
+# The 32-bit Android package, for television boxes: C code without NEON, as
+# Rust compiles its own for this target. With it, SQLite loses the default
+# value of a column in Android 16's emulator, whose translation of 32-bit ARM
+# is at fault: the same program is right on Android 14 and in QEMU.
+[env]
+CFLAGS_armv7_linux_androideabi = "-mfpu=vfpv3-d16"
