@@ -219,6 +219,8 @@ function stacks(name) {
 await part("It starts", async () => {
   console.log(launch().replace(/^/gm, "    "));
   await connect();
+  // Before that, the page is an empty one that goes away.
+  await until("Kinora's page is loaded", 60, () => evaluate(`document.readyState === "complete" && !!document.getElementById("root")`));
   const old = await evaluate("Number(/Chrome\\/(\\d+)/.exec(navigator.userAgent)[1])");
   if (old < 111) {
     await until("the page says that the WebView is too old", 30, () => evaluate(`document.getElementById("old-webview")?.innerText.includes(${JSON.stringify(String(old))})`));
