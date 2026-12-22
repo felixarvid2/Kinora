@@ -24,9 +24,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest system with "all files access", with the package for
-          # phones: the emulator translates it.
-          - { api: 30, abi: arm64-v8a, device: pixel_4 }
+          # Its WebView is from 2020 and has no store to update it: Kinora
+          # should say so.
+          - { api: 30, abi: x86_64, device: pixel_4 }
+          # The package for phones: the emulator translates it.
+          - { api: 34, abi: arm64-v8a, device: pixel_4 }
           - { api: 34, abi: x86_64, device: pixel_6 }
           - { api: 36, abi: x86_64, device: medium_tablet }
     name: use (Android API ${{ matrix.api }}, ${{ matrix.abi }}, ${{ matrix.device }})
@@ -88,6 +90,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-app-screenshots-${{ matrix.api }}
+          name: android-app-screenshots-${{ matrix.api }}-${{ matrix.abi }}
           path: screenshots
           retention-days: 14

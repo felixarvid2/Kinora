@@ -32,6 +32,7 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     page = webView
+    // Stays so only while tauri.android.conf.json gives the window no colour.
     webView.setBackgroundColor(Color.TRANSPARENT)
     webView.post { putVideoUnder(webView) }
     ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->

@@ -1,6 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "identifier": "app.kinora",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Kinora"
+      }
+    ]
+  },
   "bundle": {
     "android": {
       "minSdkVersion": 26

@@ -149,6 +149,13 @@ async function part(name, fn) {
     console.log(`  FAILED: ${e.message}`);
     try {
       screen(`failed-${failures.length}`);
+      if (/got no answer/.test(e.message)) {
+        stacks(`failed-${failures.length}`);
+        console.log("\nThe app hangs, so the other parts are left out.");
+        writeFileSync(join(shots, "logcat.txt"), adb("logcat", "-d"));
+        writeFileSync(join(shots, "kinora.log"), quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`));
+        process.exit(1);
+      }
       await evaluate("location.reload()"); // The next part starts without what is open.
       await sleep(2000);
       await connect();
@@ -203,9 +210,22 @@ const TABLET = (Math.min(wide, high) * 160) / Number(shell("wm density").match(/
 const FILMS = `${SD}/Movies/Mina filmer åäö`;
 const DUNE = `${FILMS}/Dune Part Two (2024).mkv`;
 
+/** Where every thread of the app is, when it does not answer. */
+function stacks(name) {
+  const pid = quiet(`pidof ${APP}`);
+  if (pid) writeFileSync(join(shots, `${name}-stacks.txt`), quiet(`su 0 debuggerd -b ${pid}`));
+}
+
 await part("It starts", async () => {
   console.log(launch().replace(/^/gm, "    "));
   await connect();
+  const old = await evaluate("Number(/Chrome\\/(\\d+)/.exec(navigator.userAgent)[1])");
+  if (old < 111) {
+    await until("the page says that the WebView is too old", 30, () => evaluate(`document.getElementById("old-webview")?.innerText.includes(${JSON.stringify(String(old))})`));
+    screen("old-webview");
+    console.log(`\nWebView ${old} is too old for Kinora, and Kinora says so. There is nothing more to try here.`);
+    process.exit(0);
+  }
   await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
   const info = await invoke("app_info");
   check(info.os === "android", "the app says it runs on Android", info);
@@ -413,7 +433,7 @@ await part("Open with Kinora", async () => {
   check(s.location === `${FILMS}/Gräns (2018).mkv`, "as the file in the library", s.location);
   await invoke("player_command", { command: { type: "stop" } });
   // Without access to all files only the document itself can be read.
-  shell(`appops set ${APP} MANAGE_EXTERNAL_STORAGE deny`);
+  shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE deny`);
   shell(`am start -a android.intent.action.VIEW -d content://media/external/video/media/${id} -t video/x-matroska --grant-read-uri-permission -n ${APP}/.MainActivity`);
   await connect();
   await until("and without access to the files", 40, async () => {
@@ -422,7 +442,7 @@ await part("Open with Kinora", async () => {
   });
   await until("it is shown with its name", 15, async () => (await evaluate("location.hash")) === "#/player" && /Gr.ns \(2018\)/.test(await evaluate("document.body.textContent")));
   await invoke("player_command", { command: { type: "stop" } });
-  shell(`appops set ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+  shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
   await sleep(1000);
   launch();
   await connect();

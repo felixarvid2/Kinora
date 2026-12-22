@@ -36,6 +36,12 @@ pub(crate) enum RawEvent<'a> {
         name: &'a str,
         value: Value<'a>,
     },
+    /// Only after [`request_log`].
+    Log {
+        part: &'a str,
+        failed: bool,
+        text: &'a str,
+    },
     Other,
 }
 
@@ -71,9 +77,26 @@ pub(crate) fn wait(mpv: &Mpv, timeout: f64) -> Option<RawEvent<'_>> {
                     value: value(prop.format, prop.data),
                 })
             }
+            sys::mpv_event_id_MPV_EVENT_LOG_MESSAGE => {
+                let data = &*(event.data as *const sys::mpv_event_log_message);
+                let (Some(part), Some(text)) = (cstr(data.prefix), cstr(data.text)) else {
+                    return Some(RawEvent::Other);
+                };
+                Some(RawEvent::Log {
+                    part,
+                    failed: data.log_level <= sys::mpv_log_level_MPV_LOG_LEVEL_ERROR,
+                    text: text.trim_end(),
+                })
+            }
             _ => Some(RawEvent::Other),
         }
     }
+}
+
+/// Have mpv send what it logs, at `v` (verbose) and up, as events.
+pub(crate) fn request_log(mpv: &Mpv) {
+    // SAFETY: the handle is valid and the level a NUL-terminated string.
+    unsafe { sys::mpv_request_log_messages(mpv.ctx.as_ptr(), c"v".as_ptr()) };
 }
 
 unsafe fn cstr<'a>(p: *const c_char) -> Option<&'a str> {

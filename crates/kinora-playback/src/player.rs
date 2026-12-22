@@ -141,6 +141,11 @@ impl Player {
                 .map_err(|e| PlaybackError::Init(describe(&e)))?;
         }
 
+        // Phones differ in decoders and graphics, and nobody sees a terminal.
+        if matches!(config.surface, VideoSurface::Attached) {
+            events::request_log(&mpv);
+        }
+
         let mpv = Arc::new(mpv);
         let shared = Arc::new(Shared {
             stream_length: Mutex::new(None),
@@ -556,6 +561,17 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
         }
         match event {
             None | Some(RawEvent::PlaybackRestart | RawEvent::Other) => {}
+            // Video and sound output and decoders only: the other parts of mpv
+            // write addresses, which may hold a password or a token.
+            Some(RawEvent::Log { part, failed, text }) => {
+                if ["vo", "vd", "ao", "ad"].iter().any(|p| part.starts_with(p)) {
+                    if failed {
+                        tracing::warn!(part, "mpv: {text}");
+                    } else {
+                        tracing::debug!(part, "mpv: {text}");
+                    }
+                }
+            }
             Some(RawEvent::Property { name, value }) => {
                 if name == "duration" {
                     *lock(&shared.stream_length) = match value {
