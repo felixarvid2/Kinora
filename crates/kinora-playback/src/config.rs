@@ -81,6 +81,20 @@ const ANDROID: &[(&str, &str)] = &[
     ("demuxer-max-back-bytes", "32MiB"),
 ];
 
+/// What mpv's `hwdec` is set to. On Android both names mean the phone's own
+/// decoders. Shown straight from the decoder ("mediacodec"), mpv can end up
+/// holding every picture the decoder has while it waits for the next one: it
+/// then answers nothing any more, and the app with it. The emulator test did
+/// that whenever the surface went away. The copy gives each picture back at
+/// once, so the other is only for those who ask for every decoder.
+pub fn hwdec_option(surface: &VideoSurface, hwdec: HwDecode) -> &'static str {
+    match (surface, hwdec) {
+        (VideoSurface::Attached, HwDecode::AutoSafe) => "mediacodec-copy",
+        (VideoSurface::Attached, HwDecode::Auto) => "mediacodec,mediacodec-copy",
+        _ => hwdec.as_mpv(),
+    }
+}
+
 /// Video outputs to try: mpv's own order without SDL. Names a build lacks
 /// are skipped with a warning.
 pub fn default_video_outputs() -> Option<&'static str> {
@@ -163,7 +177,7 @@ impl PlayerConfig {
             // Stay alive between files instead of quitting.
             ("idle", "yes".into()),
             ("keep-open", "no".into()),
-            ("hwdec", self.hwdec.as_mpv().into()),
+            ("hwdec", hwdec_option(&self.surface, self.hwdec).into()),
             ("volume", self.volume.to_string()),
             ("volume-max", "150".into()),
             ("speed", self.speed.to_string()),
@@ -234,9 +248,6 @@ impl PlayerConfig {
             }
             VideoSurface::Attached => {
                 o.extend(ANDROID.iter().map(|(k, v)| (*k, v.to_string())));
-                if self.hwdec != HwDecode::No {
-                    o.push(("hwdec", "mediacodec,mediacodec-copy".into()));
-                }
             }
             VideoSurface::Headless => {
                 o.extend([("vo", "null".into()), ("osc", "no".into())]);
@@ -318,6 +329,8 @@ mod tests {
             o.iter().rfind(|(k, _)| *k == key).map(|(_, v)| v.clone())
         };
         assert_eq!(last(&c, "vo").as_deref(), Some("null"));
+        assert_eq!(last(&c, "hwdec").as_deref(), Some("mediacodec-copy"));
+        c.hwdec = HwDecode::Auto;
         assert_eq!(
             last(&c, "hwdec").as_deref(),
             Some("mediacodec,mediacodec-copy")

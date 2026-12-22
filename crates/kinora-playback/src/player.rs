@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use kinora_core::settings::HwDecode;
 use libmpv2::{Format, Mpv, SetData};
 
+use crate::config::hwdec_option;
 use crate::error::describe;
 use crate::events::{self, RawEvent, Value};
 use crate::state::{
@@ -171,7 +172,7 @@ impl Player {
             })
             .map_err(|e| PlaybackError::Init(e.to_string()))?;
 
-        tracing::info!(surface = ?config.surface, hwdec = config.hwdec.as_mpv(), "mpv player created");
+        tracing::info!(surface = ?config.surface, hwdec = hwdec_option(&config.surface, config.hwdec), "mpv player created");
         Ok(Self {
             mpv,
             shared,
@@ -434,7 +435,7 @@ impl Player {
     }
 
     pub fn set_hwdec(&self, hwdec: HwDecode) -> PlaybackResult<()> {
-        self.set("hwdec", hwdec.as_mpv())
+        self.set("hwdec", hwdec_option(&self.surface, hwdec))
     }
 
     pub fn set_video_adjustments(&self, a: &VideoAdjustments) -> PlaybackResult<()> {

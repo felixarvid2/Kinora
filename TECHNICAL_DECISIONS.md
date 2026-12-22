@@ -1013,8 +1013,12 @@ keystore. Rust and Kotlin talk through one JSON function in each direction
 
 **Video.** mpv draws into a `SurfaceView` that lies under the page, and the
 Now playing page is see-through while a film shows. The surface comes and goes
-with the app; without it the sound goes on. mpv's `mediacodec` decoders come
-first, then software.
+with the app; without it the sound goes on. mpv decodes with
+`mediacodec-copy`: the phone's own decoders, with each picture copied out. Drawn
+straight from the decoder (`mediacodec`), mpv could hold every picture the
+decoder had while it waited for the next one, and then the app hung; the
+emulator test found that. The setting "Automatic, all decoders" still tries it
+first. Software comes last.
 
 **libmpv and FFmpeg.** libmpv comes ready-made (`dev.jdtech.mpv:libmpv`), with
 a fixed version and checksum. It has no encoders, so screenshots are written by
