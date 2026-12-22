@@ -64,11 +64,11 @@ function screen(name) {
   writeFileSync(file, png);
   return file;
 }
-/** How much of a picture's middle has pixels that fit. */
-function share(file, fits) {
+/** How much of a picture, its middle if nothing else is said, has pixels that fit. */
+function share(file, fits, part = "iw/2:ih/2") {
   const raw = execFileSync(
     "ffmpeg",
-    ["-v", "error", "-i", file, "-vf", "crop=iw/2:ih/2,scale=160:90:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"],
+    ["-v", "error", "-i", file, "-vf", `crop=${part},scale=160:90:flags=neighbor,format=rgb24`, "-f", "rawvideo", "-"],
     { maxBuffer: 1 << 28 },
   );
   let count = 0;
@@ -79,7 +79,7 @@ function share(file, fits) {
  * The strong colours of the test film: Kinora's own page is dark, and
  * Android's messages are pale.
  */
-const filmShare = (file) => share(file, (...p) => Math.max(...p) - Math.min(...p) > 100);
+const filmShare = (file, part) => share(file, (...p) => Math.max(...p) - Math.min(...p) > 100, part);
 /** A PNG has its width and height at the same place always. */
 function isUpright(file) {
   const png = readFileSync(file);
@@ -469,7 +469,10 @@ if (TV) {
     check((await focused())?.startsWith("Subtitles"), "and its button has the focus again", await focused());
     await press("BACK");
     await until("back leaves the film", 10, async () => (await evaluate("location.hash")).includes("/item/"));
-    await until("the film no longer covers the page", 15, () => filmShare(screen("tv-back")) < 0.4);
+    await until("the film no longer covers the page", 15, () =>
+      // Where the menu is: the film's own poster can be in the middle.
+      filmShare(screen("tv-back"), "iw/5:ih/2:0:ih/4") < 0.1,
+    );
     await invoke("player_command", { command: { type: "stop" } });
     await press("BACK");
     await until("back goes to the list, on the film", 10, async () => (await focused())?.includes("Dune Part Two"));
@@ -495,7 +498,10 @@ if (TV) {
     await sleep(1500);
     await walkTo("Play", `(n, e) => /^Play/.test(n) && !!e.closest("main")`);
     await press("DPAD_CENTER");
-    await until("it plays", 30, async () => (await state())?.position > 1);
+    await until("it plays", 30, async () => {
+      const s = await state();
+      return s?.location?.endsWith("/1.mp3") && s.position > 1;
+    });
     screen("tv-music");
     await press("MEDIA_NEXT");
     await until("the next button takes the next song", 15, async () => (await state()).location?.endsWith("/2.mp3"));
