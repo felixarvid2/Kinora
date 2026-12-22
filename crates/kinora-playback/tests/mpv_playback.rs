@@ -682,6 +682,6 @@ fn a_screenshot_can_be_written_without_mpvs_encoder() {
     let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut pixels).unwrap();
     assert_eq!((info.width, info.height), (320, 240));
-    let colours: std::collections::HashSet<_> = pixels.chunks_exact(3).collect();
+    let colours: std::collections::HashSet<_> = pixels.as_chunks::<3>().0.iter().collect();
     assert!(colours.len() > 20, "{} colours", colours.len());
 }

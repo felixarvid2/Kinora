@@ -96,7 +96,7 @@ fn to_rgb(data: &[u8], format: &str, w: usize, h: usize, stride: usize) -> Optio
     Some(
         data.chunks_exact(stride)
             .take(h)
-            .flat_map(|row| row[..w * 4].chunks_exact(4))
+            .flat_map(|row| row[..w * 4].as_chunks::<4>().0)
             .flat_map(|p| [p[2], p[1], p[0]])
             .collect(),
     )
