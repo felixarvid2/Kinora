@@ -199,6 +199,7 @@ pub(crate) fn parse_album_search(v: &Value, cover_base: &str) -> Result<Vec<Cand
                 image_url: Some(cover_thumbnail(cover_base, &id)),
                 subtitle: artist_credit(r),
                 provider_score: r["score"].as_f64().map(|s| s / 100.0),
+                country: None,
                 id,
             })
         })
@@ -224,6 +225,7 @@ pub(crate) fn parse_artist_search(v: &Value) -> Result<Vec<Candidate>> {
                 subtitle: non_empty(a["disambiguation"].as_str())
                     .or_else(|| non_empty(a["country"].as_str())),
                 provider_score: a["score"].as_f64().map(|s| s / 100.0),
+                country: None,
             })
         })
         .collect())

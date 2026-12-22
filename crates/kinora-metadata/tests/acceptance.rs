@@ -20,6 +20,7 @@ use kinora_db::{Database, FileRecord, ItemPlacement};
 use kinora_media::{Identification, identify};
 use kinora_metadata::http::Http;
 use kinora_metadata::tmdb::Tmdb;
+use kinora_metadata::tvmaze::Tvmaze;
 use kinora_metadata::{Matcher, ProviderConfig};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -167,9 +168,10 @@ fn respond(films: &[Film], path: &str, query: &str) -> (u16, Vec<u8>) {
     (404, b"{}".to_vec())
 }
 
-/// A minimal HTTP/1.1 server that answers as the TMDB routes the client
-/// calls.
-async fn serve(films: Arc<Vec<Film>>) -> String {
+/// A minimal HTTP/1.1 server that answers every request with `respond`
+/// (path and query in, status and JSON out).
+async fn serve(respond: impl Fn(&str, &str) -> (u16, Vec<u8>) + Send + Sync + 'static) -> String {
+    let respond = Arc::new(respond);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -177,7 +179,7 @@ async fn serve(films: Arc<Vec<Film>>) -> String {
             let Ok((mut sock, _)) = listener.accept().await else {
                 break;
             };
-            let films = films.clone();
+            let respond = respond.clone();
             tokio::spawn(async move {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 4096];
@@ -200,7 +202,7 @@ async fn serve(films: Arc<Vec<Film>>) -> String {
                     .nth(1)
                     .unwrap_or("/");
                 let (path, query) = target.split_once('?').unwrap_or((target, ""));
-                let (status, body) = respond(&films, path, query);
+                let (status, body) = respond(path, query);
                 let head = format!(
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
@@ -245,7 +247,8 @@ async fn a_folder_of_correctly_named_films_matches_automatically() {
     );
 
     let catalog = Arc::new(films);
-    let base = serve(catalog.clone()).await;
+    let films = catalog.clone();
+    let base = serve(move |path, query| respond(&films, path, query)).await;
 
     let tmp = tempfile::tempdir().unwrap();
     let paths = AppPaths::at(tmp.path());
@@ -334,4 +337,147 @@ async fn a_folder_of_correctly_named_films_matches_automatically() {
             "wrong match for {title} ({year})"
         );
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct Show {
+    id: i64,
+    title: String,
+    year: i32,
+    country: String,
+    file: String,
+}
+
+impl Show {
+    /// The show as TVmaze describes it: the title without a year or country,
+    /// even when several shows share it.
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "name": self.title,
+            "premiered": format!("{}-01-01", self.year),
+            "genres": [],
+            "network": {"name": "Network", "country": {"code": self.country}},
+            "externals": {},
+            "summary": "",
+        })
+    }
+}
+
+/// The TVmaze routes. A search gives every show whose title is the query or
+/// starts with it, in catalogue order: neither year nor country filters, and
+/// a query with a country in it finds nothing unless the title has it too.
+fn respond_tvmaze(shows: &[Show], path: &str, query: &str) -> (u16, Vec<u8>) {
+    if path == "/search/shows" {
+        let params = params(query);
+        let q = search_key(params.get("q").map(String::as_str).unwrap_or(""));
+        let found: Vec<_> = shows
+            .iter()
+            .filter(|s| {
+                let title = search_key(&s.title);
+                title == q || title.starts_with(&format!("{q} "))
+            })
+            .map(|s| serde_json::json!({"score": 1.0, "show": s.json()}))
+            .collect();
+        return (200, serde_json::to_vec(&found).unwrap());
+    }
+    let show = path
+        .strip_prefix("/shows/")
+        .and_then(|id| id.parse::<i64>().ok())
+        .and_then(|id| shows.iter().find(|s| s.id == id));
+    match show {
+        Some(s) => (200, serde_json::to_vec(&s.json()).unwrap()),
+        None => (404, b"{}".to_vec()),
+    }
+}
+
+#[tokio::test]
+async fn a_folder_of_correctly_named_shows_matches_automatically() {
+    let shows: Vec<Show> = serde_json::from_slice(&fixture("acceptance/shows.json")).unwrap();
+    assert!(shows.len() >= 60, "only {} shows", shows.len());
+    let catalog = Arc::new(shows);
+    let shows = catalog.clone();
+    let base = serve(move |path, query| respond_tvmaze(&shows, path, query)).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::at(tmp.path());
+    paths.ensure().unwrap();
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db.create_library("TV", LibraryKind::Tv).await.unwrap().id;
+    let folder = db.add_library_folder(lib, "/tv").await.unwrap().id;
+    let mut expected = Vec::with_capacity(catalog.len());
+    for show in catalog.iter() {
+        let identified = identify(LibraryKind::Tv, Path::new(&show.file), None);
+        let Identification::Episode {
+            show: name,
+            year,
+            season,
+            episode,
+            episode_end,
+            title,
+        } = identified
+        else {
+            panic!("{} is not an episode: {identified:?}", show.file);
+        };
+        let file = db
+            .upsert_file(&FileRecord {
+                library_id: lib,
+                folder_id: Some(folder),
+                path: format!("/tv/{}", show.file),
+                size_bytes: 1,
+                modified_at: 1,
+                kind: "video".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let placement = ItemPlacement::Episode {
+            show: name,
+            show_year: year,
+            season,
+            episode,
+            episode_end,
+            title,
+        };
+        let item = db.place_file(lib, file, &placement).await.unwrap();
+        let parents = db.item_detail(item).await.unwrap().ancestors;
+        expected.push((parents[0].id, show, placement));
+    }
+
+    let config = ProviderConfig {
+        tmdb_api_key: None,
+        language: "en-US".into(),
+        enabled: vec![],
+    };
+    let mut matcher = Matcher::new(db.clone(), paths.clone(), config).unwrap();
+    matcher.http = fast_http(&db);
+    matcher.tvmaze = Tvmaze::new(&base);
+    let report = matcher
+        .match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(report.stopped.is_none(), "{:?}", report.stopped);
+
+    // Every show has its own item with its own id, or none at all.
+    let mut unmatched = Vec::new();
+    let mut wrong = Vec::new();
+    for (item, show, placement) in &expected {
+        let detail = db.item_detail(*item).await.unwrap();
+        let id = detail
+            .external_ids
+            .iter()
+            .find(|x| x.provider == "tvmaze")
+            .map(|x| x.external_id.clone());
+        match id {
+            None => unmatched.push(placement),
+            Some(id) if id != show.id.to_string() => wrong.push((id, show, placement)),
+            Some(_) => {}
+        }
+    }
+    assert!(wrong.is_empty(), "wrong matches: {wrong:#?}");
+    let total = expected.len();
+    let rate = (total - unmatched.len()) as f64 / total as f64;
+    println!("{:.1} % of {total} shows matched", rate * 100.0);
+    assert!(rate >= 0.95, "{:.1} %: {unmatched:#?}", rate * 100.0);
 }

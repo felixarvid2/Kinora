@@ -956,6 +956,7 @@ impl kinora_metadata::ExtraProviders for FakeExtras {
             image_url: None,
             subtitle: None,
             provider_score: None,
+            country: None,
         };
         let out = match title {
             "Heat" => vec![found("2", "Heat Wave", 2001), found("1", "Heat", 1995)],

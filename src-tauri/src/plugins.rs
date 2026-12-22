@@ -633,6 +633,7 @@ impl PluginService {
                     image_url: c.poster_url,
                     subtitle: Some(plugin.manifest().name.clone()),
                     provider_score: None,
+                    country: None,
                 });
             }
         }

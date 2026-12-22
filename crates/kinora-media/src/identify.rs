@@ -230,6 +230,49 @@ fn movie(relative: &Path) -> Identification {
     Identification::Movie { title, year }
 }
 
+/// hunch leaves the country out of a show's name, and what follows a dash:
+/// `The Office (US)` becomes `The Office`, `Star Trek - Voyager` becomes
+/// `Star Trek`. Both are other shows, so they are put back.
+fn whole_show_name(show: String, dirs: &[String], stem: &str) -> String {
+    let after = |name: &str| -> Option<String> {
+        let head = name.get(..show.len())?;
+        let rest = &name[show.len()..];
+        (head.eq_ignore_ascii_case(&show) && rest.starts_with(' ')).then(|| rest.trim().to_string())
+    };
+    let folders: Vec<String> = dirs.iter().map(|d| without_year(d)).collect();
+    // The dash is part of the name only when the show has a folder with the
+    // same name; otherwise `Show - Title - 05` would be ambiguous.
+    for folder in &folders {
+        let Some(rest) = after(folder).filter(|r| r.starts_with("- ")) else {
+            continue;
+        };
+        let first = rest[2..]
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+        let season = matches!(
+            first.trim_end_matches(|c: char| c.is_ascii_digit()),
+            "s" | "season" | "series" | "säsong" | "staffel" | "saison" | "specials" | "complete"
+        );
+        let same = stem
+            .get(..folder.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(folder));
+        if !season && same {
+            return folder.clone();
+        }
+    }
+    // One way of writing it, so `US` and `(US)` are the same show.
+    folders
+        .iter()
+        .map(String::as_str)
+        .chain([stem])
+        .filter_map(after)
+        .find_map(|rest| kinora_core::country::country(rest.split_whitespace().next()?))
+        .filter(|_| show.chars().any(char::is_lowercase))
+        .map_or(show.clone(), |(name, _)| format!("{show} ({name})"))
+}
+
 fn episode(relative: &Path) -> Option<Identification> {
     let guess = hunch::hunch(capped(&path_str(relative)));
     let episode = guess.episode()?;
@@ -252,6 +295,7 @@ fn episode(relative: &Path) -> Option<Identification> {
         .or_else(|| dirs.first().map(|f| without_year(f)))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| tidy(&file_stem(relative)));
+    let show = whole_show_name(show, &dirs, &tidy(&file_stem(relative)));
     // The show's year is the one in its folder: `1923 (2022)/1923.S01E01E02.mkv` is the
     // 2022 show, while the 1923 in the file name is not a year at all.
     let year = dirs
@@ -558,6 +602,69 @@ mod tests {
                 year: Some(2019),
                 season: 1,
                 episode: 5,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "The Office (US)/Season 02/The Office (US) - S02E03 - The Dundies.mkv",
+                show: "The Office (US)",
+                year: None,
+                season: 2,
+                episode: 3,
+                episode_end: None,
+                title: Some("The Dundies"),
+            },
+            Row {
+                path: "The Office (UK) (2001)/Season 01/The Office - S01E02.mkv",
+                show: "The Office (UK)",
+                year: Some(2001),
+                season: 1,
+                episode: 2,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "TV/Ghosts.US.S01E01.1080p.WEB.mkv",
+                show: "Ghosts (US)",
+                year: None,
+                season: 1,
+                episode: 1,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "The Bridge (SE)/Season 01/The Bridge (SE) - S01E01.mkv",
+                show: "The Bridge (SE)",
+                year: None,
+                season: 1,
+                episode: 1,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "This Is Us/Season 01/This.Is.Us.S01E01.mkv",
+                show: "This Is Us",
+                year: None,
+                season: 1,
+                episode: 1,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "Star Trek - Voyager/Season 01/Star Trek - Voyager - S01E01.mkv",
+                show: "Star Trek - Voyager",
+                year: None,
+                season: 1,
+                episode: 1,
+                episode_end: None,
+                title: None,
+            },
+            Row {
+                path: "Show/Show - Season 1/Show - Season 1 - S01E04.mkv",
+                show: "Show",
+                year: None,
+                season: 1,
+                episode: 4,
                 episode_end: None,
                 title: None,
             },

@@ -685,7 +685,9 @@ pub(crate) struct ItemKey<'a> {
 
 /// Find an item by its natural key, or create it. Numbered children (seasons,
 /// episodes) match on number; others match on title (case-insensitive) and,
-/// for movies, year.
+/// for movies, year. A show also matches when one side has no year or they
+/// are a year apart (a pilot, or a provider that counts differently), but
+/// `Battlestar Galactica` from 1978 and from 2004 are two shows.
 pub(crate) async fn find_or_create(
     conn: &mut SqliteConnection,
     library_id: i64,
@@ -725,6 +727,22 @@ pub(crate) async fn find_or_create(
                    (title = ?2 COLLATE NOCASE AND COALESCE(year, -1) = COALESCE(?3, -1))
                    OR EXISTS (SELECT 1 FROM item_aliases a WHERE a.item_id = i.id AND a.alias = ?2
                               AND COALESCE(a.year, -1) = COALESCE(?3, -1)))
+                 LIMIT 1",
+            )
+            .bind(library_id)
+            .bind(k.title)
+            .bind(k.year)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+        "show" => {
+            sqlx::query_scalar(
+                "SELECT i.id FROM media_items i
+                 LEFT JOIN item_aliases a ON a.item_id = i.id AND a.alias = ?2
+                 WHERE i.library_id = ?1 AND i.kind = 'show'
+                   AND (i.title = ?2 COLLATE NOCASE OR a.alias IS NOT NULL)
+                   AND (?3 IS NULL OR i.year IS NULL OR ABS(i.year - ?3) <= 1 OR a.year = ?3)
+                 ORDER BY i.year IS ?3 OR a.year IS ?3 DESC, i.title = ?2 COLLATE NOCASE DESC, i.id
                  LIMIT 1",
             )
             .bind(library_id)

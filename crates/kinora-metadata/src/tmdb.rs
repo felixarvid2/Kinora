@@ -276,6 +276,7 @@ pub(crate) fn parse_search(v: &Value, kind: LookupKind, img: &str) -> Result<Vec
                 subtitle: None,
                 // TMDB orders by relevance and popularity; keep that order.
                 provider_score: Some(1.0 - i as f64 / n),
+                country: non_empty(r["origin_country"][0].as_str()),
             })
         })
         .collect())

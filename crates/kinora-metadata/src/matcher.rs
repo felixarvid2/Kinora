@@ -12,12 +12,13 @@ use serde::Serialize;
 
 use crate::http::Http;
 use crate::musicbrainz::MusicBrainz;
-use crate::normalize::{ACCEPT, score, title_similarity};
+use crate::normalize::{ACCEPT, score, score_show, title_similarity};
 use crate::tmdb::Tmdb;
 use crate::tvmaze::Tvmaze;
 use crate::{
     Candidate, Details, ImageCandidate, LookupKind, MetadataError, ProviderConfig, Result, artwork,
 };
+use kinora_core::country::split_country;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -87,6 +88,18 @@ pub struct Matcher {
     pub extras: Option<Arc<dyn ExtraProviders>>,
 }
 
+/// How well a candidate fits what was asked for; see [`ACCEPT`].
+fn candidate_score(title: &str, year: Option<i64>, artist: Option<&str>, c: &Candidate) -> f64 {
+    let mut s = match c.kind {
+        LookupKind::Show => score_show(title, year, &c.title, c.year, c.country.as_deref()),
+        _ => score(title, year, &c.title, c.year),
+    };
+    if let (Some(a), Some(credit)) = (artist, c.subtitle.as_deref()) {
+        s *= title_similarity(a, credit).max(0.3);
+    }
+    s
+}
+
 impl Matcher {
     pub fn new(db: Database, paths: AppPaths, config: ProviderConfig) -> Result<Self> {
         let http = Http::new(Some(db.clone()))?;
@@ -135,11 +148,9 @@ impl Matcher {
             return Ok(None);
         };
         let mut found = extras.search(kind, &t.title, t.year).await;
-        found.retain(|c| score(&t.title, t.year, &c.title, c.year) >= ACCEPT);
-        found.sort_by(|a, b| {
-            score(&t.title, t.year, &b.title, b.year)
-                .total_cmp(&score(&t.title, t.year, &a.title, a.year))
-        });
+        let rank = |c: &Candidate| candidate_score(&t.title, t.year, None, c);
+        found.retain(|c| rank(c) >= ACCEPT);
+        found.sort_by(|a, b| rank(b).total_cmp(&rank(a)));
         let Some(best) = found.into_iter().next() else {
             return Ok(None);
         };
@@ -212,13 +223,26 @@ impl Matcher {
             }
             _ => self.musicbrainz.search_artists(&self.http, query).await?,
         };
-        let rank = |c: &Candidate| {
-            let mut s = score(query, year, &c.title, c.year);
-            if let (Some(a), Some(credit)) = (artist, c.subtitle.as_deref()) {
-                s *= title_similarity(a, credit).max(0.3);
+        let rank = |c: &Candidate| candidate_score(query, year, artist, c);
+        // The provider may know `The Office (US)` only as `The Office`.
+        if kind == LookupKind::Show
+            && !found.iter().any(|c| rank(c) >= ACCEPT)
+            && let Some((bare, _)) = split_country(query)
+        {
+            let more = match provider {
+                "tmdb" => {
+                    self.tmdb_ref()?
+                        .search(&self.http, kind, bare, year)
+                        .await?
+                }
+                _ => self.tvmaze.search_shows(&self.http, bare).await?,
+            };
+            for c in more {
+                if !found.iter().any(|f| f.id == c.id) {
+                    found.push(c);
+                }
             }
-            s
-        };
+        }
         found.sort_by(|a, b| {
             rank(b).total_cmp(&rank(a)).then(
                 b.provider_score
@@ -320,13 +344,10 @@ impl Matcher {
             None
         };
         let candidates = self.search(kind, &t.title, t.year, artist).await?;
-        let best = candidates.into_iter().next().filter(|c| {
-            let mut s = score(&t.title, t.year, &c.title, c.year);
-            if let (Some(a), Some(credit)) = (artist, c.subtitle.as_deref()) {
-                s *= title_similarity(a, credit).max(0.3);
-            }
-            s >= ACCEPT
-        });
+        let best = candidates
+            .into_iter()
+            .next()
+            .filter(|c| candidate_score(&t.title, t.year, artist, c) >= ACCEPT);
         let details = match &best {
             Some(best) => self.details(&best.provider, kind, &best.id).await?,
             None => None,

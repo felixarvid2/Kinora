@@ -160,6 +160,8 @@ pub(crate) fn parse_search(v: &Value) -> Result<Vec<Candidate>> {
                 subtitle: non_empty(s["network"]["name"].as_str())
                     .or_else(|| non_empty(s["webChannel"]["name"].as_str())),
                 provider_score: r["score"].as_f64(),
+                country: non_empty(s["network"]["country"]["code"].as_str())
+                    .or_else(|| non_empty(s["webChannel"]["country"]["code"].as_str())),
             })
         })
         .collect())

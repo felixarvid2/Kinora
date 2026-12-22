@@ -551,6 +551,8 @@ export interface Candidate {
   /** Artist credit for albums, disambiguation for artists. */
   subtitle: string | null;
   providerScore: number | null;
+  /** Where a show is from (`US`), when the provider says. */
+  country?: string;
 }
 
 export type MatchOutcome =

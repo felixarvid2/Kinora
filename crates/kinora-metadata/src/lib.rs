@@ -94,6 +94,10 @@ pub struct Candidate {
     pub subtitle: Option<String>,
     /// The provider's own relevance (0–1 where known), used to break ties.
     pub provider_score: Option<f64>,
+    /// Where a show is from (ISO 3166, `US`), to tell `The Office (US)` and
+    /// `(UK)` apart: providers give both the same title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
 }
 
 /// An image a provider offers for an item, for the artwork picker.

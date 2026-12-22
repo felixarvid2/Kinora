@@ -558,3 +558,62 @@ async fn a_page_after_an_item_continues_in_the_same_order() {
         .unwrap();
     assert!(gone.is_empty(), "a page after a gone item is empty");
 }
+
+#[tokio::test]
+async fn shows_with_one_title_and_different_years_stay_apart() {
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db.create_library("TV", LibraryKind::Tv).await.unwrap().id;
+    let folder = db.add_library_folder(lib, "/tv").await.unwrap().id;
+    let mut n = 0;
+    let mut show_of = async |year: Option<i32>, episode: i32| {
+        n += 1;
+        let file = db
+            .upsert_file(&FileRecord {
+                library_id: lib,
+                folder_id: Some(folder),
+                path: format!("/tv/{n}.mkv"),
+                size_bytes: 1,
+                modified_at: 1,
+                kind: "video".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let placement = ItemPlacement::Episode {
+            show: "Battlestar Galactica".into(),
+            show_year: year,
+            season: 1,
+            episode,
+            episode_end: None,
+            title: None,
+        };
+        let id = db.place_file(lib, file, &placement).await.unwrap();
+        db.item_detail(id).await.unwrap().ancestors[0].id
+    };
+    let old = show_of(Some(1978), 1).await;
+    let new = show_of(Some(2004), 1).await;
+    assert_ne!(old, new, "the remake is its own show");
+    assert_eq!(show_of(Some(2004), 2).await, new);
+    assert_eq!(show_of(Some(1978), 2).await, old);
+    // A file that does not say goes with one of them, not to a third.
+    let unknown = show_of(None, 3).await;
+    assert!(unknown == old || unknown == new);
+
+    // The provider counts the pilot: the show is from 2003 there. New files
+    // named 2004 still find it, also after a rename.
+    for (title, year) in [("Battlestar Galactica", 2003), ("BSG", 2001)] {
+        db.apply_metadata(
+            new,
+            &kinora_db::ItemMetadata {
+                title: Some(title.into()),
+                year: Some(year),
+                ..Default::default()
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(show_of(Some(2004), 4).await, new, "{title} {year}");
+    }
+    assert_eq!(show_of(Some(1978), 4).await, old);
+}

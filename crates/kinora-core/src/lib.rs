@@ -3,6 +3,7 @@
 //! This crate deliberately has no async runtime, database or UI dependency so
 //! that it can be used by the desktop app, the headless server and tests alike.
 
+pub mod country;
 pub mod error;
 pub mod logging;
 pub mod m3u;
