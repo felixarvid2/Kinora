@@ -270,7 +270,7 @@ impl DownloadService {
                 d.title
             )));
         }
-        let file = paths.root().join(&d.path).canonicalize().map_err(|_| {
+        let file = kinora_core::paths::canonical(&paths.root().join(&d.path)).map_err(|_| {
             CommandError::NotFound(format!("the downloaded copy of {} is missing", d.title))
         })?;
         let location = file.display().to_string();

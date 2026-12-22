@@ -11,6 +11,32 @@ use crate::{Error, Result};
 /// Environment variable that overrides the data directory.
 pub const DATA_DIR_ENV: &str = "KINORA_DATA_DIR";
 
+/// The absolute path of an existing file or folder, links resolved, in the one
+/// form that Kinora stores and compares.
+///
+/// On Windows `canonicalize` answers `\\?\C:\Films`, which is the same file as
+/// `C:\Films` but another text; without the prefix a file has one spelling
+/// wherever it is opened from.
+pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let full = path.canonicalize()?;
+    Ok(match full.to_str().and_then(without_verbatim_prefix) {
+        Some(plain) => plain.into(),
+        None => full,
+    })
+}
+
+/// `\\?\C:\Films` → `C:\Films`, `\\?\UNC\nas\films` → `\\nas\films`; `None`
+/// for a path without the prefix, or with one that has no plain form.
+fn without_verbatim_prefix(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    let drive = rest.as_bytes();
+    (drive.len() > 2 && drive[0].is_ascii_alphabetic() && drive[1] == b':' && drive[2] == b'\\')
+        .then(|| rest.to_string())
+}
+
 /// Resolved application directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppPaths {
@@ -116,6 +142,32 @@ impl AppPaths {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verbatim_windows_paths_get_their_plain_form() {
+        for (path, plain) in [
+            (r"\\?\C:\Films\Åsa.mkv", Some(r"C:\Films\Åsa.mkv")),
+            (r"\\?\D:\", Some(r"D:\")),
+            (r"\\?\UNC\nas\films\a.mkv", Some(r"\\nas\films\a.mkv")),
+            (r"\\?\Volume{4c1b02c1}\a.mkv", None),
+            (r"C:\Films", None),
+            ("/home/me/Films", None),
+        ] {
+            assert_eq!(without_verbatim_prefix(path).as_deref(), plain, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_canonical_path_has_no_prefix_and_names_the_same_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a.mkv"), b"x").unwrap();
+        let path = canonical(&tmp.path().join(".").join("a.mkv")).unwrap();
+        assert!(!path.to_str().unwrap().starts_with(r"\\?\"), "{path:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
+        // A file found below a canonical folder is spelled the same way.
+        assert_eq!(canonical(tmp.path()).unwrap().join("a.mkv"), path);
+        assert!(canonical(&tmp.path().join("missing")).is_err());
+    }
 
     #[test]
     fn ensure_creates_tree() {

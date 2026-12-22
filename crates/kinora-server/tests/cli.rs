@@ -323,7 +323,10 @@ async fn the_list_commands_speak_json_for_scripts() {
     assert_eq!(film_library["name"], "Films");
     assert_eq!(film_library["kind"], "movies");
     assert_eq!(film_library["scannable"], true, "{film_library}");
-    let full = films.canonicalize().unwrap().to_string_lossy().into_owned();
+    let full = kinora_core::paths::canonical(&films)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(
         film_library["folders"],
         serde_json::json!([full]),

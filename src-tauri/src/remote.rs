@@ -579,7 +579,7 @@ impl RemoteService {
         paths: &AppPaths,
         location: &str,
     ) -> Option<(RemoteServer, i64)> {
-        let root = paths.root().canonicalize().ok()?;
+        let root = kinora_core::paths::canonical(paths.root()).ok()?;
         let relative = Path::new(location).strip_prefix(&root).ok()?;
         let relative = relative.to_str()?.replace('\\', "/");
         if !relative.starts_with("downloads/") {

@@ -36,7 +36,11 @@ pub async fn add_library(
         if !p.is_absolute() || !p.is_dir() {
             anyhow::bail!("{f} is not a folder (give its full path)");
         }
-        canonical.push(p.canonicalize()?.to_string_lossy().into_owned());
+        canonical.push(
+            kinora_core::paths::canonical(p)?
+                .to_string_lossy()
+                .into_owned(),
+        );
     }
     let library = db.create_library(name, kind).await?;
     for f in &canonical {

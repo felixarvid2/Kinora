@@ -68,10 +68,10 @@ pub async fn add_library_folder(
             return Err(CommandError::Invalid(format!("{path} is not a folder")));
         }
         // Store the canonical path so the same folder is never added twice under different spellings.
-        dunce_like(
-            p.canonicalize()
-                .map_err(|e| CommandError::Invalid(format!("{path}: {e}")))?,
-        )
+        kinora_core::paths::canonical(p)
+            .map_err(|e| CommandError::Invalid(format!("{path}: {e}")))?
+            .to_string_lossy()
+            .into_owned()
     };
     let folder = state.db.add_library_folder(library_id, &canonical).await?;
     let _ = app.emit(CHANGED_EVENT, library_id);
@@ -87,16 +87,6 @@ fn remove_mirror(state: &AppState, folder_id: i64) {
         && let Err(e) = std::fs::remove_dir_all(&dir)
     {
         tracing::warn!(folder = %dir.display(), error = %e, "could not delete a network mirror");
-    }
-}
-
-/// `canonicalize` on Windows returns `\\?\C:\...`; strip the verbatim prefix
-/// for plain drive paths so stored paths stay readable and match what users type.
-fn dunce_like(p: std::path::PathBuf) -> String {
-    let s = p.to_string_lossy().into_owned();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => rest.to_string(),
-        _ => s,
     }
 }
 

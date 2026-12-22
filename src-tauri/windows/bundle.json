@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "resources": {
+      "windows/bin/libmpv-2.dll": "libmpv-2.dll",
+      "windows/bin/vulkan-1.dll": "vulkan-1.dll",
+      "windows/bin/ffmpeg.exe": "ffmpeg.exe",
+      "windows/bin/ffprobe.exe": "ffprobe.exe",
+      "windows/bin/licenses/*": "licenses/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "Swedish"]
+      }
+    }
+  }
+}

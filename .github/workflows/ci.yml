@@ -11,6 +11,10 @@ name: ci
 # The linux-package job builds the desktop app as a .deb, installs it with
 # apt, starts it once under a virtual display and keeps the package.
 
+# The windows-package job builds the installer for Windows with libmpv and
+# FFmpeg in it and keeps it as an artifact; windows-app installs it on a clean
+# machine, plays a generated film in it and removes it again.
+
 # Every push runs it: the repository has no `main` branch, and its default
 # branch is a working branch. Not on pull_request: GitHub cannot start this
 # workflow for a pull request in this SHA-256 repository (the run fails before
@@ -204,3 +208,91 @@ jobs:
           name: kinora-linux-amd64-deb
           path: target/release/bundle/deb/*.deb
           retention-days: 14
+
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out (SHA-256 repository)
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: src-tauri/windows/downloads
+          key: windows-dependencies-${{ hashFiles('scripts/windows-dependencies.sh') }}
+      - name: libmpv, FFmpeg and the Vulkan loader
+        shell: bash
+        run: |
+          scripts/windows-dependencies.sh
+          echo "RUSTFLAGS=-L native=$(cygpath -w "$PWD/src-tauri/windows/lib")" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npx tauri build --bundles nsis --config src-tauri/windows/bundle.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinora-windows-x64-setup
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Playback tests with the libmpv of the package
+        shell: bash
+        run: PATH="$PWD/src-tauri/windows/bin:$PATH" cargo test -p kinora-playback
+
+  # On a machine that did not build it, so that a missing file shows.
+  windows-app:
+    needs: windows-package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out (SHA-256 repository)
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: kinora-windows-x64-setup
+          path: setup
+      - name: Install without questions
+        shell: pwsh
+        run: |
+          $setup = Get-Item setup/*-setup.exe
+          "$($setup.Name): $([math]::Round($setup.Length / 1MB)) MB"
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer answered $($p.ExitCode)" }
+          Get-ChildItem -Recurse "$env:LOCALAPPDATA/Kinora" | Format-Table Length, FullName
+      - name: Use the installed app
+        shell: bash
+        run: node scripts/windows-app-test.mjs "$LOCALAPPDATA/Kinora" screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-app-screenshots
+          path: screenshots
+          retention-days: 14
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          Start-Process "$env:LOCALAPPDATA/Kinora/uninstall.exe" -ArgumentList '/S' -Wait
+          # The uninstaller goes on in a copy of itself.
+          foreach ($i in 1..30) {
+            if (-not (Test-Path "$env:LOCALAPPDATA/Kinora/kinora.exe")) { break }
+            Start-Sleep 1
+          }
+          $left = Get-ChildItem -Recurse -File "$env:LOCALAPPDATA/Kinora" -ErrorAction SilentlyContinue
+          if ($left) { $left | Format-Table FullName; throw 'files were left behind' }

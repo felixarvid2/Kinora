@@ -10,3 +10,6 @@ src-tauri/gen/schemas/
 *.tsbuildinfo
 plugins/*/plugin.wasm
 __pycache__/
+src-tauri/windows/bin/
+src-tauri/windows/lib/
+src-tauri/windows/downloads/

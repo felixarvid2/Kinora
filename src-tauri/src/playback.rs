@@ -420,7 +420,7 @@ fn canonical_location(location: &str) -> CommandResult<String> {
         return Ok(location.to_string());
     }
     let path = std::path::Path::new(location);
-    let canonical = std::fs::canonicalize(path)
+    let canonical = kinora_core::paths::canonical(path)
         .map_err(|e| CommandError::Invalid(format!("cannot open {location}: {e}")))?;
     if !canonical.is_file() {
         return Err(CommandError::Invalid(format!("{location} is not a file")));
@@ -739,7 +739,10 @@ mod tests {
         let rel = format!("{}/./a.mkv", dir.path().display());
         assert_eq!(
             canonical_location(&rel).unwrap(),
-            std::fs::canonicalize(&f).unwrap().display().to_string()
+            kinora_core::paths::canonical(&f)
+                .unwrap()
+                .display()
+                .to_string()
         );
         assert_eq!(
             canonical_location(" https://x/y.m3u8 ").unwrap(),
