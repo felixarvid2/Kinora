@@ -52,16 +52,22 @@ function screen(name) {
   writeFileSync(file, png);
   return file;
 }
-/** How many different colours the middle of a picture has; a page has few. */
-function colours(file) {
+/**
+ * How much of a picture's middle has the strong colours of the test film.
+ * Kinora's own page is dark, and Android's messages are pale.
+ */
+function filmShare(file) {
   const raw = execFileSync(
     "ffmpeg",
-    ["-v", "error", "-i", file, "-vf", "crop=iw/2:ih/3:iw/4:0,scale=160:90:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"],
+    ["-v", "error", "-i", file, "-vf", "crop=iw/2:ih/2,scale=160:90:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"],
     { maxBuffer: 1 << 28 },
   );
-  const seen = new Set();
-  for (let i = 0; i < raw.length; i += 3) seen.add(((raw[i] >> 4) << 8) | ((raw[i + 1] >> 4) << 4) | (raw[i + 2] >> 4));
-  return seen.size;
+  let strong = 0;
+  for (let i = 0; i < raw.length; i += 3) {
+    const p = [raw[i], raw[i + 1], raw[i + 2]];
+    if (Math.max(...p) - Math.min(...p) > 100) strong++;
+  }
+  return strong / (raw.length / 3);
 }
 
 // --- The debugger of the app's page.
@@ -187,6 +193,8 @@ for (const n of [1, 2]) {
 console.log(`Android ${shell("getprop ro.build.version.release")} (API ${shell("getprop ro.build.version.sdk")}), ${shell("getprop ro.product.cpu.abilist")}`);
 quiet(`pm uninstall ${APP}`);
 adb("logcat", "-c");
+// Android explains full screen once, in a window over the film.
+shell("settings put secure immersive_mode_confirmations confirmed");
 adb("install", "-g", apk);
 adb("push", films, `${SD}/Movies/`);
 adb("push", join(media, "Music/Kinora"), `${SD}/Music/`);
@@ -246,7 +254,7 @@ await part("Libraries", async () => {
   dune = items.find((i) => i.title === "Dune Part Two");
   check(dune?.year === 2024 && Math.abs(dune.runtimeMs - 120_000) < 500, "the name and length are right", items);
   const music = await invoke("create_library", { name: "Musik", kind: "music" });
-  await invoke("add_library_folder", { libraryId: music.id, path: `${SD}/Music/Kinora` });
+  await invoke("add_library_folder", { libraryId: music.id, path: `${SD}/Music` });
   await until("the album is there with its cover", 60, async () => (await invoke("list_items", { query: { kinds: ["album"] } })).some((a) => a.title === "Test Album" && a.poster));
   await go("/movies");
   await until("the page shows both films with their pictures", 30, () =>
@@ -258,14 +266,29 @@ await part("Libraries", async () => {
   await until("a film added later appears by itself", 60, async () => (await invoke("list_items", { query: { libraryId: movies.id } })).length === 3);
 });
 
-/** The film is on the screen: many colours, and other ones a moment later. */
+/** The film is on the screen, and not only in mpv. */
 async function filmShows(name) {
-  await until("the film is on the screen", 25, async () => {
-    const n = colours(screen(name));
-    if (n < 40) throw new Error(`${n} colours`);
-    console.log(`     (${n} colours)`);
-    return true;
-  });
+  try {
+    await until("the film is on the screen", 20, async () => {
+      const share = filmShare(screen(name));
+      if (share < 0.5) throw new Error(`the film's colours have ${Math.round(share * 100)} % of the middle`);
+      return true;
+    });
+  } catch (e) {
+    // What covers it?
+    writeFileSync(join(shots, `${name}-layers.txt`), quiet("dumpsys SurfaceFlinger"));
+    const page = await evaluate(`JSON.stringify([...document.querySelectorAll("html, body, body *")].slice(0, 40)
+      .map((e) => [e.tagName, e.className?.toString().slice(0, 60), getComputedStyle(e).backgroundColor, getComputedStyle(e).colorScheme])
+      .filter((x) => !x[2].endsWith(", 0)") || x[0] === "HTML"))`);
+    console.log(`     opaque on the page: ${page}`);
+    for (const [what, css] of [["light", "html{color-scheme:light!important}"], ["empty", "body{display:none!important}"], ["both", "html{color-scheme:light!important}body{display:none!important}"]]) {
+      await evaluate(`(() => { const s = document.createElement("style"); s.id = "probe"; s.textContent = ${JSON.stringify(css)}; document.head.append(s); })()`);
+      await sleep(1200);
+      console.log(`     with ${what}: ${Math.round(filmShare(screen(`${name}-${what}`)) * 100)} %`);
+      await evaluate(`document.getElementById("probe").remove()`);
+    }
+    throw e;
+  }
 }
 
 await part("A film", async () => {
@@ -313,7 +336,7 @@ await part("A screenshot", async () => {
   const saved = await invoke("player_screenshot", { withSubtitles: true });
   check(saved.startsWith("Pictures/Kinora/"), "it goes to the phone's pictures", saved);
   adb("pull", `${SD}/${saved}`, join(shots, "from-kinora.png"));
-  check(colours(join(shots, "from-kinora.png")) > 40, "it shows the film");
+  check(filmShare(join(shots, "from-kinora.png")) > 0.5, "it shows the film");
 });
 
 await part("Buttons outside the app", async () => {
