@@ -32,6 +32,8 @@ jobs:
     name: use (Android API ${{ matrix.api }}, ${{ matrix.abi }}, ${{ matrix.device }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/avd
     steps:
       - name: Check out (SHA-256 repository)
         run: |
@@ -57,8 +59,9 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           yes | "$sdk/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null || true
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd -n kinora -k "$IMAGE" -d ${{ matrix.device }}
-          printf 'hw.ramSize=4096\nhw.cpu.ncore=4\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> ~/.android/avd/kinora.avd/config.ini
+          printf 'hw.ramSize=4096\nhw.cpu.ncore=4\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/kinora.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd kinora -no-window -no-audio -no-boot-anim \
             -gpu swiftshader_indirect -no-snapshot -no-metrics > emulator.log 2>&1 &
           sudo apt-get update -q && sudo apt-get install -qy ffmpeg > /dev/null
