@@ -2,7 +2,7 @@
 
 # Kinora
 
-**A local-first media center for your computer and your Android phone.**
+**A local-first media center for your computer, your Android phone and your TV.**
 Play almost any file, turn your folders into a movie, TV and music library, and stream it to your
 other devices. No account, no subscription, no cloud.
 
@@ -16,7 +16,7 @@ other devices. No account, no subscription, no cloud.
 > [!NOTE]
 > **Early development.** Kinora is developed and most thoroughly tested on Linux. The Windows
 > installer is installed and used by a test in CI, but has not been tried on ordinary computers yet.
-> The Android app is new: its test in emulated phones and a tablet has not passed yet.
+> The Android app is new: it is tested in emulated phones, a tablet and TVs, not yet on real ones.
 > On macOS only the tests run, not the app. Nothing below is listed as
 > working unless a test or a run of the real app showed it working:
 > [docs/FEATURES.md](docs/FEATURES.md) lists every feature and how it was checked.
@@ -31,7 +31,7 @@ other devices. No account, no subscription, no cloud.
 | 🌐 **Network shares** | Browse and play SMB, WebDAV and DLNA without mounting anything, or make a share a library. Passwords stay in the system keychain. |
 | 🖥️ **Media server** | `kinora-server` serves your library to other computers on your home network, with accounts, transcoding and offline downloads. Runs on a Raspberry Pi. |
 | 🧩 **Plugins** | Sandboxed WebAssembly plugins for metadata, subtitles and item actions. They get no file access, and network access only to the hosts you allow. |
-| 📱 **Android** | The whole app on phones and tablets: your files, shares and servers, a film screen for touch, and music with the screen off. |
+| 📱 **Android and Android TV** | The whole app on phones, tablets and TVs: your files, shares and servers, a film screen for touch, music with the screen off, and everything with the remote control on a TV. |
 | 🇸🇪 **English and Swedish** | Choose the language under Settings → Interface. |
 
 ### Known limitations
@@ -40,7 +40,7 @@ other devices. No account, no subscription, no cloud.
   experimental and only tested on Linux with X11.
 - **There are no automatic updates yet,** and the Windows installer is not signed, so Windows warns
   before it runs.
-- **The Android app has only been run in emulators,** not yet on a real phone.
+- **The Android app has only been run in emulators,** not yet on a real phone or TV.
 - **Movies need a TMDB API key** (free, under Settings → Metadata). TV and music need no key.
 - Network shares are tested against Samba, WsgiDAV and minidlna on Linux, **not yet against a
   Windows share or a NAS**.
@@ -55,10 +55,11 @@ From the [latest release](https://github.com/felixarvid2/Kinora/releases):
 
 | System | File | |
 | --- | --- | --- |
-| Android 8+ | `…-android-arm64.apk` | Open it on the phone and allow the browser to install it. |
+| Android 8+ | `…_android-arm64.apk` | Open it on the phone and allow the browser to install it. |
+| Android TV, 32-bit | `…_android-arm32.apk` | For TVs and boxes that refuse the file above: [how to install it](docs/USER_GUIDE.md#on-a-tv). |
 | Windows (64-bit) | `…_x64-setup.exe` | Run it. Everything it needs is inside. |
 | Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_0.1.0_amd64.deb` |
-| Raspberry Pi (64-bit) | `kinora-server-…-arm64` | The media server: [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). |
+| Raspberry Pi (64-bit) | `kinora-server_…_linux-arm64` | The media server: [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). |
 
 CI also builds them on every push (**Actions → the latest green `ci` run → Artifacts**; the Android
 ones there are unsigned).

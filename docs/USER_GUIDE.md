@@ -25,14 +25,15 @@ rights. Windows warns that the publisher is unknown, because the program is
 not signed: choose **More info → Run anyway**. Remove it like any other app,
 under Settings → Apps in Windows. There is no automatic update yet.
 
-**Android 8 or later (phones and tablets):** an app as an `.apk` file, with
+**Android 8 or later (phones, tablets and TVs):** an app as an `.apk` file, with
 libmpv and ffmpeg inside. Open the
 [releases](https://github.com/felixarvid2/Kinora/releases) on the phone and
 download the file that ends in `arm64.apk` (`x86_64.apk` is for Chromebooks and
 emulators with an Intel or AMD processor). Android asks whether the browser may
 install apps, because this one does not come from a store. Install a new version
 over the old one, and the library stays; there is no automatic update yet. What
-is different on a phone is under [Kinora on Android](#kinora-on-android).
+is different on a phone is under [Kinora on Android](#kinora-on-android), and
+how to install it on a TV under [On a TV](#on-a-tv).
 
 **Ubuntu 24.04 and other Debian-based systems:** a `.deb` package. Build it
 from the source folder, then install it with apt, which also installs libmpv
@@ -132,8 +133,23 @@ used ones, and **More** to the others.
 
 Shortcuts, the choice of video window and *always on top* are for computers
 only, and there is no picture in picture. ffmpeg on the phone cannot read AV1,
-so such films play but get no thumbnail. The app is not made for a TV with a
-remote control.
+so such films play but get no thumbnail.
+
+### On a TV
+
+On Android TV and Google TV the same app is used with the remote control.
+
+- **Installing:** put the file that ends in `arm64.apk` on the TV, for example
+  with a USB stick, and open it with a file manager there. If Android says that
+  the app does not work on the TV, take the one that ends in `arm32.apk`: many
+  TVs and boxes run a 32-bit Android.
+- **Moving about:** the arrows move the orange frame, OK chooses, and Back goes
+  back. Left from the page leads to the menu.
+- **Watching:** left and right skip 10 seconds, OK pauses, and up or down leads
+  to the buttons, such as subtitles. The remote's own play, pause, forward and
+  rewind buttons work too.
+- **Your files:** when Kinora asks for access to all files, Android may show a
+  list of apps: turn on the switch for Kinora, then press Back.
 
 ## Building a library
 

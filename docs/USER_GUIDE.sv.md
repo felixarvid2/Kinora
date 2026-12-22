@@ -26,7 +26,7 @@ programmet inte är signerat: välj **Mer information → Kör ändå**. Du tar 
 Kinora som andra program, under Inställningar → Appar i Windows. Det finns
 ingen automatisk uppdatering än.
 
-**Android 8 eller senare (telefoner och surfplattor):** en app som en
+**Android 8 eller senare (telefoner, surfplattor och tv):** en app som en
 `.apk`-fil, med libmpv och ffmpeg inuti. Öppna
 [utgåvorna](https://github.com/felixarvid2/Kinora/releases) på telefonen och
 ladda ner filen som slutar på `arm64.apk` (`x86_64.apk` är för Chromebook och
@@ -34,7 +34,8 @@ emulatorer med Intel- eller AMD-processor). Android frågar om webbläsaren får
 installera appar, eftersom den här inte kommer från en butik. Installera en ny
 version ovanpå den gamla, så finns biblioteket kvar. Det finns ingen automatisk
 uppdatering än. Vad som är annorlunda på en telefon står under
-[Kinora på Android](#kinora-på-android).
+[Kinora på Android](#kinora-på-android), och hur du installerar den på en tv
+under [På en tv](#på-en-tv).
 
 **Ubuntu 24.04 och andra Debianbaserade system:** ett `.deb`-paket. Bygg det
 från källkodsmappen och installera det sedan med apt, som också installerar
@@ -136,8 +137,23 @@ till de övriga.
 
 Kortkommandon, valet av videofönster och *alltid överst* finns bara på datorer,
 och bild-i-bild saknas. ffmpeg på telefonen kan inte läsa AV1, så sådana filmer
-spelas upp men får ingen miniatyrbild. Appen är inte gjord för en tv med
-fjärrkontroll.
+spelas upp men får ingen miniatyrbild.
+
+### På en tv
+
+På Android TV och Google TV använder du samma app med fjärrkontrollen.
+
+- **Installera:** lägg filen som slutar på `arm64.apk` på tv:n, till exempel med
+  ett usb-minne, och öppna den med en filhanterare där. Säger Android att appen
+  inte fungerar på tv:n tar du den som slutar på `arm32.apk`: många tv-apparater
+  och tv-boxar kör en 32-bitars Android.
+- **Ta dig fram:** pilarna flyttar den orange ramen, OK väljer och Tillbaka går
+  tillbaka. Vänster från sidan leder till menyn.
+- **Titta:** vänster och höger hoppar 10 sekunder, OK pausar, och upp eller ner
+  leder till knapparna, till exempel undertexter. Fjärrkontrollens egna knappar
+  för uppspelning, paus och spolning fungerar också.
+- **Dina filer:** när Kinora ber om åtkomst till alla filer kan Android visa en
+  lista med appar: slå på reglaget för Kinora och tryck sedan Tillbaka.
 
 ## Bygg ett bibliotek
 

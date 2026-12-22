@@ -1044,9 +1044,31 @@ crate has nothing for Android. Android's own backup is off for the app.
 
 **Signing.** Android takes an update only with the same key as before. CI builds
 unsigned packages, tests them with a throwaway key, and never has the real
-one; releases are signed by hand (`scripts/android-sign.sh`).
+one; releases are signed where the key is ([docs/RELEASING.md](docs/RELEASING.md)).
 
-**Tested (written, not passed yet).** `android-app.yml` installs the package in emulators (Android 11 with
-the package for phones, Android 14, and Android 16 on a tablet) and uses it:
-`scripts/android-app-test.mjs`. `src/phone.test.tsx` tests the interface.
-Not tested: a real phone, its hardware decoders, HDR, Bluetooth and calls.
+**Television.** The same package again: it is listed on a TV's home screen, and
+the page is told that it is on one (`window.__KINORA_TV__`). A WebView moves
+the focus badly by itself, so `src/lib/remote.ts` chooses the nearest control in
+the direction of the arrow. Many TV boxes run 32-bit Android on a 64-bit
+processor, which is what the `armeabi-v7a` package is for. Its C code is compiled
+without NEON (`.cargo/config.toml`), as Rust's is: with it, SQLite lost the default
+value of a column in the emulator of Android 16, and no film could be saved. The
+very same test program passed on Android 14 and in QEMU, so the fault is in how
+that emulator translates 32-bit ARM.
+
+**Starting programs.** In the emulator with the package for phones, a new process
+now and then stopped before it became `ffprobe`, and the scan waited for it
+without an end. Why is not known; it has only been seen where ARM code is
+translated. `crates/kinora-media/src/start.rs` ends such a process and starts
+the program again. Android hides an app's processes even from the app itself,
+unless they may be dumped, so the app opens itself while a program starts.
+
+**Tested.** `android-app.yml` installs the packages in emulators and uses them
+(`scripts/android-app-test.mjs`): phones with Android 14, x86_64 and arm64, a
+tablet with Android 16, and TVs by the keys of a remote control alone: Android
+16 with x86_64, Android 14 and 16 with 32-bit ARM. The film has to be on the screen, not only in
+the player: both looked right once while the page covered it. The WebView of the
+emulator with Android 11 is too old for the page, so there it checks that Kinora
+says so, a scan and playback. ARM code is translated in all of these emulators.
+`src/phone.test.tsx` and `src/tv.test.tsx` test the interface. Not tested: a real
+phone or TV, their hardware decoders, HDR, surround sound, Bluetooth and calls.
