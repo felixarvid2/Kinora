@@ -142,7 +142,7 @@ pub async fn probe(path: &Path) -> Result<MediaProbe, ProbeError> {
         // CREATE_NO_WINDOW: no console flashes while scanning.
         cmd.creation_flags(0x0800_0000);
     }
-    let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
+    let output = tokio::time::timeout(PROBE_TIMEOUT, crate::start::output(&mut cmd))
         .await
         .map_err(|_| ProbeError::Timeout)?
         .map_err(ProbeError::Spawn)?;

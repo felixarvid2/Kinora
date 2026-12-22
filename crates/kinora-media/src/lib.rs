@@ -12,10 +12,12 @@
 pub mod identify;
 pub mod nfo;
 pub mod probe;
+mod start;
 pub mod subtitles;
 pub mod thumbnail;
 mod tools;
 
 pub use identify::{Identification, identify};
 pub use probe::{MediaProbe, ProbeError, StreamInfo, StreamKind, probe};
+pub use start::spawn;
 pub use tools::tool_path;

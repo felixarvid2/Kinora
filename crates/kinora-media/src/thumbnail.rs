@@ -43,7 +43,7 @@ pub async fn extract(
     {
         cmd.creation_flags(0x0800_0000);
     }
-    let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
+    let out = tokio::time::timeout(Duration::from_secs(60), crate::start::output(&mut cmd))
         .await
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "ffmpeg timed out"))??;
     if !out.status.success() || !dest.is_file() {

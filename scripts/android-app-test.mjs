@@ -95,7 +95,7 @@ const waiting = new Map();
 async function connect() {
   ws?.close();
   const page = await until("the page answers", 90, async () => {
-    const pid = quiet(`pidof ${APP}`);
+    const pid = appPid();
     if (!pid) throw new Error("the app is not running");
     adb("forward", `tcp:${PORT}`, `localabstract:webview_devtools_remote_${pid}`);
     const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
@@ -200,6 +200,11 @@ async function tapAndroid(what, pattern) {
   });
   shell(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
 }
+/** The app's process. A program it starts has its name too for a moment, so the one whose parent is not the app. */
+function appPid() {
+  const all = quiet("ps -A -o PID,PPID,NAME").split("\n").map((l) => l.trim().split(/\s+/)).filter((l) => l[2] === APP);
+  return all.find(([, parent]) => !all.some(([pid]) => pid === parent))?.[0] ?? "";
+}
 const launch = () => shell(`am start -W -n ${APP}/.MainActivity`);
 const mediaState = () => {
   const dump = shell("dumpsys media_session");
@@ -242,13 +247,13 @@ const DUNE = `${FILMS}/Dune Part Two (2024).mkv`;
 
 /** Where every thread of the app is, when it does not answer. */
 function stacks(name) {
-  const pid = quiet(`pidof ${APP}`);
+  const pid = appPid();
   if (pid) writeFileSync(join(shots, `${name}-stacks.txt`), quiet(`su 0 debuggerd -b ${pid}`));
 }
 /** The app and the programs it has started (ffprobe, ffmpeg), and what they wait for. */
 function processes(name) {
   const all = quiet("su 0 ps -A -o PID,PPID,STAT,ETIME,WCHAN:24,ARGS").split("\n");
-  const app = quiet(`pidof ${APP}`);
+  const app = appPid();
   const own = all.filter((l, i) => i === 0 || l.includes(APP) || /libff(probe|mpeg)/.test(l) || (app && l.trim().split(/\s+/)[1] === app));
   const threads = own
     .slice(1)
@@ -658,12 +663,12 @@ await part("The window made anew", async () => {
   await sleep(5000);
   check((await evaluate("window.__same")) === true, "other colours in Android leave the page alone");
   // Android ends an app nobody sees when it needs the memory. It comes back to its place.
-  const before = quiet(`pidof ${APP}`);
+  const before = appPid();
   shell("input keyevent KEYCODE_HOME");
   await sleep(3000);
   await until("Android ends the app", 30, () => {
     shell(`am kill ${APP}`);
-    return quiet(`pidof ${APP}`) !== before;
+    return appPid() !== before;
   });
   launch();
   await connect();

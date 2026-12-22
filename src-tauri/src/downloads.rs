@@ -477,7 +477,8 @@ impl Job {
         let dir = playlist.rsplit_once('/').map_or("", |(d, _)| d).to_string();
         let stop = format!("/api/transcode/{sid}");
 
-        let mut ffmpeg = tokio::process::Command::new(kinora_media::tool_path("ffmpeg"))
+        let mut ffmpeg = tokio::process::Command::new(kinora_media::tool_path("ffmpeg"));
+        ffmpeg
             .args([
                 "-v", "error", "-y", "-f", "mpegts", "-i", "pipe:0", "-map", "0", "-c", "copy",
             ])
@@ -486,8 +487,8 @@ impl Job {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
+            .kill_on_drop(true);
+        let mut ffmpeg = kinora_media::spawn(&mut ffmpeg)
             .map_err(|e| format!("ffmpeg could not be started: {e}"))?;
         let mut input = ffmpeg.stdin.take().expect("stdin is piped");
 

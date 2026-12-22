@@ -2998,6 +2998,7 @@ version = "0.1.0"
 dependencies = [
  "hunch",
  "kinora-core",
+ "libc",
  "quick-xml",
  "serde",
  "serde_json",
