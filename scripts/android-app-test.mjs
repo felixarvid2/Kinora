@@ -346,9 +346,11 @@ await part("A film", async () => {
   screen("film-only");
   shell(`input tap ${Math.max(wide, high) / 2} ${Math.min(wide, high) / 4}`);
   await until("a touch brings them back", 10, () => evaluate(`!!document.querySelector('[aria-label="Pause"]')`));
-  screen("film-controls");
   await tap("Pause", named("Pause"));
   await until("the film pauses", 10, async () => (await state()).paused);
+  // Only now: a picture takes seconds on a large screen, and the controls of a
+  // film that plays are gone by then.
+  screen("film-controls");
   await tap("the subtitles", named("Subtitles"));
   await until("the subtitles can be chosen", 10, async () => (await text()).includes("Find subtitles"));
   await sleep(500);
