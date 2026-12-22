@@ -32,14 +32,15 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustup target add armv7-linux-androideabi
-          N=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)/toolchains/llvm/prebuilt/linux-x86_64/bin
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null || true
+          N=$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin
           export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$N/armv7a-linux-androideabi26-clang
           export CC_armv7_linux_androideabi=$N/armv7a-linux-androideabi26-clang AR_armv7_linux_androideabi=$N/llvm-ar
           export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS="-C target-feature=+crt-static"
           mkdir probes
           build() {
             CFLAGS_armv7_linux_androideabi="$2" cargo test --release -p kinora-db --lib --no-run \
-              --target armv7-linux-androideabi --message-format=json 2>build.log > build.json || { tail -30 build.log; exit 1; }
+              --target armv7-linux-androideabi --message-format=json 2>build.log > build.json || { jq -r '.message.rendered // empty' build.json | tail -c 3000; tail -5 build.log; exit 1; }
             cp "$(jq -r 'select(.executable != null) | .executable' build.json | tail -1)" "probes/$1"
           }
           build plain ""
