@@ -65,6 +65,12 @@ pub fn run() {
             app.manage(video_area::VideoArea::default());
             app.manage(library::LibraryService::default());
             app.manage(plugins);
+            // Not by Tauri itself (`create` is false in the configuration): it
+            // would do so before all this, and a page on a slow phone then asks
+            // for what is not there yet.
+            for window in app.config().app.windows.clone() {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?.build()?;
+            }
             start_plugins(app.handle().clone());
             start_library(app.handle().clone());
             library::LibraryService::start_network_rescans(app.handle().clone());

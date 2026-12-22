@@ -171,8 +171,8 @@ async function part(name, fn) {
     try {
       screen(`failed-${failures.length}`);
       processes(`failed-${failures.length}`);
+      stacks(`failed-${failures.length}`);
       if (/got no answer/.test(e.message)) {
-        stacks(`failed-${failures.length}`);
         console.log("\nThe app hangs, so the other parts are left out.");
         writeFileSync(join(shots, "logcat.txt"), adb("logcat", "-d"));
         writeFileSync(join(shots, "kinora.log"), quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`));
