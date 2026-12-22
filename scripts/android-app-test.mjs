@@ -28,20 +28,31 @@ function check(ok, what, got) {
   console.log(`  ok: ${what}`);
 }
 async function until(what, seconds, fn) {
-  const end = Date.now() + seconds * 1000;
+  const start = Date.now();
+  const end = start + seconds * 1000;
   let last;
+  const seen = []; // What it was, when it changed, and how long the answers took.
+  const note = (asked) => {
+    const value = `${JSON.stringify(last)}`.slice(0, 200);
+    const took = Date.now() - asked;
+    if (value !== seen.at(-1)?.value || took > 1500) seen.push({ at: asked - start, took, value });
+  };
   while (Date.now() < end) {
+    const asked = Date.now();
     try {
       last = await fn();
+      note(asked);
       if (last) {
         console.log(`  ok: ${what}`);
         return last;
       }
     } catch (e) {
       last = String(e);
+      note(asked);
     }
     await sleep(400);
   }
+  for (const { at, took, value } of seen.slice(0, 40)) console.log(`      at ${at} ms, answered in ${took} ms: ${value}`);
   throw new Error(`not within ${seconds} s: ${what} (last: ${JSON.stringify(last)?.slice(0, 600)})`);
 }
 
@@ -472,7 +483,8 @@ await part("Open with Kinora", async () => {
   await connect();
   await until("and without access to the files", 40, async () => {
     const s = await state();
-    return s?.location?.startsWith("content://") && s.position > 0.5;
+    if (s?.location?.startsWith("content://") && s.position > 0.5) return true;
+    throw new Error(`${s?.location} at ${s?.position}`);
   });
   await until("it is shown with its name", 15, async () => (await evaluate("location.hash")) === "#/player" && /Gr.ns \(2018\)/.test(await evaluate("document.body.textContent")));
   await invoke("player_command", { command: { type: "stop" } });
