@@ -52,23 +52,24 @@ function screen(name) {
   writeFileSync(file, png);
   return file;
 }
-/**
- * How much of a picture's middle has the strong colours of the test film.
- * Kinora's own page is dark, and Android's messages are pale.
- */
-function filmShare(file) {
+/** How much of a picture's middle has pixels that fit. */
+function share(file, fits) {
   const raw = execFileSync(
     "ffmpeg",
     ["-v", "error", "-i", file, "-vf", "crop=iw/2:ih/2,scale=160:90:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"],
     { maxBuffer: 1 << 28 },
   );
-  let strong = 0;
-  for (let i = 0; i < raw.length; i += 3) {
-    const p = [raw[i], raw[i + 1], raw[i + 2]];
-    if (Math.max(...p) - Math.min(...p) > 100) strong++;
-  }
-  return strong / (raw.length / 3);
+  let count = 0;
+  for (let i = 0; i < raw.length; i += 3) if (fits(raw[i], raw[i + 1], raw[i + 2])) count++;
+  return count / (raw.length / 3);
 }
+/**
+ * The strong colours of the test film: Kinora's own page is dark, and
+ * Android's messages are pale.
+ */
+const filmShare = (file) => share(file, (...p) => Math.max(...p) - Math.min(...p) > 100);
+/** Light text on Kinora's dark page. */
+const textShare = (file) => share(file, (...p) => Math.min(...p) > 150);
 
 // --- The debugger of the app's page.
 let ws;
@@ -84,7 +85,10 @@ async function connect() {
     return targets.find((t) => t.type === "page");
   });
   ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = () => no(new Error("no debugger")))));
+  await new Promise((ok, no) => {
+    ws.onopen = ok;
+    ws.onerror = ws.onclose = () => no(new Error("no debugger"));
+  });
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
     waiting.get(m.id)?.(m);
@@ -93,6 +97,7 @@ async function connect() {
 }
 const send = (method, params = {}) =>
   new Promise((ok, no) => {
+    if (ws.readyState !== WebSocket.OPEN) throw new Error("the page is gone");
     const id = ++next;
     const timer = setTimeout(() => no(new Error(`${method} got no answer`)), 40_000);
     waiting.set(id, (m) => {
@@ -218,13 +223,15 @@ function stacks(name) {
 
 await part("It starts", async () => {
   console.log(launch().replace(/^/gm, "    "));
-  await connect();
-  // Before that, the page is an empty one that goes away.
-  await until("Kinora's page is loaded", 60, () => evaluate(`document.readyState === "complete" && !!document.getElementById("root")`));
+  // Before Kinora's page there is an empty one that goes away.
+  await until("Kinora's page is loaded", 90, async () => {
+    if (ws?.readyState !== WebSocket.OPEN) await connect();
+    return evaluate(`document.readyState === "complete" && !!document.getElementById("root")`);
+  });
   const old = await evaluate("Number(/Chrome\\/(\\d+)/.exec(navigator.userAgent)[1])");
   if (old < 111) {
     await until("the page says that the WebView is too old", 30, () => evaluate(`document.getElementById("old-webview")?.innerText.includes(${JSON.stringify(String(old))})`));
-    screen("old-webview");
+    await until("and it can be read on the screen", 30, () => textShare(screen("old-webview")) > 0.005);
     console.log(`\nWebView ${old} is too old for Kinora, and Kinora says so. There is nothing more to try here.`);
     process.exit(0);
   }
