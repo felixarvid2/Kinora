@@ -126,6 +126,9 @@ used ones, and **More** to the others.
 - **From other apps:** choose Kinora under *Open with* for a film or a song in a
   file manager.
 - **Screenshots** are saved among the phone's pictures, in `Pictures/Kinora`.
+- **"Kinora needs a newer Android System WebView":** the part of Android that
+  shows the pages is too old. Update *Android System WebView* and *Chrome* in
+  the Play Store, then open Kinora again.
 
 Shortcuts, the choice of video window and *always on top* are for computers
 only, and there is no picture in picture. ffmpeg on the phone cannot read AV1,

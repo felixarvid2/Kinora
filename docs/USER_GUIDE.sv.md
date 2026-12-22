@@ -130,6 +130,9 @@ till de övriga.
 - **Från andra appar:** välj Kinora under *Öppna med* för en film eller låt i en
   filhanterare.
 - **Skärmbilder** sparas bland telefonens bilder, i `Pictures/Kinora`.
+- **"Kinora behöver en nyare version av Android System WebView":** den del av
+  Android som visar sidorna är för gammal. Uppdatera *Android System WebView*
+  och *Chrome* i Play Butik och öppna sedan Kinora igen.
 
 Kortkommandon, valet av videofönster och *alltid överst* finns bara på datorer,
 och bild-i-bild saknas. ffmpeg på telefonen kan inte läsa AV1, så sådana filmer

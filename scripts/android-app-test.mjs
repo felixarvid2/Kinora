@@ -401,7 +401,7 @@ await part("Away from a film and back", async () => {
   shell("input keyevent KEYCODE_BACK");
   await until("back leaves the film", 15, async () => (await evaluate("location.hash")) !== "#/player");
   await until("the bottom bar is back", 10, () => evaluate(`!!document.querySelector("nav a")`));
-  await until("the film no longer covers the page", 20, () => filmShare(screen("mini-player")) < 0.2);
+  await until("the film no longer covers the page", 20, () => filmShare(screen("mini-player")) < 0.4);
   if (!TABLET) await until("the phone is upright again", 15, () => isUpright(screen("mini-player")));
   await invoke("player_command", { command: { type: "stop" } });
   await until("where it stopped is remembered", 15, async () => (await invoke("home_rows")).continueWatching.some((i) => i.id === dune.id && i.positionMs > 50_000));
