@@ -51,6 +51,7 @@ mod watched {
 
     pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
         let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+        let _open = Open::new();
         for _ in 0..TRIES {
             let (started, watch) = channel::<()>();
             std::thread::Builder::new()
@@ -72,6 +73,30 @@ mod watched {
         ))
     }
 
+    /// While it lasts, this app sees its own processes in /proc. Android hides
+    /// an app's processes even from the app, unless they may be dumped, which a
+    /// copy inherits and a program that has started does not. Other apps see
+    /// none of them either way.
+    struct Open(libc::c_int);
+
+    impl Open {
+        fn new() -> Self {
+            // SAFETY: both only read or set a flag of this process.
+            unsafe {
+                let before = libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0);
+                libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0);
+                Self(before)
+            }
+        }
+    }
+
+    impl Drop for Open {
+        fn drop(&mut self) {
+            // SAFETY: as above.
+            unsafe { libc::prctl(libc::PR_SET_DUMPABLE, self.0, 0, 0, 0) };
+        }
+    }
+
     /// Until the start is over, end every copy that is still one.
     fn end_stuck(watch: &Receiver<()>) {
         let mut before = HashSet::new();
@@ -91,8 +116,7 @@ mod watched {
     }
 
     /// Our children that still are our own program, by their command line: a
-    /// copy has ours until it becomes the program. (Which file they run would
-    /// say it better, but Android does not let an app read that.)
+    /// copy has ours until it becomes the program.
     fn copies() -> HashSet<u32> {
         let own = std::process::id();
         let Ok(program) = std::fs::read("/proc/self/cmdline") else {
@@ -126,6 +150,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    /// They share the flag that opens the process, and the start of programs.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     /// `echo`, whose first `stuck` copies wait for ever before they become it.
     fn echo(stuck: u32) -> Command {
@@ -162,6 +189,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_program_that_gets_stuck_is_started_again() {
+        let _one = ONE_AT_A_TIME.lock().await;
         // Closed to others in /proc, as an app is on Android.
         // SAFETY: it only sets a flag of this process.
         assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) }, 0);
@@ -171,10 +199,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(out.stdout, b"started\n");
+        // SAFETY: it only reads the flag.
+        assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE) }, 0);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn others_that_start_meanwhile_are_left_alone() {
+        let _one = ONE_AT_A_TIME.lock().await;
         let mut stuck = echo(1);
         // Runs on while the stuck one is ended.
         let mut long = Command::new("sleep");
@@ -188,6 +219,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_program_that_does_not_exist_is_an_error_at_once() {
+        let _one = ONE_AT_A_TIME.lock().await;
         let began = Instant::now();
         let e = output(&mut Command::new("no-such-program-here"))
             .await
