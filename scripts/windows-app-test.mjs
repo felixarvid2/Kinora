@@ -192,6 +192,10 @@ try {
   check(errors.length === 0, "nothing was logged as an error", errors);
 } catch (e) {
   desktop("failed.png");
+  // How WebView2 was started, for when its debugging port is not there.
+  const list = `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | % CommandLine
+Get-NetTCPConnection -State Listen | ? LocalPort -gt 1024 | % { "$($_.LocalAddress):$($_.LocalPort) $((Get-Process -Id $_.OwningProcess).Name)" }`;
+  console.log(spawnSync("powershell", ["-NoProfile", "-Command", list], { encoding: "utf8" }).stdout);
   console.error(e);
   process.exitCode = 1;
 } finally {

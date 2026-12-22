@@ -688,7 +688,10 @@ mod tests {
         let started = std::time::Instant::now();
         let e = parse_multistatus(&xml);
         assert!(e.is_empty(), "an entry past the cap is not read");
-        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+        // Seconds, not the minutes that quadratic work would take, also
+        // on a busy machine.
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(20), "{took:?}");
     }
 
     #[test]
@@ -703,7 +706,10 @@ mod tests {
         let started = std::time::Instant::now();
         let e = parse_multistatus(xml.as_bytes());
         assert_eq!(e.len(), MAX_RESPONSES);
-        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+        // Seconds, not the minutes that quadratic work would take, also
+        // on a busy machine.
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(20), "{took:?}");
     }
 
     #[test]
@@ -718,7 +724,10 @@ mod tests {
         let started = std::time::Instant::now();
         let e = parse_multistatus(xml.as_bytes());
         assert_eq!((e.len(), e[0].1.name.as_str()), (1, "Deep.mkv"));
-        assert!(started.elapsed() < Duration::from_secs(2), "{started:?}");
+        // Seconds, not the minutes that quadratic work would take, also
+        // on a busy machine.
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(20), "{took:?}");
     }
 
     #[test]

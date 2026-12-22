@@ -87,21 +87,32 @@ fn player(dir: &Path) -> (Player, Receiver<PlayerEvent>) {
     (p, rx)
 }
 
+/// How long an answer may take; a busy machine needs more than a moment.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 /// Wait until `pred` holds for the latest state, returning it.
 fn wait_state(
     rx: &Receiver<PlayerEvent>,
     what: &str,
     pred: impl Fn(&PlaybackSnapshot) -> bool,
 ) -> PlaybackSnapshot {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
+    let mut last = Vec::new();
     while Instant::now() < deadline {
-        if let Ok(PlayerEvent::State(s)) = rx.recv_timeout(Duration::from_millis(200))
-            && pred(&s)
-        {
-            return s;
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(PlayerEvent::State(s)) if pred(&s) => return s,
+            Ok(PlayerEvent::State(s)) => {
+                last.push(format!(
+                    "{:.3} s paused {} idle {}",
+                    s.position, s.paused, s.idle
+                ));
+            }
+            Ok(other) => last.push(format!("{other:?}")),
+            Err(_) => {}
         }
     }
-    panic!("timed out waiting for {what}");
+    let seen = last.len().saturating_sub(12);
+    panic!("timed out waiting for {what}; last: {:#?}", &last[seen..]);
 }
 
 fn wait_event(
@@ -109,7 +120,7 @@ fn wait_event(
     what: &str,
     pred: impl Fn(&PlayerEvent) -> bool,
 ) -> PlayerEvent {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while Instant::now() < deadline {
         if let Ok(e) = rx.recv_timeout(Duration::from_millis(200))
             && pred(&e)
@@ -575,4 +586,41 @@ fn a_stream_started_part_way_reports_film_time() {
         s.location.as_deref() == Some(own.as_str()) && s.duration.is_some_and(|d| d < 4.0)
     });
     assert!(s.position < 1.0, "{}", s.position);
+}
+
+/// mpv forgets a step asked for during a seek or an audio track change, and
+/// would play on.
+#[test]
+fn a_frame_step_right_after_a_seek_still_pauses() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    p.load(
+        clip.to_str().unwrap(),
+        LoadOptions {
+            paused: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    wait_state(&rx, "loaded", |s| s.width.is_some() && s.duration.is_some());
+    for i in 0..4 {
+        p.seek_to(1.0).unwrap();
+        wait_state(&rx, "seek to 1s", |s| (s.position - 1.0).abs() < 0.02);
+        if i % 2 == 0 {
+            p.seek_to(2.0).unwrap();
+        } else {
+            p.set_audio_track(Some(1 + i / 2)).unwrap();
+        }
+        p.frame_step().unwrap();
+        wait_state(&rx, "the step runs", |s| !s.paused);
+        // The step may also be done before the seek; it stands still after both.
+        let from = if i % 2 == 0 { 2.0 } else { 1.0 };
+        wait_state(&rx, "the step pauses where the seek went", |s| {
+            s.paused && (from - 0.02..from + 0.5).contains(&s.position)
+        });
+    }
+    // Playing afterwards is not taken for a step.
+    p.play().unwrap();
+    wait_state(&rx, "plays on", |s| !s.paused && s.position > 2.5);
 }

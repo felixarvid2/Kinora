@@ -18,6 +18,9 @@ use crate::{PlaybackError, PlaybackResult, PlayerConfig, VideoSurface};
 /// How often state updates are sent while only the position changes.
 const STATE_INTERVAL: Duration = Duration::from_millis(100);
 
+/// A frame step older than this is left as it is.
+const STEP_EXPIRES: Duration = Duration::from_secs(10);
+
 /// Per-file choices applied when a file is loaded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LoadOptions {
@@ -82,6 +85,18 @@ struct Shared {
     alive: AtomicBool,
     snapshot: Mutex<PlaybackSnapshot>,
     queue: Mutex<VecDeque<Pending>>,
+    /// The frame step mpv is carrying out; see [`Player::frame_step`].
+    step: Mutex<Option<Step>>,
+}
+
+struct Step {
+    asked: Instant,
+    /// How many frames were asked for since the last pause.
+    frames: u32,
+    /// How often the position has changed since.
+    moved: u32,
+    /// mpv has started playback for it, so the next pause is its end.
+    ran: bool,
 }
 
 /// A libmpv player instance. All methods are thread-safe.
@@ -139,6 +154,7 @@ impl Player {
                 ..Default::default()
             }),
             queue: Mutex::new(VecDeque::new()),
+            step: Mutex::new(None),
         });
         let thread = std::thread::Builder::new()
             .name("mpv-events".into())
@@ -227,6 +243,7 @@ impl Player {
     }
 
     pub fn play(&self) -> PlaybackResult<()> {
+        *lock(&self.shared.step) = None;
         self.set("pause", false)
     }
 
@@ -235,6 +252,7 @@ impl Player {
     }
 
     pub fn toggle_pause(&self) -> PlaybackResult<()> {
+        *lock(&self.shared.step) = None;
         self.command("cycle", &["pause"])
     }
 
@@ -252,7 +270,22 @@ impl Player {
         self.command("seek", &[&format!("{seconds:.3}"), "relative"])
     }
 
+    /// Show the next frame and pause.
+    ///
+    /// When a seek is still going on, or the audio track is being changed,
+    /// mpv forgets the step but not that it had started playback, and the
+    /// film would play on. The event loop makes good for that.
     pub fn frame_step(&self) -> PlaybackResult<()> {
+        {
+            let mut step = lock(&self.shared.step);
+            let frames = step.as_ref().map_or(0, |s| s.frames) + 1;
+            *step = Some(Step {
+                asked: Instant::now(),
+                frames,
+                ran: false,
+                moved: 0,
+            });
+        }
         self.command("frame-step", &[])
     }
 
@@ -492,8 +525,12 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
     let mut last_emit = Instant::now() - STATE_INTERVAL;
 
     while !shared.stop.load(Ordering::Acquire) {
-        match events::wait(mpv, 0.05) {
-            None | Some(RawEvent::Other) => {}
+        let event = events::wait(mpv, 0.05);
+        if let Some(event) = &event {
+            follow_step(mpv, shared, event);
+        }
+        match event {
+            None | Some(RawEvent::PlaybackRestart | RawEvent::Other) => {}
             Some(RawEvent::Property { name, value }) => {
                 if name == "duration" {
                     *lock(&shared.stream_length) = match value {
@@ -511,6 +548,7 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                 dirty = true;
             }
             Some(RawEvent::StartFile) => {
+                *lock(&shared.step) = None;
                 current = lock(&shared.queue)
                     .pop_front()
                     .map(|p| (p.location, p.options));
@@ -569,6 +607,48 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
             urgent = false;
             last_emit = Instant::now();
         }
+    }
+}
+
+/// Follow a frame step to its pause, and make it when mpv forgot it.
+fn follow_step(mpv: &Mpv, shared: &Shared, event: &RawEvent) {
+    let mut guard = lock(&shared.step);
+    let Some(step) = guard.as_mut() else { return };
+    if step.asked.elapsed() > STEP_EXPIRES {
+        *guard = None;
+        return;
+    }
+    let playing = || matches!(mpv.get_property::<bool>("pause"), Ok(false));
+    let result = match event {
+        RawEvent::Property {
+            name: "pause",
+            value,
+        } => {
+            match value {
+                Value::Flag(false) => step.ran = true,
+                _ if step.ran => *guard = None,
+                _ => {}
+            }
+            return;
+        }
+        // A seek is done: step from where it landed. Another may follow, so
+        // the step is remembered until mpv has paused.
+        RawEvent::PlaybackRestart if playing() => mpv.command("frame-step", &[]),
+        RawEvent::Property {
+            name: "time-pos",
+            value: Value::Double(_),
+        } => {
+            step.moved += 1;
+            if step.moved <= step.frames + 1 || !playing() {
+                return;
+            }
+            *guard = None;
+            mpv.set_property("pause", true)
+        }
+        _ => return,
+    };
+    if let Err(e) = result {
+        tracing::warn!(error = %describe(&e), "could not finish a frame step");
     }
 }
 

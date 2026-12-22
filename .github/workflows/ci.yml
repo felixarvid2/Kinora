@@ -248,51 +248,11 @@ jobs:
         shell: bash
         run: PATH="$PWD/src-tauri/windows/bin:$PATH" cargo test -p kinora-playback
 
-  # On a machine that did not build it, so that a missing file shows.
   windows-app:
     needs: windows-package
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - name: Check out (SHA-256 repository)
-        shell: bash
-        run: |
-          git init --object-format=sha256 .
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          git fetch --depth 1 origin "$GITHUB_SHA"
-          git checkout --detach FETCH_HEAD
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
-        with:
-          name: kinora-windows-x64-setup
-          path: setup
-      - name: Install without questions
-        shell: pwsh
-        run: |
-          $setup = Get-Item setup/*-setup.exe
-          "$($setup.Name): $([math]::Round($setup.Length / 1MB)) MB"
-          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "the installer answered $($p.ExitCode)" }
-          Get-ChildItem -Recurse "$env:LOCALAPPDATA/Kinora" | Format-Table Length, FullName
-      - name: Use the installed app
-        shell: bash
-        run: node scripts/windows-app-test.mjs "$LOCALAPPDATA/Kinora" screenshots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-app-screenshots
-          path: screenshots
-          retention-days: 14
-      - name: Uninstall
-        shell: pwsh
-        run: |
-          Start-Process "$env:LOCALAPPDATA/Kinora/uninstall.exe" -ArgumentList '/S' -Wait
-          # The uninstaller goes on in a copy of itself.
-          foreach ($i in 1..30) {
-            if (-not (Test-Path "$env:LOCALAPPDATA/Kinora/kinora.exe")) { break }
-            Start-Sleep 1
-          }
-          $left = Get-ChildItem -Recurse -File "$env:LOCALAPPDATA/Kinora" -ErrorAction SilentlyContinue
-          if ($left) { $left | Format-Table FullName; throw 'files were left behind' }
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/windows-app.yml
+    with:
+      run_id: ${{ github.run_id }}

@@ -834,14 +834,18 @@ mod tests {
     fn a_very_long_name_is_capped() {
         // hunch takes seconds on a name of this length; the cap keeps identification of
         // a name that is not a path fast, whatever its length (TD-23).
-        let name = format!("{}.mkv", "Some.Title.2019.".repeat(100_000));
-        let started = std::time::Instant::now();
-        let identified = id(LibraryKind::Movies, &name);
-        let took = started.elapsed();
-        assert!(matches!(identified, Identification::Movie { .. }));
+        let timed = |name: String| {
+            let started = std::time::Instant::now();
+            let identified = id(LibraryKind::Movies, &name);
+            assert!(matches!(identified, Identification::Movie { .. }));
+            started.elapsed()
+        };
+        // Compared with a name at the cap, so that a busy machine is as slow at both.
+        let at_the_cap = timed("Some.Title.2019.".repeat(MAX_NAME / 16));
+        let took = timed(format!("{}.mkv", "Some.Title.2019.".repeat(100_000)));
         assert!(
-            took < std::time::Duration::from_secs(2),
-            "a 2 MB name took {took:?}"
+            took < at_the_cap * 5 + std::time::Duration::from_secs(1),
+            "a 1.6 MB name took {took:?}, one of 4 KB {at_the_cap:?}"
         );
     }
 

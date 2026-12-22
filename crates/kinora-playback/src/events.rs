@@ -25,6 +25,8 @@ pub(crate) enum RawEvent<'a> {
     Shutdown,
     StartFile,
     FileLoaded,
+    /// A seek is done (or playback started) and the picture is there.
+    PlaybackRestart,
     /// `error` is an mpv error code (0 when there was none).
     EndFile {
         reason: u32,
@@ -51,6 +53,7 @@ pub(crate) fn wait(mpv: &Mpv, timeout: f64) -> Option<RawEvent<'_>> {
             sys::mpv_event_id_MPV_EVENT_SHUTDOWN => Some(RawEvent::Shutdown),
             sys::mpv_event_id_MPV_EVENT_START_FILE => Some(RawEvent::StartFile),
             sys::mpv_event_id_MPV_EVENT_FILE_LOADED => Some(RawEvent::FileLoaded),
+            sys::mpv_event_id_MPV_EVENT_PLAYBACK_RESTART => Some(RawEvent::PlaybackRestart),
             sys::mpv_event_id_MPV_EVENT_END_FILE => {
                 let data = &*(event.data as *const sys::mpv_event_end_file);
                 Some(RawEvent::EndFile {

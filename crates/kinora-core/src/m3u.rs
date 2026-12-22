@@ -367,11 +367,18 @@ mod tests {
 
     #[test]
     fn millions_of_lines_stay_linear() {
-        let text = "#x\n\n".repeat(2_000_000) + &"#EXTINF:1,a\n".repeat(1_000_000);
-        let t = std::time::Instant::now();
-        let r = parse(&text, base());
-        assert!(r.entries.is_empty());
-        assert!(t.elapsed().as_secs() < 10);
+        // A quarter of the lines first: a busy machine is as slow at both.
+        let timed = |n: usize| {
+            let text = "#x\n\n".repeat(2 * n) + &"#EXTINF:1,a\n".repeat(n);
+            let t = std::time::Instant::now();
+            assert!(parse(&text, base()).entries.is_empty());
+            t.elapsed()
+        };
+        let (quarter, whole) = (timed(250_000), timed(1_000_000));
+        assert!(
+            whole < quarter * 12 + std::time::Duration::from_secs(1),
+            "{whole:?} for four times what took {quarter:?}"
+        );
     }
 
     #[test]
