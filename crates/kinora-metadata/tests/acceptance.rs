@@ -2,9 +2,9 @@
 //! metadata tests use: a folder of correctly named films is identified and
 //! matched automatically.
 //!
-//! The fixture holds 115 films with their title and year, including remakes
+//! The fixture holds 130 films with their TMDB id, title and year, including remakes
 //! with the same title and different years, sequels that share a title
-//! prefix, and titles with punctuation and accents. The mock returns every
+//! prefix, parts of one story, and titles with punctuation and accents. The mock returns every
 //! title match for a query (remakes listed first), so keeping the right one
 //! apart is the matcher's job: its title and year scoring, not the mock's
 //! filtering, decides.
@@ -223,6 +223,42 @@ fn fast_http(db: &Database) -> Http {
     http
 }
 
+/// A library with a file for each film, identified by its name exactly as a
+/// scan does. Gives the library and each film with its item.
+async fn place_films<'a>(db: &Database, films: &'a [Film]) -> (i64, Vec<(i64, &'a Film)>) {
+    let lib = db
+        .create_library("Acceptance", LibraryKind::Movies)
+        .await
+        .unwrap()
+        .id;
+    let folder = db.add_library_folder(lib, "/media").await.unwrap().id;
+    let mut placed = Vec::with_capacity(films.len());
+    for film in films {
+        let identified = identify(LibraryKind::Movies, Path::new(&film.file), None);
+        let Identification::Movie { title, year } = identified else {
+            panic!("{} is not identified as a movie: {identified:?}", film.file);
+        };
+        let file = db
+            .upsert_file(&FileRecord {
+                library_id: lib,
+                folder_id: Some(folder),
+                path: format!("/media/{}", film.file),
+                size_bytes: 1,
+                modified_at: 1,
+                kind: "video".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let item = db
+            .place_file(lib, file, &ItemPlacement::Movie { title, year })
+            .await
+            .unwrap();
+        placed.push((item, film));
+    }
+    (lib, placed)
+}
+
 #[tokio::test]
 async fn a_folder_of_correctly_named_films_matches_automatically() {
     let films: Vec<Film> = serde_json::from_slice(&fixture("acceptance/catalog.json")).unwrap();
@@ -254,38 +290,7 @@ async fn a_folder_of_correctly_named_films_matches_automatically() {
     let paths = AppPaths::at(tmp.path());
     paths.ensure().unwrap();
     let db = Database::open_in_memory().await.unwrap();
-    let lib = db
-        .create_library("Acceptance", LibraryKind::Movies)
-        .await
-        .unwrap()
-        .id;
-    let folder = db.add_library_folder(lib, "/media").await.unwrap().id;
-
-    // Identify each name exactly as a scan does, then place it.
-    let mut expected = Vec::with_capacity(catalog.len());
-    for film in catalog.iter() {
-        let identified = identify(LibraryKind::Movies, Path::new(&film.file), None);
-        let Identification::Movie { title, year } = identified else {
-            panic!("{} is not identified as a movie: {identified:?}", film.file);
-        };
-        let file = db
-            .upsert_file(&FileRecord {
-                library_id: lib,
-                folder_id: Some(folder),
-                path: format!("/media/{}", film.file),
-                size_bytes: 1,
-                modified_at: 1,
-                kind: "video".into(),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        let item = db
-            .place_file(lib, file, &ItemPlacement::Movie { title, year })
-            .await
-            .unwrap();
-        expected.push((item, film.id, film.title.as_str(), film.year));
-    }
+    let (lib, expected) = place_films(&db, &catalog).await;
 
     let config = ProviderConfig {
         tmdb_api_key: Some("mock-tmdb-key".into()),
@@ -318,7 +323,10 @@ async fn a_folder_of_correctly_named_films_matches_automatically() {
     );
 
     // No wrong match: every item carries the id of its own film.
-    for (item, id, title, year) in expected {
+    for (item, film) in expected {
+        let Film {
+            id, title, year, ..
+        } = film;
         let detail = db.item_detail(item).await.unwrap();
         assert_eq!(
             detail.match_status, "matched",
@@ -337,6 +345,58 @@ async fn a_folder_of_correctly_named_films_matches_automatically() {
             "wrong match for {title} ({year})"
         );
     }
+}
+
+/// The same films against the real TMDB, with Kinora's own pace and images:
+///
+/// ```text
+/// KINORA_TMDB_KEY=... cargo test -p kinora-metadata --test acceptance -- --ignored --nocapture
+/// ```
+#[tokio::test]
+#[ignore = "talks to the real TMDB API and needs a key in KINORA_TMDB_KEY"]
+async fn live_tmdb_matches_a_folder_of_correctly_named_films() {
+    let key = std::env::var("KINORA_TMDB_KEY").expect("KINORA_TMDB_KEY holds a TMDB key");
+    let films: Vec<Film> = serde_json::from_slice(&fixture("acceptance/catalog.json")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::at(tmp.path());
+    paths.ensure().unwrap();
+    let db = Database::open_in_memory().await.unwrap();
+    let (lib, expected) = place_films(&db, &films).await;
+    let config = ProviderConfig {
+        tmdb_api_key: Some(key),
+        language: "en-US".into(),
+        enabled: vec![],
+    };
+    let matcher = Matcher::new(db.clone(), paths, config).unwrap();
+    let started = std::time::Instant::now();
+    let report = matcher
+        .match_library(lib, false, &AtomicBool::new(false), &|_, _, _| {})
+        .await
+        .unwrap();
+    println!("{report:?} in {:.0?}", started.elapsed());
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let (mut unmatched, mut wrong) = (Vec::new(), Vec::new());
+    for (item, film) in &expected {
+        let detail = db.item_detail(*item).await.unwrap();
+        let id = detail
+            .external_ids
+            .iter()
+            .find(|x| x.provider == "tmdb")
+            .map(|x| x.external_id.clone());
+        match id {
+            None => unmatched.push(film),
+            Some(id) if id != film.id.to_string() => {
+                wrong.push((id, detail.summary.title, detail.summary.year, film));
+            }
+            Some(_) => {}
+        }
+    }
+    let total = expected.len();
+    let right = total - unmatched.len() - wrong.len();
+    let rate = right as f64 / total as f64;
+    println!("{right} of {total} films right ({:.1} %)", rate * 100.0);
+    assert!(wrong.is_empty(), "wrong matches: {wrong:#?}");
+    assert!(rate >= 0.95, "not matched: {unmatched:#?}");
 }
 
 #[derive(Debug, Deserialize)]

@@ -190,6 +190,74 @@ fn title_with_number(title: &str, stem: &str, guess: &hunch::HunchResult) -> Opt
     (number == digits).then(|| format!("{title} {digits}"))
 }
 
+/// hunch leaves `Part Two` out of a title, as it does for a film split into several
+/// files. When the part follows the title directly, as a word and a number of their own,
+/// it names another film: `Dune Part Two (2024)`, `The Godfather Part II`. A part after
+/// the year, or written as one word, is a piece of a file: `Gladiator (2000) part1`.
+fn title_with_part(title: &str, stem: &str, dirs: &[String]) -> Option<String> {
+    let folder = dirs.last().map(String::as_str).unwrap_or("");
+    if let Some(whole) = part_after(title, stem) {
+        // `Gladiator (2000)/Gladiator Part 1`: the folder names the film.
+        let named_by_folder = without_year(folder) != tidy(folder)
+            && same_words(&without_year(folder), title)
+            && years(stem).is_empty();
+        return (!named_by_folder).then_some(whole);
+    }
+    part_after(title, &tidy(folder))
+}
+
+/// The letters and digits of each word, in lower case; a dash on its own is no word.
+fn plain_words(s: &str) -> impl Iterator<Item = String> + '_ {
+    s.split_whitespace().map(plain).filter(|w| !w.is_empty())
+}
+
+fn plain(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn same_words(a: &str, b: &str) -> bool {
+    plain_words(a).eq(plain_words(b))
+}
+
+/// `title` with the part that follows it in `name`, written as it is there.
+fn part_after(title: &str, name: &str) -> Option<String> {
+    let mut words = name
+        .split_whitespace()
+        .map(|w| (w, plain(w)))
+        .filter(|(_, p)| !p.is_empty());
+    for wanted in plain_words(title) {
+        if words.next()?.1 != wanted {
+            return None;
+        }
+    }
+    let (part, plain_part) = words.next()?;
+    let (number, plain_number) = words.next()?;
+    if plain_part != "part" || !is_part_number(&plain_number) {
+        return None;
+    }
+    // Without the dash or colon before it: providers write that in every way.
+    let trim = |w: &'_ str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+    let (part, number) = (trim(part), trim(number));
+    Some(format!("{title} {part} {number}"))
+}
+
+const ROMAN_PARTS: [&str; 12] = [
+    "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii",
+];
+const PART_WORDS: [&str; 10] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+
+/// One or two digits, a Roman numeral or a number in words.
+fn is_part_number(word: &str) -> bool {
+    (word.len() <= 2 && !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
+        || ROMAN_PARTS.contains(&word)
+        || PART_WORDS.contains(&word)
+}
+
 fn movie(relative: &Path) -> Identification {
     let path = path_str(relative);
     let name = capped(&path);
@@ -218,7 +286,9 @@ fn movie(relative: &Path) -> Identification {
     } else {
         title
     };
-    let title = title_with_number(&title, &stem, &guess).unwrap_or(title);
+    let title = title_with_number(&title, &stem, &guess)
+        .or_else(|| title_with_part(&title, &stem, &dirs))
+        .unwrap_or(title);
     // A title that is itself a year (`1917`, `2012`) is the film's title, not its year:
     // the year is the one in the folder, or, failing that, the one a release name puts
     // after the title.
@@ -409,6 +479,71 @@ mod tests {
         match id(LibraryKind::Movies, "home/clip_without_year.avi") {
             Identification::Movie { year: None, .. } => {}
             other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_part_in_the_title_is_another_film_and_a_piece_of_a_file_is_not() {
+        for (path, title, year) in [
+            ("Dune.Part.Two.2024.2160p.mkv", "Dune Part Two", Some(2024)),
+            ("Dune - Part Two (2024).mkv", "Dune Part Two", Some(2024)),
+            ("Dune: Part Two (2024).mkv", "Dune Part Two", Some(2024)),
+            ("dune part two (2024).mkv", "dune part two", Some(2024)),
+            (
+                "Dune Part Two (2024)/movie.mkv",
+                "Dune Part Two",
+                Some(2024),
+            ),
+            (
+                "Dune Part Two (2024)/dune.2024.mkv",
+                "Dune Part Two",
+                Some(2024),
+            ),
+            (
+                "The.Godfather.Part.II.1974.mkv",
+                "The Godfather Part II",
+                Some(1974),
+            ),
+            // Without a year only the part tells it from the first film.
+            ("The Godfather Part II.mkv", "The Godfather Part II", None),
+            ("The Hangover Part III.mkv", "The Hangover Part III", None),
+            (
+                "The Godfather/The Godfather Part II (1974).mkv",
+                "The Godfather Part II",
+                Some(1974),
+            ),
+            (
+                "Harry Potter and the Deathly Hallows - Part 1 (2010).mkv",
+                "Harry Potter and the Deathly Hallows Part 1",
+                Some(2010),
+            ),
+            // Pieces of one film.
+            ("Gladiator (2000) part1.avi", "Gladiator", Some(2000)),
+            ("Gladiator.2000.part2.avi", "Gladiator", Some(2000)),
+            ("Gladiator (2000) Part 2.avi", "Gladiator", Some(2000)),
+            ("Gladiator part1.avi", "Gladiator", None),
+            ("Gladiator-pt2.avi", "Gladiator", None),
+            (
+                "Gladiator (2000)/Gladiator Part 1.avi",
+                "Gladiator",
+                Some(2000),
+            ),
+            // "Part" as an ordinary word.
+            (
+                "The Parts You Lose (2019).mkv",
+                "The Parts You Lose",
+                Some(2019),
+            ),
+            ("Part of Me (2012).mkv", "Part of Me", Some(2012)),
+        ] {
+            assert_eq!(
+                id(LibraryKind::Movies, path),
+                Identification::Movie {
+                    title: title.into(),
+                    year
+                },
+                "{path}"
+            );
         }
     }
 

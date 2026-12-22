@@ -108,7 +108,9 @@ An image must be a real JPEG, PNG or WebP file of at most 32 MiB; an empty
 file, a text file or a folder with an image's name is ignored, and so is one
 of the files past the first 5 000 in a folder.
 A year in a title is kept as part of it: `2001 A Space Odyssey (1968)` is the 1968
-film, and `1917` or `2012` is a title, not a year.
+film, and `1917` or `2012` is a title, not a year. A part before the year is
+part of the title too: `Dune Part Two (2024)` is a film of its own, while
+`Film (2000) part1` and `part2` are one film in two files.
 
 Links inside a library folder are followed only when they point inside that
 same folder, and each file or folder is used once. A link that points outside

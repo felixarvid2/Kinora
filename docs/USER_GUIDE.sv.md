@@ -112,7 +112,9 @@ bild måste vara en riktig JPEG-, PNG- eller WebP-fil på högst 32 MiB. En tom
 fil, en textfil eller en mapp med en bilds namn hoppas över, och det gör också
 filerna efter de första 5 000 i en mapp. Ett årtal i en titel hör till titeln:
 `2001 A Space Odyssey (1968)` är filmen från 1968, och `1917` och `2012` är
-titlar, inte årtal.
+titlar, inte årtal. En del före årtalet hör också till titeln:
+`Dune Part Two (2024)` är en egen film, medan `Film (2000) part1` och `part2`
+är en film i två filer.
 
 Länkar i en biblioteksmapp följs bara när de pekar inom samma mapp, och varje
 fil eller mapp används en gång. En länk som pekar utanför mappen, går runt i en

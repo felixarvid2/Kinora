@@ -951,3 +951,24 @@ kind `not_found` is not a failure: the page says that the item is gone.
 **Tested.** `src/pages/errors.test.tsx` and `src/pages/empty.test.tsx` open
 the app's real routes in both languages, and fail for a route without a
 case.
+
+## TD-40 Parts in film titles
+
+**Context.** hunch leaves `Part Two` or `Part II` out of a title. The first
+measurement against the real TMDB matched `Dune.Part.Two.2024` to another
+film, "The Dune" (2025), and `The Godfather Part II.mkv`, without a year,
+was the same item as the first film.
+
+**Choice.** A part that follows the title directly, as a word and a number
+of their own (digits, Roman or in words), belongs to the title. A part after
+the year (`Gladiator (2000) part1`), written as one word (`part1`, `pt2`,
+`cd1`), or in a folder that names the film and its year without a part, is a
+piece of one film. Two pieces named `Film Part 1` and `Film Part 2` with
+neither a year nor such a folder become two films: a wrong film is worse
+than an item to merge.
+
+**Tested.** `a_part_in_the_title_is_another_film_and_a_piece_of_a_file_is_not`
+in `crates/kinora-media/src/identify.rs`, and 130 films in
+`crates/kinora-metadata/tests/acceptance.rs`, against the mock in CI and
+against the real TMDB with
+`KINORA_TMDB_KEY=... cargo test -p kinora-metadata --test acceptance -- --ignored --nocapture`.

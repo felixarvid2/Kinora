@@ -75,7 +75,7 @@ npm run build              # production frontend build
 ```
 
 - **Rust integration tests generate their media with ffmpeg** (`testsrc2` and `sine`), so no binary fixtures are committed. Use the same pattern for new tests.
-- **Metadata tests never touch the network.** `crates/kinora-metadata/tests/matching.rs` runs a local HTTP server that imitates each provider; point the clients at it and set the rate-limit intervals to zero. The test against the real APIs is `#[ignore]` and runs only with `cargo test -p kinora-metadata -- --ignored`.
+- **Metadata tests never touch the network.** `crates/kinora-metadata/tests/matching.rs` runs a local HTTP server that imitates each provider; point the clients at it and set the rate-limit intervals to zero. The test against the real APIs is `#[ignore]` and runs only with `cargo test -p kinora-metadata --test matching -- --ignored`. The 130 films of `tests/acceptance.rs` are measured against the real TMDB with your own key in `KINORA_TMDB_KEY` and `cargo test -p kinora-metadata --test acceptance -- --ignored --nocapture`; run it after changing how names are read or matched.
 - **Database tests** use `Database::open_in_memory()`. Tests about locking or concurrency must use a temporary file database, because an in-memory pool has a single connection.
 - **Real-app end-to-end test:** see [e2e/README.md](e2e/README.md). Run it for changes that touch IPC, scanning, metadata, playback start, the queue or the asset protocol.
 - **UI changes:** check them in the browser with the mock backend, in both themes, and attach screenshots to the PR.
