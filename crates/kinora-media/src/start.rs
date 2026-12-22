@@ -40,7 +40,7 @@ mod watched {
     /// A copy usually becomes the program within milliseconds. One that is
     /// seen twice, this long apart, is stuck.
     const LOOK: Duration = Duration::from_secs(3);
-    const TRIES: usize = 4;
+    const TRIES: usize = 8;
 
     /// Copies that were ended: whoever started them has to start again.
     static ENDED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -85,10 +85,14 @@ mod watched {
         }
     }
 
-    /// Our children that still run our own program.
+    /// Our children that still are our own program, by their command line: a
+    /// copy has ours until it becomes the program. (Which file they run would
+    /// say it better, but Android does not let an app read that.)
     fn copies() -> HashSet<u32> {
         let own = std::process::id();
-        let program = std::fs::read_link("/proc/self/exe").ok();
+        let Ok(program) = std::fs::read("/proc/self/cmdline") else {
+            return HashSet::new();
+        };
         let Ok(all) = std::fs::read_dir("/proc") else {
             return HashSet::new();
         };
@@ -97,8 +101,7 @@ mod watched {
             .filter(|pid| {
                 let dir = Path::new("/proc").join(pid.to_string());
                 parent(&dir) == Some(own)
-                    && program.is_some()
-                    && std::fs::read_link(dir.join("exe")).ok() == program
+                    && std::fs::read(dir.join("cmdline")).is_ok_and(|c| c == program)
             })
             .collect()
     }
@@ -154,6 +157,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_program_that_gets_stuck_is_started_again() {
+        // Closed to others in /proc, as an app is on Android.
+        // SAFETY: it only sets a flag of this process.
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) }, 0);
         let mut cmd = echo(1);
         let out = tokio::time::timeout(Duration::from_secs(30), output(&mut cmd))
             .await
