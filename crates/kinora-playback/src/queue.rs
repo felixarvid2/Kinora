@@ -223,15 +223,21 @@ impl Queue {
 
     /// Point at the entry for `location` if it is in the queue; otherwise
     /// replace the queue with just that location. Keeps the queue in step
-    /// when something is opened outside it.
-    pub fn sync_to(&mut self, location: &str) {
+    /// when something is opened outside it. `title` is its name, if the
+    /// location does not say it.
+    pub fn sync_to(&mut self, location: &str, title: Option<&str>) {
         if self.current().is_some_and(|e| e.location == location) {
             return;
         }
         match self.entries.iter().position(|e| e.location == location) {
             Some(i) => self.current = Some(i),
             None => {
-                self.replace(vec![QueueEntry::for_location(location)], 0);
+                let mut entry = QueueEntry::for_location(location);
+                if let Some(title) = title {
+                    entry.title = title.to_string();
+                    entry.named = true;
+                }
+                self.replace(vec![entry], 0);
             }
         }
     }
@@ -343,9 +349,11 @@ mod tests {
     #[test]
     fn sync_follows_files_opened_elsewhere() {
         let mut q = q(3);
-        q.sync_to("/m/2.mkv");
+        q.sync_to("/m/2.mkv", None);
         assert_eq!(q.current_index(), Some(2));
-        q.sync_to("/other/film.mkv");
+        q.sync_to("content://media/20", Some("A film.mkv"));
+        assert_eq!(q.current().unwrap().title, "A film.mkv");
+        q.sync_to("/other/film.mkv", None);
         assert_eq!(q.entries().len(), 1);
         assert_eq!(at(&q), Some("film.mkv"));
     }
@@ -508,7 +516,7 @@ mod tests {
                             m.order = vec![location.clone()];
                         }
                         m.current = Some(location.clone());
-                        q.sync_to(&location);
+                        q.sync_to(&location, None);
                     }
                 }
                 assert_eq!(names(q.entries()), m.order, "run {run}: {log:?}");

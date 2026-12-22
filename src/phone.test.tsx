@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "./App";
 import { goBack } from "@/lib/back";
 import { backend, pickFolder, pickHistoryDestination, pickMediaFile } from "@/services/backend";
-import { mockCall, resetMock } from "@/services/mock";
+import { emit, mockCall, resetMock } from "@/services/mock";
 import { resetDevice } from "@/services/mockDevice";
 import { useDevicePicker } from "@/stores/devicePicker";
 import { usePlayer } from "@/stores/player";
@@ -158,5 +158,15 @@ describe("the file picker", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "File name" }), { target: { value: "seen.json" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await expect(picked!).resolves.toBe("/storage/emulated/0/Movies/seen.json");
+  });
+
+  it("shows what another app opens, whatever was in the way", async () => {
+    await start();
+    let picked: Promise<string | null>;
+    act(() => void (picked = pickFolder()));
+    await screen.findByRole("heading", { name: "Movies" });
+    act(() => emit("device://opened", "content://media/20"));
+    await expect(picked!).resolves.toBeNull();
+    await waitFor(() => expect(at()).toBe("/player"));
   });
 });

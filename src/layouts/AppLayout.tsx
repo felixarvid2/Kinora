@@ -13,7 +13,8 @@ import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
 import { pageKey, useRouteFocus } from "@/hooks/useRouteFocus";
 import { useScans } from "@/stores/scans";
 import { useMetadata } from "@/stores/metadata";
-import { initArt } from "@/services/backend";
+import { initArt, on, OPENED_EVENT } from "@/services/backend";
+import { useDevicePicker } from "@/stores/devicePicker";
 
 /** On Android a film shows on the Now Playing page: go there when one starts. */
 function useFilmOnScreen() {
@@ -25,6 +26,15 @@ function useFilmOnScreen() {
   useEffect(() => {
     if (isAndroid() && film && here.current !== "/player") navigate("/player");
   }, [film, navigate]);
+  // What another app opens is shown at once, music too.
+  useEffect(() => {
+    if (!isAndroid()) return;
+    const off = on(OPENED_EVENT, () => {
+      useDevicePicker.getState().answer(null);
+      if (here.current !== "/player") navigate("/player");
+    });
+    return () => void off.then((stop) => stop());
+  }, [navigate]);
   return isAndroid() && !!film && pathname === "/player";
 }
 

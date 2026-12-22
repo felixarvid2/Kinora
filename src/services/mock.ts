@@ -17,7 +17,7 @@ type Handler = (payload: unknown) => void;
 const listeners = new Map<string, Set<Handler>>();
 let queue: QueueView = { entries: [], current: null, repeat: "off", hasNext: false, hasPrevious: false };
 
-function emit(event: string, payload: unknown) {
+export function emit(event: string, payload: unknown) {
   listeners.get(event)?.forEach((h) => h(payload));
 }
 

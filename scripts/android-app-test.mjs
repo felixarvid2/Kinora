@@ -22,7 +22,7 @@ mkdirSync(shots, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 28, timeout: 180_000 });
 const shell = (command) => adb("shell", command).trim();
-const quiet = (command) => spawnSync("adb", ["shell", command], { encoding: "utf8" }).stdout?.trim() ?? "";
+const quiet = (command) => spawnSync("adb", ["shell", command], { encoding: "utf8", maxBuffer: 1 << 28 }).stdout?.trim() ?? "";
 function check(ok, what, got) {
   if (!ok) throw new Error(`${what}${got === undefined ? "" : `: ${JSON.stringify(got)}`}`);
   console.log(`  ok: ${what}`);
@@ -116,7 +116,9 @@ const text = () => evaluate("document.body.innerText");
 async function tap(what, find) {
   const at = await until(`there is ${what} to touch`, 20, () =>
     evaluate(`(() => {
-      const e = [...document.querySelectorAll("button, a")].find((e) => e.offsetParent !== null && (${find})(e.getAttribute("aria-label") ?? e.innerText.trim(), e));
+      // What a dialog covers cannot be touched.
+      const top = [...document.querySelectorAll("dialog[open], [role=dialog]")].at(-1) ?? document;
+      const e = [...top.querySelectorAll("button, a")].find((e) => e.offsetParent !== null && (${find})(e.getAttribute("aria-label") ?? e.innerText.trim(), e));
       if (!e) return null;
       e.scrollIntoView({ block: "nearest" });
       const r = e.getBoundingClientRect();
@@ -141,8 +143,20 @@ async function part(name, fn) {
     console.log(`  FAILED: ${e.message}`);
     try {
       screen(`failed-${failures.length}`);
+      await evaluate("location.reload()"); // The next part starts without what is open.
+      await sleep(2000);
+      await connect();
     } catch {}
   }
+}
+/** Touch something of Android's own, by a part of its description in the screen's XML. */
+async function tapAndroid(what, pattern) {
+  const [x1, y1, x2, y2] = await until(`there is ${what} to touch`, 30, () => {
+    shell("uiautomator dump /sdcard/screen.xml");
+    const node = shell("cat /sdcard/screen.xml").match(/<node [^>]*>/g)?.find((n) => pattern.test(n) && /enabled="true"/.test(n));
+    return node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number);
+  });
+  shell(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
 }
 const launch = () => shell(`am start -W -n ${APP}/.MainActivity`);
 const mediaState = () => {
@@ -164,6 +178,7 @@ for (const [name, seconds] of [["Dune Part Two (2024)", 120], ["Gräns (2018)", 
 }
 writeFileSync(join(films, "Dune Part Two (2024).sv.srt"), "1\n00:00:00,000 --> 00:01:59,000\nHej från Kinora\n");
 ffmpeg("-f", "lavfi", "-i", "color=orange:size=300x300", "-frames:v", "1", join(media, "cover.png"));
+ffmpeg("-i", join(media, "cover.png"), join(media, "Music/Kinora/cover.jpg"));
 for (const n of [1, 2]) {
   ffmpeg("-f", "lavfi", "-i", `sine=frequency=${220 * n}:duration=120`, "-i", join(media, "cover.png"), "-map", "0", "-map", "1", "-c:a", "libmp3lame", "-c:v", "copy",
     "-disposition:v", "attached_pic", "-metadata", `title=Song ${n}`, "-metadata", "artist=Test Artist", "-metadata", "album=Test Album", "-metadata", `track=${n}`, join(media, `Music/Kinora/${n}.mp3`));
@@ -190,17 +205,21 @@ await part("It starts", async () => {
   check(TABLET ? nav.length >= 10 : nav.length === 5, "every place is in the menu", nav);
   screen("home");
 });
+if (failures.length) {
+  writeFileSync(join(shots, "logcat.txt"), adb("logcat", "-d"));
+  console.log("\nIt does not start, so there is nothing more to try.");
+  process.exit(1);
+}
 
 await part("Files on the phone", async () => {
   await go("/");
   await tap("Open file", named("Open file"));
   await tap("the way to give access", named("Allow access"));
   await until("Android asks for access to the files", 20, () => /Settings|permission/i.test(quiet("dumpsys window | grep mCurrentFocus")));
-  await sleep(1500);
+  await tapAndroid("the switch", /checkable="true"/);
+  await until("the access is given", 10, () => /allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`)));
   screen("access");
-  // The switch on that page.
-  shell(`appops set ${APP} MANAGE_EXTERNAL_STORAGE allow`);
-  launch();
+  shell("input keyevent KEYCODE_BACK");
   await tap("the folder of films", named("Movies"));
   await tap("the folder in it", named("Mina filmer åäö"));
   await until("the film is in the list", 10, async () => (await text()).includes("Dune Part Two (2024).mkv"));
@@ -378,6 +397,7 @@ await part("Open with Kinora", async () => {
     const s = await state();
     return s?.location?.startsWith("content://") && s.position > 0.5;
   });
+  await until("it is shown with its name", 15, async () => (await evaluate("location.hash")) === "#/player" && /Gr.ns \(2018\)/.test(await evaluate("document.body.textContent")));
   await invoke("player_command", { command: { type: "stop" } });
   shell(`appops set ${APP} MANAGE_EXTERNAL_STORAGE allow`);
   await sleep(1000);
@@ -414,7 +434,9 @@ await part("The internet and the network", async () => {
   await until("the app is there again", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
   check((await invoke("browse_network", { id: source.id, path: "" })).entries.length > 0, "the password is kept");
   check((await invoke("list_libraries")).length === 3, "and the libraries");
-  const secrets = quiet(`su 0 grep -rl test-pass /data/data/${APP}`);
+  const search = (word) => quiet(`su 0 grep -rl ${word} /data/data/${APP}`);
+  check(search("10.0.2.2") !== "", "the address is found in the app's files");
+  const secrets = search("test-pass");
   check(secrets === "", "the password is nowhere in clear text", secrets);
 });
 
@@ -428,7 +450,8 @@ await part("Swedish, and every page", async () => {
   await until("the interface is in Swedish", 30, async () => (await text()).includes("Hem"));
   for (const page of ["/", "/movies", "/music", "/more", "/network", "/downloads", "/plugins", "/settings/libraries", "/settings/playback", "/settings/data", "/settings/about"]) {
     await go(page);
-    await sleep(900);
+    await sleep(700);
+    await until(`${page} is loaded`, 20, () => evaluate(`!document.querySelector("main .animate-pulse, main [aria-busy=true]")`));
     const wide = await evaluate(`(() => { const m = document.querySelector("main"); return m.scrollWidth - m.clientWidth; })()`);
     check(wide <= 0, `${page} fits`, wide);
     screen(`sv${page.replaceAll("/", "-")}`);
@@ -438,10 +461,13 @@ await part("Swedish, and every page", async () => {
 await part("It ran without crashing", async () => {
   const log = adb("logcat", "-d");
   writeFileSync(join(shots, "logcat.txt"), log);
+  // Where every thread was when the app hung, if it did.
+  writeFileSync(join(shots, "anr.txt"), quiet("su 0 sh -c 'cat /data/anr/*'"));
   const bad = log.split("\n").filter((l) => /FATAL EXCEPTION|Fatal signal|ANR in app\.kinora|JNI DETECTED ERROR/.test(l));
   check(bad.length === 0, "no crash in Android's log", bad.slice(0, 5));
-  const own = quiet(`su 0 cat /data/data/${APP}/files/kinora/logs/*`);
+  const own = quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`);
   writeFileSync(join(shots, "kinora.log"), own);
+  check(own.includes("starting Kinora"), "Kinora keeps a log");
   const errors = own.split("\n").filter((l) => /\bERROR\b/.test(l));
   check(errors.length === 0, "no error in Kinora's", errors.slice(0, 5));
 });

@@ -16,7 +16,6 @@ import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
-import android.system.Os
 import android.view.Surface
 import android.view.WindowManager
 import androidx.annotation.Keep
@@ -42,7 +41,7 @@ object Bridge {
   private val secrets by lazy { Secrets(context) }
 
   // Rust.
-  @JvmStatic private external fun init(bridge: Class<*>)
+  @JvmStatic private external fun init(bridge: Class<*>, environment: Array<String>)
   @JvmStatic external fun event(name: String, value: String)
   @JvmStatic external fun surface(surface: Surface?, width: Int, height: Int)
 
@@ -52,15 +51,21 @@ object Bridge {
     context = activity.applicationContext
     val files = context.filesDir
     val cache = context.cacheDir
-    // Read by kinora-core, kinora-media, fontconfig and temporary files.
-    Os.setenv("KINORA_DATA_DIR", File(files, "kinora").path, true)
-    Os.setenv("KINORA_FFMPEG_DIR", context.applicationInfo.nativeLibraryDir, true)
-    Os.setenv("HOME", files.path, true)
-    Os.setenv("TMPDIR", cache.path, true)
-    Os.setenv("XDG_CACHE_HOME", cache.path, true)
-    Os.setenv("FONTCONFIG_FILE", fonts(files, cache).path, true)
     System.loadLibrary("kinora_app")
-    init(Bridge::class.java)
+    // Read by kinora-core, kinora-media, fontconfig and temporary files. Set by
+    // Rust: where a phone's package runs translated on a PC, the variables
+    // Java sets do not reach it.
+    init(
+      Bridge::class.java,
+      arrayOf(
+        "KINORA_DATA_DIR", File(files, "kinora").path,
+        "KINORA_FFMPEG_DIR", context.applicationInfo.nativeLibraryDir,
+        "HOME", files.path,
+        "TMPDIR", cache.path,
+        "XDG_CACHE_HOME", cache.path,
+        "FONTCONFIG_FILE", fonts(files, cache).path,
+      ),
+    )
   }
 
   fun gone(activity: MainActivity) {

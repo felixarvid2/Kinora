@@ -1,10 +1,10 @@
 //! Calls between Rust and Kotlin (`Bridge.kt`): one function in each
 //! direction with JSON, and the surface mpv draws into.
 
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue};
 use jni::sys::jint;
 use jni::{JNIEnv, JavaVM};
 use kinora_network::{CredentialStore, NetworkError};
@@ -28,9 +28,14 @@ struct Surface {
     height: i32,
 }
 
+/// A new surface (or none), and where to say that mpv has it.
+type Change = (Option<Surface>, mpsc::Sender<()>);
+
 static JAVA: OnceLock<Java> = OnceLock::new();
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static SURFACE: Mutex<Option<Surface>> = Mutex::new(None);
+/// To the thread that tells mpv about the surface.
+static SURFACES: OnceLock<mpsc::Sender<Change>> = OnceLock::new();
 /// Events that came before the app was ready.
 static EARLY: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static SHOWN: Mutex<Option<(Playing, Instant)>> = Mutex::new(None);
@@ -46,10 +51,23 @@ unsafe extern "C" {
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_kinora_Bridge_init<'a>(
-    env: JNIEnv<'a>,
+    mut env: JNIEnv<'a>,
     _: JClass<'a>,
     bridge: JClass<'a>,
+    environment: JObjectArray<'a>,
 ) {
+    // Names and values by turns.
+    let count = env.get_array_length(&environment).unwrap_or(0);
+    for i in (0..count - 1).step_by(2) {
+        let mut text = |i| -> jni::errors::Result<String> {
+            let s = JString::from(env.get_object_array_element(&environment, i)?);
+            Ok(env.get_string(&s)?.into())
+        };
+        if let (Ok(name), Ok(value)) = (text(i), text(i + 1)) {
+            // SAFETY: Kotlin calls this first, before Rust has any threads.
+            unsafe { std::env::set_var(name, value) };
+        }
+    }
     let (Ok(vm), Ok(bridge)) = (env.get_java_vm(), env.new_global_ref(bridge)) else {
         return;
     };
@@ -74,8 +92,12 @@ extern "system" fn Java_app_kinora_Bridge_event<'a>(
     }
 }
 
-/// The surface is there, has another size, or (null) is about to go: mpv has
-/// let go of it when this returns.
+/// The surface is there, has another size, or (null) is about to go.
+///
+/// Android calls this on its main thread, and a frame of mpv's may be waiting
+/// for that thread to finish drawing (as when the phone is turned). So another
+/// thread tells mpv, and only a surface that goes is waited for: mpv should
+/// have let go of it when this returns.
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_kinora_Bridge_surface<'a>(
     env: JNIEnv<'a>,
@@ -92,10 +114,41 @@ extern "system" fn Java_app_kinora_Bridge_surface<'a>(
             width,
             height,
         });
+    let goes = new.is_none();
+    let (done, finished) = mpsc::channel();
+    let worker = SURFACES.get_or_init(|| {
+        let (send, changes) = mpsc::channel::<Change>();
+        let thread = std::thread::Builder::new().name("surface".into());
+        if let Err(e) = thread.spawn(move || {
+            for (new, done) in changes {
+                change_surface(new);
+                let _ = done.send(());
+            }
+        }) {
+            tracing::error!(error = %e, "the video cannot be shown");
+        }
+        send
+    });
+    // It still has its reference when this gives up waiting, and drawing into
+    // a surface that is gone is an error to mpv, not a crash.
+    if worker.send((new, done)).is_ok()
+        && goes
+        && finished.recv_timeout(Duration::from_secs(2)).is_err()
+    {
+        tracing::warn!("mpv is slow to let go of the surface");
+    }
+}
+
+fn change_surface(new: Option<Surface>) {
     let old = std::mem::replace(&mut *lock(&SURFACE), new);
     let Some(app) = APP.get() else { return };
-    let playback = app.state::<PlaybackService>();
-    let result = playback.with_player(|p| {
+    let Some(env) = JAVA
+        .get()
+        .and_then(|j| j.vm.attach_current_thread_permanently().ok())
+    else {
+        return;
+    };
+    let result = app.state::<PlaybackService>().with_player(|p| {
         let now = lock(&SURFACE);
         match (&old, &*now) {
             (Some(o), Some(n)) if env.is_same_object(&o.window, &n.window).unwrap_or(false) => {
@@ -140,13 +193,16 @@ fn handle(app: &AppHandle, name: &str, value: &str) {
         "visible" => {
             // Nobody sees a film with the screen off; music plays on.
             if value == "false" {
-                let playback = app.state::<PlaybackService>();
-                if playback
-                    .snapshot()
-                    .is_some_and(|s| s.has_video && !s.paused)
-                {
-                    let _ = playback.with_player(Player::pause);
-                }
+                // Not on Android's main thread: see `Java_app_kinora_Bridge_surface`.
+                tauri::async_runtime::spawn_blocking(move || {
+                    let playback = app.state::<PlaybackService>();
+                    if playback
+                        .snapshot()
+                        .is_some_and(|s| s.has_video && !s.paused)
+                    {
+                        let _ = playback.with_player(Player::pause);
+                    }
+                });
             }
         }
         "open" => {

@@ -335,6 +335,7 @@ impl PlaybackService {
             .filter(|p| std::path::Path::new(p).is_file())
             .collect();
         options.stream_url = stream_url;
+        let given_title = title.clone();
         options.title = title;
         let start = options.start.unwrap_or(0.0);
         let mut transcoded = None;
@@ -380,7 +381,7 @@ impl PlaybackService {
                     inner.queue.set_location(i, &location);
                 }
             } else {
-                inner.queue.sync_to(&location);
+                inner.queue.sync_to(&location, given_title.as_deref());
             }
             let _ = app.emit(QUEUE_EVENT, QueueView::from(&inner.queue));
             dead

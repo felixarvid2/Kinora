@@ -94,6 +94,8 @@ export const SCAN_EVENT = "library://scan";
 export const LIBRARY_CHANGED_EVENT = "library://changed";
 export const METADATA_EVENT = "library://metadata";
 export const QUEUE_EVENT = "player://queue";
+/** Another app gave Kinora something to play, and it does. */
+export const OPENED_EVENT = "device://opened";
 
 export const backend = {
   appInfo: () => call<AppInfo>("app_info"),
