@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { UserRound } from "lucide-react";
-import { Button, EmptyState, Section } from "@/components/ui";
+import { Button, EmptyState, ErrorState, Section } from "@/components/ui";
 import { MediaGrid } from "@/components/Media";
 import { artUrl, backend } from "@/services/backend";
-import type { PersonDetail } from "@/types/api";
 import { hueOf } from "@/lib/items";
+import { isMissing, useLoad } from "@/hooks/useLoad";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { useScans } from "@/stores/scans";
 import { msg, t, tn } from "@/i18n";
@@ -55,29 +54,19 @@ const GROUP_ORDER = ["actor", "director", "creator", "writer", "producer", "comp
 
 export function PersonPage() {
   const id = Number(useParams().id);
-  const [person, setPerson] = useState<PersonDetail | null>(null);
-  const [missing, setMissing] = useState(false);
   const revision = useScans((s) => s.revision);
   const navigate = useNavigate();
   const play = usePlayItem();
-  useEffect(() => {
-    void backend
-      .person(id)
-      .then((p) => {
-        setPerson(p);
-        setMissing(false);
-      })
-      .catch(() => setMissing(true));
-  }, [id, revision]);
+  const { data: person, error, reload } = useLoad(() => backend.person(id), [id, revision]);
 
-  if (missing) {
+  if (isMissing(error)) {
     return (
       <EmptyState page icon={UserRound} title={t("Person not found")} action={<Button onClick={() => navigate(-1)}>{t("Back")}</Button>}>
         {t("Nothing in your libraries credits this person any more.")}
       </EmptyState>
     );
   }
-  if (!person) return null;
+  if (!person) return error && <ErrorState page error={error} onRetry={reload} />;
   const groups = GROUP_ORDER.map((role) => ({
     role,
     items: person.credits.filter((c) => c.role.split(", ")[0] === role).map((c) => c.item),
@@ -90,7 +79,8 @@ export function PersonPage() {
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight">{person.name}</h1>
           <p className="mt-1.5 text-sm text-muted">
-            {roles.map((r) => roleLabel(r)).join(" · ")} · {tn(person.credits.length, "{n} title in your libraries", "{n} titles in your libraries")}
+            {roles.map((r) => `${roleLabel(r)} · `).join("")}
+            {tn(person.credits.length, "{n} title in your libraries", "{n} titles in your libraries")}
           </p>
           {person.provider === "tmdb" && person.externalId && (
             <a className="mt-2 inline-block text-xs text-faint underline hover:text-muted" href={`https://www.themoviedb.org/person/${person.externalId}`} target="_blank" rel="noreferrer">
@@ -99,6 +89,12 @@ export function PersonPage() {
           )}
         </div>
       </header>
+      {error && <ErrorState error={error} onRetry={reload} />}
+      {groups.length === 0 && (
+        <EmptyState icon={UserRound} title={t("Nothing here yet")} action={<Button onClick={() => navigate(-1)}>{t("Back")}</Button>}>
+          {t("Nothing in your libraries credits this person any more.")}
+        </EmptyState>
+      )}
       {groups.map((g) => (
         <Section key={g.role} title={g.role === "actor" ? t("Appears in") : roleLabel(g.role)}>
           <MediaGrid items={g.items} onPlay={(i) => void play(i)} />

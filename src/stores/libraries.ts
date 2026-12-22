@@ -6,6 +6,8 @@ import { toast } from "./toasts";
 interface LibraryStore {
   libraries: Library[];
   loaded: boolean;
+  /** Why the last refresh failed. */
+  error: Error | null;
   refresh: () => Promise<void>;
   create: (name: string, kind: LibraryKind) => Promise<Library | null>;
   rename: (id: number, name: string) => Promise<void>;
@@ -26,9 +28,15 @@ async function attempt<T>(fn: () => Promise<T>): Promise<T | null> {
 export const useLibraries = create<LibraryStore>((set, get) => ({
   libraries: [],
   loaded: false,
+  error: null,
   refresh: async () => {
-    const libraries = await attempt(backend.listLibraries);
-    if (libraries) set({ libraries, loaded: true });
+    try {
+      set({ libraries: await backend.listLibraries(), loaded: true, error: null });
+    } catch (e) {
+      // Pages that have no list yet show it; otherwise the old list stays.
+      set({ error: e as Error });
+      if (get().loaded) toast.error((e as Error).message);
+    }
   },
   create: async (name, kind) => {
     const lib = await attempt(() => backend.createLibrary(name, kind));

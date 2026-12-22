@@ -58,10 +58,8 @@ export function SeekBar({
           if (drag !== null) onSeek(timeAt(e.clientX));
           setDrag(null);
         }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowLeft") onSeek(Math.max(0, position - 5));
-          if (e.key === "ArrowRight") onSeek(position + 5);
-        }}
+        // The arrow keys seek everywhere while something plays (see
+        // `usePlayerShortcuts`); a handler here would seek twice.
       >
         <div className="absolute top-1/2 right-0 left-0 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-surface-3 transition-[height] group-hover:h-1.5">
           {loopA != null && (

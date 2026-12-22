@@ -1,20 +1,22 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
-import { Button, Card, EmptyState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { backend, pickBackupFile, pickFolder, pickHistoryDestination } from "@/services/backend";
+import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { SHORTCUTS, keyLabel, shortcutLabel } from "@/lib/shortcuts";
-import type { AppInfo, AppSettings, LibraryKind, RestoreStatus, ScanReport } from "@/types/api";
+import type { AppSettings, LibraryKind, ScanReport } from "@/types/api";
 import { summarise, useScans, type ScanProgress } from "@/stores/scans";
 import { summariseMatch, useMetadata } from "@/stores/metadata";
 import { relativeTime } from "@/lib/format";
 import { msg, t, tn } from "@/i18n";
 
-const TABS = [
+/** The tabs, in order. `docs/USER_GUIDE.md` has a section for each (tested). */
+export const SETTINGS_TABS = [
   { id: "interface", label: msg("Interface") },
   { id: "playback", label: msg("Playback") },
   { id: "subtitles", label: msg("Subtitles") },
@@ -51,12 +53,13 @@ const kindLabel = (kind: LibraryKind) => {
 export function SettingsPage() {
   const { tab = "interface" } = useParams();
   const settings = useSettings((s) => s.settings);
+  const error = useSettings((s) => s.error);
   return (
     <>
       <PageHeader title={t("Settings")} />
       <div className="flex gap-10">
         <nav aria-label={t("Settings sections")} className="flex w-48 shrink-0 flex-col gap-0.5">
-          {TABS.map((item) => (
+          {SETTINGS_TABS.map((item) => (
             <NavLink
               key={item.id}
               to={`/settings/${item.id}`}
@@ -73,7 +76,11 @@ export function SettingsPage() {
         </nav>
         <div className="max-w-3xl min-w-0 flex-1 animate-fade-up" key={tab}>
           {!settings ? (
-            <p className="text-sm text-muted">{t("Loading…")}</p>
+            error ? (
+              <ErrorState error={error} onRetry={() => useSettings.getState().load()} />
+            ) : (
+              <p className="text-sm text-muted">{t("Loading…")}</p>
+            )
           ) : tab === "interface" ? (
             <InterfaceTab s={settings} />
           ) : tab === "playback" ? (
@@ -285,7 +292,7 @@ function ScanOptionsGroup() {
 }
 
 function LibrariesTab() {
-  const { libraries, create, remove, addFolder, removeFolder } = useLibraries();
+  const { libraries, loaded, error, refresh, create, remove, addFolder, removeFolder } = useLibraries();
   const { running, lastReport, scan, cancel } = useScans();
   const online = useSettings((x) => x.settings?.metadata.online_lookup ?? false);
   const [name, setName] = useState("");
@@ -315,7 +322,9 @@ function LibrariesTab() {
           })}
         </p>
       </Card>
-      {libraries.length === 0 ? (
+      {!loaded && error ? (
+        <ErrorState error={error} onRetry={refresh} />
+      ) : libraries.length === 0 ? (
         <EmptyState icon={HardDrive} title={t("No libraries yet")}>{t("Add a library and choose the folders it should contain.")}</EmptyState>
       ) : (
         libraries.map((lib) => (
@@ -463,10 +472,10 @@ function ShortcutsTab() {
 }
 
 function DataTab() {
-  const [info, setInfo] = useState<AppInfo | null>(null);
-  useEffect(() => void backend.appInfo().then(setInfo).catch(() => undefined), []);
+  const { data: info, error, reload } = useLoad(backend.appInfo, []);
   return (
     <Group title={t("Your data")}>
+      {error && <ErrorState error={error} onRetry={reload} />}
       <Field label={t("Data folder")} description={t("Database, artwork cache, logs, screenshots and backups. All of it belongs to you.")}>
         <span className="font-mono text-xs text-muted">{info?.dataDir ?? "…"}</span>
       </Field>
@@ -505,9 +514,8 @@ function DataTab() {
 }
 
 function RestoreField() {
-  const [status, setStatus] = useState<RestoreStatus | null>(null);
-  const refresh = useCallback(() => void backend.restoreStatus().then(setStatus).catch(() => undefined), []);
-  useEffect(refresh, [refresh]);
+  const { data: status, reload } = useLoad(backend.restoreStatus, []);
+  const refresh = () => void reload();
   const choose = async () => {
     const path = await pickBackupFile();
     if (!path) return;
@@ -553,10 +561,10 @@ function RestoreField() {
 }
 
 function AboutTab() {
-  const [info, setInfo] = useState<AppInfo | null>(null);
-  useEffect(() => void backend.appInfo().then(setInfo).catch(() => undefined), []);
+  const { data: info, error, reload } = useLoad(backend.appInfo, []);
   return (
     <Card>
+      {error && <ErrorState error={error} onRetry={reload} />}
       <div className="mb-5 flex items-center gap-4">
         <img src="/kinora.svg" alt="" className="size-14" />
         <div>

@@ -17,7 +17,7 @@ Status key:
 | 5. Network sources | 🟡 (SMB, WebDAV and DLNA built; not yet tried against a Windows share) |
 | 6. Media server | 🟡 (hardware encoders remain) |
 | 7. Plugins | ✅ (metadata, subtitle and item action plugins; per-plugin settings, a catalogue and signing are not planned yet) |
-| 8. Polish and release | 🟡 (started: Swedish, accessibility, large libraries with windowed grids, user guide, tests on Windows and macOS in CI) |
+| 8. Polish and release | 🟡 (started: Swedish, accessibility, large libraries with windowed grids, user guide in English and Swedish, tests on Windows and macOS in CI) |
 
 ## Phase 1: Foundation ✅
 

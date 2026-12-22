@@ -1,0 +1,385 @@
+# Användarguide för Kinora
+
+*[This guide in English](USER_GUIDE.md)*
+
+Den här guiden är för dig som använder Kinora. Hur du bygger programmet från
+källkoden står i [README](../README.md), och hur du skriver tillägg står i
+[PLUGINS.md](PLUGINS.md) (båda på engelska).
+
+Kinora är i ett tidigt skede. Allt som beskrivs här finns och är testat. När
+något bara har provats i liten skala säger guiden det.
+
+![Kinoras startsida: fortsätt titta, näst på tur och nyligen tillagda filmer](images/home.webp)
+
+*Skärmbilderna i guiden visar exempelbiblioteket i webbläsarens
+förhandsvisning (påhittade titlar, genererade titelkort) med engelskt
+gränssnitt. Programmet ser likadant ut med dina egna filer.*
+
+## Installera
+
+**Ubuntu 24.04 och andra Debianbaserade system:** ett `.deb`-paket. Bygg det
+från källkodsmappen och installera det sedan med apt, som också installerar
+libmpv och ffmpeg:
+
+```bash
+npm install
+npx tauri build --bundles deb
+sudo apt install ./target/release/bundle/deb/Kinora_0.1.0_amd64.deb
+```
+
+Kinora syns sedan i programmenyn (eller kör `kinora`). Varje bygge av
+projektet på GitHub gör också paketet (Actions → körningen → Artifacts →
+`kinora-linux-amd64-deb`). Packa upp zip-filen och installera `.deb`-filen på
+samma sätt. Paketet är inte signerat, och det finns ingen automatisk
+uppdatering än.
+
+På andra system bygger du Kinora från källkoden.
+[README](../README.md#1-install-the-dependencies) listar vad varje system
+behöver (libmpv och ffmpeg samt de vanliga byggverktygen) och kommandona för
+att bygga och starta programmet.
+
+- **Linux** är där hela programmet byggs och testas, även som installerat
+  `.deb`-paket (Ubuntu 24.04).
+- **macOS och Windows:** allt utom uppspelningen (som behöver libmpv)
+  kompileras och testas där automatiskt. Själva programmet har inte körts på
+  något av dem än.
+
+## Spela upp något direkt
+
+- **En fil:** tryck på **Ctrl+O**, eller starta Kinora med en fil
+  (`kinora /sökväg/till/film.mkv`).
+- **En ström:** klistra in en `http(s)://`- eller HLS-adress under
+  **Strömadress** på sidan **Nätverk**.
+
+Videon visas i ett eget spelarfönster (mpv). På Linux med X11 kan du i stället
+visa den inne i Kinora, på sidan **Spelas nu** (Inställningar → Uppspelning →
+Videovisning → Inbäddad, experimentell). Sidan **Spelas nu** och raden längst
+ner i huvudfönstret styr uppspelningen. Där finns:
+
+- **Grunder:** paus, spolning, stegning bild för bild, hastighet (0,1–8×) och
+  volym (upp till 150 %).
+- **Spår:** ljud- och undertextspår, undertextfiler bredvid videon (upp till
+  32, efter namn och språk) och fördröjning av undertexter och ljud.
+- **Navigering:** kapitel, A–B-slinga, skärmbilder (sparas i mappen
+  `screenshots`), bildformat, helskärm och alltid överst.
+- **Bild:** ljusstyrka, kontrast, mättnad, gamma och nyans.
+
+Kinora minns var du slutade, med de spår och fördröjningar du valde, och
+fortsätter därifrån nästa gång. Det du inte har sett klart finns under
+*Fortsätt titta* på startsidan. När du har passerat gränsen för *sedd* (90 %
+om du inte ändrar den, Inställningar → Uppspelning) räknas objektet som sett.
+
+### Kortkommandon
+
+| Tangent | Vad den gör |
+| --- | --- |
+| Mellanslag eller K | Spela upp/pausa |
+| ← / → | Hoppa bakåt/framåt ett hoppsteg (normalt 10 s) |
+| J / L | Hoppa bakåt/framåt 60 sekunder |
+| ↑ / ↓ | Höj/sänk volymen |
+| M | Ljud av |
+| [ / ] | Långsammare/snabbare; Backsteg för normal hastighet |
+| , / . | Föregående/nästa bildruta |
+| Page Up / Page Down | Föregående/nästa kapitel |
+| P / N | Föregående (eller börja om)/nästa i kön |
+| B | A–B-slinga: ange A, ange B, ta bort |
+| S | Skärmbild |
+| F | Helskärm |
+| Ctrl+O | Öppna en fil |
+| / eller Ctrl+K | Sök i alla bibliotek |
+
+Hela listan finns under **Inställningar → Kortkommandon**.
+
+## Bygg ett bibliotek
+
+1. **Inställningar → Bibliotek → Lägg till ett bibliotek.** Välj en typ:
+   filmer, tv-serier, anime, musik, hemvideor eller övriga videor. Lägg sedan
+   till en eller flera mappar.
+2. Kinora skannar mapparna. Programmet läser varje fils uppgifter med ffprobe,
+   räknar ut titlar, år, säsonger och avsnitt (eller artister, album och låtar)
+   och gör miniatyrbilder. Dina filer ändras aldrig.
+3. Nya och ändrade filer kommer med automatiskt medan Kinora är igång. Det är
+   inställningen *Bevaka mappar* under Inställningar → Bibliotek. Du kan också
+   trycka på **Skanna** på en bibliotekssida, eller slå på en skanning vid
+   varje start.
+
+Namnge filerna som vanligt: `Filmtitel (2019).mkv`, `Serie/Season 01/Serie
+S01E02.mkv`, `Artist/Album/01 Låt.flac`. Bilder bredvid filerna används före
+allt som laddas ner, till exempel `poster.jpg`, `folder.jpg`, `cover.jpg`,
+`fanart.jpg`, `<fil>-poster.jpg` eller `season01-poster.jpg`. Det gäller också
+Kodis `.nfo`-filer (`movie.nfo`, `tvshow.nfo`, `album.nfo` och liknande). En
+bild måste vara en riktig JPEG-, PNG- eller WebP-fil på högst 32 MiB. En tom
+fil, en textfil eller en mapp med en bilds namn hoppas över, och det gör också
+filerna efter de första 5 000 i en mapp. Ett årtal i en titel hör till titeln:
+`2001 A Space Odyssey (1968)` är filmen från 1968, och `1917` och `2012` är
+titlar, inte årtal.
+
+Länkar i en biblioteksmapp följs bara när de pekar inom samma mapp, och varje
+fil eller mapp används en gång. En länk som pekar utanför mappen, går runt i en
+cirkel, är trasig eller leder mer än 64 mappar djupt hoppas över. Skanningen
+läser den inte, och **detaljer** för den senaste skanningen visar sökvägen och
+varför. En länk till en fil i mappen är samma objekt som filen själv, inte en
+andra kopia.
+
+### Metadata och bilder
+
+Efter varje skanning slår Kinora upp objekten på nätet. Bara säkra träffar
+används.
+
+- **Tv-serier** hämtas från TVmaze och **musik** från MusicBrainz. Ingen av dem
+  kräver konto.
+- **Filmer** kräver en gratis API-nyckel för TMDB, som du anger under
+  **Inställningar → Metadata**. Utan nyckel behåller filmerna namnen från
+  filerna, om inte ett metadatatillägg hittar dem (se Tillägg nedan).
+- Du kan stänga av all uppslagning på nätet på samma ställe.
+
+Ett svar som Kinora inte kan läsa, ett fel från tjänsten eller en tjänst som är
+för långsam säger inget om objektet. Det förblir ”inte matchat” och nästa
+skanning (eller **Uppdatera metadata**) försöker igen, medan de andra objekten
+matchas i samma körning. Kinora väntar och frågar igen (högst två gånger) när
+en tjänst svarar ”för många förfrågningar” eller misslyckas, och pausar under
+tiden förfrågningarna till just den tjänsten. En matchning du har valt själv
+byts aldrig ut. Högst 100 medverkande och 20 genrer sparas för ett objekt, och
+titlar, beskrivningar och namn kortas vid 4 096 tecken.
+
+Om en matchning är fel öppnar du objektet och använder:
+
+- **Rätta matchning**: sök och välj rätt post. Ditt val behålls, också när du
+  uppdaterar.
+- **Uppdatera metadata**: hämta uppgifterna igen.
+- **Redigera uppgifter**: ändra titel, år, beskrivning och så vidare. Fält du
+  ändrar låses, så att uppslagningar aldrig skriver över dem.
+- **Välj bilder**: välj en annan affisch eller bakgrund, eller en bildfil.
+  Återställ går tillbaka till den automatiska.
+- **Slå ihop en dubblett med den här**, **Dela upp i ett eget objekt** och
+  flytt av ett avsnitt, för objekt som Kinora har grupperat fel. Rättningarna
+  finns kvar efter nya skanningar.
+
+### Bläddra
+
+Bibliotekssidorna har:
+
+- sortering efter titel, datum, år, betyg eller senast spelad;
+- filter för osedda, favoriter, 4K och genre;
+- en sökruta.
+
+Stora bibliotek läses in medan du rullar. Antalet högst upp är alltid det
+fullständiga. Sökrutan i sidofältet (**/** eller **Ctrl+K**) söker i alla
+bibliotek på en gång. Den visar de 24 bästa filmerna, serierna, avsnitten och
+så vidare och säger hur många som matchar totalt. **Visa fler** lägger till de
+nästa 24 i en grupp. Sökrutan på en bibliotekssida visar alla träffar.
+Sökningen skiljer inte på stora och små bokstäver eller accenter, inte heller
+för `ø`, `æ`, `ß` och `ł` som är egna bokstäver: `soren` hittar *Søren*,
+`strasse` hittar *Straße* och `lodz` hittar *Łódź*.
+
+Objektsidorna visar medverkande. Ett namn leder till allt personen är med i.
+Ett objekt med flera filer (till exempel en 4K- och en 1080p-kopia) visar varje
+version, och du väljer vilken som spelas.
+
+![Ett filmbibliotek: sökning, sortering, genre och filter ovanför ett rutnät med filmer](images/movies.webp)
+
+![En films sida: uppgifter, åtgärder, medverkande och filen med sina spår](images/film.webp)
+
+## Samlingar, spellistor och kön
+
+- **Samlingar** är handplockade, eller *smarta* samlingar som bestäms av regler
+  (typ, genre, år, osedda, favoriter, 4K). Filmserier från TMDB eller
+  NFO-filer dyker upp av sig själva. En smart samling eller spellista visar och
+  spelar högst 1000 objekt; sidan säger till när fler matchar. När reglerna
+  inte går ihop (ingen regel alls, ett första år efter det sista, ett maxantal
+  över 1000) säger dialogrutan vad som är fel och inget sparas.
+- **Spellistor** kan blanda objekt från biblioteket med lösa filer och
+  strömadresser. De kan också vara smarta, och du kan importera och exportera
+  dem som M3U/M3U8. En exporterad spellista går att importera igen på samma
+  dator, också med filer på en delad nätverksmapp så länge de finns kvar i
+  biblioteket.
+- **Kön:** när du spelar ett avsnitt läggs resten av serien i kön, och när du
+  spelar en låt läggs resten av albumet dit. Använd *Spela härnäst* och *Lägg
+  till i kön* för att ändra den. Du kan också ordna om den, blanda den eller
+  upprepa ett objekt eller hela kön.
+
+## Delade mappar på nätverket
+
+På sidan **Nätverk** lägger du till en sparad plats. Det kan vara en delad
+SMB-mapp (från en NAS, Windows eller Samba) eller en WebDAV-mapp (Nextcloud
+eller en annan webbmapp).
+
+- **Testa anslutningen** kontrollerar uppgifterna innan du sparar dem.
+- Lösenord sparas i systemets nyckelring, aldrig i Kinoras databas.
+- Du kan bläddra och spela upp filer utan att montera mappen.
+- **Lägg till i bibliotek** gör en delad mapp till en del av ett bibliotek. Den
+  skannas om enligt ett schema (normalt varje timme, Inställningar →
+  Bibliotek), eftersom delade mappar inte berättar när något ändras.
+
+Mediaservrar på nätverket som använder DLNA/UPnP visas också där. Du kan
+bläddra i dem och spela upp från dem, men inte lägga till dem i ett bibliotek.
+
+Testat med Samba 4, WsgiDAV och minidlna på Linux, men inte än med en delad
+mapp från Windows eller en NAS. WebDAV stöder bara enkel autentisering, så
+använd `https://` utanför ett hemnätverk du litar på.
+
+## Kinora på andra enheter: mediaservern
+
+`kinora-server` delar ditt bibliotek med andra datorer. Du sköter den från
+kommandoraden på datorn där biblioteket finns:
+
+```bash
+kinora-server add-user Ada --admin    # frågar efter ett lösenord (minst 8 tecken)
+kinora-server                          # svarar på http://127.0.0.1:8686
+```
+
+På en annan dator öppnar du Kinora och väljer **Nätverk → Kinora-servrar →
+Lägg till server**. Ange serverns adress och kontot. Sedan kan du:
+
+- bläddra i serverns bibliotek och spela upp därifrån, antingen direkt eller i
+  lägre kvalitet för långsamma anslutningar;
+- ladda ner kopior att titta på utan nät (**Nedladdningar**). Var du slutar
+  skickas tillbaka till servern.
+
+Servern lyssnar bara på sin egen dator tills du startar den med
+`--allow-lan --bind 0.0.0.0:8686`. Den vägrar tills det finns en administratör
+med lösenord. Den använder inte HTTPS, så ha den bara på hemnätverket och öppna
+aldrig dess port mot internet. Den sista administratören går inte att ta bort,
+så någon kan alltid sköta servern. Andra kommandon: `set-password`,
+`delete-user`, `list-users`. Adresserna den svarar på beskrivs i
+[SERVER_API.md](SERVER_API.md), för skript och andra klienter.
+
+Servern kan också köras för sig själv, till exempel på en **Raspberry Pi** med
+en USB-disk eller en monterad delad mapp. Då sköter och skannar den sina
+bibliotek själv (`add-library`, `scan`, `serve --scan-every 60`), slår upp
+titlar, beskrivningar och bilder på nätet (`match`,
+`serve --scan-every 60 --match`; serier via TVmaze, filmer bara med din egen
+TMDB-nyckel) och körs som en tjänst. Med `--hw-encoder auto` kodar servern med
+grafikhårdvaran där det fungerar, annars med processorn.
+[RASPBERRY_PI.md](RASPBERRY_PI.md) går igenom det steg för steg.
+
+## Tillägg
+
+Tillägg ger nya funktioner utan att Kinora självt ändras. I dag kan de vara
+*metadatatillägg*: de hittar titlar, år, beskrivningar, genrer och affischer
+från källor som Kinora inte känner till. Resultaten visas i **Rätta
+matchning**, och tilläggen tillfrågas i den automatiska matchningen när Kinoras
+egna källor inte hittar något. *Undertexttillägg* hittar undertexter till det
+som spelas: välj **Hitta undertexter…** i spelarens undertextmeny, kontrollera
+titeln och ladda ett av resultaten. En undertext du laddar sparas och laddas
+igen nästa gång filen spelas. *Åtgärdstillägg* lägger till åtgärder i menyn
+**Tilläggsåtgärder** på en titels sida. En åtgärd kan visa ett meddelande eller
+föreslå en webbsida. Kinora visar adressen först och öppnar den i webbläsaren
+bara om du väljer **Öppna länk**.
+
+För att installera ett tillägg öppnar du **Tillägg → Installera tillägg…** och
+väljer dess mapp. Dialogrutan visar vad tillägget är och vilka webbadresser det
+vill kontakta.
+
+- **Inget är tillåtet förrän du kryssar i det.**
+- Ett tillägg kan inte läsa eller skriva dina filer alls.
+- Det kan bara kontakta de värdar du har tillåtit.
+- Varje anrop det gör har gränser för tid, minne och antal förfrågningar.
+
+Du kan stänga av eller ta bort ett tillägg på samma sida.
+
+## Inställningar
+
+**Inställningar**, längst ner i sidofältet, har åtta flikar. En ändring sparas
+direkt.
+
+### Gränssnitt
+
+- **Språk:** engelska eller svenska. Hela gränssnittet byter på en gång, men
+  titlar och beskrivningar av dina medier ändras inte.
+- **Tema:** mörkt, ljust eller som systemet.
+- **Affischstorlek.**
+- **Minska rörelse:** stänger av animationer. Kinora följer också systemets
+  inställning för minskad rörelse.
+
+### Uppspelning
+
+- **Hårdvaruavkodning:** normalt automatisk. Stäng av den om en film får fel
+  färger eller hackar.
+- **Videovisning:** spelarens eget fönster, eller inbäddad på sidan **Spelas
+  nu** (experimentellt).
+- **Volym**, **Hoppsteg** (för piltangenterna) och **Föredragna ljudspråk**.
+- **Fortsätt efter** och **Markera som sedd vid:** hur mycket av en fil som
+  måste ha spelats, i procent.
+
+### Undertexter
+
+- **Föredragna språk**, och om Kinora själv ska välja undertexter när en fil
+  startar.
+- **Storlek**, **Typsnitt** och **Färger**. De gäller från nästa fil du öppnar.
+
+### Bibliotek
+
+- **Bevaka mappar**, **Skanna vid start**, **Skapa miniatyrbilder** och
+  **Skanna om nätverksmappar**.
+- Lägg till ett bibliotek, lägg till eller ta bort dess mappar, skanna det
+  eller ta bort det. Dina filer rörs aldrig när du tar bort ett bibliotek.
+  Platserna där du slutade och favoriterna i det försvinner, men
+  visningshistoriken finns kvar.
+
+### Metadata
+
+- **Slå upp metadata på nätet:** avstängt håller Kinora helt utan nät.
+- **Språk** för titlar och beskrivningar, till exempel `en-US` eller `sv-SE`.
+- **API-nyckel för TMDB**, som behövs för filmer (se
+  [Metadata och bilder](#metadata-och-bilder)).
+
+### Kortkommandon
+
+Alla tangenter som Kinora reagerar på. De går inte att ändra än.
+
+### Data och säkerhetskopiering
+
+Var dina data finns, säkerhetskopior och export av visningshistoriken: se
+[Dina data](#dina-data).
+
+### Om
+
+Versionen, licensen och varifrån metadata kommer.
+
+## Dina data
+
+Allt Kinora vet finns i en enda mapp, som du kan flytta med miljövariabeln
+`KINORA_DATA_DIR`:
+
+| System | Mapp från början |
+| --- | --- |
+| Linux | `~/.local/share/kinora` |
+| macOS | `~/Library/Application Support/app.Kinora.Kinora` |
+| Windows | `%APPDATA%\Kinora\Kinora\data` |
+
+Mappen `cache` kan du ta bort när som helst; den byggs upp igen.
+
+Under **Inställningar → Data och säkerhetskopiering** kan du:
+
+- **Säkerhetskopiera** bibliotekets databas och kontrollera att kopian är hel.
+- **Återställa** en säkerhetskopia. Den kontrolleras först och används nästa
+  gång Kinora startar. Biblioteket den ersätter sparas i mappen `backups`.
+- **Exportera** visningshistoriken som CSV eller JSON. CSV-filen har en rad per
+  uppspelning med kolumnerna `started`, `ended`, `title`, `location`,
+  `position_seconds`, `duration_seconds` och `completed`: tider i UTC, sekunder
+  med en decimal och tomt när de är okända, och `completed` som `true` eller
+  `false`. Ett komma, citattecken eller en radbrytning i en titel eller sökväg
+  stannar i sin cell. Ett värde som ett kalkylprogram skulle köra som en formel
+  (som börjar med `=`, `+`, `-` eller `@`, också efter mellanslag, eller med en
+  tabb eller radbrytning) skrivs med ett inledande `'`, så att det visas som
+  text. Apostrofen är en del av cellen. JSON-filen har samma rader, och alla
+  program som läser JSON kan läsa den.
+
+## När något går fel
+
+- **Loggar** skrivs till mappen `logs`, en fil per dag. Starta Kinora med
+  `RUST_LOG=info,kinora=debug` för fler detaljer.
+- **En film behåller sitt filnamn:** lägg till en TMDB-nyckel (Inställningar →
+  Metadata), använd Rätta matchning eller kontrollera att uppslagning på nätet
+  är på.
+- **Objekt på en delad nätverksmapp visas som saknade:** mappen gick inte att
+  nå vid den senaste skanningen. Objekten finns kvar i biblioteket och kommer
+  tillbaka vid nästa skanning när mappen går att nå. Testa anslutningen på
+  sidan Nätverk visar varför den inte går att nå.
+- **Kinora tar en halv minut att öppna (Linux):** i en fönsterhanterare utan
+  stöd för skrivbordsportaler (i3, sway och liknande) kan
+  `xdg-desktop-portal` starta men aldrig svara, och GTK väntar på den vid
+  start, som för alla GTK-program. Installera ett sådant stöd
+  (`xdg-desktop-portal-gtk`, eller `-wlr` för sway) eller ta bort
+  `xdg-desktop-portal`.

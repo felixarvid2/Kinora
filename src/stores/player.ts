@@ -7,6 +7,10 @@ import { t, tn } from "@/i18n";
 interface PlayerStore {
   snapshot: PlaybackSnapshot | null;
   queue: QueueView | null;
+  /** Why the player's state could not be read. */
+  error: Error | null;
+  /** Read the player's state and queue again. */
+  refresh: () => Promise<void>;
   /** Start listening to backend player events. Returns a cleanup function. */
   connect: () => Promise<() => void>;
   open: (location: string, resume?: boolean) => Promise<boolean>;
@@ -31,12 +35,21 @@ function resumingAt(start: number): string {
 export const usePlayer = create<PlayerStore>((set, get) => ({
   snapshot: null,
   queue: null,
+  error: null,
+
+  refresh: async () => {
+    try {
+      const [snapshot, queue] = await Promise.all([backend.playerState(), backend.queueState()]);
+      set({ snapshot, queue, error: null });
+    } catch (e) {
+      set({ error: e as Error });
+    }
+  },
 
   connect: async () => {
-    const [initial, queue] = await Promise.all([backend.playerState().catch(() => null), backend.queueState().catch(() => null)]);
-    set({ snapshot: initial, queue });
+    await get().refresh();
     const offs = await Promise.all([
-      on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => set({ snapshot })),
+      on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => set({ snapshot, error: null })),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) =>
         toast.error(t("Could not play {name}: {message}", { name: e.location.split(/[\\/]/).pop() ?? e.location, message: e.message })),
       ),

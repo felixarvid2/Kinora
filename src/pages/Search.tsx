@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Search as SearchIcon } from "lucide-react";
-import { Button, EmptyState, PageHeader, Section } from "@/components/ui";
+import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
 import { MediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import type { ItemKind, ItemSummary } from "@/types/api";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { useScans } from "@/stores/scans";
+import { toast } from "@/stores/toasts";
 import { msg, t, tn } from "@/i18n";
 
 /** Results shown per group at first; "Show more" adds another page. */
@@ -39,6 +40,8 @@ export function SearchPage() {
   const [params] = useSearchParams();
   const q = (params.get("q") ?? "").trim();
   const [results, setResults] = useState<Results | null>(null);
+  const [failed, setFailed] = useState<{ q: string; error: Error } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   const revision = useScans((s) => s.revision);
   const play = usePlayItem();
@@ -49,12 +52,16 @@ export function SearchPage() {
     // say how many match in all.
     void backend
       .searchPage({ text: q, limit: PER_KIND })
-      .then((r) => !stale && setResults({ q, items: r.items, counts: countsByKind(r.counts), pages: {} }))
-      .catch(() => !stale && setResults({ q, items: [], counts: {}, pages: {} }));
+      .then((r) => {
+        if (stale) return;
+        setFailed(null);
+        setResults({ q, items: r.items, counts: countsByKind(r.counts), pages: {} });
+      })
+      .catch((error: Error) => !stale && setFailed({ q, error }));
     return () => {
       stale = true;
     };
-  }, [q, revision]);
+  }, [q, revision, attempt]);
 
   // The next page of one group. All of the group's kinds hold the same
   // number of pages, so their page number gives the offset for each of them.
@@ -72,6 +79,8 @@ export function SearchPage() {
             }
           : prev,
       );
+    } catch (e) {
+      toast.error((e as Error).message);
     } finally {
       setLoadingMore(null);
     }
@@ -110,6 +119,7 @@ export function SearchPage() {
             )}
         </EmptyState>
       )}
+      {q && failed?.q === q && <ErrorState error={failed.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {q && current && items.length === 0 && (
         <EmptyState icon={SearchIcon} title={t("Nothing found")}>
           {t("No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.", { q })}

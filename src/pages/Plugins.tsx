@@ -1,21 +1,22 @@
 // Installed plugins: install from a folder with the permissions the user
 // ticks, turn on and off, remove.
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Globe, Puzzle, Trash2, Upload } from "lucide-react";
-import { Button, EmptyState, PageHeader, Toggle } from "@/components/ui";
+import { Button, EmptyState, ErrorState, PageHeader, Toggle } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { backend, pickFolder } from "@/services/backend";
+import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import type { PluginKind, PluginOffer, PluginView } from "@/types/api";
 import { t } from "@/i18n";
 
-/** A permission string as a sentence for the install dialog. */
 /** What a plugin does, in a word or two. */
 function kindLabel(kind: PluginKind): string {
   return kind === "subtitle-provider" ? t("Subtitles") : kind === "item-actions" ? t("Item actions") : t("Metadata");
 }
 
+/** A permission string as a sentence for the install dialog. */
 export function describePermission(p: string): string {
   const [kind, ...rest] = p.split(":");
   const value = rest.join(":");
@@ -35,19 +36,9 @@ export function describePluginStatus(p: Pick<PluginView, "status" | "error">): s
 }
 
 export function PluginsPage() {
-  const [plugins, setPlugins] = useState<PluginView[] | null>(null);
+  const { data: plugins, error, reload } = useLoad(backend.listPlugins, []);
+  const load = () => void reload();
   const [offer, setOffer] = useState<PluginOffer | null>(null);
-
-  const load = useCallback(() => {
-    void backend
-      .listPlugins()
-      .then(setPlugins)
-      .catch((e: Error) => {
-        setPlugins([]);
-        toast.error(e.message);
-      });
-  }, []);
-  useEffect(load, [load]);
 
   const choose = async () => {
     const path = await pickFolder();
@@ -74,6 +65,7 @@ export function PluginsPage() {
         {t("Subtitle plugins are asked from “{item}” in the player's subtitle menu.", { item: t("Find subtitles…") })}{" "}
         {t("Item action plugins add actions to the {button} menu on a title's page.", { button: t("Plugin actions") })}
       </p>
+      {error && <ErrorState error={error} onRetry={reload} />}
       {plugins && plugins.length === 0 && (
         <EmptyState icon={Puzzle} title={t("No plugins installed")} action={install}>
           {t("Choose a folder that holds a {file} and its component.")

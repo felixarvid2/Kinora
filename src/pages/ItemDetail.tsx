@@ -7,13 +7,14 @@ import { Dialog } from "@/components/Dialog";
 import { AddToListMenu } from "@/components/Lists";
 import { PluginActions } from "@/components/PluginActions";
 import { PersonAvatar, roleLabel } from "@/pages/Person";
-import { Button, EmptyState, IconButton, Section, TextInput } from "@/components/ui";
+import { Button, EmptyState, ErrorState, IconButton, Section, TextInput } from "@/components/ui";
 import { artUrl, backend, pickImageFile } from "@/services/backend";
 import type { ArtworkChoices, Candidate, FileDetail, ImageCandidate, ItemDetail, ItemEdit, ItemSummary, PickableArt } from "@/types/api";
 import { episodeCode, formatBitrate, formatBytes, formatRuntime, hueOf, isPlayable, progressOf, resolutionLabel } from "@/lib/items";
 import { formatTime, languageName } from "@/lib/format";
 import { useScans } from "@/stores/scans";
 import { toast } from "@/stores/toasts";
+import { isMissing } from "@/hooks/useLoad";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { isActive, usePlayer } from "@/stores/player";
 import { msg, t, tn } from "@/i18n";
@@ -22,7 +23,7 @@ export function ItemDetailPage() {
   const id = Number(useParams().id);
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [children, setChildren] = useState<ItemSummary[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [organising, setOrganising] = useState<"merge" | "move" | null>(null);
   const [pickingArt, setPickingArt] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -45,7 +46,7 @@ export function ItemDetailPage() {
           : [],
       );
     } catch (e) {
-      setError((e as Error).message);
+      setError(e as Error);
     }
   }, [id]);
 
@@ -54,7 +55,14 @@ export function ItemDetailPage() {
     void load();
   }, [load, revision, location]);
 
-  if (error) return <EmptyState page icon={TriangleAlert} title={t("Item not available")}>{error}</EmptyState>;
+  if (isMissing(error)) {
+    return (
+      <EmptyState page icon={TriangleAlert} title={t("Item not available")} action={<Button onClick={() => navigate(-1)}>{t("Back")}</Button>}>
+        {error!.message}
+      </EmptyState>
+    );
+  }
+  if (error) return <ErrorState page error={error} onRetry={load} />;
   if (!item) return <div className="h-80 animate-pulse rounded-3xl bg-surface-2" aria-busy />;
 
   const mutate = async (fn: () => Promise<unknown>) => {
@@ -216,16 +224,19 @@ export function ItemDetailPage() {
         </div>
       </div>
 
-      {item.kind === "season" && <EpisodeList episodes={children} onPlay={(e) => void play(e)} onToggle={(e) => void mutate(() => backend.setWatched(e.id, !e.watched))} />}
-      {item.kind === "album" && <TrackList tracks={children} onPlay={(track) => void play(track, false)} />}
-      {item.kind === "show" && (
+      {["show", "season", "artist", "album"].includes(item.kind) && children.length === 0 && (
+        <EmptyState icon={FolderOpen} title={t("Nothing here yet")}>{t("Add the files to the library's folder and scan the library.")}</EmptyState>
+      )}
+      {item.kind === "season" && children.length > 0 && <EpisodeList episodes={children} onPlay={(e) => void play(e)} onToggle={(e) => void mutate(() => backend.setWatched(e.id, !e.watched))} />}
+      {item.kind === "album" && children.length > 0 && <TrackList tracks={children} onPlay={(track) => void play(track, false)} />}
+      {item.kind === "show" && children.length > 0 && (
         <Section title={t("Seasons")}>
-          {children.length ? <MediaGrid items={children} /> : <p className="text-sm text-muted">{t("No seasons.")}</p>}
+          <MediaGrid items={children} />
         </Section>
       )}
-      {item.kind === "artist" && (
+      {item.kind === "artist" && children.length > 0 && (
         <Section title={t("Albums")}>
-          {children.length ? <MediaGrid items={children} /> : <p className="text-sm text-muted">{t("No albums.")}</p>}
+          <MediaGrid items={children} />
         </Section>
       )}
 

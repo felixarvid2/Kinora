@@ -1,7 +1,7 @@
 export default {
   "Play / pause": "Spela upp/pausa",
-  "Back by seek step": "Hoppa bakåt ett spolsteg",
-  "Forward by seek step": "Hoppa framåt ett spolsteg",
+  "Back by seek step": "Hoppa bakåt ett hoppsteg",
+  "Forward by seek step": "Hoppa framåt ett hoppsteg",
   "Back 60 seconds": "Hoppa bakåt 60 sekunder",
   "Forward 60 seconds": "Hoppa framåt 60 sekunder",
   "Volume up": "Höj volymen",
@@ -20,4 +20,5 @@ export default {
   Screenshot: "Skärmbild",
   Fullscreen: "Helskärm",
   "Open file": "Öppna fil",
+  "Search every library": "Sök i alla bibliotek",
 };

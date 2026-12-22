@@ -28,8 +28,6 @@ export default {
   "Not matched with an online source yet.": "Inte matchad mot någon onlinekälla än.",
   "Find a match": "Hitta en matchning",
   Seasons: "Säsonger",
-  "No seasons.": "Inga säsonger.",
-  "No albums.": "Inga album.",
   "Cast & crew": "Rollista och medverkande",
   "{n} versions": "{n} versioner",
   File: "Fil",
@@ -131,4 +129,5 @@ export default {
   Episode: "Avsnitt",
   "Search shows": "Sök serier",
   "Search shows in this library": "Sök serier i det här biblioteket",
+  "Add the files to the library's folder and scan the library.": "Lägg filerna i bibliotekets mapp och skanna biblioteket.",
 };

@@ -45,4 +45,7 @@ export default {
   "Keep a copy on this computer": "Spara en kopia på den här datorn",
   "This server has no libraries yet": "Servern har inga bibliotek än",
   "Nothing here yet": "Inget här än",
+  "Add one on the computer that runs the server, in Kinora or with {command}.": "Lägg till ett på datorn som kör servern, i Kinora eller med {command}.",
+  "No title on this server matches. Try another word.": "Ingen titel på servern matchar. Prova ett annat ord.",
+  "Add files to this library on the server and scan it there.": "Lägg till filer i biblioteket på servern och skanna det där.",
 };

@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, FileDown, FileUp, ListMusic, ListPlus, Pencil, Play, Plus, Sparkles, Trash2, X } from "lucide-react";
-import { Button, EmptyState, IconButton, PageHeader } from "@/components/ui";
+import { Button, EmptyState, ErrorState, IconButton, PageHeader } from "@/components/ui";
 import { Artwork } from "@/components/Media";
 import { ListDialog, Mosaic, describeRules } from "@/components/Lists";
 import { backend, pickMediaFile, pickPlaylistDestination, pickPlaylistFile } from "@/services/backend";
-import type { PlaylistEntry, PlaylistSummary, PlaylistView } from "@/types/api";
+import type { PlaylistEntry, PlaylistSummary } from "@/types/api";
 import { formatRuntime, subtitleOf } from "@/lib/items";
+import { isMissing, useLoad } from "@/hooks/useLoad";
 import { useScans } from "@/stores/scans";
 import { toast } from "@/stores/toasts";
 import { usePlayer } from "@/stores/player";
@@ -24,14 +25,10 @@ const countLabel = (p: PlaylistSummary) =>
   [tn(p.entryCount, "{n} entry", "{n} entries"), totalTime(p.durationMs)].filter(Boolean).join(" · ");
 
 export function PlaylistsPage() {
-  const [list, setList] = useState<PlaylistSummary[] | null>(null);
   const [creating, setCreating] = useState(false);
   const revision = useScans((s) => s.revision);
   const navigate = useNavigate();
-  const load = useCallback(() => backend.listPlaylists().then(setList).catch(() => setList([])), []);
-  useEffect(() => {
-    void load();
-  }, [load, revision]);
+  const { data: list, error, reload } = useLoad(backend.listPlaylists, [revision]);
   const importFile = async () => {
     const path = await pickPlaylistFile();
     if (!path) return;
@@ -59,6 +56,7 @@ export function PlaylistsPage() {
           </>
         }
       />
+      {error && <ErrorState error={error} onRetry={reload} />}
       {list && list.length === 0 && (
         <EmptyState icon={ListMusic} title={t("No playlists yet")} action={<Button icon={Plus} onClick={() => setCreating(true)}>{t("New playlist")}</Button>}>
           {t("A playlist can mix episodes, films, tracks and files outside your library. Smart playlists fill themselves from rules, like “the 50 most recently added tracks”.")}
@@ -94,34 +92,19 @@ export function PlaylistsPage() {
 
 export function PlaylistDetailPage() {
   const id = Number(useParams().id);
-  const [view, setView] = useState<PlaylistView | null>(null);
-  const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
   const revision = useScans((s) => s.revision);
   const navigate = useNavigate();
-  const load = useCallback(
-    () =>
-      backend
-        .playlist(id)
-        .then((v) => {
-          setView(v);
-          setMissing(false);
-        })
-        .catch(() => setMissing(true)),
-    [id],
-  );
-  useEffect(() => {
-    void load();
-  }, [load, revision]);
+  const { data: view, error, reload: load } = useLoad(() => backend.playlist(id), [id, revision]);
 
-  if (missing) {
+  if (isMissing(error)) {
     return (
       <EmptyState page icon={ListMusic} title={t("Playlist not found")} action={<Button onClick={() => navigate("/playlists")}>{t("All playlists")}</Button>}>
         {t("It may have been deleted.")}
       </EmptyState>
     );
   }
-  if (!view) return null;
+  if (!view) return error && <ErrorState page error={error} onRetry={load} />;
   const p = view.playlist;
   const smart = p.kind === "smart";
   const play = async (start = 0) => {
@@ -167,7 +150,12 @@ export function PlaylistDetailPage() {
               label={t("Delete playlist")}
               onClick={async () => {
                 if (!window.confirm(t("Delete the playlist “{name}”? Your media is not touched.", { name: p.name }))) return;
-                await backend.deletePlaylist(p.id);
+                try {
+                  await backend.deletePlaylist(p.id);
+                } catch (e) {
+                  toast.error((e as Error).message);
+                  return;
+                }
                 toast.info(t("Deleted {name}", { name: p.name }));
                 navigate("/playlists");
               }}
@@ -175,6 +163,7 @@ export function PlaylistDetailPage() {
           </>
         }
       />
+      {error && <ErrorState error={error} onRetry={load} />}
       {p.entryCount > view.entries.length && view.entries.length > 0 && (
         <p role="note" className="mb-5 text-sm text-muted">
           {t("Only the first {n} of {total} entries are listed and played. Narrow the rules to include the rest.", { n: view.entries.length, total: p.entryCount })}

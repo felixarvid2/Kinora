@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ChevronRight, File, Folder, FolderOpen, Globe, KeyRound, LibraryBig, Link2, ListVideo, Music, Play, Plus, Radio, RefreshCw, Server, Trash2 } from "lucide-react";
-import { Button, Card, EmptyState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { backend } from "@/services/backend";
 import { usePlayer } from "@/stores/player";
+import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { formatTime, relativeTime } from "@/lib/format";
 import { formatBytes } from "@/lib/items";
@@ -48,38 +49,28 @@ export function nameForAddress(uri: string): string {
 export function NetworkPage() {
   const [url, setUrl] = useState("");
   const [recent, setRecent] = useState<HistoryEntry[]>([]);
-  const [sources, setSources] = useState<NetworkSource[] | null>(null);
+  const { data: sources, error: sourcesError, reload: reloadSources } = useLoad(backend.networkSources, []);
   const [adding, setAdding] = useState(false);
   const [servers, setServers] = useState<MediaServer[] | null>(null);
+  const [serversError, setServersError] = useState<Error | null>(null);
   const [searching, setSearching] = useState(false);
   const open = usePlayer((p) => p.open);
   const navigate = useNavigate();
 
   const findServers = useCallback((refresh: boolean) => {
     setSearching(true);
-    void backend
+    return backend
       .mediaServers(refresh)
-      .then(setServers)
-      .catch((e: Error) => {
-        setServers([]);
-        toast.error(e.message);
+      .then((found) => {
+        setServers(found);
+        setServersError(null);
       })
+      .catch(setServersError)
       .finally(() => setSearching(false));
   }, []);
 
-  const loadSources = useCallback(() => {
-    void backend
-      .networkSources()
-      .then(setSources)
-      .catch((e: Error) => {
-        setSources([]);
-        toast.error(e.message);
-      });
-  }, []);
-
   useEffect(() => {
-    loadSources();
-    findServers(false);
+    void findServers(false);
     void backend
       .playbackHistory(200)
       .then((h) => {
@@ -89,7 +80,7 @@ export function NetworkPage() {
         );
       })
       .catch(() => undefined);
-  }, [loadSources, findServers]);
+  }, [findServers]);
 
   const play = async (location: string) => {
     if (await open(location)) navigate("/player");
@@ -100,7 +91,7 @@ export function NetworkPage() {
     try {
       await backend.removeNetworkSource(s.id);
       toast.success(t("Removed {name}", { name: s.name }));
-      loadSources();
+      void reloadSources();
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -118,6 +109,7 @@ export function NetworkPage() {
           </Button>
         }
       >
+        {sourcesError && <ErrorState error={sourcesError} onRetry={reloadSources} />}
         {sources && sources.length === 0 ? (
           <EmptyState
             icon={Server}
@@ -133,8 +125,8 @@ export function NetworkPage() {
             )}
           </EmptyState>
         ) : (
-          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("Network locations")}>
-            {(sources ?? []).map((s) => (
+          sources && <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("Network locations")}>
+            {sources.map((s) => (
               <li key={s.id} className="group flex items-center gap-3 rounded-2xl border border-line bg-surface p-4 hover:border-accent/60">
                 <Link to={`/network/${s.id}`} className="flex min-w-0 flex-1 items-center gap-3">
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
@@ -161,12 +153,14 @@ export function NetworkPage() {
       <Section
         title={t("Media servers on this network")}
         action={
-          <Button icon={RefreshCw} onClick={() => findServers(true)} disabled={searching}>
+          <Button icon={RefreshCw} onClick={() => void findServers(true)} disabled={searching}>
             {searching ? t("Searching…") : t("Search again")}
           </Button>
         }
       >
+        {serversError && <ErrorState error={serversError} onRetry={() => findServers(true)} />}
         {servers === null ? (
+          !serversError &&
           <p className="text-sm text-muted">{t("Searching the local network…")}</p>
         ) : servers.length === 0 ? (
           <EmptyState icon={Radio} title={t("No media servers found")}>
@@ -253,7 +247,7 @@ export function NetworkPage() {
         onClose={() => setAdding(false)}
         onAdded={(s) => {
           setAdding(false);
-          loadSources();
+          void reloadSources();
           navigate(`/network/${s.id}`);
         }}
       />
@@ -375,6 +369,7 @@ export function NetworkBrowserPage() {
   const [listing, setListing] = useState<NetworkListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -387,7 +382,7 @@ export function NetworkBrowserPage() {
     return () => {
       live = false;
     };
-  }, [id, path]);
+  }, [id, path, attempt]);
 
   const go = (p: string) => setParams(p ? { path: p } : {});
   const playable = listing?.entries.filter((e) => e.playable) ?? [];
@@ -444,13 +439,13 @@ export function NetworkBrowserPage() {
       </nav>
 
       {error ? (
-        <EmptyState icon={Server} title={t("This folder cannot be opened")} action={<Button onClick={() => go(path)}>{t("Try again")}</Button>}>
+        <EmptyState icon={Server} title={t("This folder cannot be opened")} action={<Button onClick={() => setAttempt((n) => n + 1)}>{t("Try again")}</Button>}>
           {error}
         </EmptyState>
       ) : !listing ? (
         <p className="text-sm text-muted">{t("Connecting…")}</p>
       ) : listing.entries.length === 0 ? (
-        <EmptyState icon={FolderOpen} title={t("This folder is empty")} />
+        <EmptyState icon={FolderOpen} title={t("This folder is empty")}>{t("Put videos or music in it and open it again, or choose another folder above.")}</EmptyState>
       ) : (
         <ul aria-label={t("Folder contents")} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
           {listing.entries.map((e) => {
@@ -577,7 +572,7 @@ export function MediaServerPage() {
       ) : !listing ? (
         <p className="text-sm text-muted">{t("Connecting…")}</p>
       ) : listing.entries.length === 0 ? (
-        <EmptyState icon={FolderOpen} title={t("This folder is empty")} />
+        <EmptyState icon={FolderOpen} title={t("This folder is empty")}>{t("Put videos or music in it and open it again, or choose another folder above.")}</EmptyState>
       ) : (
         <ul aria-label={t("Folder contents")} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
           {listing.entries.map((e) => {

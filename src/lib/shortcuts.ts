@@ -9,7 +9,9 @@ export interface Shortcut {
   /** English description; show it with `shortcutLabel()` (or `t(label)`). */
   label: string;
   /** Builds the command; receives the seek step and current values it needs. */
-  command: (ctx: ShortcutContext) => PlayerCommand | "open" | "screenshot" | "fullscreen" | "next" | "previous" | null;
+  command: (ctx: ShortcutContext) => PlayerCommand | "open" | "screenshot" | "fullscreen" | "next" | "previous" | "search" | null;
+  /** Its Ctrl form also works while typing in a text field. */
+  whileTyping?: boolean;
 }
 
 export interface ShortcutContext {
@@ -52,6 +54,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["s"], label: msg("Screenshot"), command: () => "screenshot" },
   { keys: ["f"], label: msg("Fullscreen"), command: () => "fullscreen" },
   { keys: ["Ctrl+o"], label: msg("Open file"), command: () => "open" },
+  { keys: ["/", "Ctrl+k"], label: msg("Search every library"), command: () => "search", whileTyping: true },
 ];
 
 /** The shortcut's description in the interface language. */
@@ -60,8 +63,11 @@ export function shortcutLabel(s: Shortcut): string {
 }
 
 /** Normalised key name for a keyboard event, e.g. `Ctrl+o`, `ArrowLeft`, ` `. */
-export function keyOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey">): string {
+export function keyOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey"> & Partial<Pick<KeyboardEvent, "altKey">>): string {
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  // Windows reports AltGr as Ctrl+Alt: on a Swedish or German keyboard that
+  // is how [ and ] are typed.
+  if (e.ctrlKey && e.altKey && key.length === 1) return key;
   return e.ctrlKey || e.metaKey ? `Ctrl+${key}` : key;
 }
 

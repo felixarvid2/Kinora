@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { EyeOff, Film, FolderHeart, FolderPlus, ListPlus, Pencil, Play, Sparkles, Trash2, X } from "lucide-react";
-import { Button, EmptyState, IconButton, PageHeader } from "@/components/ui";
+import { Button, EmptyState, ErrorState, IconButton, PageHeader } from "@/components/ui";
 import { MediaGrid, VirtualMediaGrid } from "@/components/Media";
 import { ListDialog, Mosaic, describeRules } from "@/components/Lists";
 import { backend } from "@/services/backend";
-import type { CollectionSummary, CollectionView } from "@/types/api";
+import type { CollectionSummary } from "@/types/api";
 import { useScans } from "@/stores/scans";
 import { toast } from "@/stores/toasts";
+import { isMissing, useLoad } from "@/hooks/useLoad";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { usePlayer } from "@/stores/player";
 import { isPlayable } from "@/lib/items";
@@ -20,14 +21,10 @@ export function seriesSource(c: CollectionSummary): string | null {
 }
 
 export function CollectionsPage() {
-  const [list, setList] = useState<CollectionSummary[] | null>(null);
   const [creating, setCreating] = useState(false);
   const revision = useScans((s) => s.revision);
   const navigate = useNavigate();
-  const load = useCallback(() => backend.listCollections().then(setList).catch(() => setList([])), []);
-  useEffect(() => {
-    void load();
-  }, [load, revision]);
+  const { data: list, error, reload } = useLoad(backend.listCollections, [revision]);
   return (
     <>
       <PageHeader
@@ -35,6 +32,7 @@ export function CollectionsPage() {
         subtitle={t("Your own groupings, smart collections that keep themselves up to date, and film series found by metadata.")}
         actions={<Button variant="primary" icon={FolderPlus} onClick={() => setCreating(true)}>{t("New collection")}</Button>}
       />
+      {error && <ErrorState error={error} onRetry={reload} />}
       {list && list.length === 0 && (
         <EmptyState icon={FolderHeart} title={t("No collections yet")} action={<Button icon={FolderPlus} onClick={() => setCreating(true)}>{t("New collection")}</Button>}>
           {t("Group films into a series, gather comfort shows, or create a smart collection such as “unwatched dramas from the nineties”.")}
@@ -75,37 +73,31 @@ export function CollectionsPage() {
 
 export function CollectionDetailPage() {
   const id = Number(useParams().id);
-  const [view, setView] = useState<CollectionView | null>(null);
-  const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
   const revision = useScans((s) => s.revision);
   const navigate = useNavigate();
   const play = usePlayItem();
-  const load = useCallback(
-    () =>
-      backend
-        .collection(id)
-        .then((v) => {
-          setView(v);
-          setMissing(false);
-        })
-        .catch(() => setMissing(true)),
-    [id],
-  );
-  useEffect(() => {
-    void load();
-  }, [load, revision]);
+  const { data: view, error, reload: load } = useLoad(() => backend.collection(id), [id, revision]);
 
-  if (missing) {
+  if (isMissing(error)) {
     return (
       <EmptyState page icon={FolderHeart} title={t("Collection not found")} action={<Button onClick={() => navigate("/collections")}>{t("All collections")}</Button>}>
         {t("It may have been deleted.")}
       </EmptyState>
     );
   }
-  if (!view) return null;
+  if (!view) return error && <ErrorState page error={error} onRetry={load} />;
   const c = view.collection;
   const playable = view.items.filter((i) => !i.missing);
+  const act = async (f: () => Promise<unknown>): Promise<boolean> => {
+    try {
+      await f();
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return false;
+    }
+  };
   const playAll = async () => {
     if (!playable.length) return;
     if (await usePlayer.getState().playItems(playable.map((i) => i.id))) navigate("/player");
@@ -126,7 +118,7 @@ export function CollectionDetailPage() {
                 label={t("Hide series")}
                 onClick={async () => {
                   if (!window.confirm(t("Hide the series “{name}”? It will not come back when metadata is refreshed. The items stay in your library.", { name: c.name }))) return;
-                  await backend.deleteCollection(c.id);
+                  if (!(await act(() => backend.deleteCollection(c.id)))) return;
                   toast.info(t("Hid {name}", { name: c.name }));
                   navigate("/collections");
                 }}
@@ -137,7 +129,7 @@ export function CollectionDetailPage() {
                 label={t("Delete collection")}
                 onClick={async () => {
                   if (!window.confirm(t("Delete the collection “{name}”? The items stay in your library.", { name: c.name }))) return;
-                  await backend.deleteCollection(c.id);
+                  if (!(await act(() => backend.deleteCollection(c.id)))) return;
                   toast.info(t("Deleted {name}", { name: c.name }));
                   navigate("/collections");
                 }}
@@ -146,6 +138,7 @@ export function CollectionDetailPage() {
           </>
         }
       />
+      {error && <ErrorState error={error} onRetry={load} />}
       {c.itemCount > view.items.length && view.items.length > 0 && (
         <p role="note" className="mb-5 text-sm text-muted">
           {t("Showing the first {n} of {total}. A smart collection lists at most {n} items; narrow its rules to see the rest.", { n: view.items.length, total: c.itemCount })}
@@ -165,7 +158,7 @@ export function CollectionDetailPage() {
                 aria-label={t("Remove {title} from the collection", { title: i.title })}
                 title={t("Remove from collection")}
                 onClick={async () => {
-                  await backend.removeFromCollection(c.id, i.id);
+                  await act(() => backend.removeFromCollection(c.id, i.id));
                   void load();
                 }}
                 className="absolute top-2 left-2 flex size-7 items-center justify-center rounded-full bg-black/65 text-white opacity-0 backdrop-blur transition-opacity group-hover/remove:opacity-100 hover:bg-danger focus-visible:opacity-100"

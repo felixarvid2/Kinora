@@ -22,6 +22,20 @@ const name = (n: unknown) => {
   if (!s) throw { kind: "invalid", message: "invalid data: name must not be empty" };
   return s;
 };
+/** The backend's checks (`check_rules` in `crates/kinora-db/src/lists.rs`). */
+const rules = (given: unknown): ItemQuery | null => {
+  const q = given as ItemQuery | null | undefined;
+  if (!q) return null;
+  const bad = (message: string) => ({ kind: "invalid", message: `invalid data: ${message}` });
+  const { sort: _sort, descending: _descending, ...filters } = q;
+  if (!Object.values(filters).some((v) => (Array.isArray(v) ? v.length : typeof v === "string" ? v.trim() : v))) throw bad("a smart list needs at least one rule");
+  const years = [q.minYear, q.maxYear].filter((y) => y != null);
+  if (years.some((y) => !Number.isInteger(y))) throw bad("the rules of a smart list are not readable");
+  if (years.some((y) => y < 1800 || y > 2200)) throw bad("years in a rule must be between 1800 and 2200");
+  if (years.length === 2 && years[0]! > years[1]!) throw bad("the first year is after the last year");
+  if (q.limit != null && (q.limit < 1 || q.limit > 1000)) throw bad("the limit must be between 1 and 1000");
+  return q;
+};
 const ordered = (ids: number[]): ItemSummary[] => ids.map((id) => lib.items.find((i) => i.id === id)).filter((i): i is ItemSummary => !!i);
 
 function collectionItems(c: Coll): ItemSummary[] {
@@ -72,7 +86,7 @@ export function listCommand(command: string, a: Record<string, unknown>): unknow
       return { collection: summarise(c), items: collectionItems(c) } satisfies CollectionView;
     }
     case "create_collection": {
-      const c: Coll = { id: nextId++, name: name(a.name), description: (a.description as string) || null, filter: (a.filter as ItemQuery) ?? null, items: [], updatedAt: now() };
+      const c: Coll = { id: nextId++, name: name(a.name), description: (a.description as string) || null, filter: rules(a.filter), items: [], updatedAt: now() };
       collections.push(c);
       return summarise(c);
     }
@@ -80,7 +94,7 @@ export function listCommand(command: string, a: Record<string, unknown>): unknow
       const c = byId(collections, Number(a.id), "collection");
       if (a.name != null) c.name = name(a.name);
       if (a.description !== undefined) c.description = (a.description as string) || null;
-      if (a.filter != null && c.filter) c.filter = a.filter as ItemQuery;
+      if (a.filter != null && c.filter) c.filter = rules(a.filter);
       c.updatedAt = now();
       return summarise(c);
     }
@@ -108,14 +122,14 @@ export function listCommand(command: string, a: Record<string, unknown>): unknow
       return { playlist: summarisePlaylist(p), entries: entries(p) } satisfies PlaylistView;
     }
     case "create_playlist": {
-      const p: Pl = { id: nextId++, name: name(a.name), rules: (a.rules as ItemQuery) ?? null, entries: [], updatedAt: now() };
+      const p: Pl = { id: nextId++, name: name(a.name), rules: rules(a.rules), entries: [], updatedAt: now() };
       playlists.push(p);
       return summarisePlaylist(p);
     }
     case "update_playlist": {
       const p = byId(playlists, Number(a.id), "playlist");
       if (a.name != null) p.name = name(a.name);
-      if (a.rules != null && p.rules) p.rules = a.rules as ItemQuery;
+      if (a.rules != null && p.rules) p.rules = rules(a.rules);
       return summarisePlaylist(p);
     }
     case "delete_playlist":

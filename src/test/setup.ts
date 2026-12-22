@@ -7,3 +7,11 @@ afterEach(() => {
   cleanup();
   resetMock();
 });
+
+// jsdom draws <dialog> but cannot open it.
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+  this.setAttribute("open", "");
+};
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+  this.removeAttribute("open");
+};

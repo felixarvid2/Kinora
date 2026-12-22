@@ -1,12 +1,13 @@
 // Offline copies of items on Kinora servers: progress, pause and resume,
 // play, remove.
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Download as DownloadIcon, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
-import { Button, EmptyState, IconButton, PageHeader } from "@/components/ui";
+import { Button, EmptyState, ErrorState, IconButton, PageHeader } from "@/components/ui";
 import { Artwork } from "@/components/Media";
 import { backend } from "@/services/backend";
+import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { formatBytes } from "@/lib/items";
 import { t } from "@/i18n";
@@ -47,30 +48,19 @@ function asItem(d: Download): ItemSummary {
 }
 
 export function DownloadsPage() {
-  const [downloads, setDownloads] = useState<Download[] | null>(null);
+  const { data: downloads, error, reload: load } = useLoad(backend.downloads, []);
   const [servers, setServers] = useState<RemoteServer[]>([]);
   const navigate = useNavigate();
 
-  const load = useCallback(() => {
-    void backend
-      .downloads()
-      .then(setDownloads)
-      .catch((e: Error) => {
-        setDownloads([]);
-        toast.error(e.message);
-      });
+  useEffect(() => {
+    void backend.remoteServers().then(setServers).catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    load();
-    void backend.remoteServers().then(setServers).catch(() => undefined);
-  }, [load]);
-
   // Refresh while something is downloading.
-  const active = (downloads ?? []).some((d) => d.status === "downloading" || d.status === "queued");
+  const active = !error && (downloads ?? []).some((d) => d.status === "downloading" || d.status === "queued");
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(load, 1000);
+    const timer = setInterval(() => void load(), 1000);
     return () => clearInterval(timer);
   }, [active, load]);
 
@@ -80,7 +70,7 @@ export function DownloadsPage() {
     } catch (e) {
       toast.error((e as Error).message);
     }
-    load();
+    void load();
   };
 
   const play = async (d: Download) => {
@@ -97,6 +87,7 @@ export function DownloadsPage() {
   return (
     <>
       <PageHeader title={t("Downloads")} subtitle={t("Offline copies from your Kinora servers.")} />
+      {error && <ErrorState error={error} onRetry={load} />}
       {downloads && downloads.length === 0 ? (
         <EmptyState
           icon={DownloadIcon}
@@ -112,8 +103,8 @@ export function DownloadsPage() {
           )}
         </EmptyState>
       ) : (
-        <ul className="space-y-3" aria-label={t("Downloads")}>
-          {(downloads ?? []).map((d) => {
+        downloads && <ul className="space-y-3" aria-label={t("Downloads")}>
+          {downloads.map((d) => {
             const progress = progressOfDownload(d);
             return (
               <li key={d.id} className="flex items-center gap-4 rounded-2xl border border-line bg-surface p-3 pr-4">

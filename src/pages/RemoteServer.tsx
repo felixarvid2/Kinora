@@ -2,14 +2,15 @@
 // (add, sign in again, remove) and a page that browses a server's
 // libraries and plays from it.
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ChevronRight, Download, KeyRound, LibraryBig, Play, Plus, RotateCcw, Search, Server, Trash2, Tv } from "lucide-react";
-import { Button, Chip, EmptyState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
+import { Button, Chip, EmptyState, ErrorState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { MenuItem, MenuLabel, Popover } from "@/components/Popover";
 import { Artwork, VirtualMediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
+import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { formatRuntime, isPlayable, subtitleOf } from "@/lib/items";
 import { parseTrail } from "@/pages/Network";
@@ -270,20 +271,10 @@ function SignInDialog({ server, onClose, onDone }: { server: RemoteServer | null
 
 /** The "Kinora servers" section of the Network page. */
 export function RemoteServersSection() {
-  const [servers, setServers] = useState<RemoteServer[] | null>(null);
+  const { data: servers, error, reload } = useLoad(backend.remoteServers, []);
+  const load = () => void reload();
   const [adding, setAdding] = useState(false);
   const navigate = useNavigate();
-
-  const load = useCallback(() => {
-    void backend
-      .remoteServers()
-      .then(setServers)
-      .catch((e: Error) => {
-        setServers([]);
-        toast.error(e.message);
-      });
-  }, []);
-  useEffect(load, [load]);
 
   const remove = async (s: RemoteServer) => {
     if (!window.confirm(t("Sign out of “{name}” and remove it? Its token is deleted from the system keychain. Nothing on the server is touched.", { name: s.name }))) return;
@@ -305,6 +296,7 @@ export function RemoteServersSection() {
         </Button>
       }
     >
+      {error && <ErrorState error={error} onRetry={reload} />}
       {servers && servers.length === 0 ? (
         <EmptyState icon={Tv} title={t("Not signed in to any Kinora server")}>
           {around(
@@ -316,8 +308,8 @@ export function RemoteServersSection() {
           )}
         </EmptyState>
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("Kinora servers")}>
-          {(servers ?? []).map((s) => (
+        servers && <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("Kinora servers")}>
+          {servers.map((s) => (
             <li key={s.id} className="group flex items-center gap-3 rounded-2xl border border-line bg-surface p-4 hover:border-accent/60">
               <Link to={`/remote/${s.id}`} className="flex min-w-0 flex-1 items-center gap-3">
                 <span className="accent-gradient flex size-10 shrink-0 items-center justify-center rounded-xl text-white">
@@ -649,9 +641,13 @@ export function RemoteServerPage() {
           {items === null || libraries === null ? (
             <p className="text-sm text-muted">{t("Loading…")}</p>
           ) : libraries.length === 0 && !search ? (
-            <EmptyState icon={LibraryBig} title={t("This server has no libraries yet")} />
+            <EmptyState icon={LibraryBig} title={t("This server has no libraries yet")}>
+              {around(t("Add one on the computer that runs the server, in Kinora or with {command}."), "command", <code>kinora-server add-library</code>)}
+            </EmptyState>
           ) : items.length === 0 ? (
-            <EmptyState icon={LibraryBig} title={search ? t("Nothing found") : t("Nothing here yet")} />
+            <EmptyState icon={LibraryBig} title={search ? t("Nothing found") : t("Nothing here yet")}>
+              {search ? t("No title on this server matches. Try another word.") : t("Add files to this library on the server and scan it there.")}
+            </EmptyState>
           ) : (
             <>
               <VirtualMediaGrid items={items} linkFor={linkFor} onPlay={(i) => (isPlayable(i.kind) ? void play(i) : navigate(linkFor(i)))} />

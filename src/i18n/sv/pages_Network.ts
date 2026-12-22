@@ -57,4 +57,5 @@ export default {
   Type: "Typ",
   "Network folders are rescanned on a schedule (Settings → Libraries). While the share is offline, its items stay in the library, marked missing.":
     "Nätverksmappar skannas om enligt ett schema (Inställningar → Bibliotek). Medan den delade mappen är offline finns dess objekt kvar i biblioteket, markerade som saknade.",
+  "Put videos or music in it and open it again, or choose another folder above.": "Lägg filmer eller musik i den och öppna den igen, eller välj en annan mapp ovanför.",
 };

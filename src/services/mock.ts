@@ -212,7 +212,17 @@ function stopMock(reason: "stopped" | "eof") {
   publish();
 }
 
+const answers = new Map<string, () => unknown>();
+
+/** Tests only: answer a command with this instead, until `resetMock` or `null`. */
+export function answerWith(command: string, answer: (() => unknown) | null) {
+  if (answer) answers.set(command, answer);
+  else answers.delete(command);
+}
+
 export async function mockCall<T>(command_: string, args: Record<string, unknown> = {}): Promise<T> {
+  const fixed = answers.get(command_);
+  if (fixed) return structuredClone(fixed()) as T;
   const r = (v: unknown) => Promise.resolve(structuredClone(v) as T);
   switch (command_) {
     case "app_info":
@@ -479,6 +489,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
 
 /** Reset mock state between tests. */
 export function resetMock() {
+  answers.clear();
   db.settings = defaultSettings();
   db.libraries = [];
   db.history = [];

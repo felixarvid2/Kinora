@@ -8,7 +8,7 @@ other computers. No account, no subscription, no cloud.
 
 ![Kinora's home page: continue watching, next up and recently added films](docs/images/home.webp)
 
-[User guide](docs/USER_GUIDE.md) · [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) ·
+[User guide](docs/USER_GUIDE.md) ([svenska](docs/USER_GUIDE.sv.md)) · [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) ·
 [Plugins](docs/PLUGINS.md) · [Raspberry Pi server](docs/RASPBERRY_PI.md)
 
 </div>

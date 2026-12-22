@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { Clock, FolderPlus, FolderOpen, Globe, History, Play, Sparkles } from "lucide-react";
-import { Button, EmptyState, PageHeader, Section } from "@/components/ui";
+import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
 import { backend } from "@/services/backend";
 import { displayName, formatTime, relativeTime } from "@/lib/format";
-import type { HistoryEntry, HomeRows, PlaybackPosition } from "@/types/api";
 import { MediaRow } from "@/components/Media";
 import { useScans } from "@/stores/scans";
+import { useLoad } from "@/hooks/useLoad";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { usePlayer } from "@/stores/player";
 import { useLibraries } from "@/stores/libraries";
@@ -19,24 +18,24 @@ function greeting(): string {
 }
 
 export function HomePage() {
-  const [resume, setResume] = useState<PlaybackPosition[]>([]);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [rows, setRows] = useState<HomeRows | null>(null);
   const revision = useScans((s) => s.revision);
   const playItem = usePlayItem();
   const location = usePlayer((p) => p.snapshot?.location);
-  const libraries = useLibraries((l) => l.libraries);
+  const libraries = useLibraries();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    // Reload whenever playback starts or stops.
-    void backend.continueWatching(12).then(setResume).catch(() => undefined);
-    void backend.playbackHistory(12).then(setHistory).catch(() => undefined);
-    void backend.homeRows().then(setRows).catch(() => undefined);
-  }, [location, revision]);
+  // Reload whenever playback starts or stops.
+  const inProgress = useLoad(() => backend.continueWatching(12), [location, revision]);
+  const played = useLoad(() => backend.playbackHistory(12), [location, revision]);
+  const home = useLoad(() => backend.homeRows(), [location, revision]);
+  const rows = home.data;
+  const history = played.data;
+  // One message, however many of them failed; the rest of the page stays.
+  const error = home.error ?? inProgress.error ?? played.error ?? (libraries.loaded ? null : libraries.error);
+  const retry = () => Promise.all([home.reload(), inProgress.reload(), played.reload(), ...(libraries.loaded ? [] : [libraries.refresh()])]);
 
   // Library files show up in the library rows; this row is for loose files and streams.
-  const looseResume = resume.filter((p) => p.fileId == null);
+  const looseResume = (inProgress.data ?? []).filter((p) => p.fileId == null);
   const hasLibraryResume = !!rows?.continueWatching.length;
 
   const open = async (loc: string, resumeIt = true) => {
@@ -59,6 +58,8 @@ export function HomePage() {
         }
       />
 
+      {error && <ErrorState error={error} onRetry={retry} />}
+
       {hasLibraryResume && (
         <Section title={t("Continue watching")}>
           <MediaRow items={rows!.continueWatching} shape="wide" onPlay={(i) => void playItem(i)} />
@@ -70,7 +71,7 @@ export function HomePage() {
         </Section>
       )}
 
-      {(looseResume.length > 0 || !hasLibraryResume) && (
+      {(looseResume.length > 0 || (inProgress.data && rows && !hasLibraryResume)) && (
       <Section title={hasLibraryResume ? t("Other files in progress") : t("Continue watching")}>
         {looseResume.length ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
@@ -124,7 +125,7 @@ export function HomePage() {
         </Section>
       )}
 
-      {!libraries.length && (
+      {libraries.loaded && !libraries.libraries.length && (
         <Section title={t("Your library")}>
           <EmptyState
             icon={Sparkles}
@@ -136,7 +137,7 @@ export function HomePage() {
         </Section>
       )}
 
-      <Section title={t("Recently played")}>
+      {history && <Section title={t("Recently played")}>
         {history.length ? (
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
             {history.map((h) => (
@@ -161,7 +162,7 @@ export function HomePage() {
         ) : (
           <EmptyState icon={History} title={t("No playback history yet")}>{t("Open a file to get started.")}</EmptyState>
         )}
-      </Section>
+      </Section>}
     </>
   );
 }

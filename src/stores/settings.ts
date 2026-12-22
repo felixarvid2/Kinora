@@ -6,6 +6,8 @@ import { t } from "@/i18n";
 
 interface SettingsStore {
   settings: AppSettings | null;
+  /** Why the settings could not be loaded. */
+  error: Error | null;
   load: () => Promise<void>;
   /** Apply a change to a copy of the settings and save it. */
   update: (change: (draft: AppSettings) => void) => Promise<boolean>;
@@ -13,12 +15,14 @@ interface SettingsStore {
 
 export const useSettings = create<SettingsStore>((set, get) => ({
   settings: null,
+  error: null,
   load: async () => {
     try {
       const settings = await backend.getSettings();
-      set({ settings });
+      set({ settings, error: null });
       applyInterface(settings);
     } catch (e) {
+      set({ error: e as Error });
       toast.error(t("Settings could not be loaded: {message}", { message: (e as Error).message }));
     }
   },

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router";
+import { SEARCH_BOX_ID } from "@/hooks/usePlayerShortcuts";
 import { isActive, usePlayer } from "@/stores/player";
 import { msg, t } from "@/i18n";
 
@@ -94,22 +95,11 @@ function SearchBox() {
     const timer = setTimeout(() => navigate(`/search?q=${encodeURIComponent(text.trim())}`, { replace: onSearchPage }), 250);
     return () => clearTimeout(timer);
   }, [text, navigate, onSearchPage]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName));
-      if ((e.key === "/" && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
-        e.preventDefault();
-        ref.current?.focus();
-        ref.current?.select();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
   return (
     <label className="relative mx-1 block">
       <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
       <input
+        id={SEARCH_BOX_ID}
         ref={ref}
         type="search"
         aria-label={t("Search all libraries")}

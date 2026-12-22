@@ -361,7 +361,7 @@ or the real internet.
   file and of a file on a share (`tests/shares.rs`): suffix ranges (`bytes=-500`), open ranges,
   a start past the end (416), several ranges, numbers that overflow, and a missing or malformed
   header. Both paths must answer the same way.
-  Done: `crates/kinora-server/src/range.rs` reads the header once for both paths. One table of 27
+  Done: `crates/kinora-server/src/range.rs` reads the header once for both paths. One table of 26
   headers (`tests/ranges/mod.rs`) runs against a local file and against files on a Samba and a WebDAV
   share (run here; CI skips the shares, as before). Before, a share answered a malformed header with
   416 and several ranges with the first one, and left out `Accept-Ranges` in a 416. The rules are in
@@ -418,15 +418,27 @@ or the real internet.
   values in the title and the location, 5 harmless ones unchanged), read back with a small RFC
   4180 reader, and `history_json_reads_back_with_serde_json`. TD-30 and the user guide record the
   columns and the rules. The file chooser was not run here (no display).
-- [ ] Settings page and user guide in step: a Vitest test that lists the tabs of
+- [x] Settings page and user guide in step: a Vitest test that lists the tabs of
   `src/pages/Settings.tsx` and fails when `docs/USER_GUIDE.md` has no section for one of them; add
   the missing sections.
-- [ ] Keyboard shortcuts: a Vitest test that the list shown under Settings → Shortcuts and the keys
+  Done: the guide has a "Settings" section with one part per tab, and `src/docs.test.ts` compares them
+  with `SETTINGS_TABS`, in both languages.
+- [x] Keyboard shortcuts: a Vitest test that the list shown under Settings → Shortcuts and the keys
   the app actually handles are the same set (read both from their source, not from a copy), and fixes
   for any difference.
-- [ ] Smart list rules: tests that the backend refuses invalid rules (unknown fields, a year range
+  Done: `src/hooks/usePlayerShortcuts.test.tsx` reads the list from the page and presses every key, with
+  and without Ctrl, in the running app. Search (`/`, Ctrl+K) was handled but not listed; it is now in
+  the same table as the rest. Also fixed: the arrow keys on the seek bar seeked twice, and `[` and `]`
+  typed with AltGr (Swedish and German keyboards) are read as such when Windows reports AltGr as
+  Ctrl+Alt (unit test; not tried on Windows).
+- [x] Smart list rules: tests that the backend refuses invalid rules (unknown fields, a year range
   that is reversed or absurdly wide, an empty rule set, a limit above the cap) with a clear message
   in both languages, and that the editor in the interface shows it.
+  Done: the backend refuses unknown rules, no rule at all, a reversed or absurd year range and a limit
+  above 1000 (`check_rules` in `crates/kinora-db/src/lists.rs`), and the dialog shows why in the
+  interface's language. Tests in `crates/kinora-db/tests/lists.rs` and
+  `src/components/Lists.test.tsx`; the second reads the messages from the Rust source, so a new one
+  without a translation fails. TD-38.
 - [x] Playlist export (`crates/kinora-core/src/m3u.rs`): tests that titles and paths with newlines,
   commas, `#` at the start and non-ASCII characters are written so that importing the file again
   gives the same entries; fix what the round trip shows is lost.
@@ -434,12 +446,19 @@ or the real internet.
   the same, and titles become one line. Files on network shares were lost on import; an address is now
   accepted when it is a file in the library (others are still refused). Four tests in
   `crates/kinora-core/src/m3u.rs` and one in `crates/kinora-db/tests/lists.rs`. TD-37.
-- [ ] Empty pages: a Vitest test with the mock backend returning nothing that each page (libraries,
+- [x] Empty pages: a Vitest test with the mock backend returning nothing that each page (libraries,
   collections, playlists, search, downloads, history, people) shows an empty state that says what to
   do, in both languages, instead of a blank area. Add the missing ones.
-- [ ] Errors on pages: a Vitest test where the mock backend fails each page's first command, and
+  Done: `src/pages/empty.test.tsx` opens 27 empty pages in both languages and fails for a new address
+  without a case. Added: a person without titles, a show, season, album or artist without contents,
+  and what to do in an empty network folder, server or server library.
+- [x] Errors on pages: a Vitest test where the mock backend fails each page's first command, and
   the page shows a readable message and a way to try again instead of a blank page or an uncaught
   error. Fix the pages that do not.
+  Done: `src/pages/errors.test.tsx` fails 29 loads in both languages and checks the message, that trying
+  again works and that the page still has one heading; a new address without a case fails. Most pages
+  showed an empty list or nothing when loading failed, and the network folder's "Try again" did
+  nothing. They now share `useLoad` and `ErrorState`. TD-39.
 
 ## Playback
 
@@ -453,7 +472,10 @@ or the real internet.
 
 ## Documentation
 
-- [ ] The user guide in Swedish: `docs/USER_GUIDE.sv.md`, translated from `docs/USER_GUIDE.md`
+- [x] The user guide in Swedish: `docs/USER_GUIDE.sv.md`, translated from `docs/USER_GUIDE.md`
   with the interface's Swedish words (from `src/i18n/sv.ts`) for every button and menu, a link to
   it at the top of the English guide, and a test that both guides have the same headings in the same
   order, so they stay in step.
+  Done: `docs/USER_GUIDE.sv.md`, linked from the English guide and the README. `src/docs.test.ts` checks
+  that both have the same headings, lists, tables, pictures and commands, and that the Swedish one
+  uses the interface's own words for buttons and menus.

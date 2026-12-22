@@ -927,3 +927,27 @@ already has: a playlist file from elsewhere cannot make Kinora contact a
 server of its choice.
 
 **Tested.** Round trips in `crates/kinora-core/src/m3u.rs`.
+
+## TD-38 Rules of smart lists
+
+**Choice.** The backend checks the rules when a smart list is saved: no
+unknown rule, at least one rule, years from 1800 to 2200 in order, a limit
+of at most 1000. Rules saved earlier are still read as they are, so an old
+list keeps working until it is edited. The messages are fixed texts, which
+the interface translates (`src/lib/errors.ts`); a test reads them from the
+Rust source, so a new one cannot be left untranslated.
+
+**Tested.** `rules_that_cannot_be_meant_are_refused` in
+`crates/kinora-db/tests/lists.rs` and `src/components/Lists.test.tsx`.
+
+## TD-39 A page that could not be loaded
+
+**Choice.** Pages load with `useLoad` (`src/hooks/useLoad.ts`), which keeps a
+failure for the page to show, and show it with `ErrorState`: the reason and
+"Try again". An empty page and a page that failed used to look the same.
+What was already on screen stays when a later reload fails. An answer of
+kind `not_found` is not a failure: the page says that the item is gone.
+
+**Tested.** `src/pages/errors.test.tsx` and `src/pages/empty.test.tsx` open
+the app's real routes in both languages, and fail for a route without a
+case.

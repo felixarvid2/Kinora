@@ -1,5 +1,7 @@
 # Kinora user guide
 
+*[Den här guiden på svenska](USER_GUIDE.sv.md)*
+
 This guide is for people who use Kinora. For building it from source see the
 [README](../README.md); for writing plugins see [PLUGINS.md](PLUGINS.md).
 
@@ -49,8 +51,8 @@ and start it.
   **Network** page.
 
 Video plays in its own player window (mpv). On Linux under X11 you can show
-it inside Kinora instead, on the **Now playing** page (Settings → Video
-display → Embedded, experimental). The **Now playing** page and the bar at
+it inside Kinora instead, on the **Now playing** page (Settings → Playback →
+Video display → Embedded, experimental). The **Now playing** page and the bar at
 the bottom of the main window control it. The controls cover:
 
 - **Basics:** pause, seek, frame steps, speed (0.1–8×) and volume (up to 150 %).
@@ -81,6 +83,7 @@ default, Settings → Playback) the item counts as watched.
 | B | A–B repeat: set A, set B, clear |
 | S | Screenshot |
 | F | Fullscreen |
+| Ctrl+O | Open a file |
 | / or Ctrl+K | Search every library |
 
 The full list is under **Settings → Shortcuts**.
@@ -177,9 +180,13 @@ each version, and you can choose which one plays.
 - **Collections** are hand-picked, or *smart* collections defined by rules
   (kind, genre, years, unwatched, favourites, 4K). Film series from TMDB or
   NFO movie sets appear by themselves. A smart collection or playlist shows
-  and plays at most 1000 items; its page says so when more match.
+  and plays at most 1000 items; its page says so when more match. When rules
+  cannot be meant (no rule at all, a first year after the last, a limit above
+  1000), the dialog says what is wrong and nothing is saved.
 - **Playlists** can mix library items with loose files and stream addresses.
   They can also be smart, and you can import and export them as M3U/M3U8.
+  An exported playlist can be imported again on the same computer, also with
+  files on a network share as long as they are still in your library.
 - **The queue:** playing an episode queues the rest of the show, and playing
   a track queues the rest of the album. Use *Play next* and *Add to queue* to
   change it, reorder or shuffle it, or repeat one item or the whole queue.
@@ -263,9 +270,12 @@ to contact.
 
 You can turn a plugin off or remove it on the same page.
 
-## Language and appearance
+## Settings
 
-**Settings → Interface** has these options:
+**Settings**, at the bottom of the sidebar, has eight tabs. A change is saved
+at once.
+
+### Interface
 
 - **Language:** English or Swedish (svenska). The whole interface changes
   at once; titles and descriptions of your media stay as they are.
@@ -273,6 +283,51 @@ You can turn a plugin off or remove it on the same page.
 - **Poster size.**
 - **Reduce motion:** turns animations off. Kinora also follows the system's
   reduced-motion setting.
+
+### Playback
+
+- **Hardware decoding:** automatic by default; turn it off if a film shows
+  the wrong colours or stutters.
+- **Video display:** the player's own window, or embedded on the **Now playing**
+  page (experimental).
+- **Volume**, **Seek step** (for the arrow keys) and **Preferred audio
+  languages**.
+- **Resume after** and **Mark watched at:** how much of a file must have
+  played, in per cent.
+
+### Subtitles
+
+- **Preferred languages**, and whether Kinora selects subtitles by itself when
+  a file starts.
+- **Size**, **Font** and **Colours**. They apply from the next file you open.
+
+### Libraries
+
+- **Watch folders**, **Scan at start-up**, **Generate thumbnails** and
+  **Rescan network folders**.
+- Add a library, add or remove its folders, scan it, or remove it. Removing a
+  library never touches your files. It also removes the resume points and
+  favourites of what was in it; your watch history is kept.
+
+### Metadata
+
+- **Look up metadata online:** off keeps Kinora completely offline.
+- **Language** of titles and descriptions, such as `en-US` or `sv-SE`.
+- **TMDB API key**, needed for films (see
+  [Metadata and artwork](#metadata-and-artwork)).
+
+### Shortcuts
+
+Every key Kinora reacts to. The keys cannot be changed yet.
+
+### Data & backup
+
+Where your data is, backups and the export of your watch history: see
+[Your data](#your-data).
+
+### About
+
+The version, the licence and where the metadata comes from.
 
 ## Your data
 

@@ -32,14 +32,19 @@ export async function openFileDialog() {
   if (path) await usePlayer.getState().open(path);
 }
 
-/** Global keyboard shortcuts. Ignored while typing in a text field. */
+/** The search box in the sidebar. */
+export const SEARCH_BOX_ID = "search-all-libraries";
+
+/** Global keyboard shortcuts, all from the table in `lib/shortcuts.ts`. Ignored while typing in a text field. */
 export function usePlayerShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
-      const shortcut = findShortcut(keyOf(e));
+      const typing = !!target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+      const key = keyOf(e);
+      const shortcut = findShortcut(key);
       if (!shortcut) return;
+      if (typing && !(shortcut.whileTyping && key.startsWith("Ctrl+"))) return;
       const s = usePlayer.getState().snapshot;
       const settings = useSettings.getState().settings;
       const action = shortcut.command({
@@ -52,6 +57,13 @@ export function usePlayerShortcuts() {
       if (action === "open") {
         e.preventDefault();
         void openFileDialog();
+        return;
+      }
+      if (action === "search") {
+        e.preventDefault();
+        const box = document.getElementById(SEARCH_BOX_ID) as HTMLInputElement | null;
+        box?.focus();
+        box?.select();
         return;
       }
       if (!isActive(s) || action === null) return;

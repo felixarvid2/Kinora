@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
-import { Button, Chip, EmptyState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
+import { Button, Chip, EmptyState, ErrorState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
 import { VirtualMediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import type { ItemKind, ItemQuery, ItemSort, ItemSummary, LibraryKind } from "@/types/api";
 import { useLibraries } from "@/stores/libraries";
 import { useScans } from "@/stores/scans";
+import { toast } from "@/stores/toasts";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { msg, t, tn } from "@/i18n";
 
@@ -88,6 +89,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   const meta = META[section];
   const all = useLibraries((l) => l.libraries);
   const loaded = useLibraries((l) => l.loaded);
+  const librariesError = useLibraries((l) => l.error);
   const libraries = useMemo(() => all.filter((l) => meta.libraryKinds.includes(l.kind)), [all, meta]);
   const running = useScans((s) => s.running);
   const revision = useScans((s) => s.revision);
@@ -113,6 +115,8 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   const [total, setTotal] = useState(0);
   const [query, setQuery] = useState<ItemQuery | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const generation = useRef(0);
 
   // Reset per-section state when switching between sections.
@@ -154,15 +158,15 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         setQuery(q);
         setItems(page);
         setTotal(count);
+        setError(null);
       })
-      .catch(() => {
+      .catch((e: Error) => {
         if (run !== generation.current) return;
-        setItems([]);
-        setTotal(0);
+        setError(e);
       });
     // `kinds` is derived from `view`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [libraries, libraryId, view, sort, descending, unwatched, favorites, uhd, genre, debounced, revision]);
+  }, [libraries, libraryId, view, sort, descending, unwatched, favorites, uhd, genre, debounced, revision, attempt]);
 
   const loadMore = useCallback(() => {
     if (!query || !items || loadingMore || items.length >= total) return;
@@ -180,9 +184,18 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         if (page.length < PAGE) setTotal(items.length + page.length);
         setItems([...items, ...page]);
       })
-      .catch(() => {})
+      .catch((e: Error) => toast.error(e.message))
       .finally(() => setLoadingMore(false));
   }, [query, items, loadingMore, total]);
+
+  if (!loaded && librariesError) {
+    return (
+      <>
+        <PageHeader title={t(meta.title)} />
+        <ErrorState error={librariesError} onRetry={() => useLibraries.getState().refresh()} />
+      </>
+    );
+  }
 
   if (loaded && libraries.length === 0) {
     return (
@@ -273,7 +286,9 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         </div>
       </div>
 
-      {items === null ? (
+      {error ? (
+        <ErrorState error={error} onRetry={() => setAttempt((n) => n + 1)} />
+      ) : items === null ? (
         <SkeletonGrid />
       ) : items.length === 0 ? (
         filtered ? (

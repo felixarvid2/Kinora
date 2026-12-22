@@ -1,8 +1,9 @@
 // Small, reusable building blocks shared by every page.
 
 import clsx from "clsx";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
+import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { RotateCcw, TriangleAlert, type LucideIcon } from "lucide-react";
+import { t } from "@/i18n";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -114,6 +115,31 @@ export function EmptyState({
       )}
       {children && <div className="mt-1.5 max-w-md text-sm leading-relaxed text-muted">{children}</div>}
       {action && <div className="mt-5">{action}</div>}
+    </div>
+  );
+}
+
+/** What a page shows when its data could not be loaded: why, and a retry. */
+export function ErrorState({ error, onRetry, page }: { error: Error; onRetry: () => unknown; page?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const retry = async () => {
+    setBusy(true);
+    try {
+      await onRetry();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div role="alert" className="mb-6">
+      <EmptyState
+        page={page}
+        icon={TriangleAlert}
+        title={t("This could not be loaded")}
+        action={<Button icon={RotateCcw} disabled={busy} onClick={() => void retry()}>{t("Try again")}</Button>}
+      >
+        {error.message}
+      </EmptyState>
     </div>
   );
 }

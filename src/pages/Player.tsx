@@ -15,7 +15,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import clsx from "clsx";
-import { Button, Card, EmptyState, IconButton } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorState, IconButton } from "@/components/ui";
 import { SeekBar } from "@/components/SeekBar";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
@@ -38,7 +38,9 @@ const ASPECTS = [
 
 export function PlayerPage() {
   const s = usePlayer((p) => p.snapshot);
+  const error = usePlayer((p) => p.error);
   const navigate = useNavigate();
+  if (error && !isActive(s)) return <ErrorState page error={error} onRetry={() => usePlayer.getState().refresh()} />;
   if (!isActive(s)) {
     return (
       <EmptyState

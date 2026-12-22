@@ -8,6 +8,7 @@ import { MenuLabel, Popover } from "./Popover";
 import { Button, Chip, IconButton, Segmented, Select, TextInput } from "./ui";
 import { artUrl, backend } from "@/services/backend";
 import type { CollectionSummary, ItemKind, ItemQuery, ItemSort, PlaylistSummary } from "@/types/api";
+import { explain } from "@/lib/errors";
 import { hueOf } from "@/lib/items";
 import { toast } from "@/stores/toasts";
 import { msg, t } from "@/i18n";
@@ -138,8 +139,10 @@ export function ListDialog({
   const [smart, setSmart] = useState(false);
   const [rules, setRules] = useState<ItemQuery>(DEFAULT_RULES);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
+    setError(null);
     setName(initial?.name ?? "");
     setDescription(initial?.description ?? "");
     setSmart(!!initial?.rules);
@@ -148,10 +151,11 @@ export function ListDialog({
   const editing = !!initial;
   const submit = async () => {
     setSaving(true);
+    setError(null);
     try {
       await onSave({ name: name.trim(), description: description.trim() || null, rules: smart ? rules : null });
     } catch (e) {
-      toast.error((e as Error).message);
+      setError(explain((e as Error).message));
     } finally {
       setSaving(false);
     }
@@ -163,6 +167,8 @@ export function ListDialog({
       onClose={onClose}
       footer={
         <>
+          {/* Beside the buttons: the rules above may be scrolled away. */}
+          {error && <p role="alert" className="flex-1 self-center text-sm text-danger">{error}</p>}
           <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
           <Button variant="primary" disabled={!name.trim() || saving} onClick={() => void submit()}>{editing ? t("Save") : t("Create")}</Button>
         </>
