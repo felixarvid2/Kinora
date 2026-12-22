@@ -44,7 +44,7 @@ mod watched {
 
     /// One start at a time: copies got stuck when a scan started several
     /// programs at once.
-    static STARTING: Mutex<()> = Mutex::new(());
+    pub(super) static STARTING: Mutex<()> = Mutex::new(());
 
     /// Copies that were ended: whoever started them has to start again.
     static ENDED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -191,14 +191,19 @@ mod tests {
     async fn a_program_that_gets_stuck_is_started_again() {
         let _one = ONE_AT_A_TIME.lock().await;
         // Closed to others in /proc, as an app is on Android.
-        // SAFETY: it only sets a flag of this process.
-        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) }, 0);
+        {
+            // Other tests start programs too.
+            let _none_starts = watched::STARTING.lock().unwrap();
+            // SAFETY: it only sets a flag of this process.
+            assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) }, 0);
+        }
         let mut cmd = echo(1);
         let out = tokio::time::timeout(Duration::from_secs(30), output(&mut cmd))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(out.stdout, b"started\n");
+        let _none_starts = watched::STARTING.lock().unwrap();
         // SAFETY: it only reads the flag.
         assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE) }, 0);
     }
