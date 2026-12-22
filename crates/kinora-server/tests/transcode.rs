@@ -434,6 +434,200 @@ async fn hls_sessions_encode_copy_and_belong_to_their_user() {
     assert!(f.state.transcoder.sessions().is_empty());
 }
 
+/// Whether a process is still running.
+fn alive(pid: u32) -> bool {
+    let (program, args) = if cfg!(windows) {
+        (
+            "tasklist",
+            vec!["/FI".into(), format!("PID eq {pid}"), "/NH".into()],
+        )
+    } else {
+        (
+            "ps",
+            vec!["-o".into(), "stat=".into(), "-p".into(), pid.to_string()],
+        )
+    };
+    let out = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    if cfg!(windows) {
+        text.contains(&pid.to_string())
+    } else {
+        // A killed process nobody has waited for yet (Z) runs no more.
+        !text.trim().is_empty() && !text.trim().starts_with('Z')
+    }
+}
+
+/// Wait until `done`, for at most ten seconds.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("still not so after 10 s: {what}");
+}
+
+impl Fixture {
+    /// Make the film twenty minutes long, so that ffmpeg is still encoding
+    /// it when a test looks.
+    fn lengthen(&self) {
+        let film = self.dir.path().join("media/Clip (2020).mkv");
+        let long = self.dir.path().join("long.mkv");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-stream_loop", "120", "-i"])
+            .arg(&film)
+            .args(["-c", "copy"])
+            .arg(&long)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "ffmpeg made the long clip");
+        std::fs::rename(&long, &film).unwrap();
+    }
+
+    fn sessions_folder(&self) -> std::path::PathBuf {
+        self.dir.path().join("data/cache/transcode")
+    }
+
+    fn folders(&self) -> usize {
+        std::fs::read_dir(self.sessions_folder()).map_or(0, |d| d.count())
+    }
+
+    /// Start encoding; returns the session and its running ffmpeg.
+    async fn encoding(&self, token: &str) -> (String, u32) {
+        let before = self.state.transcoder.processes();
+        let r = self.transcode(token, json!({ "maxHeight": 360 })).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let session = r.json::<Value>().await.unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let pid = self
+            .state
+            .transcoder
+            .processes()
+            .into_iter()
+            .find(|p| !before.contains(p))
+            .expect("ffmpeg is running");
+        assert!(alive(pid), "ffmpeg is still encoding");
+        assert!(self.sessions_folder().join(&session).exists());
+        (session, pid)
+    }
+}
+
+#[tokio::test]
+async fn ffmpeg_and_its_folder_go_when_a_session_ends() {
+    let Some(f) = start().await else { return };
+    f.lengthen();
+    let ada = f.token("Ada", "ada password").await;
+
+    // The client stops it.
+    let (session, pid) = f.encoding(&ada).await;
+    let r = f
+        .http
+        .delete(format!("{}/api/transcode/{session}", f.base))
+        .bearer_auth(&ada)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    assert!(!alive(pid), "ffmpeg outlived the session");
+    assert_eq!(f.folders(), 0);
+
+    // Nobody fetches from it. One that is in use stays.
+    let idle = std::time::Duration::from_millis(1500);
+    let (_, idle_pid) = f.encoding(&ada).await;
+    let (used, used_pid) = f.encoding(&ada).await;
+    tokio::time::sleep(idle + std::time::Duration::from_millis(200)).await;
+    let playlist = format!("/api/transcode/{used}/index.m3u8");
+    assert_eq!(f.get(&ada, &playlist).await.status(), StatusCode::OK);
+    assert_eq!(f.state.transcoder.reap(idle).await, 1);
+    assert!(!alive(idle_pid), "ffmpeg outlived the idle session");
+    assert!(alive(used_pid), "a session in use was ended");
+    assert_eq!(f.folders(), 1);
+    assert_eq!(f.state.transcoder.reap(std::time::Duration::ZERO).await, 1);
+    assert_eq!(f.folders(), 0);
+}
+
+#[tokio::test]
+async fn a_client_that_hangs_up_while_waiting_leaves_nothing_running() {
+    let Some(f) = start().await else { return };
+    f.lengthen();
+    let ada = f.token("Ada", "ada password").await;
+    let request = f
+        .http
+        .post(format!("{}/api/items/{}/transcode", f.base, f.item))
+        .bearer_auth(&ada)
+        .json(&json!({ "maxHeight": 720, "maxVideoKbps": 20000 }))
+        .send();
+    let state = f.state.clone();
+    // Hang up as soon as ffmpeg runs, before the first segment is there.
+    tokio::select! {
+        r = request => panic!("answered before it was cancelled: {:?}", r.map(|r| r.status())),
+        () = async {
+            while state.transcoder.processes().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        } => {}
+    }
+    until("no session is left", || {
+        f.state.transcoder.sessions().is_empty()
+    })
+    .await;
+    until("no folder is left", || f.folders() == 0).await;
+}
+
+#[tokio::test]
+async fn one_account_cannot_get_more_sessions_by_asking_at_once() {
+    let Some(f) = start().await else { return };
+    f.lengthen();
+    let ada = f.token("Ada", "ada password").await;
+    let ask = || f.transcode(&ada, json!({ "maxHeight": 360 }));
+    let (a, b, c, d, e) = tokio::join!(ask(), ask(), ask(), ask(), ask());
+    let statuses = [a, b, c, d, e].map(|r| r.status());
+    let ok = statuses.iter().filter(|s| **s == StatusCode::OK).count();
+    assert_eq!(ok, kinora_server::transcode::PER_USER, "{statuses:?}");
+    assert!(
+        statuses
+            .iter()
+            .all(|s| [StatusCode::OK, StatusCode::SERVICE_UNAVAILABLE].contains(s)),
+        "{statuses:?}"
+    );
+    assert_eq!(f.state.transcoder.sessions().len(), ok);
+    // What the refused ones started is gone too.
+    assert_eq!(f.folders(), ok);
+    assert_eq!(f.state.transcoder.processes().len(), ok);
+}
+
+#[tokio::test]
+async fn stopping_the_server_stops_ffmpeg() {
+    let Some(f) = start().await else { return };
+    f.lengthen();
+    // The same library behind a server this test can stop.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(kinora_server::serve(f.state.clone(), listener, async {
+        let _ = stopped.await;
+    }));
+    let f = Fixture { base, ..f };
+    let ada = f.token("Ada", "ada password").await;
+    let (_, first) = f.encoding(&ada).await;
+    let (_, second) = f.encoding(&ada).await;
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    assert!(
+        !alive(first) && !alive(second),
+        "ffmpeg outlived the server"
+    );
+    assert_eq!(f.folders(), 0);
+    assert!(f.state.transcoder.sessions().is_empty());
+}
+
 /// A "film" in a library that is really a playlist naming another host:
 /// the HLS demuxer is not allowed and ffmpeg may open local files only, so
 /// the other host is never asked.

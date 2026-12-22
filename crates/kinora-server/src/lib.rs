@@ -17,6 +17,7 @@
 pub mod auth;
 pub mod hwenc;
 pub mod libraries;
+mod range;
 pub mod transcode;
 
 use std::collections::HashMap;
@@ -797,12 +798,37 @@ async fn stream_item(
     State(state): State<Shared>,
     s: Session,
     UrlPath(id): UrlPath<i64>,
-    req: Request,
+    mut req: Request,
 ) -> ApiResult<Response> {
     let (_, path) = s.db.playable_file(id).await?;
+    // A local file and one on a share are read by different code; the same
+    // plain range for both makes them answer the same way.
+    let range = req
+        .headers_mut()
+        .remove(header::RANGE)
+        .and_then(|r| range::ByteRange::parse(r.to_str().ok()?));
     if kinora_core::remote::is_remote(&path) {
-        let range = req.headers().get(header::RANGE).cloned();
-        return stream_from_share(&state, &path, range).await;
+        return stream_from_share(&state, &path, range.map(|r| r.header())).await;
+    }
+    // A file that is gone is answered with 404 below, not with 416.
+    if let Some(range) = range
+        && let Ok(size) = tokio::fs::metadata(&path).await.map(|m| m.len())
+    {
+        match range.within(size) {
+            Some(exact) => {
+                req.headers_mut().insert(header::RANGE, exact.header());
+            }
+            None => {
+                return Ok((
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    [
+                        (header::CONTENT_RANGE, format!("bytes */{size}")),
+                        (header::ACCEPT_RANGES, "bytes".into()),
+                    ],
+                )
+                    .into_response());
+            }
+        }
     }
     let file = PathBuf::from(&path);
     let Some(dir) = file.parent() else {
@@ -842,12 +868,14 @@ async fn stream_from_share(
     if !(status.is_success() || status == StatusCode::RANGE_NOT_SATISFIABLE) {
         return Err(ApiError::Upstream(format!("the share answered {status}")));
     }
-    let mut response = Response::builder().status(status);
+    // The proxy reads any part of a file, but only says so when it sends one.
+    let mut response = Response::builder()
+        .status(status)
+        .header(header::ACCEPT_RANGES, "bytes");
     for name in [
         header::CONTENT_TYPE,
         header::CONTENT_LENGTH,
         header::CONTENT_RANGE,
-        header::ACCEPT_RANGES,
         header::LAST_MODIFIED,
     ] {
         if let Some(v) = answer.headers().get(&name) {
@@ -1218,7 +1246,7 @@ pub async fn serve_with(
         })
     };
     let _stop_reaper = AbortOnDrop(reaper);
-    let app = router(state).layer(tower_http::timeout::TimeoutLayer::with_status_code(
+    let app = router(state.clone()).layer(tower_http::timeout::TimeoutLayer::with_status_code(
         StatusCode::REQUEST_TIMEOUT,
         limits.request_timeout,
     ));
@@ -1262,6 +1290,7 @@ pub async fn serve_with(
         () = graceful.shutdown() => {}
         () = tokio::time::sleep(std::time::Duration::from_secs(10)) => {}
     }
+    state.transcoder.close().await;
     Ok(())
 }
 

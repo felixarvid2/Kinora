@@ -13,6 +13,8 @@ use kinora_server::{AppState, auth};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
+mod ranges;
+
 const FILM: &str = "Movies/Harbour Lights (2019)/Harbour Lights (2019).mkv";
 
 struct Share {
@@ -167,6 +169,7 @@ async fn check(share: Share) {
         format!("bytes 1000-1999/{}", full.len()).as_str()
     );
     assert_eq!(part.bytes().await.unwrap(), full.slice(1000..2000));
+    ranges::check(&http, &stream, &token, &full).await;
     let local = dir.path().join("film.mkv");
     std::fs::write(&local, &full).unwrap();
     let probe = tokio::process::Command::new("ffprobe")

@@ -194,6 +194,39 @@ and the account you made. The [user guide](USER_GUIDE.md#kinora-on-other-devices
 describes what you can do from there. Add more accounts with
 `kinora add-user NAME`; each has their own progress and favourites.
 
+## Every command and option
+
+With the `kinora` alias from section 3 these run on the service's data
+folder. `kinora-server --help` prints the same.
+
+| Command | What it does |
+| --- | --- |
+| `serve` | Run the server; what it does without a command. Takes the options in the next table. |
+| `add-user NAME` | Make an account. `--admin` lets it manage accounts; `--password-stdin` reads the password from standard input instead of asking, for a script. |
+| `set-password NAME` | Change an account's password and sign it out everywhere. Also takes `--password-stdin`. |
+| `delete-user NAME` | Delete an account with its progress, favourites and playlists. |
+| `list-users` | The accounts; `--json` for a script. |
+| `add-library NAME FOLDER...` | Make a library of one or more local folders. `--kind` says what is in it. |
+| `remove-library NAME` | Remove a library. Your files are not touched. |
+| `list-libraries` | The libraries and their folders; `--json` for a script. |
+| `scan [NAME]` | Scan one library, or all. `--no-thumbnails` skips making pictures from the videos, which is the slow part on a Pi. |
+| `match [NAME]` | Look up titles, descriptions and posters for one library, or all. `--retry` asks again about what found nothing; `--language TAG` is the language (default `en-US`). |
+
+| Option for `serve` | What it does |
+| --- | --- |
+| `--bind ADDRESS:PORT` | Where to listen (default `127.0.0.1:8686`, this computer only). |
+| `--allow-lan` | Needed to listen on anything but this computer. Refused until an administrator exists. |
+| `--allow-host NAME` | Also answer to this name. IP addresses, `localhost`, names without dots and names ending in `.local`, `.home.arpa`, `.lan` or `.internal` always work. Can be given several times. |
+| `--max-transcodes N` | Streams encoded at the same time (default 3; the service uses 1). |
+| `--max-transcode-height LINES` | The tallest picture to encode (the service uses 720). |
+| `--hw-encoder KIND` | Encode with the graphics hardware; see [Hardware encoding](#hardware-encoding-pi-4). |
+| `--scan-every MINUTES` | Scan at start and then this often. |
+| `--match` | Look up metadata after each of those scans, in the language `--language TAG` gives. |
+
+| Option for every command | What it does |
+| --- | --- |
+| `--data-dir DIR` | The data folder, instead of `KINORA_DATA_DIR`. |
+
 ## Keep it on your home network
 
 The server does not use HTTPS. Do not forward port 8686 on your router, and

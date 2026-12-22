@@ -9,6 +9,8 @@ use kinora_server::{AppState, auth};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
+mod ranges;
+
 struct Fixture {
     base: String,
     http: Client,
@@ -817,4 +819,12 @@ async fn administrators_see_what_is_playing() {
     // Finishing the item ends the entry.
     assert_eq!(report(true).await.unwrap().status(), StatusCode::NO_CONTENT);
     assert_eq!(playing(ada).await.json::<Value>().await.unwrap(), json!([]));
+}
+
+#[tokio::test]
+async fn every_kind_of_range_on_a_local_file() {
+    let f = start().await;
+    let token = f.token("Bea", "bea password").await;
+    let url = format!("{}/api/items/{}/stream", f.base, f.item);
+    ranges::check(&f.http, &url, &token, &f.movie).await;
 }

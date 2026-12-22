@@ -321,6 +321,12 @@ Sign-in: any account. Answers the item's file (the account's chosen version,
 else the best present one) with HTTP ranges and `206 Partial Content` for a
 range. `404` for an unknown item, no playable file, or a file that is gone.
 
+One range is answered: `bytes=100-199`, `bytes=100-` or `bytes=-500` (the last
+500 bytes). An end past the file is cut to it; a range that starts past the
+end, or `bytes=-0`, gives `416` with `Content-Range: bytes */SIZE`. A header
+that is not a byte range, or that has several ranges, is ignored: the whole
+file with `200`.
+
 A file on a saved SMB or WebDAV location is read through the desktop app's
 local stream proxy; its status and `Content-Type`, `Content-Length`,
 `Content-Range`, `Accept-Ranges` and `Last-Modified` are passed back.

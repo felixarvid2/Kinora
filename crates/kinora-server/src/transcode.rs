@@ -8,7 +8,8 @@
 //!   to the requested height. Audio is copied when it is AAC or MP3,
 //!   otherwise encoded to stereo AAC. Subtitles are not carried (yet).
 //! - A session ends when its owner deletes it, when nobody has fetched from
-//!   it for [`IDLE`], or when the server stops (ffmpeg is killed with it).
+//!   it for [`IDLE`], when the client hangs up before it started, or when
+//!   the server stops. ffmpeg is then killed and the folder removed.
 //! - At most `max_jobs` sessions run at once, so clients cannot load the
 //!   machine with encoders, and one account may hold at most [`PER_USER`]
 //!   of them and never all (unless there is only one), so another account
@@ -279,6 +280,8 @@ pub struct Transcoder {
     formats: std::sync::OnceLock<Option<String>>,
     max_jobs: usize,
     jobs: Mutex<HashMap<String, Job>>,
+    /// The server is stopping: no session starts any more.
+    closed: std::sync::atomic::AtomicBool,
     /// The video encoder; back to libx264 for good after a hardware
     /// encoder fails a stream.
     encoder: Mutex<Encoder>,
@@ -301,6 +304,7 @@ impl Transcoder {
             formats: std::sync::OnceLock::new(),
             max_jobs: max_jobs.max(1),
             jobs: Mutex::new(HashMap::new()),
+            closed: std::sync::atomic::AtomicBool::new(false),
             encoder: Mutex::new(Encoder::Software),
         }
     }
@@ -330,7 +334,8 @@ impl Transcoder {
     }
 
     fn full(&self, jobs: &HashMap<String, Job>, user_id: i64) -> bool {
-        jobs.len() >= self.max_jobs
+        self.closed.load(std::sync::atomic::Ordering::SeqCst)
+            || jobs.len() >= self.max_jobs
             || jobs.values().filter(|j| j.user_id == user_id).count() >= self.per_user()
     }
 
@@ -424,29 +429,38 @@ impl Transcoder {
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| TranscodeError::Spawn(e.to_string()))?;
-        {
+        // Checked again: another request may have started meanwhile.
+        let refused = {
             let mut jobs = self.lock();
-            // Checked again: another request may have started meanwhile.
             if self.full(&jobs, user_id) {
-                drop(jobs);
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err(TranscodeError::Busy);
-            }
-            jobs.insert(
-                id.clone(),
-                Job {
+                Some(child)
+            } else {
+                let job = Job {
                     user_id,
                     item_id,
                     dir: dir.clone(),
                     child,
                     last_access: Instant::now(),
                     _ticket: ticket,
-                },
-            );
+                };
+                jobs.insert(id.clone(), job);
+                None
+            }
+        };
+        if let Some(mut child) = refused {
+            // ffmpeg first: it would write into the folder again.
+            let _ = child.kill().await;
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(TranscodeError::Busy);
         }
+        let mut waiting = Waiting {
+            transcoder: self,
+            id: Some(id.clone()),
+        };
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if std::fs::read_to_string(dir.join(PLAYLIST)).is_ok_and(|p| p.contains("#EXTINF")) {
+                waiting.id = None;
                 return Ok(id);
             }
             let exited = {
@@ -463,6 +477,7 @@ impl Transcoder {
                     if std::fs::read_to_string(dir.join(PLAYLIST))
                         .is_ok_and(|p| p.contains("#EXTINF")) =>
                 {
+                    waiting.id = None;
                     return Ok(id);
                 }
                 Some(_) => {
@@ -537,12 +552,49 @@ impl Transcoder {
         n
     }
 
+    /// End every session and start no more: the server is stopping.
+    pub async fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let all: Vec<Job> = self.lock().drain().map(|(_, j)| j).collect();
+        for j in all {
+            end(j).await;
+        }
+    }
+
+    /// The ffmpeg processes that are running, by process id.
+    pub fn processes(&self) -> Vec<u32> {
+        self.lock().values().filter_map(|j| j.child.id()).collect()
+    }
+
     /// Running sessions as (session, user, item).
     pub fn sessions(&self) -> Vec<(String, i64, i64)> {
         self.lock()
             .iter()
             .map(|(k, j)| (k.clone(), j.user_id, j.item_id))
             .collect()
+    }
+}
+
+/// A session whose first segment is not there yet. When the client hangs up
+/// meanwhile, the request is dropped and nobody ever learns the session's
+/// id, so it is ended here rather than after [`IDLE`].
+struct Waiting<'a> {
+    transcoder: &'a Transcoder,
+    id: Option<String>,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let Some(job) = self
+            .id
+            .take()
+            .and_then(|id| self.transcoder.lock().remove(&id))
+        else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(end(job));
+        }
     }
 }
 
