@@ -69,7 +69,15 @@ pub fn run() {
             // would do so before all this, and a page on a slow phone then asks
             // for what is not there yet.
             for window in app.config().app.windows.clone() {
-                tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?.build()?;
+                let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?;
+                // The page needs to know from the start: it is used with a
+                // remote control. Set by `Bridge.kt`.
+                #[cfg(target_os = "android")]
+                let window = window.initialization_script(format!(
+                    "window.__KINORA_TV__ = {};",
+                    std::env::var("KINORA_TV").is_ok_and(|v| v == "1")
+                ));
+                window.build()?;
             }
             start_plugins(app.handle().clone());
             start_library(app.handle().clone());

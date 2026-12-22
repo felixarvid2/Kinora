@@ -27,10 +27,14 @@ jobs:
           # Its WebView is from 2020 and has no store to update it: Kinora
           # should say so.
           - { api: 30, abi: x86_64, device: pixel_4 }
+          # The 32-bit package: the last version whose emulator runs it.
+          - { api: 30, abi: armeabi-v7a, device: pixel_4 }
           # The package for phones: the emulator translates it.
           - { api: 34, abi: arm64-v8a, device: pixel_4 }
           - { api: 34, abi: x86_64, device: pixel_6 }
           - { api: 36, abi: x86_64, device: medium_tablet }
+          # Android TV, with the keys of a remote control only.
+          - { api: 36, abi: x86_64, device: tv_1080p, image: android-tv }
     name: use (Android API ${{ matrix.api }}, ${{ matrix.abi }}, ${{ matrix.device }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -54,7 +58,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Emulator
         env:
-          IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+          IMAGE: system-images;android-${{ matrix.api }};${{ matrix.image || 'google_apis' }};x86_64
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -90,6 +94,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-app-screenshots-${{ matrix.api }}-${{ matrix.abi }}
+          name: android-app-screenshots-${{ matrix.api }}-${{ matrix.abi }}${{ matrix.image && '-tv' }}
           path: screenshots
           retention-days: 14

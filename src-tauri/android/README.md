@@ -7,16 +7,23 @@ Kotlin is in `app/src/main/java/app/kinora`; its other half is
 
 ## Build
 
-Needs Java 21, Rust with the targets `aarch64-linux-android` and
-`x86_64-linux-android`, Node 22, `nasm`, and the Android SDK with
+The same package runs on phones, tablets and televisions (`KINORA_TV` in
+`Bridge.kt`, `isTv` in `src/lib/device.ts`).
+
+Needs Java 21, Rust with the targets `aarch64-linux-android`,
+`armv7-linux-androideabi` and `x86_64-linux-android`, Node 22, `nasm`, and the Android SDK with
 `platforms;android-36`, `build-tools;36.1.0` and `ndk;28.2.13676358`.
 
 ```sh
 export ANDROID_HOME=~/Android/Sdk NDK_HOME=~/Android/Sdk/ndk/28.2.13676358
 export TARGET_RANLIB=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib   # for OpenSSL
+# For the 32-bit package, which makes its own bindings to libmpv:
+export LIBCLANG_PATH=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib CLANG_PATH=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
+export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi=--sysroot=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot
 scripts/android-dependencies.sh          # libmpv, ffmpeg and ffprobe, once
 npm ci
 npx tauri android build --apk --target aarch64      # phones and tablets
+npx tauri android build --apk --target armv7        # television boxes with a 32-bit Android
 npx tauri android build --apk --target x86_64 --debug   # the emulator
 ```
 

@@ -14,7 +14,7 @@
 # one, change its version and checksum here and in src-tauri/android/THIRD-PARTY.txt.
 #
 # Needs NDK_HOME (r28 or later), make, nasm, curl and unzip.
-#   scripts/android-dependencies.sh [arm64-v8a] [x86_64]     (default: both)
+#   scripts/android-dependencies.sh [arm64-v8a] [armeabi-v7a] [x86_64]     (default: all)
 set -euo pipefail
 cd "$(dirname "$0")/../src-tauri"
 : "${NDK_HOME:?set NDK_HOME to the Android NDK}"
@@ -26,7 +26,7 @@ FFMPEG_SHA=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 API=26
 
 abis=("$@")
-[ ${#abis[@]} -gt 0 ] || abis=(arm64-v8a x86_64)
+[ ${#abis[@]} -gt 0 ] || abis=(arm64-v8a armeabi-v7a x86_64)
 jni="$PWD/gen/android/app/src/main/jniLibs"
 work="$PWD/android"
 mkdir -p "$work/downloads"
@@ -50,9 +50,11 @@ fetch ffmpeg.tar.xz "$FFMPEG_SHA" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG.ta
 bin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
 build_ffmpeg() { # abi
-  local abi="$1" arch triple build="$work/build/$1"
+  local abi="$1" arch triple cpu=() build="$work/build/$1"
   case "$abi" in
     arm64-v8a) arch=aarch64 triple=aarch64-linux-android ;;
+    # Television boxes with a 32-bit Android. Every one of them has NEON.
+    armeabi-v7a) arch=arm triple=armv7a-linux-androideabi cpu=(--cpu=armv7-a --enable-neon) ;;
     x86_64) arch=x86_64 triple=x86_64-linux-android ;;
     *) echo "unknown ABI $abi" >&2; exit 1 ;;
   esac
@@ -67,7 +69,7 @@ build_ffmpeg() { # abi
       # png), and mp4 for a download that arrives as MPEG-TS. No network
       # beyond http, which reaches Kinora's own proxy on 127.0.0.1.
       ./configure --prefix="$build/out" --build-suffix=_kinora \
-        --target-os=android --arch="$arch" --enable-cross-compile \
+        --target-os=android --arch="$arch" "${cpu[@]}" --enable-cross-compile \
         --cc="$bin/$triple$API-clang" --cxx="$bin/$triple$API-clang++" \
         --ar="$bin/llvm-ar" --nm="$bin/llvm-nm" --ranlib="$bin/llvm-ranlib" --strip="$bin/llvm-strip" \
         --enable-gpl --enable-version3 --enable-shared --disable-static --enable-small \

@@ -6,6 +6,8 @@
     @slot;
   }
 }
+/* A television (`isTv`): seen from the sofa, used with a remote control. */
+@custom-variant tv (&:where(html.tv *));
 /* No pointer that hovers: what a desktop shows on hover is always there. */
 @custom-variant touch (@media (hover: none));
 
@@ -108,6 +110,11 @@
   :focus-visible {
     outline: 2px solid var(--k-accent);
     outline-offset: 2px;
+  }
+  /* Seen from across the room. */
+  html.tv :focus:not(main) {
+    outline: 3px solid var(--k-accent) !important;
+    outline-offset: 3px;
   }
   /* The content area takes focus after a move to another page
      (useRouteFocus) only to start Tab there; it is not a control. */

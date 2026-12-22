@@ -233,6 +233,12 @@ fn handle(app: &AppHandle, name: &str, value: &str) {
                 let result = match (name.as_str(), value.as_str()) {
                     ("media", "play") => playback.with_player(Player::play),
                     ("media", "pause") => playback.with_player(Player::pause),
+                    ("media", "toggle") => playback.with_player(Player::toggle_pause),
+                    ("media", "forward" | "rewind") => {
+                        let position = playback.snapshot().map_or(0.0, |s| s.position);
+                        let step = if value == "forward" { 10.0 } else { -10.0 };
+                        playback.seek(&app, (position + step).max(0.0)).await
+                    }
                     ("media", "stop") => playback.with_player(Player::stop),
                     ("media", "next") => playback.step(&app, Step::Next).await.map(|_| ()),
                     ("media", "previous") => playback.step(&app, Step::Previous).await.map(|_| ()),

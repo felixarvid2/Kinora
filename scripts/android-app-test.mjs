@@ -1,6 +1,7 @@
 // Installs Kinora on an Android device or emulator and uses it: asks for the
 // files, makes libraries, watches a film, plays music with the app away, and
-// so on. Every part runs even when one before it failed.
+// so on. Every part runs even when one before it failed. On a television it is
+// used with the keys of a remote control only.
 //
 //   node scripts/android-app-test.mjs <kinora.apk> <folder for screenshots>
 //
@@ -235,6 +236,7 @@ adb("push", films, `${SD}/Movies/`);
 adb("push", join(media, "Music/Kinora"), `${SD}/Music/`);
 const [wide, high] = shell("wm size").match(/(\d+)x(\d+)/).slice(1).map(Number);
 const TABLET = (Math.min(wide, high) * 160) / Number(shell("wm density").match(/(\d+)\s*$/)[1]) >= 600;
+const TV = shell("pm list features").includes("android.software.leanback");
 const FILMS = `${SD}/Movies/Mina filmer åäö`;
 const DUNE = `${FILMS}/Dune Part Two (2024).mkv`;
 
@@ -256,7 +258,38 @@ function processes(name) {
   writeFileSync(join(shots, `${name}-processes.txt`), own.join("\n") + threads.join("\n"));
 }
 
+/** Files, ffprobe, ffmpeg and mpv, asked directly. */
+async function engine() {
+  shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+  await sleep(1500);
+  launch();
+  await until("the app answers", 60, async () => {
+    if (ws?.readyState !== WebSocket.OPEN) await connect();
+    return (await invoke("app_info")).os === "android";
+  });
+  const abi = quiet(`dumpsys package ${APP}`).match(/primaryCpuAbi=(\S+)/)?.[1];
+  console.log(`      runs as ${abi}`);
+  const movies = await invoke("create_library", { name: "Filmer", kind: "movies" });
+  await invoke("add_library_folder", { libraryId: movies.id, path: FILMS });
+  await until("both films have a length and a picture", 180, async () => {
+    const list = await invoke("list_items", { query: { libraryId: movies.id } });
+    return list.length === 2 && list.every((i) => i.runtimeMs > 0 && i.poster);
+  });
+  await invoke("player_open", { location: DUNE });
+  await until("the film plays", 60, async () => {
+    const s = await state();
+    return s?.location === DUNE && s.position > 2 && !s.paused;
+  });
+  await invoke("player_command", { command: { type: "seek_to", seconds: 60 } });
+  await until("it seeks", 30, async () => (await state()).position > 61);
+  await invoke("player_command", { command: { type: "stop" } });
+}
+
 await part("It starts", async () => {
+  if (TV) {
+    const entry = shell(`cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER ${APP}`);
+    check(entry.includes(`${APP}/.MainActivity`), "it is on the television's home screen", entry);
+  }
   console.log(launch().replace(/^/gm, "    "));
   // Before Kinora's page there is an empty one that goes away.
   await until("Kinora's page is loaded", 90, async () => {
@@ -267,14 +300,15 @@ await part("It starts", async () => {
   if (old < 111) {
     await until("the page says that the WebView is too old", 30, () => evaluate(`document.getElementById("old-webview")?.innerText.includes(${JSON.stringify(String(old))})`));
     await until("and it can be read on the screen", 30, () => textShare(screen("old-webview")) > 0.005);
-    console.log(`\nWebView ${old} is too old for Kinora, and Kinora says so. There is nothing more to try here.`);
+    console.log(`\nWebView ${old} is too old for Kinora's pages, and Kinora says so. What is under them is tried without them.`);
+    await engine();
     process.exit(0);
   }
   await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
   const info = await invoke("app_info");
   check(info.os === "android", "the app says it runs on Android", info);
   const nav = await evaluate(`[...document.querySelectorAll("nav a")].map((a) => a.innerText.trim())`);
-  check(TABLET ? nav.length >= 10 : nav.length === 5, "every place is in the menu", nav);
+  check(TABLET || TV ? nav.length >= 10 : nav.length === 5, "every place is in the menu", nav);
   screen("home");
 });
 if (failures.length) {
@@ -283,7 +317,7 @@ if (failures.length) {
   process.exit(1);
 }
 
-await part("Files on the phone", async () => {
+if (!TV) await part("Files on the phone", async () => {
   await go("/");
   await tap("Open file", named("Open file"));
   await tap("the way to give access", named("Allow access"));
@@ -329,6 +363,180 @@ await part("Libraries", async () => {
   shell(`cp "${FILMS}/Gräns (2018).mkv" "${FILMS}/Sent (2020).mkv"`);
   await until("a film added later appears by itself", 60, async () => (await invoke("list_items", { query: { libraryId: movies.id } })).length === 3);
 });
+
+// --- A television: from here on only what a remote control has.
+const press = async (key, times = 1) => {
+  for (let i = 0; i < times; i++) {
+    shell(`input keyevent KEYCODE_${key}`);
+    await sleep(250);
+  }
+};
+const focused = () =>
+  evaluate(`(() => { const e = document.activeElement; return e && e !== document.body ? (e.getAttribute("aria-label") ?? e.innerText ?? "").trim().split("\\n")[0] || e.tagName : null; })()`);
+/** Go to something with the arrows, as someone on a sofa does. */
+async function walkTo(what, find) {
+  const seen = [];
+  for (let i = 0; i < 40; i++) {
+    const at = await evaluate(`(() => {
+      const top = [...document.querySelectorAll("dialog[open], [role=dialog]")].at(-1) ?? document;
+      const name = (e) => (e.getAttribute("aria-label") ?? e.innerText ?? "").trim();
+      const to = [...top.querySelectorAll("a, button, input, select")].find((e) => e.getClientRects().length && (${find})(name(e), e));
+      if (!to) return "missing";
+      const from = document.activeElement;
+      if (from === to) return "there";
+      const a = from === document.body ? { x: 0, y: 0, width: 0, height: 0 } : from.getBoundingClientRect(), b = to.getBoundingClientRect();
+      return { dx: b.x + b.width / 2 - a.x - a.width / 2, dy: b.y + b.height / 2 - a.y - a.height / 2, nav: !!to.closest("nav") - !!from.closest("nav"), name: name(from) };
+    })()`);
+    if (at === "there") {
+      console.log(`  ok: the arrows reach ${what} (${i} presses)`);
+      return;
+    }
+    if (at === "missing") await sleep(300);
+    else {
+      const stuck = seen.filter((n) => n === at.name).length;
+      seen.push(at.name);
+      // The menu is beside the page; elsewhere the longer way first.
+      const across = at.nav !== 0 || (Math.abs(at.dy) < 15) !== stuck % 2 > 0;
+      if (across) await press((at.nav || at.dx) > 0 === (at.nav === 0) ? "DPAD_RIGHT" : "DPAD_LEFT");
+      else await press(at.dy > 0 ? "DPAD_DOWN" : "DPAD_UP");
+    }
+  }
+  throw new Error(`the arrows do not reach ${what}: ${seen.join(" > ")}`);
+}
+
+if (TV) {
+  await part("A television's page", async () => {
+    check((await evaluate("window.__KINORA_TV__")) === true, "the page knows that it is on a television");
+    await go("/");
+    await until("something has the focus at once", 15, focused);
+    console.log(`      it is ${await focused()}`);
+    await walkTo("Movies in the menu", `(n, e) => n === "Movies" && !!e.closest("nav")`);
+    await press("DPAD_CENTER");
+    await until("OK opens it", 10, async () => (await evaluate("location.hash")) === "#/movies");
+    screen("tv-menu");
+    await press("DPAD_RIGHT");
+    await until("right goes into the page", 5, () => evaluate(`!!document.activeElement.closest("main")`));
+    screen("tv-movies");
+  });
+  await part("A television's film", async () => {
+    await go("/movies");
+    await walkTo("the film", `(n) => n.includes("Dune Part Two")`);
+    await press("DPAD_CENTER");
+    await until("OK opens its page", 10, async () => (await evaluate("location.hash")).includes("/item/"));
+    await sleep(1500);
+    screen("tv-item");
+    await walkTo("Play", `(n, e) => /^(Play|Resume)/.test(n) && !!e.closest("main")`);
+    await press("DPAD_CENTER");
+    const s = await until("it plays", 40, async () => {
+      const s = await state();
+      return s?.location === DUNE && s.position > 1 && !s.paused && s;
+    });
+    console.log(`      decoder: ${s.hwdec}, ${s.width}x${s.height}`);
+    await filmShows("tv-film");
+    await until("the controls go away by themselves", 15, () => evaluate(`!document.querySelector("[aria-label=Pause]")`));
+    const before = (await state()).position;
+    await press("DPAD_RIGHT", 2);
+    await until("right skips", 10, async () => (await state()).position > before + 15);
+    await press("DPAD_CENTER");
+    await until("OK pauses", 10, async () => (await state()).paused);
+    check((await focused()) === "Play", "and Play has the focus", await focused());
+    screen("tv-controls");
+    await press("DPAD_CENTER");
+    await until("OK again plays on", 10, async () => !(await state()).paused);
+    await press("MEDIA_PLAY_PAUSE");
+    await until("the remote's pause button pauses", 10, async () => (await state()).paused);
+    const paused = (await state()).position;
+    await press("MEDIA_REWIND");
+    await until("its rewind button goes back", 10, async () => (await state()).position < paused - 5);
+    await press("MEDIA_FAST_FORWARD");
+    await until("and the one for forward goes on", 10, async () => (await state()).position > paused - 5);
+    await walkTo("the subtitles", `(n) => n.startsWith("Subtitles")`);
+    await press("DPAD_CENTER");
+    await until("the menu opens with a choice in focus", 5, () => evaluate(`!!document.activeElement.closest("[role=dialog]")`));
+    screen("tv-subtitles");
+    await press("BACK");
+    await until("back closes the menu", 5, () => evaluate(`!document.querySelector("[role=dialog]")`));
+    check((await focused())?.startsWith("Subtitles"), "and its button has the focus again", await focused());
+    await press("BACK");
+    await until("back leaves the film", 10, async () => (await evaluate("location.hash")).includes("/item/"));
+    await until("the film no longer covers the page", 15, () => filmShare(screen("tv-back")) < 0.4);
+    await invoke("player_command", { command: { type: "stop" } });
+    await press("BACK");
+    await until("back goes to the list, on the film", 10, async () => (await focused())?.includes("Dune Part Two"));
+  });
+  await part("A television's search", async () => {
+    await go("/");
+    await walkTo("the search box", `(n, e) => e.type === "search"`);
+    screen("tv-search-focus");
+    await press("DPAD_CENTER");
+    const keyboard = () => /mInputShown=true/.test(shell("dumpsys input_method"));
+    await until("OK opens Android's keyboard", 10, keyboard);
+    screen("tv-keyboard");
+    shell("input text dune");
+    await until("the film is found", 15, async () => /Dune Part Two/.test(await text()));
+    if (keyboard()) await press("BACK");
+    await walkTo("what was found", `(n, e) => n.includes("Dune Part Two") && !!e.closest("main")`);
+    screen("tv-search");
+  });
+  await part("A television's music", async () => {
+    await go("/music");
+    await walkTo("the album", `(n) => n.includes("Test Album")`);
+    await press("DPAD_CENTER");
+    await sleep(1500);
+    await walkTo("Play", `(n, e) => /^Play/.test(n) && !!e.closest("main")`);
+    await press("DPAD_CENTER");
+    await until("it plays", 30, async () => (await state())?.position > 1);
+    screen("tv-music");
+    await press("MEDIA_NEXT");
+    await until("the next button takes the next song", 15, async () => (await state()).location?.endsWith("/2.mp3"));
+    await press("MEDIA_STOP");
+    await until("and stop stops", 10, async () => !(await state())?.location);
+  });
+  await part("A television's files", async () => {
+    shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE deny`);
+    await sleep(1500);
+    launch();
+    await connect();
+    await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
+    await go("/");
+    await walkTo("Open file", `(n) => n === "Open file"`);
+    await press("DPAD_CENTER");
+    await walkTo("Allow access", `(n) => n === "Allow access"`);
+    await press("DPAD_CENTER");
+    await until("Android's settings open", 20, () => /settings/i.test(quiet("dumpsys window | grep mCurrentFocus")));
+    await sleep(2500);
+    screen("tv-access");
+    console.log(`      ${quiet("dumpsys window | grep mCurrentFocus").trim()}`);
+    // The one switch of the page.
+    for (let i = 0; i < 6 && !/allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`)); i++) {
+      await press("DPAD_CENTER");
+      await sleep(1000);
+      if (!/allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`))) await press("DPAD_DOWN");
+    }
+    screen("tv-access-given");
+    check(/allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`)), "the access is given with the remote control");
+  });
+  await part("Every page on a television", async () => {
+    launch();
+    await connect();
+    await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
+    for (const path of ["/tv", "/collections", "/playlists", "/network", "/downloads", "/plugins", "/settings", "/settings/playback", "/settings/about"]) {
+      await go(path);
+      await sleep(1500);
+      const at = await until(`${path} has something in focus`, 8, focused);
+      check(!!at, `it is ${at}`);
+      screen(`tv${path.replaceAll("/", "-")}`);
+    }
+  });
+  await part("It ran without crashing", async () => {
+    const log = adb("logcat", "-d");
+    writeFileSync(join(shots, "logcat.txt"), log);
+    writeFileSync(join(shots, "kinora.log"), quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`));
+    check(!new RegExp(`(FATAL EXCEPTION|Fatal signal)[^]{0,400}${APP.replace(".", "\\.")}`).test(log), "no crash in Android's log");
+  });
+  console.log(failures.length ? `\n${failures.length} failed:\n${failures.join("\n")}` : "\nEverything works.");
+  process.exit(failures.length ? 1 : 0);
+}
 
 /** The film is on the screen, and not only in mpv. */
 async function filmShows(name) {

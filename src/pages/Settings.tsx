@@ -192,7 +192,7 @@ function PlaybackTab({ s }: { s: AppSettings }) {
   return (
     <>
       <Group title={t("Video")}>
-        <Field label={t("Hardware decoding")} description={isAndroid() ? t("Uses the decoders of the phone, falling back to software when they do not support a file.") : t("Uses D3D11VA on Windows, VA-API/NVDEC on Linux and VideoToolbox on macOS, falling back to software when a file or driver is not supported.")}>
+        <Field label={t("Hardware decoding")} description={isAndroid() ? t("Uses the decoders of the device, falling back to software when they do not support a file.") : t("Uses D3D11VA on Windows, VA-API/NVDEC on Linux and VideoToolbox on macOS, falling back to software when a file or driver is not supported.")}>
           <Select
             label={t("Hardware decoding")}
             value={p.hardware_decoding}

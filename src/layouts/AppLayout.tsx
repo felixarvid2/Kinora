@@ -11,6 +11,7 @@ import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
 import { pageKey, useRouteFocus } from "@/hooks/useRouteFocus";
+import { useRemote } from "@/hooks/useRemote";
 import { useScans } from "@/stores/scans";
 import { useMetadata } from "@/stores/metadata";
 import { initArt, on, OPENED_EVENT } from "@/services/backend";
@@ -40,6 +41,7 @@ function useFilmOnScreen() {
 
 export function AppLayout() {
   usePlayerShortcuts();
+  useRemote();
   const phone = usePhone();
   const watching = useFilmOnScreen();
   const pageName = useRouteFocus();

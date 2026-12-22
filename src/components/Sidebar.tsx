@@ -116,7 +116,7 @@ export function SearchBox() {
         }}
         className="h-9 w-full rounded-lg border border-line bg-surface-2/70 pr-3 pl-9 text-sm text-fg outline-none placeholder:text-faint focus:border-accent"
       />
-      {!text && <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line px-1.5 text-[10px] text-faint phone:hidden">/</kbd>}
+      {!text && <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line px-1.5 text-[10px] text-faint phone:hidden tv:hidden">/</kbd>}
     </label>
   );
 }

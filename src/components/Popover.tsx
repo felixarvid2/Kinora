@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { useBack } from "@/lib/back";
+import { isTv } from "@/lib/device";
+import { begin, focusOn } from "@/lib/remote";
 
 /** A button that opens a floating panel; closes on outside click or Escape. */
 export function Popover({
@@ -28,6 +30,16 @@ export function Popover({
     return () => {
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  // With a remote control the focus goes into the panel, and back to its button.
+  useEffect(() => {
+    if (!open || !isTv()) return;
+    const button = document.activeElement as HTMLElement | null;
+    const panel = ref.current?.querySelector('[role="dialog"]');
+    if (panel) begin(panel);
+    return () => {
+      if (button?.isConnected) focusOn(button);
     };
   }, [open]);
   return (

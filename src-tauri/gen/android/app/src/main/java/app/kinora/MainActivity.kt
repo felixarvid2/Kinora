@@ -3,6 +3,7 @@ package app.kinora
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup
@@ -126,6 +127,25 @@ class MainActivity : TauriActivity() {
   private fun open(intent: Intent?) {
     val uri = intent?.data ?: return
     if (intent.action == Intent.ACTION_VIEW) Bridge.event("open", uri.toString())
+  }
+
+  /** The player's own keys on a remote control, a keyboard or a headset. */
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val what = when (event.keyCode) {
+      KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> "toggle"
+      KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+      KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+      KeyEvent.KEYCODE_MEDIA_STOP -> "stop"
+      KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+      KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "previous"
+      KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "forward"
+      KeyEvent.KEYCODE_MEDIA_REWIND -> "rewind"
+      else -> return super.dispatchKeyEvent(event)
+    }
+    // Held down, only winding goes on.
+    val winds = what == "forward" || what == "rewind"
+    if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || winds)) Bridge.event("media", what)
+    return true
   }
 
   override fun onStart() {

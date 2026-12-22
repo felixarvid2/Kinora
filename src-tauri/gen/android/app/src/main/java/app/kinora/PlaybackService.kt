@@ -77,6 +77,8 @@ class PlaybackService : Service() {
         override fun onStop() = Bridge.event("media", "stop")
         override fun onSkipToNext() = Bridge.event("media", "next")
         override fun onSkipToPrevious() = Bridge.event("media", "previous")
+        override fun onFastForward() = Bridge.event("media", "forward")
+        override fun onRewind() = Bridge.event("media", "rewind")
         override fun onSeekTo(position: Long) = Bridge.event("media_seek", position.toString())
       })
       isActive = true
@@ -138,7 +140,8 @@ class PlaybackService : Service() {
         .build(),
     )
     var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-      PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SEEK_TO
+      PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SEEK_TO or
+      PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND
     if (p.hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
     if (p.hasPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
     session.setPlaybackState(

@@ -11,6 +11,9 @@ import { AudioMenu, QueueMenu, SpeedMenu, SubtitleMenu } from "./PlayerControls"
 import { Dialog } from "./Dialog";
 import { SeekBar } from "./SeekBar";
 import { IconButton } from "./ui";
+import { useBack } from "@/lib/back";
+import { isTv } from "@/lib/device";
+import { focusOn, onRemote } from "@/lib/remote";
 
 /** How long the controls stay after the last touch. */
 const HIDE_AFTER = 3500;
@@ -77,6 +80,12 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
     return () => clearTimeout(gone);
   }, [skipped]);
 
+  const skip = useCallback((step: -10 | 10) => {
+    const side = step < 0 ? "left" : "right";
+    void send({ type: "seek_by", seconds: step });
+    setSkipped((b) => ({ side, seconds: (b?.side === side ? b.seconds : 0) + 10 }));
+  }, [send]);
+
   const onTap = (e: React.MouseEvent) => {
     const x = e.clientX / window.innerWidth;
     const side = x < 0.35 ? "left" : x > 0.65 ? "right" : "";
@@ -84,9 +93,7 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
     const again = now - tap.current.at < DOUBLE_TAP || (skipped && skipped.side === side);
     clearTimeout(tap.current.single);
     if (again && side && (tap.current.side === side || skipped)) {
-      const step = side === "left" ? -10 : 10;
-      void send({ type: "seek_by", seconds: step });
-      setSkipped((b) => ({ side, seconds: (b?.side === side ? b.seconds : 0) + 10 }));
+      skip(side === "left" ? -10 : 10);
       tap.current = { at: now, side };
       return;
     }
@@ -96,6 +103,35 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
     tap.current = { at: now, side, single };
   };
 
+  // A remote control: without the controls left and right skip, OK pauses and
+  // the others show them. With them the arrows go from button to button, and
+  // on the seek bar left and right skip.
+  const playButton = useRef<HTMLButtonElement>(null);
+  const tv = isTv();
+  useEffect(() => {
+    if (!tv) return;
+    return onRemote((key) => {
+      const step = key === "ArrowLeft" ? -10 : key === "ArrowRight" ? 10 : null;
+      if (!shown) {
+        if (step) skip(step);
+        else setShown(true);
+        if (key === "Enter") void send({ type: "toggle_pause" });
+        return true;
+      }
+      if (!s.paused) hideLater();
+      if (step && document.activeElement?.getAttribute("role") === "slider") {
+        skip(step);
+        return true;
+      }
+      return false;
+    });
+  }, [tv, shown, s.paused, send, skip, hideLater]);
+  useEffect(() => {
+    if (tv && shown && playButton.current) focusOn(playButton.current);
+  }, [tv, shown]);
+  // Back puts the controls away first, while the film runs.
+  useBack(tv && shown && !s.paused, () => setShown(false));
+
   const inQueue = (queue?.entries.length ?? 0) > 1;
   const round = "size-14 rounded-full! bg-black/45 text-white hover:bg-black/60 hover:text-white";
   return (
@@ -103,6 +139,7 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
       <button
         type="button"
         aria-label={shown ? t("Hide the controls") : t("Show the controls")}
+        data-no-remote
         className="absolute inset-0 size-full cursor-default outline-none"
         onClick={onTap}
       />
@@ -127,6 +164,7 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
             {inQueue && <IconButton icon={SkipBack} size={24} className={round} label={t("Previous")} onClick={() => void usePlayer.getState().previous()} />}
             <IconButton icon={RotateCcw} size={24} className={round} label={t("Back 10 seconds")} onClick={() => send({ type: "seek_by", seconds: -10 })} />
             <button
+              ref={playButton}
               type="button"
               aria-label={s.paused ? t("Play") : t("Pause")}
               onClick={() => send({ type: "toggle_pause" })}

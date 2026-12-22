@@ -1,12 +1,14 @@
 package app.kinora
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -64,9 +66,15 @@ object Bridge {
         "TMPDIR", cache.path,
         "XDG_CACHE_HOME", cache.path,
         "FONTCONFIG_FILE", fonts(files, cache).path,
+        "KINORA_TV", if (isTv(context)) "1" else "0",
       ),
     )
   }
+
+  /** A television or a box beside one. */
+  private fun isTv(context: Context) =
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+      context.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 
   fun gone(activity: MainActivity) {
     if (this.activity.get() === activity) this.activity.clear()
@@ -131,14 +139,23 @@ object Bridge {
   private fun askForStorage() {
     val activity = activity.get() ?: return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      val own = Intent(
-        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-        Uri.fromParts("package", context.packageName, null),
+      val us = Uri.fromParts("package", context.packageName, null)
+      // Televisions do not all have the first of these pages.
+      val pages = listOf(
+        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, us),
+        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, us),
+        Intent(Settings.ACTION_SETTINGS),
       )
-      try {
-        activity.startActivity(own)
-      } catch (_: ActivityNotFoundException) {
-        activity.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+      for (page in pages) {
+        try {
+          activity.startActivity(page)
+          return
+        } catch (_: ActivityNotFoundException) {
+          continue
+        } catch (_: SecurityException) {
+          continue
+        }
       }
     } else {
       activity.requestPermissions(

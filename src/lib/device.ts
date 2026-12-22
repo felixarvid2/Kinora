@@ -7,6 +7,18 @@ export function isAndroid(): boolean {
   return /\bAndroid\b/.test(navigator.userAgent);
 }
 
+declare global {
+  interface Window {
+    /** Set by the Android app before the page starts. */
+    __KINORA_TV__?: boolean;
+  }
+}
+
+/** A television: no touchscreen and no pointer, only a remote control. */
+export function isTv(): boolean {
+  return window.__KINORA_TV__ === true;
+}
+
 /** The same condition as the `phone:` variant in `styles/index.css`. */
 const PHONE = "(max-width: 767px), (max-height: 499px)";
 
