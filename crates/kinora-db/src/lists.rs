@@ -103,8 +103,85 @@ fn check_name(name: &str) -> DbResult<&str> {
 /// at most this many items. Their counts still say how many match.
 pub const SMART_LIMIT: i64 = 1000;
 
+/// Years a rule may name.
+const RULE_YEARS: std::ops::RangeInclusive<i64> = 1800..=2200;
+
+/// Read the rules of a smart list as the interface sends them. A rule this
+/// version does not know is an error: left out, the list would hold more
+/// than was asked for. (Stored rules are read leniently; see `from_json`.)
+pub fn parse_rules(rules: &serde_json::Value) -> DbResult<ItemQuery> {
+    let known = serde_json::to_value(ItemQuery::default())?;
+    let given = rules
+        .as_object()
+        .ok_or_else(|| DbError::Invalid("the rules of a smart list are not readable".into()))?;
+    for (name, value) in given {
+        // Paging is not a rule.
+        let paging = matches!(name.as_str(), "offset" | "afterId");
+        if known.get(name).is_none() || (paging && !value.is_null()) {
+            return Err(DbError::Invalid(format!("unknown rule: {name}")));
+        }
+    }
+    let q = serde_json::from_value(rules.clone())
+        .map_err(|_| DbError::Invalid("the rules of a smart list are not readable".into()))?;
+    check_rules(&q)?;
+    Ok(q)
+}
+
+/// Refuse rules that cannot mean what the user wants. The interface
+/// translates these messages (`src/lib/errors.ts`).
+fn check_rules(q: &ItemQuery) -> DbResult<()> {
+    let bad = |m: String| Err(DbError::Invalid(m));
+    let blank = |s: &Option<String>| s.as_deref().is_none_or(|s| s.trim().is_empty());
+    if q.library_id.is_none()
+        && q.library_ids.is_empty()
+        && q.kinds.is_empty()
+        && q.parent_id.is_none()
+        && !q.unwatched_only
+        && !q.favorites_only
+        && blank(&q.genre)
+        && q.min_year.is_none()
+        && q.max_year.is_none()
+        && q.min_height.is_none()
+        && blank(&q.search)
+        && q.ids.is_empty()
+        && q.person_id.is_none()
+        && q.limit.is_none()
+    {
+        return bad("a smart list needs at least one rule".into());
+    }
+    if let Some(kind) = q.kinds.iter().find(|k| !ITEM_KINDS.contains(&k.as_str())) {
+        return bad(format!("unknown kind of item: {kind}"));
+    }
+    if [q.min_year, q.max_year]
+        .iter()
+        .flatten()
+        .any(|y| !RULE_YEARS.contains(y))
+    {
+        return bad(format!(
+            "years in a rule must be between {} and {}",
+            RULE_YEARS.start(),
+            RULE_YEARS.end()
+        ));
+    }
+    if let (Some(from), Some(to)) = (q.min_year, q.max_year)
+        && from > to
+    {
+        return bad("the first year is after the last year".into());
+    }
+    if q.limit.is_some_and(|l| !(1..=SMART_LIMIT).contains(&l)) {
+        return bad(format!("the limit must be between 1 and {SMART_LIMIT}"));
+    }
+    Ok(())
+}
+
+/// The kinds of library items, as the schema lists them.
+const ITEM_KINDS: [&str; 8] = [
+    "movie", "video", "show", "season", "episode", "artist", "album", "track",
+];
+
 fn smart_query(q: &ItemQuery) -> ItemQuery {
     let mut q = q.clone();
+    q.after_id = None;
     q.limit = Some(q.limit.unwrap_or(SMART_LIMIT).clamp(1, SMART_LIMIT));
     q.offset = None;
     q
@@ -130,6 +207,7 @@ impl Database {
         filter: Option<&ItemQuery>,
     ) -> DbResult<i64> {
         let name = check_name(name)?;
+        filter.map(check_rules).transpose()?;
         let kind = if filter.is_some() { "smart" } else { "manual" };
         let filter = filter.map(to_json).transpose()?;
         let ts = now();
@@ -162,6 +240,7 @@ impl Database {
                 "only smart collections have a filter".into(),
             ));
         }
+        filter.map(check_rules).transpose()?;
         let name = name
             .map(check_name)
             .transpose()?
@@ -376,6 +455,7 @@ impl Database {
 
     pub async fn create_playlist(&self, name: &str, rules: Option<&ItemQuery>) -> DbResult<i64> {
         let name = check_name(name)?;
+        rules.map(check_rules).transpose()?;
         let kind = if rules.is_some() { "smart" } else { "standard" };
         let rules = rules.map(to_json).transpose()?;
         let ts = now();
@@ -403,6 +483,7 @@ impl Database {
         if rules.is_some() && p.kind != "smart" {
             return Err(DbError::Invalid("only smart playlists have rules".into()));
         }
+        rules.map(check_rules).transpose()?;
         let name = name
             .map(check_name)
             .transpose()?
@@ -584,6 +665,15 @@ impl Database {
         Ok(expanded.len())
     }
 
+    /// The library's files on network shares, by address.
+    pub async fn remote_locations(&self) -> DbResult<std::collections::HashSet<String>> {
+        let all: Vec<String> =
+            sqlx::query_scalar("SELECT path FROM media_files WHERE path LIKE '%://%'")
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(all.into_iter().collect())
+    }
+
     /// Append files or URLs. Paths that belong to a library item are
     /// stored as that item, so they keep their metadata and history.
     pub async fn add_locations_to_playlist(
@@ -596,10 +686,12 @@ impl Database {
         let mut next = next_position(&mut tx, id).await?;
         let mut added = 0;
         for e in entries {
-            let location = e.location.trim();
-            if location.is_empty() {
-                continue;
-            }
+            // A file name may begin or end with a space; an address does not.
+            let location = match e.location.trim() {
+                "" => continue,
+                trimmed if kinora_core::remote::is_remote(trimmed) => trimmed,
+                _ => &e.location,
+            };
             let item: Option<i64> = sqlx::query_scalar(
                 "SELECT m.item_id FROM media_files f JOIN media_item_files m ON m.file_id = f.id WHERE f.path = ? LIMIT 1",
             )

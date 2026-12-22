@@ -3,23 +3,24 @@ use kinora_core::AppSettings;
 use crate::{Database, DbResult, now};
 
 impl Database {
-    /// Load settings, falling back to defaults for anything not stored.
+    /// Load settings, falling back to the default for anything not stored
+    /// and for each field that cannot be used. The result is always valid.
     pub async fn load_settings(&self) -> DbResult<AppSettings> {
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT key, value FROM settings WHERE key LIKE 'app.%'")
                 .fetch_all(&self.pool)
                 .await?;
-        let mut settings = AppSettings::default();
-        for (key, value) in rows {
-            let section = key.trim_start_matches("app.");
-            let parsed = serde_json::from_str(&value)
-                .map_err(crate::DbError::from)
-                .and_then(|v| settings.apply_section(section, v).map_err(Into::into));
-            match parsed {
-                Ok(()) => {}
+        let mut sections = Vec::new();
+        for (key, value) in &rows {
+            match serde_json::from_str(value) {
+                Ok(v) => sections.push((key.trim_start_matches("app."), v)),
                 // A corrupt section must not stop the app from starting.
                 Err(e) => tracing::warn!(%key, error = %e, "ignoring unreadable settings section"),
             }
+        }
+        let (settings, replaced) = AppSettings::load(sections);
+        for what in replaced {
+            tracing::warn!("a stored setting could not be used, its default applies: {what}");
         }
         Ok(settings)
     }
@@ -80,5 +81,26 @@ mod tests {
             db.load_settings().await.unwrap().playback.default_volume,
             100
         );
+    }
+
+    #[tokio::test]
+    async fn one_bad_field_does_not_lose_the_others() {
+        let db = Database::open_in_memory().await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value, updated_at) VALUES
+            ('app.playback', '{\"default_volume\": 1000, \"default_speed\": 1.5, \"old_field\": 1}', 0),
+            ('app.metadata', '{\"language\": \"\", \"online_lookup\": false}', 0),
+            ('app.interface', '[1, 2]', 0)")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let s = db.load_settings().await.unwrap();
+        assert_eq!(
+            (s.playback.default_volume, s.playback.default_speed),
+            (100, 1.5)
+        );
+        assert_eq!(s.metadata.language, "en-US");
+        assert!(!s.metadata.online_lookup);
+        assert_eq!(s.interface, AppSettings::default().interface);
+        db.save_settings(&s).await.unwrap();
     }
 }

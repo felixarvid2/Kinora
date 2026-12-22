@@ -26,41 +26,91 @@ impl AppSettings {
 
     /// Reject values the rest of the application cannot handle.
     pub fn validate(&self) -> Result<()> {
+        match self.problems().first() {
+            Some(p) => Err(Error::InvalidSettings(p.message.into())),
+            None => Ok(()),
+        }
+    }
+
+    /// Every field whose value is out of range. The only place the ranges
+    /// are written down: saving refuses these, and loading replaces them
+    /// with their defaults.
+    fn problems(&self) -> Vec<Problem> {
+        let mut found = Vec::new();
+        let mut check = |ok: bool, section, field, message| {
+            if !ok {
+                found.push(Problem {
+                    section,
+                    field,
+                    message,
+                });
+            }
+        };
         let p = &self.playback;
-        if !(0.1..=8.0).contains(&p.default_speed) {
-            return Err(Error::InvalidSettings(
-                "playback speed must be between 0.1 and 8.0".into(),
-            ));
-        }
-        if p.default_volume > 150 {
-            return Err(Error::InvalidSettings(
-                "volume must be between 0 and 150".into(),
-            ));
-        }
-        if !(0.0..=100.0).contains(&p.resume_threshold_percent)
-            || !(0.0..=100.0).contains(&p.watched_threshold_percent)
-        {
-            return Err(Error::InvalidSettings(
-                "thresholds are percentages (0-100)".into(),
-            ));
-        }
-        if p.resume_threshold_percent >= p.watched_threshold_percent {
-            return Err(Error::InvalidSettings(
-                "the resume threshold must be below the watched threshold".into(),
-            ));
+        check(
+            (0.1..=8.0).contains(&p.default_speed),
+            "playback",
+            "default_speed",
+            "playback speed must be between 0.1 and 8.0",
+        );
+        check(
+            p.default_volume <= 150,
+            "playback",
+            "default_volume",
+            "volume must be between 0 and 150",
+        );
+        check(
+            p.seek_step_seconds > 0.0 && p.seek_step_seconds <= 3600.0,
+            "playback",
+            "seek_step_seconds",
+            "the seek step must be more than 0 and at most 3600 seconds",
+        );
+        let percent = 0.0..=100.0;
+        let (resume, watched) = (p.resume_threshold_percent, p.watched_threshold_percent);
+        let thresholds = "thresholds are percentages (0-100)";
+        check(
+            percent.contains(&resume),
+            "playback",
+            "resume_threshold_percent",
+            thresholds,
+        );
+        check(
+            percent.contains(&watched),
+            "playback",
+            "watched_threshold_percent",
+            thresholds,
+        );
+        if percent.contains(&resume) && percent.contains(&watched) {
+            // Neither is wrong on its own, so both go back to their defaults.
+            for field in ["resume_threshold_percent", "watched_threshold_percent"] {
+                check(
+                    resume < watched,
+                    "playback",
+                    field,
+                    "the resume threshold must be below the watched threshold",
+                );
+            }
         }
         let n = self.library.network_rescan_minutes;
-        if n != 0 && !(5..=1440).contains(&n) {
-            return Err(Error::InvalidSettings(
-                "network rescans run every 5 to 1440 minutes, or never (0)".into(),
-            ));
-        }
-        if self.subtitles.font_scale <= 0.0 {
-            return Err(Error::InvalidSettings(
-                "subtitle scale must be positive".into(),
-            ));
-        }
-        Ok(())
+        check(
+            n == 0 || (5..=1440).contains(&n),
+            "library",
+            "network_rescan_minutes",
+            "network rescans run every 5 to 1440 minutes, or never (0)",
+        );
+        check(
+            !self.metadata.language.trim().is_empty(),
+            "metadata",
+            "language",
+            "the metadata language must not be empty",
+        );
+        check(
+            self.subtitles.font_scale > 0.0 && self.subtitles.font_scale <= 10.0,
+            "subtitles",
+            "font_scale",
+            "subtitle scale must be more than 0 and at most 10",
+        );
+        found
     }
 
     /// Serialise one section to JSON.
@@ -90,6 +140,61 @@ impl AppSettings {
         }
         Ok(())
     }
+
+    /// Read stored sections, keeping everything that can be used: a field
+    /// with the wrong type or a value out of range takes its default, and
+    /// the fields around it are kept. Unknown sections and fields are
+    /// ignored. Returns the settings, always valid, and what was replaced.
+    pub fn load<'a>(
+        sections: impl IntoIterator<Item = (&'a str, serde_json::Value)>,
+    ) -> (Self, Vec<String>) {
+        let mut settings = Self::default();
+        let mut replaced = Vec::new();
+        for (section, value) in sections {
+            let Some(defaults) = settings.section_json(section) else {
+                continue;
+            };
+            let serde_json::Value::Object(stored) = value else {
+                replaced.push(format!("{section}: not an object"));
+                continue;
+            };
+            let mut good = defaults;
+            for (field, value) in stored {
+                if good.get(&field).is_none() {
+                    continue;
+                }
+                let mut with = good.clone();
+                with[&field] = value;
+                match settings.apply_section(section, with.clone()) {
+                    Ok(()) => good = with,
+                    Err(e) => replaced.push(format!("{section}.{field}: {e}")),
+                }
+            }
+        }
+        let defaults = Self::default();
+        for p in settings.problems() {
+            let mut section = settings.section_json(p.section).unwrap_or_default();
+            section[p.field] = defaults.section_json(p.section).unwrap_or_default()[p.field].take();
+            // A default always fits, so this cannot fail.
+            let _ = settings.apply_section(p.section, section);
+            replaced.push(format!("{}.{}: {}", p.section, p.field, p.message));
+        }
+        // One threshold can be fine by itself and still clash with the
+        // default the other one just took.
+        if settings.validate().is_err() {
+            settings.playback.resume_threshold_percent = defaults.playback.resume_threshold_percent;
+            settings.playback.watched_threshold_percent =
+                defaults.playback.watched_threshold_percent;
+        }
+        (settings, replaced)
+    }
+}
+
+/// A field with a value out of range.
+struct Problem {
+    section: &'static str,
+    field: &'static str,
+    message: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,5 +453,99 @@ mod tests {
         let mut s = AppSettings::default();
         s.playback.default_speed = 20.0;
         assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn a_bad_field_takes_its_default_and_the_rest_is_kept() {
+        use serde_json::json;
+        // (section, bad field, its stored value)
+        for (section, field, bad) in [
+            ("playback", "default_volume", json!(1000)),
+            ("playback", "default_volume", json!(-5)),
+            ("playback", "default_volume", json!("loud")),
+            ("playback", "default_speed", json!(-1)),
+            ("playback", "default_speed", json!(null)),
+            ("playback", "seek_step_seconds", json!(0)),
+            ("playback", "hardware_decoding", json!("magic")),
+            ("playback", "watched_threshold_percent", json!(140)),
+            ("playback", "audio_languages", json!("sv")),
+            ("interface", "language", json!("")),
+            ("interface", "language", json!("xx")),
+            ("interface", "theme", json!(3)),
+            ("library", "network_rescan_minutes", json!(2)),
+            ("library", "watch_folders", json!("yes")),
+            ("metadata", "language", json!("")),
+            ("metadata", "language", json!("  ")),
+            ("subtitles", "font_scale", json!(0)),
+        ] {
+            // Every other field, in every section, has a value of its own.
+            let mut mine = AppSettings::default();
+            mine.interface.theme = Theme::Light;
+            mine.interface.language = UiLanguage::Sv;
+            mine.interface.reduce_motion = true;
+            mine.playback.default_volume = 60;
+            mine.playback.default_speed = 1.5;
+            mine.playback.hardware_decoding = HwDecode::No;
+            mine.playback.audio_languages = vec!["swe".into()];
+            mine.playback.seek_step_seconds = 5.0;
+            mine.playback.watched_threshold_percent = 80.0;
+            mine.library.watch_folders = false;
+            mine.library.network_rescan_minutes = 30;
+            mine.metadata.language = "sv-SE".into();
+            mine.metadata.tmdb_api_key = Some("k".into());
+            mine.subtitles.font_scale = 1.4;
+            mine.validate().unwrap();
+            let stored = AppSettings::SECTIONS.map(|s| {
+                let mut value = mine.section_json(s).unwrap();
+                value["from_a_newer_version"] = json!({ "a": 1 });
+                if s == section {
+                    value[field] = bad.clone();
+                }
+                (s, value)
+            });
+
+            let (loaded, replaced) = AppSettings::load(stored);
+            let mut expected = mine.section_json(section).unwrap();
+            expected[field] = AppSettings::default().section_json(section).unwrap()[field].clone();
+            mine.apply_section(section, expected).unwrap();
+            assert_eq!(loaded, mine, "{section}.{field} = {bad}");
+            assert_eq!(replaced.len(), 1, "{replaced:?}");
+            assert!(replaced[0].starts_with(&format!("{section}.{field}: ")));
+            loaded.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn loading_always_gives_valid_settings() {
+        use serde_json::json;
+        // The thresholds are only wrong together.
+        let (s, replaced) = AppSettings::load([(
+            "playback",
+            json!({ "resume_threshold_percent": 50, "watched_threshold_percent": 40, "default_volume": 60 }),
+        )]);
+        assert_eq!(s.playback.resume_threshold_percent, 2.0);
+        assert_eq!(s.playback.watched_threshold_percent, 90.0);
+        assert_eq!(s.playback.default_volume, 60);
+        assert_eq!(replaced.len(), 2);
+        // Fine alone, but above the default the other one takes.
+        let (s, _) = AppSettings::load([(
+            "playback",
+            json!({ "resume_threshold_percent": 95, "watched_threshold_percent": 400 }),
+        )]);
+        s.validate().unwrap();
+        // High but consistent: kept.
+        let (s, replaced) = AppSettings::load([(
+            "playback",
+            json!({ "resume_threshold_percent": 95, "watched_threshold_percent": 97 }),
+        )]);
+        assert_eq!(s.playback.resume_threshold_percent, 95.0);
+        assert!(replaced.is_empty(), "{replaced:?}");
+        // Not even objects, and a section nobody knows.
+        let (s, _) = AppSettings::load([
+            ("playback", json!([1, 2])),
+            ("metadata", json!(null)),
+            ("holograms", json!({ "on": true })),
+        ]);
+        assert_eq!(s, AppSettings::default());
     }
 }

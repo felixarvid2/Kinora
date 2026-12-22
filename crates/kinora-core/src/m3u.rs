@@ -92,12 +92,17 @@ fn join_inside(base: &Path, line: &str) -> Option<String> {
     )
 }
 
+/// Control characters that people do have in file names.
+fn is_spacing(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\t')
+}
+
 fn has_control(s: &str) -> bool {
     s.chars().any(char::is_control)
 }
 
 /// The location a line names, or `Err` when it is refused.
-fn location(line: &str, base: &Path) -> Result<String, ()> {
+fn location(line: &str, base: &Path, known: &dyn Fn(&str) -> bool) -> Result<String, ()> {
     if let Some(rest) = line.strip_prefix("file://") {
         // `file:///path` and `file://localhost/path`; a host is a network
         // share this job cannot vouch for.
@@ -106,14 +111,16 @@ fn location(line: &str, base: &Path) -> Result<String, ()> {
             return Err(());
         }
         let decoded = percent_decode(path);
-        return if has_control(&decoded) {
+        // A line break or a tab is odd but allowed in a file name, and
+        // encoded it is there on purpose; see `line_for`.
+        return if decoded.chars().any(|c| c.is_control() && !is_spacing(c)) {
             Err(())
         } else {
             Ok(decoded)
         };
     }
     if let Some(scheme) = url_scheme(line) {
-        return if SCHEMES.iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
+        return if SCHEMES.iter().any(|s| scheme.eq_ignore_ascii_case(s)) || known(line) {
             Ok(line.to_string())
         } else {
             Err(())
@@ -133,6 +140,13 @@ fn location(line: &str, base: &Path) -> Result<String, ()> {
 /// Never panics; work is linear in the input, and at most [`MAX_ENTRIES`]
 /// entries are kept.
 pub fn parse(text: &str, base: &Path) -> M3uParse {
+    parse_with(text, base, &|_| false)
+}
+
+/// [`parse`] that also keeps addresses of other schemes `known` accepts:
+/// files the library already has on a network share (`smb://nas/…`), which
+/// an exported playlist names.
+pub fn parse_with(text: &str, base: &Path, known: &dyn Fn(&str) -> bool) -> M3uParse {
     let mut out = M3uParse::default();
     let mut pending: Option<(Option<i64>, Option<String>)> = None;
     // `\r` alone ended lines in old Mac playlists.
@@ -173,7 +187,11 @@ pub fn parse(text: &str, base: &Path) -> M3uParse {
             out.skipped += 1;
             continue;
         }
-        match location(line, base).ok().filter(|l| !has_control(l)) {
+        if has_control(line) {
+            out.skipped += 1;
+            continue;
+        }
+        match location(line, base, known).ok() {
             Some(location) => out.entries.push(M3uEntry {
                 location,
                 title,
@@ -186,21 +204,70 @@ pub fn parse(text: &str, base: &Path) -> M3uParse {
 }
 
 /// Write an extended M3U playlist (UTF-8, so `.m3u8` is the natural name).
+/// [`parse`] gives the same entries back, except that a title is one line:
+/// line breaks and other control characters in it become spaces.
 pub fn write(entries: &[M3uEntry]) -> String {
     let mut s = String::from("#EXTM3U\n");
     for e in entries {
         if e.title.is_some() || e.duration_secs.is_some() {
-            let title = e.title.as_deref().unwrap_or("").replace(['\n', '\r'], " ");
+            let title: Vec<&str> = e
+                .title
+                .as_deref()
+                .unwrap_or("")
+                .split(char::is_control)
+                .filter(|part| !part.is_empty())
+                .collect();
             s.push_str(&format!(
                 "#EXTINF:{},{}\n",
                 e.duration_secs.unwrap_or(-1),
-                title
+                title.join(" ")
             ));
         }
-        s.push_str(&e.location);
+        s.push_str(&line_for(&e.location));
         s.push('\n');
     }
     s
+}
+
+/// The line that names `location`. A path is written as it is, unless a
+/// reader would take it for something else: a line break would make it two
+/// lines, a `#` first a comment, and spaces around it would be trimmed.
+/// Those are written as `file://` URLs (or `./#...` when relative).
+fn line_for(location: &str) -> String {
+    let plain = !has_control(location) && location.trim() == location;
+    if plain && !location.starts_with('#') {
+        return location.to_string();
+    }
+    if location.starts_with('/') {
+        return format!("file://{}", percent_encode(location));
+    }
+    if plain {
+        return format!("./{location}");
+    }
+    // A URL with a raw line break: encoded, as it had to be.
+    if url_scheme(location).is_some() {
+        return location
+            .trim()
+            .chars()
+            .map(|c| match c {
+                c if c.is_control() => percent_encode(&c.to_string()),
+                c => c.to_string(),
+            })
+            .collect();
+    }
+    location.to_string()
+}
+
+fn percent_encode(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn percent_decode(s: &str) -> String {
@@ -435,5 +502,78 @@ mod tests {
         assert_eq!(read_capped(&f).unwrap(), ("/a.mkv\n".into(), false));
         assert!(read_capped(&dir.join("missing")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn odd_names_survive_export_and_import() {
+        let entry = |location: &str, title: &str| M3uEntry {
+            location: location.into(),
+            title: Some(title.into()),
+            duration_secs: Some(61),
+        };
+        let entries = vec![
+            entry("/m/plain.mkv", "Plain"),
+            entry("/m/a, b, c.mkv", ",Commas, everywhere,"),
+            entry("/m/#1 hit.flac", "#1 hit"),
+            entry("/m/#EXTINF:5,x.flac", "#EXTINF:9,not a header"),
+            entry("/m/two\nlines\r\n.mkv", "Newline in the path"),
+            entry("/m/#hash\n#EXTM3U.mkv", "Both"),
+            entry("/m/tab\there.mkv", "Tab"),
+            entry("/m/trailing space ", "Trailing space"),
+            entry("/m/100% %41 real.mkv", "Percent signs"),
+            entry("/m/100%\n%41.mkv", "Percent signs in an encoded path"),
+            entry(
+                "/m/Så som i himmelen – 七人の侍 🎬.mkv",
+                "Älskling, 七人の侍 🎬",
+            ),
+            entry("/m/ö\nå.mkv", "Encoded and not ASCII"),
+            entry("https://example.org/a%20b?x=1,2#frag", "Stream"),
+        ];
+        let text = write(&entries);
+        let read = parse(&text, base());
+        assert_eq!(read.entries, entries, "{text}");
+        assert_eq!(read.skipped, 0);
+        // One line per entry for other players too.
+        assert_eq!(text.lines().count(), 1 + 2 * entries.len());
+    }
+
+    #[test]
+    fn library_files_on_a_share_come_back_but_other_shares_do_not() {
+        let mine = "smb://nas/media/Heat (1995)/Heat, uncut #1.mkv";
+        let text = format!("{mine}\nsmb://elsewhere/x.mkv\nedl://x\n");
+        let r = parse_with(&text, base(), &|l| l == mine);
+        assert_eq!(r.entries.len(), 1);
+        assert_eq!(r.entries[0].location, mine);
+        assert_eq!(r.skipped, 2);
+        assert!(parse(&text, base()).entries.is_empty());
+    }
+
+    #[test]
+    fn a_title_with_line_breaks_becomes_one_line() {
+        let e = M3uEntry {
+            location: "/m/a.mkv".into(),
+            title: Some("One\r\n#EXTINF:1,Two\n/etc/passwd\u{85}\tThree".into()),
+            duration_secs: None,
+        };
+        let read = parse(&write(&[e]), base()).entries;
+        assert_eq!(read.len(), 1);
+        assert_eq!(
+            read[0].title.as_deref(),
+            Some("One #EXTINF:1,Two /etc/passwd Three")
+        );
+        assert_eq!(read[0].location, "/m/a.mkv");
+        assert_eq!(parse(&write(&read), base()).entries, read, "stable after");
+    }
+
+    #[test]
+    fn a_relative_name_with_a_hash_is_not_a_comment() {
+        let e = M3uEntry {
+            location: "#1.mkv".into(),
+            title: None,
+            duration_secs: None,
+        };
+        let read = parse(&write(&[e]), base()).entries;
+        let want = base().join("#1.mkv").display().to_string();
+        assert_eq!(read[0].location, want);
     }
 }

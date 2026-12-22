@@ -421,12 +421,23 @@ async fn smart_lists_count_every_match_but_list_a_capped_number() {
         .unwrap();
     assert_eq!(db.collection(c50).await.unwrap().item_count, 50);
     assert_eq!(db.collection_items(c50).await.unwrap().len(), 50);
+    // A limit above the cap is refused now, but one stored before still works.
     let few = ItemQuery {
         min_year: Some(2000),
-        limit: Some(5000),
+        limit: Some(1000),
         ..all.clone()
     };
     let cf = db.create_collection("Few", None, Some(&few)).await.unwrap();
+    sqlx::query(
+        "UPDATE collections SET filter_json = json_set(filter_json, '$.limit', 5000) WHERE id = ?",
+    )
+    .bind(cf)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    db.update_collection(cf, Some("A few"), None, None)
+        .await
+        .unwrap();
     assert_eq!(db.collection(cf).await.unwrap().item_count, 2);
 
     let p = db.create_playlist("Everything", Some(&all)).await.unwrap();
@@ -438,4 +449,104 @@ async fn smart_lists_count_every_match_but_list_a_capped_number() {
     );
     // Alpha to Delta have no runtime; the 996 films after them play.
     assert_eq!(summary.duration_ms, 996 * 60_000);
+}
+
+#[tokio::test]
+async fn rules_that_cannot_be_meant_are_refused() {
+    use serde_json::json;
+    let (db, _, _) = movies().await;
+    let good = json!({ "kinds": ["movie"], "minYear": 1990, "maxYear": 1999, "limit": 1000 });
+    let rules = kinora_db::parse_rules(&good).unwrap();
+    let c = db.create_collection("C", None, Some(&rules)).await.unwrap();
+    let p = db.create_playlist("P", Some(&rules)).await.unwrap();
+    for (rules, message) in [
+        (json!({}), "at least one rule"),
+        (
+            json!({ "sort": "year", "descending": true }),
+            "at least one rule",
+        ),
+        (json!({ "genre": " " }), "at least one rule"),
+        (
+            json!({ "kinds": ["movie"], "mood": "sad" }),
+            "unknown rule: mood",
+        ),
+        (
+            json!({ "kinds": ["movie"], "offset": 10 }),
+            "unknown rule: offset",
+        ),
+        (
+            json!({ "kinds": ["hologram"] }),
+            "unknown kind of item: hologram",
+        ),
+        (
+            json!({ "minYear": 2001, "maxYear": 1999 }),
+            "after the last year",
+        ),
+        (
+            json!({ "minYear": 0, "maxYear": 9999 }),
+            "between 1800 and 2200",
+        ),
+        (json!({ "maxYear": -5 }), "between 1800 and 2200"),
+        (
+            json!({ "kinds": ["movie"], "limit": 1001 }),
+            "between 1 and 1000",
+        ),
+        (
+            json!({ "kinds": ["movie"], "limit": 0 }),
+            "between 1 and 1000",
+        ),
+        (json!({ "kinds": "movie" }), "not readable"),
+        (json!({ "minYear": "old" }), "not readable"),
+        (json!({ "minYear": 1e30 }), "not readable"),
+        (json!(["movie"]), "not readable"),
+    ] {
+        let e = kinora_db::parse_rules(&rules).unwrap_err().to_string();
+        assert!(e.contains(message), "{rules}: {e}");
+        // The same when the rules arrive some other way.
+        if let Ok(q) = serde_json::from_value::<ItemQuery>(rules.clone())
+            && !message.starts_with("unknown rule")
+        {
+            for r in [
+                db.create_collection("X", None, Some(&q)).await.err(),
+                db.create_playlist("X", Some(&q)).await.err(),
+                db.update_collection(c, None, None, Some(&q)).await.err(),
+                db.update_playlist(p, None, Some(&q)).await.err(),
+            ] {
+                assert!(r.unwrap().to_string().contains(message), "{rules}");
+            }
+        }
+    }
+    // Nothing was made or changed.
+    assert_eq!(db.list_collections().await.unwrap().len(), 1);
+    assert_eq!(db.list_playlists().await.unwrap().len(), 1);
+    assert_eq!(db.collection(c).await.unwrap().filter, Some(rules.clone()));
+    assert_eq!(db.playlist(p).await.unwrap().rules, Some(rules));
+}
+
+#[tokio::test]
+async fn a_file_name_ending_in_a_space_keeps_it() {
+    let db = Database::open_in_memory().await.unwrap();
+    let p = db.create_playlist("P", None).await.unwrap();
+    let entry = |l: &str| kinora_db::LocationEntry {
+        location: l.into(),
+        title: None,
+    };
+    db.add_locations_to_playlist(
+        p,
+        &[
+            entry("/m/odd "),
+            entry(" https://example.org/s "),
+            entry("  "),
+        ],
+    )
+    .await
+    .unwrap();
+    let got: Vec<_> = db
+        .playlist_entries(p)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.location.unwrap())
+        .collect();
+    assert_eq!(got, ["/m/odd ", "https://example.org/s"]);
 }

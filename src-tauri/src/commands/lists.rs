@@ -3,9 +3,7 @@
 use std::path::PathBuf;
 
 use kinora_core::m3u::{self, M3uEntry};
-use kinora_db::{
-    CollectionSummary, ItemQuery, ItemSummary, LocationEntry, PlaylistEntry, PlaylistSummary,
-};
+use kinora_db::{CollectionSummary, ItemSummary, LocationEntry, PlaylistEntry, PlaylistSummary};
 use kinora_playback::QueueEntry;
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -27,6 +25,14 @@ pub struct PlaylistView {
     entries: Vec<PlaylistEntry>,
 }
 
+/// The rules of a smart list, checked (see [`kinora_db::parse_rules`]).
+fn rules(given: Option<serde_json::Value>) -> CommandResult<Option<kinora_db::ItemQuery>> {
+    Ok(given
+        .filter(|r| !r.is_null())
+        .map(|r| kinora_db::parse_rules(&r))
+        .transpose()?)
+}
+
 #[tauri::command]
 pub async fn list_collections(state: State<'_, AppState>) -> CommandResult<Vec<CollectionSummary>> {
     Ok(state.db.list_collections().await?)
@@ -46,11 +52,11 @@ pub async fn create_collection(
     state: State<'_, AppState>,
     name: String,
     description: Option<String>,
-    filter: Option<ItemQuery>,
+    filter: Option<serde_json::Value>,
 ) -> CommandResult<CollectionSummary> {
     let id = state
         .db
-        .create_collection(&name, description.as_deref(), filter.as_ref())
+        .create_collection(&name, description.as_deref(), rules(filter)?.as_ref())
         .await?;
     Ok(state.db.collection(id).await?)
 }
@@ -61,11 +67,16 @@ pub async fn update_collection(
     id: i64,
     name: Option<String>,
     description: Option<String>,
-    filter: Option<ItemQuery>,
+    filter: Option<serde_json::Value>,
 ) -> CommandResult<CollectionSummary> {
     state
         .db
-        .update_collection(id, name.as_deref(), description.as_deref(), filter.as_ref())
+        .update_collection(
+            id,
+            name.as_deref(),
+            description.as_deref(),
+            rules(filter)?.as_ref(),
+        )
         .await?;
     Ok(state.db.collection(id).await?)
 }
@@ -132,9 +143,12 @@ pub async fn playlist(state: State<'_, AppState>, id: i64) -> CommandResult<Play
 pub async fn create_playlist(
     state: State<'_, AppState>,
     name: String,
-    rules: Option<ItemQuery>,
+    rules: Option<serde_json::Value>,
 ) -> CommandResult<PlaylistSummary> {
-    let id = state.db.create_playlist(&name, rules.as_ref()).await?;
+    let id = state
+        .db
+        .create_playlist(&name, self::rules(rules)?.as_ref())
+        .await?;
     Ok(state.db.playlist(id).await?)
 }
 
@@ -143,11 +157,11 @@ pub async fn update_playlist(
     state: State<'_, AppState>,
     id: i64,
     name: Option<String>,
-    rules: Option<ItemQuery>,
+    rules: Option<serde_json::Value>,
 ) -> CommandResult<PlaylistSummary> {
     state
         .db
-        .update_playlist(id, name.as_deref(), rules.as_ref())
+        .update_playlist(id, name.as_deref(), self::rules(rules)?.as_ref())
         .await?;
     Ok(state.db.playlist(id).await?)
 }
@@ -291,7 +305,8 @@ pub async fn import_playlist(
         .map_err(|e| CommandError::Invalid(format!("cannot read {path}: {e}")))?
         .map_err(|e| CommandError::Invalid(format!("cannot read {path}: {e}")))?;
     let base = file.parent().map(PathBuf::from).unwrap_or_default();
-    let parsed = m3u::parse(&text, &base);
+    let on_shares = state.db.remote_locations().await?;
+    let parsed = m3u::parse_with(&text, &base, &|l| on_shares.contains(l));
     let entries: Vec<LocationEntry> = parsed
         .entries
         .into_iter()

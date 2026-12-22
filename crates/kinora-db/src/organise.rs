@@ -71,80 +71,13 @@ impl Database {
     /// `target`; children of shows, seasons, artists and albums are merged
     /// by number or title, or moved over. `source` is then deleted, and its
     /// title is remembered so files named like it join `target` later.
+    /// `target` keeps its own title, details, artwork and locked fields;
+    /// those of `source` go with it. Seasons merge only with a season of the
+    /// same number: their episodes are matched by number, so two different
+    /// seasons would turn different episodes into versions of one.
     pub async fn merge_items(&self, target: i64, source: i64) -> DbResult<()> {
-        if target == source {
-            return Err(DbError::Invalid(
-                "an item cannot be merged with itself".into(),
-            ));
-        }
         let mut tx = self.write_tx().await?;
-        let t = node(&mut tx, target).await?;
-        let s = node(&mut tx, source).await?;
-        if t.library_id != s.library_id || t.kind != s.kind {
-            return Err(DbError::Invalid(format!(
-                "only items of the same kind in the same library can be merged ({} and {})",
-                t.kind, s.kind
-            )));
-        }
-        if !MERGEABLE.contains(&t.kind.as_str()) {
-            return Err(DbError::Invalid(format!(
-                "{} items cannot be merged",
-                t.kind
-            )));
-        }
-        // The source's name becomes an alias of the target, as do its own aliases.
-        if matches!(t.kind.as_str(), "movie" | "show" | "artist" | "album")
-            && (!t.title.eq_ignore_ascii_case(&s.title) || t.year != s.year)
-        {
-            sqlx::query(
-                "INSERT OR IGNORE INTO item_aliases (item_id, alias, year) VALUES (?, ?, ?)",
-            )
-            .bind(target)
-            .bind(&s.title)
-            .bind(s.year)
-            .execute(&mut *tx)
-            .await?;
-        }
-        sqlx::query("INSERT OR IGNORE INTO item_aliases (item_id, alias, year) SELECT ?, alias, year FROM item_aliases WHERE item_id = ?")
-            .bind(target)
-            .bind(source)
-            .execute(&mut *tx)
-            .await?;
-
-        let mut pairs = vec![(target, source)];
-        let mut merged = Vec::new();
-        while let Some((t, s)) = pairs.pop() {
-            move_state(&mut tx, t, s).await?;
-            let target_children = children(&mut tx, t).await?;
-            for c in children(&mut tx, s).await? {
-                match target_children.iter().find(|tc| same_child(tc, &c)) {
-                    Some(tc) => pairs.push((tc.id, c.id)),
-                    None => {
-                        sqlx::query(
-                            "UPDATE media_items SET parent_id = ?, updated_at = ? WHERE id = ?",
-                        )
-                        .bind(t)
-                        .bind(now())
-                        .bind(c.id)
-                        .execute(&mut *tx)
-                        .await?;
-                    }
-                }
-            }
-            merged.push(s);
-        }
-        // Children first; the cascade would take them anyway.
-        for id in merged.into_iter().rev() {
-            sqlx::query("DELETE FROM media_items WHERE id = ?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        sqlx::query("UPDATE media_items SET updated_at = ? WHERE id = ?")
-            .bind(now())
-            .bind(target)
-            .execute(&mut *tx)
-            .await?;
+        merge(&mut tx, target, source).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -205,8 +138,9 @@ impl Database {
 
     /// Move an episode to season `season`, episode `episode` of `show`
     /// (in the same library). The season is created if needed; if that
-    /// episode exists already, the two are merged. Seasons and shows left
-    /// empty are removed. Returns the episode's id afterwards.
+    /// episode exists already, the two are merged and the one already there
+    /// keeps its details. A file with several episodes (`S01E01E02`) keeps
+    /// its length. Seasons and shows left empty are removed. Returns the episode's id afterwards.
     pub async fn move_episode(
         &self,
         episode_id: i64,
@@ -255,7 +189,9 @@ impl Database {
         .await?;
         let old_parent = ep.parent_id;
         sqlx::query(
-            "UPDATE media_items SET parent_id = ?, season_number = ?, episode_number = ?, episode_number_end = NULL, updated_at = ? WHERE id = ?",
+            "UPDATE media_items SET parent_id = ?1, season_number = ?2, episode_number = ?3,
+                 episode_number_end = ?3 + (episode_number_end - episode_number), updated_at = ?4
+             WHERE id = ?5",
         )
         .bind(season_id)
         .bind(season)
@@ -264,19 +200,101 @@ impl Database {
         .bind(episode_id)
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
+        // In the same transaction, so a failure never leaves two episodes with
+        // one number.
         let result = match existing {
             Some(other) => {
-                self.merge_items(other, episode_id).await?;
+                merge(&mut tx, other, episode_id).await?;
                 other
             }
             None => episode_id,
         };
+        tx.commit().await?;
         if old_parent.is_some() {
             self.prune_empty_items(show.library_id).await?;
         }
         Ok(result)
     }
+}
+
+/// [`Database::merge_items`] inside the caller's transaction.
+async fn merge(conn: &mut SqliteConnection, target: i64, source: i64) -> DbResult<()> {
+    if target == source {
+        return Err(DbError::Invalid(
+            "an item cannot be merged with itself".into(),
+        ));
+    }
+    let t = node(conn, target).await?;
+    let s = node(conn, source).await?;
+    if t.library_id != s.library_id || t.kind != s.kind {
+        return Err(DbError::Invalid(format!(
+            "only items of the same kind in the same library can be merged ({} and {})",
+            t.kind, s.kind
+        )));
+    }
+    if !MERGEABLE.contains(&t.kind.as_str()) {
+        return Err(DbError::Invalid(format!(
+            "{} items cannot be merged",
+            t.kind
+        )));
+    }
+    if t.kind == "season" && t.season_number != s.season_number {
+        return Err(DbError::Invalid(
+            "only seasons with the same number can be merged; move the episodes instead".into(),
+        ));
+    }
+    // The source's name becomes an alias of the target, as do its own aliases.
+    if matches!(t.kind.as_str(), "movie" | "show" | "artist" | "album")
+        && (!t.title.eq_ignore_ascii_case(&s.title) || t.year != s.year)
+    {
+        sqlx::query("INSERT OR IGNORE INTO item_aliases (item_id, alias, year) VALUES (?, ?, ?)")
+            .bind(target)
+            .bind(&s.title)
+            .bind(s.year)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("INSERT OR IGNORE INTO item_aliases (item_id, alias, year) SELECT ?, alias, year FROM item_aliases WHERE item_id = ?")
+            .bind(target)
+            .bind(source)
+            .execute(&mut *conn)
+            .await?;
+
+    let mut pairs = vec![(target, source)];
+    let mut merged = Vec::new();
+    while let Some((t, s)) = pairs.pop() {
+        move_state(conn, t, s).await?;
+        let target_children = children(conn, t).await?;
+        for c in children(conn, s).await? {
+            match target_children.iter().find(|tc| same_child(tc, &c)) {
+                Some(tc) => pairs.push((tc.id, c.id)),
+                None => {
+                    sqlx::query(
+                        "UPDATE media_items SET parent_id = ?, updated_at = ? WHERE id = ?",
+                    )
+                    .bind(t)
+                    .bind(now())
+                    .bind(c.id)
+                    .execute(&mut *conn)
+                    .await?;
+                }
+            }
+        }
+        merged.push(s);
+    }
+    // Children first; the cascade would take them anyway.
+    for id in merged.into_iter().rev() {
+        sqlx::query("DELETE FROM media_items WHERE id = ?")
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("UPDATE media_items SET updated_at = ? WHERE id = ?")
+        .bind(now())
+        .bind(target)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// Move everything that hangs off `source` (other than its children) to

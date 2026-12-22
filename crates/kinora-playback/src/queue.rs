@@ -349,4 +349,177 @@ mod tests {
         assert_eq!(q.entries().len(), 1);
         assert_eq!(at(&q), Some("film.mkv"));
     }
+
+    /// A plain list that does what the queue is documented to do, slowly.
+    #[derive(Default)]
+    struct Model {
+        order: Vec<String>,
+        /// Location of the current entry; every entry is unique here.
+        current: Option<String>,
+    }
+
+    impl Model {
+        fn index(&self) -> Option<usize> {
+            let c = self.current.as_ref()?;
+            Some(self.order.iter().position(|e| e == c).unwrap())
+        }
+    }
+
+    #[test]
+    fn long_random_sequences_never_lose_or_double_an_entry() {
+        let mut x: u64 = 0x5eed_cafe_f00d_1234;
+        let mut next = move |below: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % below.max(1) as u64) as usize
+        };
+        let mut made = 0;
+        for run in 0..200 {
+            let mut q = Queue::default();
+            let mut m = Model::default();
+            let mut log: Vec<String> = Vec::new();
+            for _ in 0..300 {
+                let mut fresh = |n: usize| -> Vec<QueueEntry> {
+                    (0..n)
+                        .map(|_| {
+                            made += 1;
+                            QueueEntry::for_location(&format!("/m/{made}.mkv"))
+                        })
+                        .collect()
+                };
+                let names = |e: &[QueueEntry]| -> Vec<String> {
+                    e.iter().map(|e| e.location.clone()).collect()
+                };
+                let len = m.order.len();
+                let wraps = q.repeat() != RepeatMode::Off;
+                let op = next(14);
+                log.push(format!("{op} (len {len}, at {:?})", m.index()));
+                match op {
+                    0 if next(8) == 0 => {
+                        let e = fresh(next(12));
+                        let start = next(15);
+                        m.order = names(&e);
+                        m.current = m.order.get(start.min(e.len().max(1) - 1)).cloned();
+                        q.replace(e, start);
+                    }
+                    0 if next(30) == 0 => {
+                        q.clear();
+                        m = Model::default();
+                    }
+                    0 | 1 => {
+                        let e = fresh(next(4));
+                        let at = m.index().map_or(len, |i| i + 1);
+                        m.order.splice(at..at, names(&e));
+                        q.insert_next(e);
+                    }
+                    2 => {
+                        let e = fresh(next(4));
+                        m.order.extend(names(&e));
+                        q.append(e);
+                    }
+                    3 | 4 => {
+                        let i = next(len + 2);
+                        let may = i < len && Some(i) != m.index();
+                        if may {
+                            m.order.remove(i);
+                        }
+                        assert_eq!(q.remove(i), may, "{log:?}");
+                    }
+                    5 | 6 => {
+                        let (from, to) = (next(len + 2), next(len + 2));
+                        let may = from < len && to < len;
+                        if may {
+                            let e = m.order.remove(from);
+                            m.order.insert(to, e);
+                        }
+                        assert_eq!(q.move_entry(from, to), may, "{log:?}");
+                    }
+                    7 => {
+                        let i = next(len + 2);
+                        if let Some(e) = m.order.get(i) {
+                            m.current = Some(e.clone());
+                        }
+                        assert_eq!(q.jump(i).is_some(), i < len);
+                    }
+                    8 | 9 => {
+                        let ended = op == 9;
+                        let expected = m.index().and_then(|i| {
+                            if ended && q.repeat() == RepeatMode::One {
+                                Some(i)
+                            } else if i + 1 < len {
+                                Some(i + 1)
+                            } else {
+                                wraps.then_some(0)
+                            }
+                        });
+                        assert_eq!(q.has_next(), {
+                            let i = m.index();
+                            i.is_some_and(|i| i + 1 < len || wraps)
+                        });
+                        let got = if ended {
+                            q.advance_after_end()
+                        } else {
+                            q.skip_forward()
+                        };
+                        let expected = expected.map(|i| m.order[i].clone());
+                        assert_eq!(got.map(|e| e.location.clone()), expected, "{log:?}");
+                        if expected.is_some() {
+                            m.current = expected;
+                        }
+                    }
+                    10 => {
+                        let expected = m
+                            .index()
+                            .and_then(|i| i.checked_sub(1).or_else(|| wraps.then(|| len - 1)))
+                            .map(|i| m.order[i].clone());
+                        assert_eq!(q.has_previous(), expected.is_some());
+                        let got = q.skip_back().map(|e| e.location.clone());
+                        assert_eq!(got, expected, "{log:?}");
+                        if expected.is_some() {
+                            m.current = expected;
+                        }
+                    }
+                    11 => {
+                        q.shuffle_upcoming(next(usize::MAX) as u64);
+                        // What has played, and the current entry, stay put.
+                        let fixed = m.index().map_or(0, |i| i + 1);
+                        let after = names(q.entries());
+                        assert_eq!(after[..fixed], m.order[..fixed], "{log:?}");
+                        let sorted = |v: &[String]| {
+                            let mut v = v.to_vec();
+                            v.sort();
+                            v
+                        };
+                        assert_eq!(sorted(&after), sorted(&m.order), "{log:?}");
+                        m.order = after;
+                    }
+                    12 => {
+                        q.set_repeat([RepeatMode::Off, RepeatMode::All, RepeatMode::One][next(3)])
+                    }
+                    _ => {
+                        // Something opened elsewhere: in the queue, or not.
+                        let location = match m.order.get(next(len + 1)) {
+                            Some(e) => e.clone(),
+                            None if next(6) == 0 => fresh(1)[0].location.clone(),
+                            None => continue,
+                        };
+                        if !m.order.contains(&location) {
+                            m.order = vec![location.clone()];
+                        }
+                        m.current = Some(location.clone());
+                        q.sync_to(&location);
+                    }
+                }
+                assert_eq!(names(q.entries()), m.order, "run {run}: {log:?}");
+                assert_eq!(q.current_index(), m.index(), "run {run}: {log:?}");
+                assert_eq!(
+                    q.current().map(|e| &e.location),
+                    m.current.as_ref(),
+                    "run {run}: {log:?}"
+                );
+            }
+        }
+        assert!(made > 10_000, "the sequences must be long: {made} entries");
+    }
 }

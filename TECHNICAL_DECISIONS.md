@@ -848,3 +848,82 @@ loopback server.
 
 **Revisit if** a real server returns a page with more values than the cap
 (a much larger page size), or a legitimate field longer than 1 MiB.
+
+## TD-33 Regrouping items and deleting a library
+
+**Choice.** A merge, a split, a move and the deletion of a library each run
+in one transaction. In a merge the target keeps its own title, details,
+artwork and locked fields; the source gives its files, watch state and list
+entries. Seasons merge only with a season of the same number, since their
+episodes would otherwise change number. Deleting a library removes resume
+points for its files for every account, and people and genres nothing else
+uses. Watch history is a log of what was played, so its rows stay, with
+their links cleared.
+
+**Tested.** `crates/kinora-db/tests/organise.rs` (with a rescan after each
+case that must change nothing) and `tests/delete_library.rs`.
+
+**Revisit if** users ask for watch state to return when a deleted library is
+added again.
+
+## TD-34 Settings with a bad value
+
+**Choice.** Saving is strict: a value out of range is refused. Loading is
+lenient: each field that has the wrong type or is out of range takes its
+default and is logged, and the rest is kept. Both use one list of ranges,
+`problems()` in `crates/kinora-core/src/settings.rs`. A section used to be
+dropped whole for one bad field.
+
+**Tested.** `a_bad_field_takes_its_default_and_the_rest_is_kept`,
+`loading_always_gives_valid_settings` and, through the database,
+`one_bad_field_does_not_lose_the_others`.
+
+## TD-35 Comparing titles, and which show is which
+
+**Choice.** Titles are compared without accents, punctuation, spaces or a
+leading article, with number words and Roman numerals as digits. Two titles
+with different numbers in them never score above 0.6, below what an
+automatic match needs. A show is identified by its title and year: the same
+title more than a year apart is another show. A country in the folder name
+(`The Office (US)`) is part of the show's name and is compared with the
+country the provider gives; when nothing is found, the search is repeated
+without it.
+
+In a library scanned before this change, new files under a folder such as
+`The Office US` go to a show named `The Office (US)`, not to an existing one
+named `The Office`. Merging the two puts it right and holds.
+
+**Tested.** Table tests in `normalize.rs` and `identify.rs`, and the
+acceptance tests: 115 of 115 films and 71 of 72 shows (98.6 %) against local
+mocks, no wrong match. The real services were not measured.
+
+**Revisit if** the real services show another rate.
+
+## TD-36 Ranges and transcoding in the media server
+
+**Choice.** The server reads the `Range` header itself, once, before it
+knows whether the file is local or on a share, and passes one plain range
+on. A header that is not a byte range, or has several, is ignored, which
+RFC 9110 allows; a number too large for 64 bits counts as past the end.
+
+A transcoding session ends, with ffmpeg killed before its folder is removed,
+when the client stops it, after the idle timeout, when the client hangs up
+before the first segment is there, and when the server stops.
+
+**Tested.** One table of headers against a local file, Samba and WebDAV
+(`tests/ranges/mod.rs`; the shares only where the test servers run), and
+four tests that look for the ffmpeg process and the folder
+(`tests/transcode.rs`).
+
+**Revisit if** a player asks for several ranges at once.
+
+## TD-37 Playlist files that read back the same
+
+**Choice.** M3U is a line format, so a path that a line cannot hold (line
+breaks, surrounding spaces) is written as a `file://` address, and a
+relative name that starts with `#` as `./#name`. Titles become one line.
+On import an `smb://` address is accepted only when it is a file the library
+already has: a playlist file from elsewhere cannot make Kinora contact a
+server of its choice.
+
+**Tested.** Round trips in `crates/kinora-core/src/m3u.rs`.

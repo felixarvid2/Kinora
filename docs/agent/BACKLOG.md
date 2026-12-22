@@ -256,19 +256,31 @@ or the real internet.
   tree (two scans under a 30 s timeout, 2 files added once, every reason reported), 65 nested
   folders (`too deep`, nothing added) and 110 dangling links (100 listed). TD-28 and the user guide
   record the rules. The Windows build was not run here.
-- [ ] Merge, split and move (`crates/kinora-db/src/organise.rs`, tests in
+- [x] Merge, split and move (`crates/kinora-db/src/organise.rs`, tests in
   `crates/kinora-db/tests/organise.rs`): edge cases: merging an item into itself, merging a film
   into a show (refused), both items with locked fields, splitting the last file of an item, moving
   an episode onto a season and number that is taken, and a rescan after each. Each is refused with a
   clear error or has a documented result; nothing is lost.
-- [ ] Deleting a library (`delete_library` in `crates/kinora-db/src/libraries.rs`): a test that
+  Done: merging and moving run in one transaction each, so a refused step changes nothing. Seasons
+  merge only with a season of the same number, moving a two-episode file keeps its length, and the
+  item that is kept keeps its own title, details, artwork and locked fields. Five new tests in
+  `crates/kinora-db/tests/organise.rs`, each followed by a rescan that must change nothing. TD-33.
+- [x] Deleting a library (`delete_library` in `crates/kinora-db/src/libraries.rs`): a test that
   it removes the library's items, files, watch state, list entries and artwork rows, and leaves
   other libraries, loose files in playlists and the history of other items alone. Fix what is
   left behind.
-- [ ] Settings files (`crates/kinora-core/src/settings.rs`): tests that loading settings with
+  Done: `delete_library` runs in a transaction and also removes every account's resume points for the
+  library's files and the people and genres nothing else uses. Watch history stays as a log, with its
+  links to the deleted items cleared. `crates/kinora-db/tests/delete_library.rs` compares two
+  libraries, a playlist with a loose file and two accounts before and after. TD-33.
+- [x] Settings files (`crates/kinora-core/src/settings.rs`): tests that loading settings with
   unknown keys, wrong types or values out of range (volume 1000, speed -1, an empty language)
   keeps every other setting and falls back to the default only for the bad field, and that the
   ranges are enforced in one place.
+  Done: `AppSettings::load` reads field by field: a value of the wrong type or out of range takes its
+  default and is logged, everything else is kept, unknown keys are ignored. `problems()` in
+  `crates/kinora-core/src/settings.rs` is the only place with the ranges and is used for saving too.
+  Two tests there and one in `kinora-db`. TD-34.
 
 ## Metadata
 
@@ -301,14 +313,24 @@ or the real internet.
   `a_timeout_leaves_the_item_unmatched_and_does_not_stop_the_run` (a never-answering TMDB
   and a song MusicBrainz matches in the same run; the film stays `unmatched` and the next
   run tries it again). TD-29 records it. The real services were not run here (no network).
-- [ ] Title normalisation (`crates/kinora-metadata/src/normalize.rs`): table-driven tests for
+- [x] Title normalisation (`crates/kinora-metadata/src/normalize.rs`): table-driven tests for
   `normalize`, `title_similarity` and `score` (leading articles in English, Swedish, German and
   French, `&` and `and`, Roman numerals and digits such as `Rocky II` and `Rocky 2`, subtitles after
   a colon, punctuation, diacritics). Fix what is wrong without lowering the 115-film acceptance test.
-- [ ] TV acceptance, measured: like the film fixture in `crates/kinora-metadata/tests/acceptance.rs`,
+  Done: four table-driven tests, and fixes for what they found: accents written as separate characters
+  (as macOS writes file names), `Matrix, The`, number words and Roman numerals, `och`/`et`/`und`,
+  superscripts and spaces (`WALL·E` and `WALLE`). Titles with different numbers can no longer match on
+  similarity alone. The 115-film test still matches all 115. TD-35.
+- [x] TV acceptance, measured: like the film fixture in `crates/kinora-metadata/tests/acceptance.rs`,
   at least 60 correctly named shows (with remakes such as `Battlestar Galactica (1978)` and `(2004)`,
   country versions such as `The Office (US)` and `(UK)`) matched against the local TVmaze mock.
   Assert the rate and no wrong match, and record it in `ROADMAP.md` as measured against the mock.
+  Done: 72 shows in `crates/kinora-metadata/tests/fixtures/acceptance/shows.json`; 71 matched (98.6 %)
+  with no wrong match, against the local TVmaze mock only. The first run had wrong matches, from
+  three bugs that are fixed: shows with one title and different years were merged into one item, the
+  country in `The Office (US)` and the part after a dash in `Star Trek - Voyager` were lost, and the
+  match ignored the show's country. TD-35 records it, with what it means for a library scanned
+  before. The real TVmaze service was not measured.
 
 ## Media server
 
@@ -335,17 +357,29 @@ or the real internet.
   empty array, an administrator and the local user, a library with a local folder and one with a
   folder on a share, and the refusal; `docs/RASPBERRY_PI.md` documents the fields and TD-20
   records the test.
-- [ ] Range requests (`crates/kinora-server`): tests in `tests/api.rs` for direct play of a local
+- [x] Range requests (`crates/kinora-server`): tests in `tests/api.rs` for direct play of a local
   file and of a file on a share (`tests/shares.rs`): suffix ranges (`bytes=-500`), open ranges,
   a start past the end (416), several ranges, numbers that overflow, and a missing or malformed
   header. Both paths must answer the same way.
-- [ ] Transcoding sessions are cleaned up (`crates/kinora-server`, HLS): tests that a session's
+  Done: `crates/kinora-server/src/range.rs` reads the header once for both paths. One table of 27
+  headers (`tests/ranges/mod.rs`) runs against a local file and against files on a Samba and a WebDAV
+  share (run here; CI skips the shares, as before). Before, a share answered a malformed header with
+  416 and several ranges with the first one, and left out `Accept-Ranges` in a 416. The rules are in
+  `docs/SERVER_API.md` and TD-36.
+- [x] Transcoding sessions are cleaned up (`crates/kinora-server`, HLS): tests that a session's
   ffmpeg process stops and its temporary folder is removed when the client stops, after the idle
   timeout and when the server shuts down, and that a client cannot exceed the number of sessions
   per account. Do not change authentication.
-- [ ] `docs/RASPBERRY_PI.md` in step with the server's command line: a test that every subcommand
+  Done: four tests with real ffmpeg processes in `tests/transcode.rs` look at the process and the folder
+  after a stop, the idle timeout, a client that hangs up while it waits, five requests at once from
+  one account (two start) and a server shutdown. Fixed: the server left its folders behind when it
+  stopped, a session whose client hung up ran on until the idle timeout, and a refused session's
+  folder was removed while ffmpeg still wrote to it. Authentication is unchanged. TD-36.
+- [x] `docs/RASPBERRY_PI.md` in step with the server's command line: a test that every subcommand
   and option `kinora-server --help` lists is documented there (like the route test for
   `docs/SERVER_API.md`), and the missing ones documented.
+  Done: a new section, "Every command and option", and `tests/cli_docs.rs`, which runs the binary's
+  `--help` and fails when a command or option is only in one of the two.
 
 ## Interface
 
@@ -393,9 +427,13 @@ or the real internet.
 - [ ] Smart list rules: tests that the backend refuses invalid rules (unknown fields, a year range
   that is reversed or absurdly wide, an empty rule set, a limit above the cap) with a clear message
   in both languages, and that the editor in the interface shows it.
-- [ ] Playlist export (`crates/kinora-core/src/m3u.rs`): tests that titles and paths with newlines,
+- [x] Playlist export (`crates/kinora-core/src/m3u.rs`): tests that titles and paths with newlines,
   commas, `#` at the start and non-ASCII characters are written so that importing the file again
   gives the same entries; fix what the round trip shows is lost.
+  Done: names with line breaks, surrounding spaces or a leading `#` are written so that they read back
+  the same, and titles become one line. Files on network shares were lost on import; an address is now
+  accepted when it is a file in the library (others are still refused). Four tests in
+  `crates/kinora-core/src/m3u.rs` and one in `crates/kinora-db/tests/lists.rs`. TD-37.
 - [ ] Empty pages: a Vitest test with the mock backend returning nothing that each page (libraries,
   collections, playlists, search, downloads, history, people) shows an empty state that says what to
   do, in both languages, instead of a blank area. Add the missing ones.
@@ -405,11 +443,13 @@ or the real internet.
 
 ## Playback
 
-- [ ] Queue (`crates/kinora-playback/src/queue.rs`, no libmpv needed): a test that runs long random
+- [x] Queue (`crates/kinora-playback/src/queue.rs`, no libmpv needed): a test that runs long random
   sequences of operations (replace, insert next, add, remove, reorder, jump, skip forward and back,
   end of file, shuffle, every repeat mode) with a fixed seed and checks after each step that the
   current index is valid or empty, no entry is lost or duplicated, and shuffle keeps the current
   entry. Fix what it finds.
+  Done: `long_random_sequences_never_lose_or_double_an_entry` runs 200 sequences of 300 steps with a
+  fixed seed against a simple model of the queue. It found no bug.
 
 ## Documentation
 

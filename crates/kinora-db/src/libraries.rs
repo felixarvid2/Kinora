@@ -81,16 +81,34 @@ impl Database {
         Ok(())
     }
 
-    /// Delete a library and, through cascades, everything indexed in it.
+    /// Delete a library and everything indexed in it, for every user. Most of
+    /// it goes by cascade; resume points are keyed by location, and people
+    /// and genres are shared, so those are removed here. The watch history is
+    /// a log of what was played and stays, without its links to the items.
     /// Files on disk are never touched.
     pub async fn delete_library(&self, id: i64) -> DbResult<()> {
+        let mut tx = self.write_tx().await?;
+        sqlx::query(
+            "DELETE FROM playback_positions WHERE location IN (SELECT path FROM media_files WHERE library_id = ?1)
+                 OR file_id IN (SELECT id FROM media_files WHERE library_id = ?1)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         let done = sqlx::query("DELETE FROM libraries WHERE id = ?")
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         if done.rows_affected() == 0 {
             return Err(DbError::not_found("library", id));
         }
+        for unused in [
+            "DELETE FROM people WHERE id NOT IN (SELECT person_id FROM credits)",
+            "DELETE FROM genres WHERE id NOT IN (SELECT genre_id FROM item_genres)",
+        ] {
+            sqlx::query(unused).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
