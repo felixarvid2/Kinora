@@ -526,6 +526,23 @@ if (TV) {
     }
     screen("tv-access-given");
     check(/allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`)), "the access is given with the remote control");
+    const list = () => evaluate(`document.querySelector("dialog[open]")?.innerText ?? ""`);
+    for (let i = 0; i < 3 && !(await list()).includes("Movies"); i++) {
+      await press("BACK");
+      await sleep(1500);
+    }
+    check((await list()).includes("Movies"), "back leads to the files in Kinora");
+    await walkTo("the folder of films", `(n) => n.startsWith("Movies")`);
+    await press("DPAD_CENTER");
+    await walkTo("the folder in it", `(n) => n.startsWith("Mina filmer")`);
+    await press("DPAD_CENTER");
+    await walkTo("the film", `(n) => n.startsWith("Dune Part Two (2024).mkv")`);
+    screen("tv-files");
+    for (let i = 0; i < 5 && (await list()); i++) {
+      await press("BACK");
+      await sleep(500);
+    }
+    check(!(await list()), "back closes the files");
   });
   await part("Every page on a television", async () => {
     launch();
@@ -534,7 +551,7 @@ if (TV) {
     for (const path of ["/tv", "/collections", "/playlists", "/network", "/downloads", "/plugins", "/settings", "/settings/playback", "/settings/about"]) {
       await go(path);
       await sleep(1500);
-      const at = await until(`${path} has something in focus`, 8, focused);
+      const at = await until(`${path} has something in focus`, 8, async () => (await evaluate(`!document.querySelector("dialog[open]") && !!document.activeElement.closest("main")`)) && focused());
       check(!!at, `it is ${at}`);
       screen(`tv${path.replaceAll("/", "-")}`);
     }
