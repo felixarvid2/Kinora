@@ -79,8 +79,9 @@ build_ffmpeg() { # abi
         --disable-protocols --enable-protocol=file,pipe,fd,http,tcp \
         --disable-filters --enable-filter=thumbnail,scale,format,null,anull,aresample,aformat,transpose,hflip,vflip,rotate,crop \
         --extra-ldflags='-Wl,-z,max-page-size=16384' > configure.log
-      # The programs look for their libraries beside themselves.
-      echo "LDFLAGS += -Wl,-rpath,'\$\$ORIGIN'" >> ffbuild/config.mak
+      # The programs look for their libraries beside themselves. (Not the
+      # libraries: make takes one more dollar from their flags.)
+      echo "LDEXEFLAGS += -Wl,-rpath,'\$\$ORIGIN'" >> ffbuild/config.mak
       make -j"${JOBS:-$(nproc)}" > make.log 2>&1 || { tail -40 make.log >&2; exit 1; }
       make install >> make.log 2>&1
     )
