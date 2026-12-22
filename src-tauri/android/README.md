@@ -13,6 +13,7 @@ Needs Java 21, Rust with the targets `aarch64-linux-android` and
 
 ```sh
 export ANDROID_HOME=~/Android/Sdk NDK_HOME=~/Android/Sdk/ndk/28.2.13676358
+export TARGET_RANLIB=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib   # for OpenSSL
 scripts/android-dependencies.sh          # libmpv, ffmpeg and ffprobe, once
 npm ci
 npx tauri android build --apk --target aarch64      # phones and tablets
