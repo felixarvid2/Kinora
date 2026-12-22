@@ -20,8 +20,12 @@ name: ci
 # workflow for a pull request in this SHA-256 repository (the run fails before
 # any job, seen on the agent's first PR); the DeepSeek agent runs it on its PR
 # branch with workflow_dispatch instead.
+#
+# Notes of a release alone do not run it: release.yml publishes files that
+# were tested here before (docs/RELEASING.md).
 on:
   push:
+    paths-ignore: ['docs/releases/**']
   workflow_dispatch:
 
 permissions:

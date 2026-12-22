@@ -1,0 +1,62 @@
+name: release
+
+# Publishes a release when its notes, docs/releases/vX.Y.Z.md, are pushed to
+# the default branch, and updates it when they change. It builds nothing: the
+# files are those of the CI run in docs/releases/vX.Y.Z/files.json, which were
+# tested there. How: docs/RELEASING.md.
+on:
+  push:
+    branches: [claude/new-session-6dmhd7]
+    paths: ['docs/releases/v*.md']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.1.0
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BEFORE: ${{ github.event.before }}
+      ASKED: ${{ inputs.tag }}
+    steps:
+      - name: Check out (SHA-256 repository)
+        run: |
+          git init -q --object-format=sha256 .
+          git config --local http.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch -q origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - name: Pick the tag
+        run: |
+          tag="${ASKED:-$(basename "$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- 'docs/releases/v*.md' | sort -V | tail -1)" .md)}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && -f "docs/releases/$tag.md" ]] || { echo "Bad tag: '$tag'"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: The tested files, with their signatures
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0" > /dev/null || true
+          scripts/release-files.py assemble "$TAG" files
+          ls -l files
+      - name: Publish
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file "docs/releases/$TAG.md"
+          else
+            if ! git ls-remote --exit-code origin "refs/tags/$TAG" > /dev/null; then
+              git tag "$TAG"
+              git push -q origin "refs/tags/$TAG"
+            fi
+            # A draft until every file is there.
+            gh release create "$TAG" --verify-tag --draft --prerelease --title "Kinora ${TAG#v}" --notes-file "docs/releases/$TAG.md"
+          fi
+          gh release upload "$TAG" files/* --clobber
+          gh release edit "$TAG" --draft=false
