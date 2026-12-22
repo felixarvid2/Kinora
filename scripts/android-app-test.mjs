@@ -176,7 +176,7 @@ async function part(name, fn) {
       if (/got no answer/.test(e.message)) {
         console.log("\nThe app hangs, so the other parts are left out.");
         writeFileSync(join(shots, "logcat.txt"), adb("logcat", "-d"));
-        writeFileSync(join(shots, "kinora.log"), quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`));
+        writeFileSync(join(shots, "kinora.log"), ownLog());
         process.exit(1);
       }
       // The next part has its access again (which ends the app if it had
@@ -200,6 +200,8 @@ async function tapAndroid(what, pattern) {
   });
   shell(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
 }
+/** Kinora's own log. A television's emulator has no `su`, but the copy tried there may be debugged. */
+const ownLog = () => quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`) || quiet(`run-as ${APP} sh -c 'cat files/kinora/logs/*'`);
 /** The app's process. A program it starts has its name too for a moment, so the one whose parent is not the app. */
 function appPid() {
   const all = quiet("ps -A -o PID,PPID,NAME").split("\n").map((l) => l.trim().split(/\s+/)).filter((l) => l[2] === APP);
@@ -252,7 +254,7 @@ function stacks(name) {
 }
 /** The app and the programs it has started (ffprobe, ffmpeg), and what they wait for. */
 function processes(name) {
-  const all = quiet("su 0 ps -A -o PID,PPID,STAT,ETIME,WCHAN:24,ARGS").split("\n");
+  const all = (quiet("su 0 ps -A -o PID,PPID,STAT,ETIME,WCHAN:24,ARGS") || quiet("ps -A -o PID,PPID,STAT,ETIME,WCHAN:24,ARGS")).split("\n");
   const app = appPid();
   const own = all.filter((l, i) => i === 0 || l.includes(APP) || /libff(probe|mpeg)/.test(l) || (app && l.trim().split(/\s+/)[1] === app));
   const threads = own
@@ -536,7 +538,7 @@ if (TV) {
   await part("It ran without crashing", async () => {
     const log = adb("logcat", "-d");
     writeFileSync(join(shots, "logcat.txt"), log);
-    writeFileSync(join(shots, "kinora.log"), quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`));
+    writeFileSync(join(shots, "kinora.log"), ownLog());
     check(!new RegExp(`(FATAL EXCEPTION|Fatal signal)[^]{0,400}${APP.replace(".", "\\.")}`).test(log), "no crash in Android's log");
   });
   console.log(failures.length ? `\n${failures.length} failed:\n${failures.join("\n")}` : "\nEverything works.");
@@ -793,7 +795,7 @@ await part("It ran without crashing", async () => {
   writeFileSync(join(shots, "anr.txt"), quiet("su 0 sh -c 'cat /data/anr/*'"));
   const bad = log.split("\n").filter((l) => /FATAL EXCEPTION|Fatal signal|ANR in app\.kinora|JNI DETECTED ERROR/.test(l));
   check(bad.length === 0, "no crash in Android's log", bad.slice(0, 5));
-  const own = quiet(`su 0 sh -c 'cat /data/data/${APP}/files/kinora/logs/*'`);
+  const own = ownLog();
   writeFileSync(join(shots, "kinora.log"), own);
   check(own.includes("starting Kinora"), "Kinora keeps a log");
   const errors = own.split("\n").filter((l) => /\bERROR\b/.test(l));

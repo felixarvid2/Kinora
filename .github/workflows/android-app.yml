@@ -27,14 +27,14 @@ jobs:
           # Its WebView is from 2020 and has no store to update it: Kinora
           # should say so.
           - { api: 30, abi: x86_64, device: pixel_4 }
-          # The 32-bit package: the last version whose emulator runs it.
-          - { api: 30, abi: armeabi-v7a, device: pixel_4 }
           # The package for phones: the emulator translates it.
           - { api: 34, abi: arm64-v8a, device: pixel_4 }
           - { api: 34, abi: x86_64, device: pixel_6 }
           - { api: 36, abi: x86_64, device: medium_tablet }
           # Android TV, with the keys of a remote control only.
-          - { api: 36, abi: x86_64, device: tv_1080p, image: android-tv }
+          - { api: 36, abi: x86_64, device: tv_1080p, image: android-tv;x86_64 }
+          # The 32-bit package for television boxes, translated too.
+          - { api: 36, abi: armeabi-v7a, device: tv_1080p, image: android-tv;x86 }
     name: use (Android API ${{ matrix.api }}, ${{ matrix.abi }}, ${{ matrix.device }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -58,7 +58,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Emulator
         env:
-          IMAGE: system-images;android-${{ matrix.api }};${{ matrix.image || 'google_apis' }};x86_64
+          IMAGE: system-images;android-${{ matrix.api }};${{ matrix.image || 'google_apis;x86_64' }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -66,6 +66,8 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           yes | "$sdk/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null || true
           mkdir -p "$ANDROID_AVD_HOME"
+          # Makes the key the televisions' locked emulators let in.
+          "$ANDROID_HOME/platform-tools/adb" start-server
           echo no | "$sdk/avdmanager" create avd -n kinora -k "$IMAGE" -d ${{ matrix.device }}
           printf 'hw.ramSize=4096\nhw.cpu.ncore=4\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/kinora.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd kinora -no-window -no-audio -no-boot-anim \
@@ -75,7 +77,12 @@ jobs:
         run: |
           keytool -genkeypair -keystore test.jks -storepass kinora-test -alias test -keyalg RSA -keysize 2048 -dname CN=test
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/zipalign" -P 16 -f 4 package/*.apk aligned.apk
+          apk=$(ls package/*.apk)
+          if [ -n "${{ matrix.image }}" ]; then
+            scripts/android-debuggable.py "$apk" debuggable.apk
+            apk=debuggable.apk
+          fi
+          "$tools/zipalign" -P 16 -f 4 "$apk" aligned.apk
           "$tools/apksigner" sign --ks test.jks --ks-pass pass:kinora-test --out kinora.apk aligned.apk
           ls -l kinora.apk
       - name: Wait for the emulator
