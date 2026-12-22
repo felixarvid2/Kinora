@@ -88,6 +88,14 @@ struct Shared {
     queue: Mutex<VecDeque<Pending>>,
     /// The frame step mpv is carrying out; see [`Player::frame_step`].
     step: Mutex<Option<Step>>,
+    /// The video track that was let go of; see [`Player::hide_video`].
+    hidden: Mutex<Option<Hidden>>,
+}
+
+struct Hidden {
+    location: Option<String>,
+    /// mpv's `vid`: a track number or `auto`.
+    vid: String,
 }
 
 struct Step {
@@ -162,6 +170,7 @@ impl Player {
             }),
             queue: Mutex::new(VecDeque::new()),
             step: Mutex::new(None),
+            hidden: Mutex::new(None),
         });
         let thread = std::thread::Builder::new()
             .name("mpv-events".into())
@@ -365,10 +374,12 @@ impl Player {
     /// Draw the video into `window` (an Android `Surface`, as a JNI global
     /// reference that stays valid until [`Player::detach_surface`] returns).
     pub fn attach_surface(&self, window: i64, width: i32, height: i32) -> PlaybackResult<()> {
+        self.hide_video()?;
         self.set("wid", window)?;
         self.resize_surface(width, height)?;
         self.set("force-window", "yes")?;
-        self.set("vo", "gpu")
+        self.set("vo", "gpu")?;
+        self.show_video()
     }
 
     pub fn resize_surface(&self, width: i32, height: i32) -> PlaybackResult<()> {
@@ -377,9 +388,53 @@ impl Player {
 
     /// Let go of the surface; the sound goes on.
     pub fn detach_surface(&self) -> PlaybackResult<()> {
+        self.hide_video()?;
         self.set("vo", "null")?;
         self.set("force-window", "no")?;
         self.set("wid", 0i64)
+    }
+
+    /// Stop decoding the video while nobody sees it. The snapshot still says
+    /// that it is a film.
+    ///
+    /// Also needed to change the video output at all: mpv starts the decoder
+    /// again for each such change and empties it at once. Some of Android's
+    /// decoders then never answer again, FFmpeg waits for them without an
+    /// end, and with it mpv and everyone who asks it something.
+    pub fn hide_video(&self) -> PlaybackResult<()> {
+        self.ensure_alive()?;
+        let vid: String = self
+            .mpv
+            .get_property("vid")
+            .map_err(|e| PlaybackError::Command {
+                command: "get vid".into(),
+                message: describe(&e),
+            })?;
+        // Hidden already, or there is none.
+        if vid == "no" {
+            return Ok(());
+        }
+        let location = lock(&self.shared.snapshot).location.clone();
+        *lock(&self.shared.hidden) = Some(Hidden { location, vid });
+        self.set("vid", "no")
+    }
+
+    /// Undo [`Player::hide_video`].
+    pub fn show_video(&self) -> PlaybackResult<()> {
+        let vid = {
+            let hidden = lock(&self.shared.hidden);
+            let Some(h) = hidden.as_ref() else {
+                return Ok(());
+            };
+            // Another file has tracks of its own.
+            if h.location == lock(&self.shared.snapshot).location {
+                h.vid.clone()
+            } else {
+                "auto".into()
+            }
+        };
+        // Forgotten when mpv says that the track is back.
+        self.set("vid", vid.as_str())
     }
 
     /// Save a PNG of the current frame to the screenshot folder; returns its path.
@@ -580,6 +635,14 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                         _ => None,
                     };
                 }
+                if name == "vid" {
+                    let mut hidden = lock(&shared.hidden);
+                    let gone = !matches!(value, Value::Str(v) if v.parse::<i64>().is_ok());
+                    if hidden.is_some() && gone {
+                        continue;
+                    }
+                    *hidden = None;
+                }
                 let mut s = lock(&shared.snapshot);
                 urgent |= apply_property(&mut s, name, value);
                 if name == "duration"
@@ -594,7 +657,13 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                 current = lock(&shared.queue)
                     .pop_front()
                     .map(|p| (p.location, p.options));
+                let hidden = lock(&shared.hidden).is_some();
                 let mut s = lock(&shared.snapshot);
+                if hidden {
+                    // The film this was true for has ended.
+                    s.video_track = None;
+                    s.has_video = false;
+                }
                 s.location = current.as_ref().map(|(l, _)| l.clone());
                 s.position = 0.0;
                 s.duration = current.as_ref().and_then(|(_, o)| o.duration);

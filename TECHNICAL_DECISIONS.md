@@ -1014,11 +1014,16 @@ keystore. Rust and Kotlin talk through one JSON function in each direction
 **Video.** mpv draws into a `SurfaceView` that lies under the page, and the
 Now playing page is see-through while a film shows. The surface comes and goes
 with the app; without it the sound goes on. mpv decodes with
-`mediacodec-copy`: the phone's own decoders, with each picture copied out. Drawn
-straight from the decoder (`mediacodec`), mpv could hold every picture the
-decoder had while it waited for the next one, and then the app hung; the
-emulator test found that. The setting "Automatic, all decoders" still tries it
-first. Software comes last.
+`mediacodec-copy`: the phone's own decoders, with each picture copied out, so
+that the decoder never lacks room. The setting "Automatic, all decoders" tries
+the pictures without a copy (`mediacodec`) first. Software comes last.
+
+FFmpeg waits without an end for a decoder that answers nothing, and mpv and the
+whole app with it. mpv starts the decoder again and empties it at once whenever
+its video output changes, and the emulators' decoder does not always survive
+that. So Kinora lets go of the video track before the surface changes and takes
+it back after (`Player::hide_video`), which also saves the phone from decoding
+a film that nobody sees.
 
 **libmpv and FFmpeg.** libmpv comes ready-made (`dev.jdtech.mpv:libmpv`), with
 a fixed version and checksum. It has no encoders, so screenshots are written by

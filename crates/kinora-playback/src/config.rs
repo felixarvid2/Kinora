@@ -82,11 +82,11 @@ const ANDROID: &[(&str, &str)] = &[
 ];
 
 /// What mpv's `hwdec` is set to. On Android both names mean the phone's own
-/// decoders. Shown straight from the decoder ("mediacodec"), mpv can end up
-/// holding every picture the decoder has while it waits for the next one: it
-/// then answers nothing any more, and the app with it. The emulator test did
-/// that whenever the surface went away. The copy gives each picture back at
-/// once, so the other is only for those who ask for every decoder.
+/// decoders. FFmpeg waits without an end for a decoder that has neither room
+/// for data nor a picture to give. Shown straight from the decoder
+/// ("mediacodec"), each picture mpv keeps is one the decoder lacks, so that
+/// can happen to it; the copy gives each back at once. See also
+/// [`crate::Player::hide_video`].
 pub fn hwdec_option(surface: &VideoSurface, hwdec: HwDecode) -> &'static str {
     match (surface, hwdec) {
         (VideoSurface::Attached, HwDecode::AutoSafe) => "mediacodec-copy",

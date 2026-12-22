@@ -685,3 +685,99 @@ fn a_screenshot_can_be_written_without_mpvs_encoder() {
     let colours: std::collections::HashSet<_> = pixels.as_chunks::<3>().0.iter().collect();
     assert!(colours.len() > 20, "{} colours", colours.len());
 }
+
+#[test]
+fn a_film_goes_on_without_its_video_and_gets_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let song = dir.path().join("song.m4a");
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .args(["sine=frequency=440:duration=6", "-c:a", "aac"])
+        .arg(&song)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (p, rx) = player(dir.path());
+    let load = |f: &Path, paused| {
+        p.load(
+            f.to_str().unwrap(),
+            LoadOptions {
+                paused,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    load(&clip, false);
+    wait_state(&rx, "the film plays", |s| {
+        s.width.is_some() && s.position > 0.3
+    });
+    p.hide_video().unwrap();
+    // As when the surface goes and comes again in the meantime.
+    p.hide_video().unwrap();
+    let from = p.snapshot().position;
+    let s = wait_state(&rx, "the sound goes on without a picture", |s| {
+        s.width.is_none() && s.position > from + 0.5
+    });
+    assert!(s.has_video && s.video_track == Some(1), "still a film");
+
+    // Paused, as a phone does it, the film comes back where it was.
+    p.pause().unwrap();
+    wait_state(&rx, "it pauses", |s| s.paused);
+    let at = p.snapshot().position;
+    p.show_video().unwrap();
+    let s = wait_state(&rx, "the picture is back", |s| s.width.is_some());
+    assert!(s.has_video && s.paused, "{s:?}");
+    assert!((s.position - at).abs() < 0.3, "{} not {at}", s.position);
+    p.play().unwrap();
+    wait_state(&rx, "it plays on", |s| s.position > at + 0.3);
+
+    // A song that starts meanwhile is no film, and the next film is one.
+    p.hide_video().unwrap();
+    load(&song, false);
+    let s = wait_state(&rx, "the song plays", |s| {
+        s.position > 0.3 && s.location.as_deref() == song.to_str()
+    });
+    assert!(!s.has_video);
+    p.show_video().unwrap();
+    load(&clip, true);
+    let s = wait_state(&rx, "the film has its picture", |s| {
+        s.width.is_some() && s.has_video
+    });
+    assert_eq!(s.video_track, Some(1));
+}
+
+#[test]
+fn a_film_without_sound_waits_for_its_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("silent.mkv");
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .args(["testsrc2=size=320x240:rate=25:duration=6"])
+        .args(["-c:v", "libx264", "-preset", "ultrafast"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (p, rx) = player(dir.path());
+    p.load(clip.to_str().unwrap(), LoadOptions::default())
+        .unwrap();
+    wait_state(&rx, "the film plays", |s| {
+        s.width.is_some() && s.position > 0.3
+    });
+    p.pause().unwrap();
+    wait_state(&rx, "it pauses", |s| s.paused);
+    let at = p.snapshot().position;
+    p.hide_video().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let s = p.snapshot();
+    assert!(s.has_video && !s.idle, "it has not ended: {s:?}");
+    p.show_video().unwrap();
+    p.play().unwrap();
+    let s = wait_state(&rx, "it plays on", |s| {
+        s.width.is_some() && s.position > at + 0.3
+    });
+    assert!(s.position < 5.0, "from where it was: {}", s.position);
+}
