@@ -42,10 +42,15 @@ mod watched {
     const LOOK: Duration = Duration::from_secs(3);
     const TRIES: usize = 8;
 
+    /// One start at a time: copies got stuck when a scan started several
+    /// programs at once.
+    static STARTING: Mutex<()> = Mutex::new(());
+
     /// Copies that were ended: whoever started them has to start again.
     static ENDED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
     pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
+        let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
         for _ in 0..TRIES {
             let (started, watch) = channel::<()>();
             std::thread::Builder::new()
@@ -175,7 +180,7 @@ mod tests {
         let mut long = Command::new("sleep");
         long.arg("8").kill_on_drop(true);
         let began = Instant::now();
-        let (a, b) = tokio::join!(output(&mut stuck), output(&mut long));
+        let (b, a) = tokio::join!(output(&mut long), output(&mut stuck));
         assert_eq!(a.unwrap().stdout, b"started\n");
         assert!(b.unwrap().status.success());
         assert!(began.elapsed() >= Duration::from_secs(8));
