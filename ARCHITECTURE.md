@@ -152,6 +152,15 @@ This is the desktop app. It contains no business logic.
 - **Restoring a backup** is staged: the chosen file is checked and copied to `library.db.restore`, and `AppState::initialise` swaps it in before the database is opened at the next start (the previous database and its WAL files go to `backups/library-before-restore-<time>.db`).
 - **`commands/`** contains about 60 `#[tauri::command]` functions. Errors are serialised as `{kind, message}`, where `kind` is `not_found`, `invalid`, `playback` or `internal`.
 
+### Android
+
+`src-tauri/gen/android` is the Gradle project and `src-tauri/src/android.rs` the
+Rust side of it. `MainActivity` puts a `SurfaceView` under the WebView and hands
+it to mpv, `PlaybackService` holds the media session and the notification,
+`Bridge` takes requests from Rust and sends events back as JSON, and `Secrets`
+encrypts passwords with the phone's keystore. `device.rs` lists folders for the
+app's own file picker. See [TD-42](TECHNICAL_DECISIONS.md#td-42-android).
+
 ## Frontend
 
 ```

@@ -18,12 +18,21 @@ same with your own files.*
 ## Installing
 
 **Windows (64-bit):** a setup program with everything Kinora needs inside,
-libmpv and ffmpeg included. On GitHub, open Actions → the latest green `ci`
-run → Artifacts → `kinora-windows-x64-setup`, unzip it and run the setup
-program. It installs Kinora for your own account, without administrator
+libmpv and ffmpeg included. Download the file that ends in `x64-setup.exe` from
+the [releases](https://github.com/felixarvid2/Kinora/releases) and run it. It
+installs Kinora for your own account, without administrator
 rights. Windows warns that the publisher is unknown, because the program is
 not signed: choose **More info → Run anyway**. Remove it like any other app,
 under Settings → Apps in Windows. There is no automatic update yet.
+
+**Android 8 or later (phones and tablets):** an app as an `.apk` file, with
+libmpv and ffmpeg inside. Open the
+[releases](https://github.com/felixarvid2/Kinora/releases) on the phone and
+download the file that ends in `arm64.apk` (`x86_64.apk` is for Chromebooks and
+emulators with an Intel or AMD processor). Android asks whether the browser may
+install apps, because this one does not come from a store. Install a new version
+over the old one, and the library stays; there is no automatic update yet. What
+is different on a phone is under [Kinora on Android](#kinora-on-android).
 
 **Ubuntu 24.04 and other Debian-based systems:** a `.deb` package. Build it
 from the source folder, then install it with apt, which also installs libmpv
@@ -97,6 +106,31 @@ default, Settings → Playback) the item counts as watched.
 | / or Ctrl+K | Search every library |
 
 The full list is under **Settings → Shortcuts**.
+
+## Kinora on Android
+
+The app is Kinora itself, not a remote control: it plays files on the phone,
+builds libraries from them, and reaches network shares and Kinora servers. The
+pages are the same as on a computer. The bar at the bottom leads to the most
+used ones, and **More** to the others.
+
+- **Your files:** the first time you choose a file or a folder, Kinora asks for
+  access to all files. A library needs it, to find the subtitles and artwork
+  beside a film. Shares, servers and files opened from other apps work without
+  it.
+- **Watching:** a film fills the screen and turns it to the side. Touch the film
+  for the controls; touch twice on the left or right side to skip 10 seconds.
+  The film pauses when you leave the app or turn off the screen.
+- **Music** goes on with the app away and the screen off. The notification, the
+  lock screen and the buttons of a headset control it. It gives way to calls.
+- **From other apps:** choose Kinora under *Open with* for a film or a song in a
+  file manager.
+- **Screenshots** are saved among the phone's pictures, in `Pictures/Kinora`.
+
+Shortcuts, the choice of video window and *always on top* are for computers
+only, and there is no picture in picture. ffmpeg on the phone cannot read AV1,
+so such films play but get no thumbnail. The app is not made for a TV with a
+remote control.
 
 ## Building a library
 

@@ -2,9 +2,9 @@
 
 # Kinora
 
-**A local-first media center for your desktop.**
+**A local-first media center for your computer and your Android phone.**
 Play almost any file, turn your folders into a movie, TV and music library, and stream it to your
-other computers. No account, no subscription, no cloud.
+other devices. No account, no subscription, no cloud.
 
 ![Kinora's home page: continue watching, next up and recently added films](docs/images/home.webp)
 
@@ -16,6 +16,7 @@ other computers. No account, no subscription, no cloud.
 > [!NOTE]
 > **Early development.** Kinora is developed and most thoroughly tested on Linux. The Windows
 > installer is installed and used by a test in CI, but has not been tried on ordinary computers yet.
+> The Android app is new: its test in emulated phones and a tablet has not passed yet.
 > On macOS only the tests run, not the app. Nothing below is listed as
 > working unless a test or a run of the real app showed it working:
 > [docs/FEATURES.md](docs/FEATURES.md) lists every feature and how it was checked.
@@ -30,14 +31,16 @@ other computers. No account, no subscription, no cloud.
 | 🌐 **Network shares** | Browse and play SMB, WebDAV and DLNA without mounting anything, or make a share a library. Passwords stay in the system keychain. |
 | 🖥️ **Media server** | `kinora-server` serves your library to other computers on your home network, with accounts, transcoding and offline downloads. Runs on a Raspberry Pi. |
 | 🧩 **Plugins** | Sandboxed WebAssembly plugins for metadata, subtitles and item actions. They get no file access, and network access only to the hosts you allow. |
+| 📱 **Android** | The whole app on phones and tablets: your files, shares and servers, a film screen for touch, and music with the screen off. |
 | 🇸🇪 **English and Swedish** | Choose the language under Settings → Interface. |
 
 ### Known limitations
 
 - The video plays in a **separate mpv window** by default. Showing it inside the Kinora window is
   experimental and only tested on Linux with X11.
-- **Nothing is signed and there are no automatic updates yet.** Windows warns before it runs the
-  installer.
+- **There are no automatic updates yet,** and the Windows installer is not signed, so Windows warns
+  before it runs.
+- **The Android app has only been run in emulators,** not yet on a real phone.
 - **Movies need a TMDB API key** (free, under Settings → Metadata). TV and music need no key.
 - Network shares are tested against Samba, WsgiDAV and minidlna on Linux, **not yet against a
   Windows share or a NAS**.
@@ -48,13 +51,17 @@ other computers. No account, no subscription, no cloud.
 
 ### Ready-made packages
 
-CI builds them on every push: **Actions → the latest green `ci` run → Artifacts** (sign in to GitHub; kept for
-14 days).
+From the [latest release](https://github.com/felixarvid2/Kinora/releases):
 
-| System | Artifact | |
+| System | File | |
 | --- | --- | --- |
-| Windows (64-bit) | `kinora-windows-x64-setup` | Unzip and run the setup program. Everything it needs is inside. |
-| Ubuntu 24.04 | `kinora-linux-amd64-deb` | Unzip and run `sudo apt install ./Kinora_0.1.0_amd64.deb`. |
+| Android 8+ | `…-android-arm64.apk` | Open it on the phone and allow the browser to install it. |
+| Windows (64-bit) | `…_x64-setup.exe` | Run it. Everything it needs is inside. |
+| Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_0.1.0_amd64.deb` |
+| Raspberry Pi (64-bit) | `kinora-server-…-arm64` | The media server: [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). |
+
+CI also builds them on every push (**Actions → the latest green `ci` run → Artifacts**; the Android
+ones there are unsigned).
 
 Windows shows *Windows protected your PC*, because the installer is not signed: choose **More info →
 Run anyway**. To build Kinora yourself instead:
@@ -82,7 +89,7 @@ npm run tauri dev
 
 Open a file directly with `kinora /path/to/film.mkv`. On Windows, building needs
 `RUSTFLAGS=-L native=<full path of src-tauri/windows/lib>` and running needs `src-tauri/windows/bin`
-on `PATH`; the `windows-package` job in [ci.yml](.github/workflows/ci.yml) shows every step.
+on `PATH`; the `windows-package` job in [ci.yml](.github/workflows/ci.yml) shows every step. The Android app: [src-tauri/android/README.md](src-tauri/android/README.md).
 
 <details>
 <summary><b>More commands</b></summary>
@@ -126,7 +133,8 @@ libraries and a systemd service: [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). S
 
 Kinora never changes your media files. Its own data is in `~/.local/share/kinora` (Linux),
 `~/Library/Application Support/app.Kinora.Kinora` (macOS) or `%APPDATA%\Kinora\Kinora\data`
-(Windows):
+(Windows). On Android it is in the app's private storage and goes away with the app, so save a backup
+first:
 
 - `library.db`: the library, watch state and settings (back it up from Settings → Data & backup)
 - `cache/`: thumbnails and artwork, safe to delete; it is rebuilt on the next scan

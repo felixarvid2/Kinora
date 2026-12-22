@@ -1000,3 +1000,44 @@ did not take it from the environment variable. The workflow can be started by
 hand with the number of an earlier run.
 Not tested: a computer with sound and a graphics card, embedded video, and a
 computer where the installer has to fetch WebView2 first.
+
+## TD-42 Android
+
+**Choice.** The same application, built with Tauri for Android: the Rust
+crates, the interface and the database are those of the desktop. Not a second
+app in Kotlin, which would have had to repeat the scanner, the metadata and the
+network sources. The Kotlin part (about 600 lines) does what only Android can:
+the surface, the media session, permissions, documents of other apps and the
+keystore. Rust and Kotlin talk through one JSON function in each direction
+(`src-tauri/src/android.rs`, `Bridge.kt`).
+
+**Video.** mpv draws into a `SurfaceView` that lies under the page, and the
+Now playing page is see-through while a film shows. The surface comes and goes
+with the app; without it the sound goes on. mpv's `mediacodec` decoders come
+first, then software.
+
+**libmpv and FFmpeg.** libmpv comes ready-made (`dev.jdtech.mpv:libmpv`), with
+a fixed version and checksum. It has no encoders, so screenshots are written by
+Kinora (`crates/kinora-playback/src/frame.rs`). A scan runs `ffprobe` and
+`ffmpeg` as programs, and Android lets an app run programs from its library
+folder only: they are built by `scripts/android-dependencies.sh` and named
+`libffprobe.so` and `libffmpeg.so`.
+
+**Files.** Android's own picker gives access to single documents, not to the
+subtitles and artwork beside them, and a library has to be scanned again
+later. Kinora therefore asks for "all files access", when a file or folder is
+first chosen, and has its own picker, which shows shared storage and nothing
+else. Google Play accepts that permission from few kinds of apps, so the app is
+published as an `.apk` on GitHub.
+
+**Passwords** are encrypted with a key in the phone's keystore; the `keyring`
+crate has nothing for Android. Android's own backup is off for the app.
+
+**Signing.** Android takes an update only with the same key as before. CI builds
+unsigned packages, tests them with a throwaway key, and never has the real
+one; releases are signed by hand (`scripts/android-sign.sh`).
+
+**Tested (written, not passed yet).** `android-app.yml` installs the package in emulators (Android 11 with
+the package for phones, Android 14, and Android 16 on a tablet) and uses it:
+`scripts/android-app-test.mjs`. `src/phone.test.tsx` tests the interface.
+Not tested: a real phone, its hardware decoders, HDR, Bluetooth and calls.

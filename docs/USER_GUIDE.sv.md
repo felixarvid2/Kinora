@@ -18,13 +18,23 @@ gränssnitt. Programmet ser likadant ut med dina egna filer.*
 ## Installera
 
 **Windows (64-bitars):** ett installationsprogram med allt Kinora behöver,
-även libmpv och ffmpeg. Öppna Actions på GitHub → den senaste gröna
-`ci`-körningen → Artifacts → `kinora-windows-x64-setup`, packa upp filen och
-kör installationsprogrammet. Det installerar Kinora för ditt eget konto, utan
+även libmpv och ffmpeg. Ladda ner filen som slutar på `x64-setup.exe` från
+[utgåvorna](https://github.com/felixarvid2/Kinora/releases) och kör den. Den
+installerar Kinora för ditt eget konto, utan
 administratörsrättigheter. Windows varnar för att utgivaren är okänd, eftersom
 programmet inte är signerat: välj **Mer information → Kör ändå**. Du tar bort
 Kinora som andra program, under Inställningar → Appar i Windows. Det finns
 ingen automatisk uppdatering än.
+
+**Android 8 eller senare (telefoner och surfplattor):** en app som en
+`.apk`-fil, med libmpv och ffmpeg inuti. Öppna
+[utgåvorna](https://github.com/felixarvid2/Kinora/releases) på telefonen och
+ladda ner filen som slutar på `arm64.apk` (`x86_64.apk` är för Chromebook och
+emulatorer med Intel- eller AMD-processor). Android frågar om webbläsaren får
+installera appar, eftersom den här inte kommer från en butik. Installera en ny
+version ovanpå den gamla, så finns biblioteket kvar. Det finns ingen automatisk
+uppdatering än. Vad som är annorlunda på en telefon står under
+[Kinora på Android](#kinora-på-android).
 
 **Ubuntu 24.04 och andra Debianbaserade system:** ett `.deb`-paket. Bygg det
 från källkodsmappen och installera det sedan med apt, som också installerar
@@ -100,6 +110,31 @@ om du inte ändrar den, Inställningar → Uppspelning) räknas objektet som set
 | / eller Ctrl+K | Sök i alla bibliotek |
 
 Hela listan finns under **Inställningar → Kortkommandon**.
+
+## Kinora på Android
+
+Appen är hela Kinora och ingen fjärrkontroll: den spelar filer på telefonen,
+bygger bibliotek av dem och når nätverksresurser och Kinoraservrar. Sidorna är
+desamma som på datorn. Raden längst ner leder till de vanligaste och **Mer**
+till de övriga.
+
+- **Dina filer:** första gången du väljer en fil eller mapp ber Kinora om
+  åtkomst till alla filer. Ett bibliotek behöver det för att hitta undertexter
+  och bilder bredvid en film. Nätverksresurser, servrar och filer som öppnas
+  från andra appar fungerar utan.
+- **Titta:** en film fyller skärmen och vänder den på sidan. Tryck på filmen för
+  att visa reglagen, och tryck två gånger till vänster eller höger för att hoppa
+  10 sekunder. Filmen pausas när du lämnar appen eller släcker skärmen.
+- **Musik** fortsätter när du lämnar appen och med släckt skärm. Du styr den från
+  aviseringen, låsskärmen och knapparna på ett headset. Den ger plats åt samtal.
+- **Från andra appar:** välj Kinora under *Öppna med* för en film eller låt i en
+  filhanterare.
+- **Skärmbilder** sparas bland telefonens bilder, i `Pictures/Kinora`.
+
+Kortkommandon, valet av videofönster och *alltid överst* finns bara på datorer,
+och bild-i-bild saknas. ffmpeg på telefonen kan inte läsa AV1, så sådana filmer
+spelas upp men får ingen miniatyrbild. Appen är inte gjord för en tv med
+fjärrkontroll.
 
 ## Bygg ett bibliotek
 
