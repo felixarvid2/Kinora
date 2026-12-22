@@ -482,7 +482,8 @@ if (TV) {
     await walkTo("the search box", `(n, e) => e.type === "search"`);
     screen("tv-search-focus");
     await press("DPAD_CENTER");
-    const keyboard = () => /mInputShown=true/.test(shell("dumpsys input_method"));
+    // Which of them says it differs between versions of Android.
+    const keyboard = () => /mInputShown=true|mIsInputViewShown=true/.test(shell("dumpsys input_method"));
     await until("OK opens Android's keyboard", 10, keyboard);
     screen("tv-keyboard");
     shell("input text dune");
@@ -524,20 +525,21 @@ if (TV) {
     await sleep(2500);
     screen("tv-access");
     console.log(`      ${quiet("dumpsys window | grep mCurrentFocus").trim()}`);
-    // The one switch of the page.
-    for (let i = 0; i < 6 && !/allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`)); i++) {
-      await press("DPAD_CENTER");
-      await sleep(1000);
-      if (!/allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`))) await press("DPAD_DOWN");
-    }
+    // Every app has a switch on a television: down to Kinora's, and no other is touched.
+    const onKinora = () => {
+      shell("uiautomator dump /sdcard/screen.xml");
+      const xml = shell("cat /sdcard/screen.xml");
+      const row = xml.slice(xml.search(/<node [^>]*focused="true"/));
+      return /^<node [^>]*focused="true"/.test(row) && /text="([^"]+)"/.exec(row)?.[1] === "Kinora";
+    };
+    for (let i = 0; i < 12 && !onKinora(); i++) await press("DPAD_DOWN");
+    check(onKinora(), "down leads to Kinora's switch");
+    await press("DPAD_CENTER");
+    await until("OK turns it on", 10, () => /allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`)));
     screen("tv-access-given");
-    check(/allow/.test(shell(`appops get ${APP} MANAGE_EXTERNAL_STORAGE`)), "the access is given with the remote control");
     const list = () => evaluate(`document.querySelector("dialog[open]")?.innerText ?? ""`);
-    for (let i = 0; i < 3 && !(await list()).includes("Movies"); i++) {
-      await press("BACK");
-      await sleep(1500);
-    }
-    check((await list()).includes("Movies"), "back leads to the files in Kinora");
+    await press("BACK");
+    await until("back leads to the files in Kinora", 20, async () => (await list()).includes("Movies"));
     await walkTo("the folder of films", `(n) => n.startsWith("Movies")`);
     await press("DPAD_CENTER");
     await walkTo("the folder in it", `(n) => n.startsWith("Mina filmer")`);
