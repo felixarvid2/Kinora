@@ -48,6 +48,16 @@ jobs:
           $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installer answered $($p.ExitCode)" }
           Get-ChildItem -Recurse "$env:LOCALAPPDATA/Kinora" | Format-Table Length, FullName
+      # The machine runs everything as administrator, where WebView2 does not
+      # look at the environment variable the test sets.
+      - name: Let the test reach the app's page
+        shell: pwsh
+        run: |
+          foreach ($root in 'HKLM:', 'HKCU:') {
+            $key = "$root/Software/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments"
+            New-Item -Force $key | Out-Null
+            Set-ItemProperty $key kinora.exe '--remote-debugging-port=9333'
+          }
       - name: Use the installed app
         shell: bash
         run: node scripts/windows-app-test.mjs "$LOCALAPPDATA/Kinora" screenshots
