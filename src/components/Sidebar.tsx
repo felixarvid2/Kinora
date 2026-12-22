@@ -20,27 +20,29 @@ import { SEARCH_BOX_ID } from "@/hooks/usePlayerShortcuts";
 import { isActive, usePlayer } from "@/stores/player";
 import { msg, t } from "@/i18n";
 
-interface NavItem {
+export interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
 }
 
-const MAIN: NavItem[] = [
+export const MAIN: NavItem[] = [
   { to: "/", label: msg("Home"), icon: House },
   { to: "/movies", label: msg("Movies"), icon: Clapperboard },
   { to: "/tv", label: msg("TV Shows"), icon: Tv },
   { to: "/music", label: msg("Music"), icon: Music },
 ];
-const ORGANISE: NavItem[] = [
+export const ORGANISE: NavItem[] = [
   { to: "/collections", label: msg("Collections"), icon: FolderHeart },
   { to: "/playlists", label: msg("Playlists"), icon: ListMusic },
 ];
-const SOURCES: NavItem[] = [
+export const SOURCES: NavItem[] = [
   { to: "/network", label: msg("Network"), icon: Globe },
   { to: "/downloads", label: msg("Downloads"), icon: Download },
   { to: "/plugins", label: msg("Plugins"), icon: Puzzle },
 ];
+
+export const SETTINGS: NavItem = { to: "/settings", label: msg("Settings"), icon: Settings };
 
 function Item({ item }: { item: NavItem }) {
   return (
@@ -77,7 +79,7 @@ function Group({ title, items }: { title?: string; items: NavItem[] }) {
 }
 
 /** Search box: results update as you type; `/` or Ctrl+K focuses it. */
-function SearchBox() {
+export function SearchBox() {
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
@@ -114,7 +116,7 @@ function SearchBox() {
         }}
         className="h-9 w-full rounded-lg border border-line bg-surface-2/70 pr-3 pl-9 text-sm text-fg outline-none placeholder:text-faint focus:border-accent"
       />
-      {!text && <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line px-1.5 text-[10px] text-faint">/</kbd>}
+      {!text && <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line px-1.5 text-[10px] text-faint phone:hidden">/</kbd>}
     </label>
   );
 }
@@ -122,7 +124,7 @@ function SearchBox() {
 export function Sidebar() {
   const playing = isActive(usePlayer((s) => s.snapshot));
   return (
-    <nav aria-label={t("Main")} className="flex w-60 shrink-0 flex-col gap-7 border-r border-line bg-surface/60 px-3 pt-5 pb-4">
+    <nav aria-label={t("Main")} className="flex w-60 shrink-0 flex-col gap-7 overflow-y-auto border-r border-line bg-surface/60 px-3 pt-5 pb-4">
       <div className="flex items-center gap-2.5 px-3">
         <img src="/kinora.svg" alt="" className="size-8" />
         <span className="font-display text-xl font-semibold tracking-tight">Kinora</span>
@@ -133,7 +135,7 @@ export function Sidebar() {
       <Group title={t("Sources")} items={SOURCES} />
       <div className="mt-auto flex flex-col gap-0.5">
         {playing && <Item item={{ to: "/player", label: msg("Now Playing"), icon: CirclePlay }} />}
-        <Item item={{ to: "/settings", label: msg("Settings"), icon: Settings }} />
+        <Item item={SETTINGS} />
       </div>
     </nav>
   );

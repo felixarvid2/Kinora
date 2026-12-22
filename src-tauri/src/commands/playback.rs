@@ -114,7 +114,11 @@ pub fn player_screenshot(
 ) -> CommandResult<String> {
     playback
         .with_player(|p| p.screenshot(with_subtitles))
-        .map(|p| p.display().to_string())
+        .map(|p| {
+            #[cfg(target_os = "android")]
+            let p = crate::android::save_picture(p);
+            p.display().to_string()
+        })
 }
 
 #[tauri::command]

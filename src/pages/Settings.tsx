@@ -1,11 +1,12 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
-import { backend, pickBackupFile, pickFolder, pickHistoryDestination } from "@/services/backend";
+import { backend, pickBackupDestination, pickBackupFile, pickFolder, pickHistoryDestination } from "@/services/backend";
+import { isAndroid } from "@/lib/device";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { SHORTCUTS, keyLabel, shortcutLabel } from "@/lib/shortcuts";
@@ -54,18 +55,25 @@ export function SettingsPage() {
   const { tab = "interface" } = useParams();
   const settings = useSettings((s) => s.settings);
   const error = useSettings((s) => s.error);
+  // The tabs scroll sideways on a phone: the open one in view.
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = tabs.current;
+    const open = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && open) nav.scrollLeft = open.offsetLeft - nav.offsetLeft - (nav.clientWidth - open.offsetWidth) / 2;
+  }, [tab]);
   return (
     <>
       <PageHeader title={t("Settings")} />
-      <div className="flex gap-10">
-        <nav aria-label={t("Settings sections")} className="flex w-48 shrink-0 flex-col gap-0.5">
-          {SETTINGS_TABS.map((item) => (
+      <div className="flex gap-10 phone:flex-col phone:gap-4">
+        <nav ref={tabs} aria-label={t("Settings sections")} className="flex w-48 shrink-0 flex-col gap-0.5 phone:-mx-4 phone:w-auto phone:flex-row phone:overflow-x-auto phone:px-4 phone:[scrollbar-width:none]">
+          {SETTINGS_TABS.filter((item) => item.id !== "shortcuts" || !isAndroid()).map((item) => (
             <NavLink
               key={item.id}
               to={`/settings/${item.id}`}
               className={() =>
                 clsx(
-                  "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                  "rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors",
                   tab === item.id ? "bg-surface-2 text-fg" : "text-muted hover:bg-surface-2/60 hover:text-fg",
                 )
               }
@@ -74,7 +82,7 @@ export function SettingsPage() {
             </NavLink>
           ))}
         </nav>
-        <div className="max-w-3xl min-w-0 flex-1 animate-fade-up" key={tab}>
+        <div className="max-w-3xl min-w-0 flex-1 phone:w-full animate-fade-up" key={tab}>
           {!settings ? (
             error ? (
               <ErrorState error={error} onRetry={() => useSettings.getState().load()} />
@@ -184,7 +192,7 @@ function PlaybackTab({ s }: { s: AppSettings }) {
   return (
     <>
       <Group title={t("Video")}>
-        <Field label={t("Hardware decoding")} description={t("Uses D3D11VA on Windows, VA-API/NVDEC on Linux and VideoToolbox on macOS, falling back to software when a file or driver is not supported.")}>
+        <Field label={t("Hardware decoding")} description={isAndroid() ? t("Uses the decoders of the phone, falling back to software when they do not support a file.") : t("Uses D3D11VA on Windows, VA-API/NVDEC on Linux and VideoToolbox on macOS, falling back to software when a file or driver is not supported.")}>
           <Select
             label={t("Hardware decoding")}
             value={p.hardware_decoding}
@@ -196,7 +204,8 @@ function PlaybackTab({ s }: { s: AppSettings }) {
             ]}
           />
         </Field>
-        <Field label={t("Video display")} description={t("Embedded playback inside the main window is experimental: on Windows, and on Linux under X11, where the video shows on the Now playing page. Elsewhere (Wayland, macOS) the player window is used.")}>
+        {/* Android has one place for the film: the app itself. */}
+        {!isAndroid() && <Field label={t("Video display")} description={t("Embedded playback inside the main window is experimental: on Windows, and on Linux under X11, where the video shows on the Now playing page. Elsewhere (Wayland, macOS) the player window is used.")}>
           <Select
             label={t("Video display")}
             value={p.video_surface}
@@ -206,7 +215,7 @@ function PlaybackTab({ s }: { s: AppSettings }) {
               { value: "embedded", label: t("Embedded (experimental)") },
             ]}
           />
-        </Field>
+        </Field>}
       </Group>
       <Group title={t("Defaults")}>
         <Field label={t("Volume")} description={t("Starting volume for new players (0–150).")}>
@@ -310,8 +319,8 @@ function LibrariesTab() {
       <ScanOptionsGroup />
       <Card className="mb-6">
         <h2 className="mb-3 text-sm font-semibold">{t("Add a library")}</h2>
-        <div className="flex gap-3">
-          <TextInput aria-label={t("Library name")} placeholder={t("Name (optional)")} value={name} onChange={(e) => setName(e.target.value)} className="flex-1" />
+        <div className="flex gap-3 phone:flex-wrap">
+          <TextInput aria-label={t("Library name")} placeholder={t("Name (optional)")} value={name} onChange={(e) => setName(e.target.value)} className="min-w-0 flex-1 phone:basis-full" />
           <Select label={t("Library type")} value={kind} onChange={setKind} options={LIBRARY_KINDS.map((k) => ({ ...k, label: t(k.label) }))} />
           <Button variant="primary" icon={Plus} onClick={() => void add()}>{t("Add")}</Button>
         </div>
@@ -329,8 +338,8 @@ function LibrariesTab() {
       ) : (
         libraries.map((lib) => (
           <Card key={lib.id} className="mb-4">
-            <div className="mb-3 flex items-center gap-3">
-              <div className="flex-1">
+            <div className="mb-3 flex items-center gap-3 phone:flex-wrap phone:gap-2">
+              <div className="min-w-0 flex-1 phone:basis-full">
                 <div className="font-semibold">{lib.name}</div>
                 <div className="text-xs text-muted">{kindLabel(lib.kind)}</div>
               </div>
@@ -477,13 +486,16 @@ function DataTab() {
     <Group title={t("Your data")}>
       {error && <ErrorState error={error} onRetry={reload} />}
       <Field label={t("Data folder")} description={t("Database, artwork cache, logs, screenshots and backups. All of it belongs to you.")}>
-        <span className="font-mono text-xs text-muted">{info?.dataDir ?? "…"}</span>
+        <span className="font-mono text-xs break-all text-muted">{info?.dataDir ?? "…"}</span>
       </Field>
       <Field label={t("Back up library")} description={t("Writes a consistent copy of the library database (watch history, resume points, libraries, settings).")}>
         <Button
           onClick={async () => {
+            // Kinora's own folder on Android goes away with the app.
+            const dest = isAndroid() ? await pickBackupDestination() : undefined;
+            if (dest === null) return;
             try {
-              toast.success(t("Backup written to {path}", { path: await backend.backupDatabase() }));
+              toast.success(t("Backup written to {path}", { path: await backend.backupDatabase(dest) }));
             } catch (e) {
               toast.error((e as Error).message);
             }

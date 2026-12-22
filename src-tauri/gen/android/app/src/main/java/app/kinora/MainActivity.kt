@@ -1,0 +1,115 @@
+package app.kinora
+
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+
+/**
+ * The one activity: Kinora's page in a WebView, and under it the surface mpv
+ * draws into. The page is see-through where the video should show.
+ */
+class MainActivity : TauriActivity() {
+  private var page: WebView? = null
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    // Before the page starts: Rust needs to know where its files are.
+    Bridge.start(this)
+    // The page is always dark, so the bars' icons are light.
+    enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+    super.onCreate(savedInstanceState)
+    if (savedInstanceState == null) open(intent)
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    page = webView
+    webView.setBackgroundColor(Color.TRANSPARENT)
+    webView.post { putVideoUnder(webView) }
+    ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+      // The page stays clear of the bars, the camera and the keyboard; the
+      // video under it has the whole screen.
+      val edge = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
+      )
+      (webView.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+        it.setMargins(edge.left, edge.top, edge.right, edge.bottom)
+        webView.layoutParams = it
+      }
+      ViewCompat.onApplyWindowInsets(view, insets)
+      WindowInsetsCompat.CONSUMED
+    }
+    onBackPressedDispatcher.addCallback(
+      this,
+      object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() = back(webView)
+      },
+    )
+  }
+
+  /** The page closes what is open first; then its history; then the app steps aside. */
+  private fun back(webView: WebView) {
+    webView.evaluateJavascript("!!(window.__kinoraBack && window.__kinoraBack())") { handled ->
+      when {
+        handled == "true" -> Unit
+        webView.canGoBack() -> webView.goBack()
+        else -> moveTaskToBack(true)
+      }
+    }
+  }
+
+  private fun putVideoUnder(webView: WebView) {
+    val parent = webView.parent as? ViewGroup ?: return
+    val video = SurfaceView(this)
+    video.holder.addCallback(
+      object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+          Bridge.surface(holder.surface, width, height)
+
+        // mpv must have let go of the surface when this returns.
+        override fun surfaceDestroyed(holder: SurfaceHolder) = Bridge.surface(null, 0, 0)
+      },
+    )
+    parent.addView(
+      video,
+      0,
+      FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+    )
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    open(intent)
+  }
+
+  /** "Open with Kinora" from a file manager, a browser and so on. */
+  private fun open(intent: Intent?) {
+    val uri = intent?.data ?: return
+    if (intent.action == Intent.ACTION_VIEW) Bridge.event("open", uri.toString())
+  }
+
+  override fun onStart() {
+    super.onStart()
+    Bridge.event("visible", "true")
+  }
+
+  override fun onStop() {
+    super.onStop()
+    Bridge.event("visible", "false")
+  }
+
+  override fun onDestroy() {
+    Bridge.gone(this)
+    super.onDestroy()
+  }
+}

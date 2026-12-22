@@ -522,7 +522,7 @@ impl PluginService {
         }
         // Checked again: the set only ever holds checked links.
         let url = kinora_plugins::check_link(url).map_err(CommandError::Invalid)?;
-        open::that_detached(&url)
+        crate::device::open_in_browser(&url)
             .map_err(|e| CommandError::Invalid(format!("the browser could not be opened: {e}")))
     }
 

@@ -9,7 +9,6 @@ rust-version.workspace = true
 [dependencies]
 kinora-core.workspace = true
 smb2 = "0.43.4"
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 getrandom = "0.3"
 httpdate = "1"
 quick-xml = "0.38"
@@ -20,6 +19,9 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "time"] }
 tracing.workspace = true
 url = "2"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
 kinora-db.workspace = true

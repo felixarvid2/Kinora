@@ -20,6 +20,8 @@ import { SeekBar } from "@/components/SeekBar";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
+import { WatchScreen } from "@/components/WatchScreen";
+import { isAndroid } from "@/lib/device";
 import { isActive, usePlayer } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
 import { openFileDialog, takeScreenshot } from "@/hooks/usePlayerShortcuts";
@@ -73,20 +75,32 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
   const video = s.tracks.find((track) => track.kind === "video" && track.id === s.videoTrack);
   const audio = s.tracks.find((track) => track.kind === "audio" && track.id === s.audioTrack);
 
+  const panels = (
+    <>
+      {s.chapters.length > 0 && <Chapters s={s} />}
+      {s.hasVideo && <SyncPanel s={s} />}
+      {s.hasVideo && <PicturePanel s={s} />}
+      <TrackList s={s} />
+    </>
+  );
+  if (isAndroid() && s.hasVideo) {
+    return <WatchScreen s={s} title={title} subtitle={fromQueue?.subtitle}>{panels}</WatchScreen>;
+  }
+
   return (
     <div className="flex flex-col gap-6">
       {embedded && s.hasVideo && <VideoArea aspect={s.width && s.height ? s.width / s.height : 16 / 9} />}
       <div className="relative overflow-hidden rounded-3xl border border-line bg-surface">
         <div className="pointer-events-none absolute -top-40 -right-32 size-[520px] rounded-full accent-gradient opacity-[0.12] blur-3xl" />
-        <div className="relative flex items-center gap-8 p-8">
-          <div className="accent-gradient flex size-36 shrink-0 items-center justify-center rounded-2xl text-white shadow-card">
+        <div className="relative flex items-center gap-8 p-8 phone:flex-col phone:items-stretch phone:gap-5 phone:p-5">
+          <div className="accent-gradient flex size-36 shrink-0 items-center phone:mx-auto phone:size-48 justify-center rounded-2xl text-white shadow-card">
             {s.hasVideo ? <Film size={56} strokeWidth={1.5} /> : <Music2 size={56} strokeWidth={1.5} />}
           </div>
           <div className="min-w-0 flex-1">
             <div className="mb-1 text-xs font-semibold tracking-[0.1em] text-accent uppercase">
               {s.buffering ? t("Buffering") : s.paused ? t("Paused") : t("Now playing")}
             </div>
-            <h1 className="truncate font-display text-3xl font-semibold tracking-tight" title={title}>{title}</h1>
+            <h1 className="truncate font-display text-3xl font-semibold tracking-tight phone:text-xl" title={title}>{title}</h1>
             {fromQueue?.subtitle && <p className="mt-1 truncate text-base text-muted">{fromQueue.subtitle}</p>}
             <p className="mt-1 truncate text-sm text-faint" title={s.location!}>{s.location}</p>
             <div className="mt-4 flex flex-wrap gap-2 text-xs">
@@ -101,7 +115,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             )}
           </div>
         </div>
-        <div className="relative border-t border-line px-8 py-5">
+        <div className="relative border-t border-line px-8 py-5 phone:px-3">
           <SeekBar
             position={s.position}
             duration={s.duration}
@@ -110,8 +124,8 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             loopB={s.abLoopB}
             onSeek={(seconds) => send({ type: "seek_to", seconds })}
           />
-          <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center">
-            <div className="flex items-center gap-1">
+          <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center phone:flex phone:flex-col phone:gap-3">
+            <div className="flex items-center gap-1 phone:order-3">
               <IconButton icon={StepBack} label={t("Previous frame (,)")} onClick={() => send({ type: "frame_back_step" })} disabled={!s.hasVideo} />
               <IconButton icon={StepForward} label={t("Next frame (.)")} onClick={() => send({ type: "frame_step" })} disabled={!s.hasVideo} />
               <IconButton
@@ -127,31 +141,29 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
               )}
             </div>
             <TransportButtons s={s} size="lg" />
-            <div className="flex items-center justify-end gap-1">
+            <div className="flex items-center justify-end gap-1 phone:order-2 phone:flex-wrap phone:justify-center">
               <QueueMenu />
               <SpeedMenu s={s} />
               <AudioMenu s={s} />
               <SubtitleMenu s={s} />
               <IconButton icon={Camera} label={t("Screenshot (S)")} onClick={() => void takeScreenshot()} disabled={!s.hasVideo} />
-              <IconButton
+              {!isAndroid() && <IconButton
                 icon={PictureInPicture2}
                 label={t("Keep player window on top")}
                 active={s.onTop}
                 onClick={() => send({ type: "set_on_top", onTop: !s.onTop })}
                 disabled={!s.hasVideo || !ownWindow}
-              />
-              <FullscreenButton />
-              <VolumeControl s={s} />
+              />}
+              {!isAndroid() && <FullscreenButton />}
+              {/* A phone has buttons for it. */}
+              {!isAndroid() && <VolumeControl s={s} />}
             </div>
           </div>
         </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        {s.chapters.length > 0 && <Chapters s={s} />}
-        {s.hasVideo && <SyncPanel s={s} />}
-        {s.hasVideo && <PicturePanel s={s} />}
-        <TrackList s={s} />
+        {panels}
       </div>
     </div>
   );
@@ -213,7 +225,7 @@ function Chapters({ s }: { s: PlaybackSnapshot }) {
 function DelayControl({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
   const step = (d: number) => onChange(Math.round((value + d) * 1000) / 1000);
   return (
-    <div className="flex items-center justify-between py-2">
+    <div className="flex items-center justify-between py-2 phone:flex-wrap">
       <span className="text-sm">{label}</span>
       <div className="flex items-center gap-1">
         <Button variant="ghost" className="h-8 px-2.5" onClick={() => step(-0.1)} aria-label={`${label} −100 ms`}>{t("−0.1s")}</Button>
@@ -234,7 +246,7 @@ function SyncPanel({ s }: { s: PlaybackSnapshot }) {
       <PanelTitle icon={SlidersHorizontal}>{t("Synchronisation and aspect")}</PanelTitle>
       <DelayControl label={t("Subtitle delay")} value={s.subtitleDelay} onChange={(v) => send({ type: "set_subtitle_delay", seconds: v })} />
       <DelayControl label={t("Audio delay")} value={s.audioDelay} onChange={(v) => send({ type: "set_audio_delay", seconds: v })} />
-      <div className="flex items-center justify-between py-2">
+      <div className="flex items-center justify-between py-2 phone:flex-wrap phone:gap-2">
         <span className="text-sm">{t("Aspect ratio")}</span>
         <div className="flex flex-wrap justify-end gap-1">
           {ASPECTS.map((a) => (
@@ -243,7 +255,7 @@ function SyncPanel({ s }: { s: PlaybackSnapshot }) {
               type="button"
               onClick={() => send({ type: "set_aspect", aspect: a.value })}
               className={clsx(
-                "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                "rounded-md px-2 py-1 text-xs font-medium transition-colors touch:h-9 touch:px-3",
                 s.aspectOverride === a.value ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2",
               )}
             >

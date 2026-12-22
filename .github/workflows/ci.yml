@@ -256,3 +256,71 @@ jobs:
     uses: ./.github/workflows/windows-app.yml
     with:
       run_id: ${{ github.run_id }}
+
+  android-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { abi: arm64-v8a, target: aarch64 }
+          - { abi: x86_64, target: x86_64 }
+    name: android-package (${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NDK: 28.2.13676358
+    steps:
+      - name: Check out (SHA-256 repository)
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.abi }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Android SDK and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.1.0" "ndk;$NDK" > /dev/null || true
+          test -d "$ANDROID_HOME/ndk/$NDK"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -qy nasm > /dev/null
+      - uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/android/downloads
+            src-tauri/android/build
+          key: android-dependencies-${{ matrix.abi }}-${{ hashFiles('scripts/android-dependencies.sh') }}
+      - name: libmpv and FFmpeg
+        run: scripts/android-dependencies.sh ${{ matrix.abi }}
+      - run: npm ci
+      - run: npx tauri android build --apk --target ${{ matrix.target }} --ci < /dev/null
+      # Unsigned: the key is not kept here (docs in src-tauri/android/README.md).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinora-android-${{ matrix.abi }}-unsigned
+          path: src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  android-app:
+    needs: android-package
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/android-app.yml
+    with:
+      run_id: ${{ github.run_id }}

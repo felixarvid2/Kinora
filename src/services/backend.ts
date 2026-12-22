@@ -39,6 +39,7 @@ import type {
   QueueCommand,
   QueueView,
   Download,
+  DeviceFolder,
   RemoteLibrary,
   RemoteListing,
   SubtitleQuery,
@@ -53,6 +54,9 @@ import type {
   SearchQuery,
   SearchResults,
 } from "@/types/api";
+import { isAndroid } from "@/lib/device";
+import { t } from "@/i18n";
+import { pickOnDevice } from "@/stores/devicePicker";
 import { mockCall, mockListen } from "./mock";
 
 export const inTauri = (): boolean => isTauri();
@@ -229,13 +233,23 @@ export const backend = {
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
   continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
   playableExtensions: () => call<string[]>("playable_extensions"),
+  storageAccess: () => call<boolean>("storage_access"),
+  askForStorageAccess: () => call<void>("ask_for_storage_access"),
+  /** A folder on the phone; the storage volumes (or the only one) without a path. */
+  browseDevice: (path?: string) => call<DeviceFolder>("browse_device", { path }),
+  /** A film of this size fills the phone's screen, or no longer does. */
+  watching: (on: boolean, width: number, height: number) => call<void>("watching", { on, width, height }),
   setVideoArea: (area: { x: number; y: number; width: number; height: number } | null) =>
     call<void>("set_video_area", { area }),
   videoAreaAvailable: () => call<boolean>("video_area_available"),
 };
 
+const SUBTITLES = ["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"];
+const IMAGES = ["jpg", "jpeg", "png", "webp"];
+
 /** Ask the user for a media file. Returns null when cancelled. */
 export async function pickMediaFile(): Promise<string | null> {
+  if (isAndroid()) return pickOnDevice({ mode: "file", title: t("Open file"), extensions: await backend.playableExtensions() });
   if (!inTauri()) return window.prompt("Path or URL to open") || null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const extensions = await backend.playableExtensions();
@@ -252,17 +266,19 @@ export async function pickMediaFile(): Promise<string | null> {
 
 /** Ask the user for a subtitle file. */
 export async function pickSubtitleFile(): Promise<string | null> {
+  if (isAndroid()) return pickOnDevice({ mode: "file", title: t("Load subtitle file…"), extensions: SUBTITLES });
   if (!inTauri()) return window.prompt("Subtitle file path") || null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({
     multiple: false,
-    filters: [{ name: "Subtitles", extensions: ["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"] }],
+    filters: [{ name: "Subtitles", extensions: SUBTITLES }],
   });
   return typeof picked === "string" ? picked : null;
 }
 
 /** Ask for an M3U playlist to import. */
 export async function pickPlaylistFile(): Promise<string | null> {
+  if (isAndroid()) return pickOnDevice({ mode: "file", title: t("Choose a playlist"), extensions: ["m3u", "m3u8"] });
   if (!inTauri()) return window.prompt("Playlist file (.m3u)") || null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ multiple: false, filters: [{ name: "Playlists", extensions: ["m3u", "m3u8"] }] });
@@ -271,14 +287,16 @@ export async function pickPlaylistFile(): Promise<string | null> {
 
 /** Ask for an image file to use as artwork. */
 export async function pickImageFile(): Promise<string | null> {
+  if (isAndroid()) return pickOnDevice({ mode: "file", title: t("Choose an image"), extensions: IMAGES });
   if (!inTauri()) return window.prompt("Image file (.jpg, .png, .webp)") || null;
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const picked = await open({ multiple: false, filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }] });
+  const picked = await open({ multiple: false, filters: [{ name: "Images", extensions: IMAGES }] });
   return typeof picked === "string" ? picked : null;
 }
 
 /** Ask where to save an M3U playlist. */
 export async function pickPlaylistDestination(name: string): Promise<string | null> {
+  if (isAndroid()) return pickOnDevice({ mode: "save", title: t("Save playlist as"), name: `${name}.m3u8`, extensions: ["m3u", "m3u8"] });
   if (!inTauri()) return window.prompt("Save playlist as", `${name}.m3u8`) || null;
   const { save } = await import("@tauri-apps/plugin-dialog");
   return save({ defaultPath: `${name}.m3u8`, filters: [{ name: "Playlists", extensions: ["m3u8", "m3u"] }] });
@@ -286,6 +304,7 @@ export async function pickPlaylistDestination(name: string): Promise<string | nu
 
 /** Ask the user for a folder. */
 export async function pickFolder(): Promise<string | null> {
+  if (isAndroid()) return pickOnDevice({ mode: "folder", title: t("Choose a folder") });
   if (!inTauri()) return window.prompt("Folder path") || null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ directory: true, multiple: false });
@@ -310,6 +329,7 @@ export async function initArt(): Promise<void> {
 
 /** Ask for a library backup (.db) to restore. */
 export async function pickBackupFile(): Promise<string | null> {
+  if (isAndroid()) return pickOnDevice({ mode: "file", title: t("Choose a backup"), extensions: ["db"] });
   if (!inTauri()) return window.prompt("Backup file (.db)") || null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ multiple: false, filters: [{ name: "Kinora backups", extensions: ["db"] }] });
@@ -318,6 +338,7 @@ export async function pickBackupFile(): Promise<string | null> {
 
 /** Ask where to save the exported watch history (.csv or .json). */
 export async function pickHistoryDestination(): Promise<string | null> {
+  if (isAndroid()) return pickOnDevice({ mode: "save", title: t("Save watch history as"), name: "watch-history.csv", extensions: ["csv", "json"] });
   if (!inTauri()) return window.prompt("Save watch history as", "watch-history.csv") || null;
   const { save } = await import("@tauri-apps/plugin-dialog");
   return save({
@@ -327,4 +348,10 @@ export async function pickHistoryDestination(): Promise<string | null> {
       { name: "JSON", extensions: ["json"] },
     ],
   });
+}
+
+/** Android: ask where to save a backup of the library. */
+export function pickBackupDestination(): Promise<string | null> {
+  const day = new Date().toISOString().slice(0, 10);
+  return pickOnDevice({ mode: "save", title: t("Save the backup as"), name: `kinora-${day}.db`, extensions: ["db"] });
 }

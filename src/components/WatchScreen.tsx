@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router";
+import clsx from "clsx";
+import { ArrowLeft, Camera, LoaderCircle, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, SlidersHorizontal } from "lucide-react";
+import { backend } from "@/services/backend";
+import { usePlayer } from "@/stores/player";
+import { takeScreenshot } from "@/hooks/usePlayerShortcuts";
+import type { PlaybackSnapshot } from "@/types/api";
+import { t } from "@/i18n";
+import { AudioMenu, QueueMenu, SpeedMenu, SubtitleMenu } from "./PlayerControls";
+import { Dialog } from "./Dialog";
+import { SeekBar } from "./SeekBar";
+import { IconButton } from "./ui";
+
+/** How long the controls stay after the last touch. */
+const HIDE_AFTER = 3500;
+/** Two taps within this time are a double tap. */
+const DOUBLE_TAP = 280;
+
+let leaving: ReturnType<typeof setTimeout> | undefined;
+
+/** Full screen, turned as the film is. Leaving waits a moment, so that the
+ *  screen does not turn between two episodes. */
+function watch(on: boolean, width = 0, height = 0) {
+  clearTimeout(leaving);
+  const tell = () => void backend.watching(on, width, height).catch(() => {});
+  if (on) tell();
+  else leaving = setTimeout(tell, 800);
+}
+
+/**
+ * The film on a phone. The video is drawn under the page, which is
+ * see-through here; a tap shows the controls, a double tap on a side skips
+ * ten seconds. `children` are the panels for the settings of the film.
+ */
+export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnapshot; title: string; subtitle?: string | null; children: ReactNode }) {
+  const send = usePlayer((p) => p.send);
+  const queue = usePlayer((p) => p.queue);
+  const navigate = useNavigate();
+  // The page the app opened on has nothing before it.
+  const first = useLocation().key === "default";
+  const [shown, setShown] = useState(true);
+  const [panel, setPanel] = useState(false);
+  const [skipped, setSkipped] = useState<{ side: "left" | "right"; seconds: number } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const tap = useRef<{ at: number; side: string; single?: ReturnType<typeof setTimeout> }>({ at: 0, side: "" });
+
+  useEffect(() => {
+    document.documentElement.classList.add("watching");
+    return () => {
+      document.documentElement.classList.remove("watching");
+      watch(false);
+    };
+  }, []);
+  const { width, height } = s;
+  useEffect(() => {
+    if (width && height) watch(true, width, height);
+  }, [width, height]);
+
+  // Away again after a while, but not under a finger that is choosing.
+  const hideLater = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(function hide() {
+      if (document.querySelector('[role="dialog"], dialog[open]')) timer.current = setTimeout(hide, 1000);
+      else setShown(false);
+    }, HIDE_AFTER);
+  }, []);
+  useEffect(() => {
+    if (shown && !s.paused) hideLater();
+    else clearTimeout(timer.current);
+    return () => clearTimeout(timer.current);
+  }, [shown, s.paused, hideLater]);
+  useEffect(() => {
+    if (!skipped) return;
+    const gone = setTimeout(() => setSkipped(null), 700);
+    return () => clearTimeout(gone);
+  }, [skipped]);
+
+  const onTap = (e: React.MouseEvent) => {
+    const x = e.clientX / window.innerWidth;
+    const side = x < 0.35 ? "left" : x > 0.65 ? "right" : "";
+    const now = e.timeStamp;
+    const again = now - tap.current.at < DOUBLE_TAP || (skipped && skipped.side === side);
+    clearTimeout(tap.current.single);
+    if (again && side && (tap.current.side === side || skipped)) {
+      const step = side === "left" ? -10 : 10;
+      void send({ type: "seek_by", seconds: step });
+      setSkipped((b) => ({ side, seconds: (b?.side === side ? b.seconds : 0) + 10 }));
+      tap.current = { at: now, side };
+      return;
+    }
+    // A tap in the middle has nothing to wait for.
+    const single = side ? setTimeout(() => setShown((v) => !v), DOUBLE_TAP) : undefined;
+    if (!side) setShown((v) => !v);
+    tap.current = { at: now, side, single };
+  };
+
+  const inQueue = (queue?.entries.length ?? 0) > 1;
+  const round = "size-14 rounded-full! bg-black/45 text-white hover:bg-black/60 hover:text-white";
+  return (
+    <div ref={root} data-watching className="fixed inset-0 z-30 text-white">
+      <button
+        type="button"
+        aria-label={shown ? t("Hide the controls") : t("Show the controls")}
+        className="absolute inset-0 size-full cursor-default outline-none"
+        onClick={onTap}
+      />
+      {skipped && (
+        <div className={clsx("pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-black/55 px-5 py-3 text-base font-semibold tabular-nums", skipped.side === "left" ? "left-[12%]" : "right-[12%]")}>
+          {skipped.side === "left" ? "−" : "+"}{skipped.seconds} s
+        </div>
+      )}
+      {s.buffering && (
+        <LoaderCircle size={44} aria-label={t("Buffering")} className={clsx("pointer-events-none absolute top-1/2 left-1/2 -mt-[22px] -ml-[22px] animate-spin", shown && "hidden")} />
+      )}
+      {shown && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col justify-between [&_button]:pointer-events-auto [&_[role=slider]]:pointer-events-auto" onPointerDown={hideLater}>
+          <div className="flex items-center gap-2 bg-gradient-to-b from-black/75 to-transparent px-3 pt-2 pb-8">
+            <IconButton icon={ArrowLeft} size={24} className="size-12 text-white" label={t("Back")} onClick={() => (first ? navigate("/") : navigate(-1))} />
+            <div className="min-w-0 flex-1">
+              <h1 className="truncate text-base font-semibold">{title}</h1>
+              {subtitle && <p className="truncate text-xs text-white/75">{subtitle}</p>}
+            </div>
+          </div>
+          <div className="flex items-center justify-center gap-4">
+            {inQueue && <IconButton icon={SkipBack} size={24} className={round} label={t("Previous")} onClick={() => void usePlayer.getState().previous()} />}
+            <IconButton icon={RotateCcw} size={24} className={round} label={t("Back 10 seconds")} onClick={() => send({ type: "seek_by", seconds: -10 })} />
+            <button
+              type="button"
+              aria-label={s.paused ? t("Play") : t("Pause")}
+              onClick={() => send({ type: "toggle_pause" })}
+              className="accent-gradient flex size-18 items-center justify-center rounded-full active:scale-95"
+            >
+              {s.buffering && !s.paused ? <LoaderCircle size={32} className="animate-spin" /> : s.paused ? <Play size={32} fill="currentColor" className="ml-1" /> : <Pause size={32} fill="currentColor" />}
+            </button>
+            <IconButton icon={RotateCw} size={24} className={round} label={t("Forward 10 seconds")} onClick={() => send({ type: "seek_by", seconds: 10 })} />
+            {inQueue && <IconButton icon={SkipForward} size={24} className={round} label={t("Next")} disabled={!queue?.hasNext} onClick={() => void usePlayer.getState().queueCommand({ type: "next" })} />}
+          </div>
+          <div className="bg-gradient-to-t from-black/80 to-transparent px-3 pt-10 pb-2">
+            <SeekBar position={s.position} duration={s.duration} chapters={s.chapters} loopA={s.abLoopA} loopB={s.abLoopB} onSeek={(seconds) => send({ type: "seek_to", seconds })} />
+            <div className="flex items-center justify-end gap-1 [&>div>button]:text-white [&>button]:text-white">
+              <QueueMenu />
+              <SpeedMenu s={s} />
+              <AudioMenu s={s} />
+              <SubtitleMenu s={s} />
+              <IconButton icon={Camera} label={t("Screenshot")} onClick={() => void takeScreenshot()} />
+              <IconButton icon={SlidersHorizontal} label={t("Picture, sound and chapters")} onClick={() => setPanel(true)} />
+            </div>
+          </div>
+        </div>
+      )}
+      <Dialog open={panel} title={t("Picture, sound and chapters")} onClose={() => setPanel(false)}>
+        <div className="flex flex-col gap-4">{children}</div>
+      </Dialog>
+    </div>
+  );
+}

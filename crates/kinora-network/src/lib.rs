@@ -21,6 +21,8 @@ pub mod server_proxy;
 pub mod shares;
 pub mod smb;
 
+#[cfg(target_os = "android")]
+pub use creds::provide_store;
 pub use creds::{CredentialStore, KeyringStore, MemoryStore, new_reference};
 pub use dav::{DavLocation, DavPool, DavSource};
 pub use dlna::{DlnaClient, DlnaEntry, DlnaServer};

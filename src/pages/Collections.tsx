@@ -161,7 +161,7 @@ export function CollectionDetailPage() {
                   await act(() => backend.removeFromCollection(c.id, i.id));
                   void load();
                 }}
-                className="absolute top-2 left-2 flex size-7 items-center justify-center rounded-full bg-black/65 text-white opacity-0 backdrop-blur transition-opacity group-hover/remove:opacity-100 hover:bg-danger focus-visible:opacity-100"
+                className="absolute top-2 left-2 flex size-7 items-center justify-center rounded-full bg-black/65 text-white opacity-0 backdrop-blur transition-opacity group-hover/remove:opacity-100 hover:bg-danger focus-visible:opacity-100 touch:opacity-100"
               >
                 <X size={14} />
               </button>

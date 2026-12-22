@@ -1,0 +1,7 @@
+<resources>
+    <!-- The page draws everything; this shows until it is there. -->
+    <style name="Theme.kinora" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorBackground">@color/background</item>
+    </style>
+</resources>

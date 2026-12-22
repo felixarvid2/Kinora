@@ -7,6 +7,7 @@ import { Check, Disc3, Heart, Mic2, Play, TriangleAlert } from "lucide-react";
 import type { ItemSummary } from "@/types/api";
 import { artUrl } from "@/services/backend";
 import { artShape, hueOf, progressOf, subtitleOf, type ArtShape } from "@/lib/items";
+import { usePhone } from "@/lib/device";
 import { t } from "@/i18n";
 
 const ASPECT: Record<ArtShape, string> = { poster: "aspect-[2/3]", square: "aspect-square", wide: "aspect-video" };
@@ -98,7 +99,7 @@ export function PosterCard({ item, shape, onPlay, linkFor }: { item: ItemSummary
                 e.preventDefault();
                 onPlay(item);
               }}
-              className="absolute top-1/2 left-1/2 flex size-12 -translate-1/2 scale-90 items-center justify-center rounded-full bg-black/60 text-white opacity-0 backdrop-blur transition-[opacity,transform] duration-150 group-hover:scale-100 group-hover:opacity-100 hover:bg-accent focus-visible:opacity-100"
+              className="absolute top-1/2 left-1/2 flex size-12 -translate-1/2 scale-90 items-center justify-center rounded-full bg-black/60 text-white opacity-0 backdrop-blur transition-[opacity,transform] duration-150 group-hover:scale-100 group-hover:opacity-100 hover:bg-accent focus-visible:opacity-100 touch:hidden"
             >
               <Play size={20} fill="currentColor" className="ml-0.5" />
             </button>
@@ -111,12 +112,16 @@ export function PosterCard({ item, shape, onPlay, linkFor }: { item: ItemSummary
   );
 }
 
-const MIN_WIDTH: Record<ArtShape, string> = { poster: "150px", square: "160px", wide: "240px" };
+const MIN_WIDTH: Record<ArtShape, number> = { poster: 150, square: 160, wide: 240 };
+/** On a phone: three posters, or two covers, beside each other. */
+const MIN_WIDTH_PHONE: Record<ArtShape, number> = { poster: 100, square: 140, wide: 160 };
+const useMinWidth = (s: ArtShape) => (usePhone() ? MIN_WIDTH_PHONE : MIN_WIDTH)[s];
 
 export function MediaGrid({ items, shape, onPlay, linkFor }: { items: ItemSummary[]; shape?: ArtShape; onPlay?: (item: ItemSummary) => void; linkFor?: LinkFor }) {
   const s = shape ?? (items[0] ? artShape(items[0].kind) : "poster");
+  const minWidth = useMinWidth(s);
   return (
-    <div className="grid gap-x-5 gap-y-7" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${MIN_WIDTH[s]}, 1fr))` }}>
+    <div className="grid gap-x-5 gap-y-7 phone:gap-x-3 phone:gap-y-5" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minWidth}px, 1fr))` }}>
       {items.map((i) => (
         <PosterCard key={i.id} item={i} shape={s} onPlay={onPlay} linkFor={linkFor} />
       ))}
@@ -150,7 +155,7 @@ export function VirtualMediaGrid({ items, shape, onPlay, linkFor }: { items: Ite
   const [box, setBox] = useState({ width: 0, gapX: 20, gapY: 28, rowHeight: 0 });
   const [view, setView] = useState({ top: 0, height: typeof window === "undefined" ? 800 : window.innerHeight });
 
-  const minWidth = parseFloat(MIN_WIDTH[s]);
+  const minWidth = useMinWidth(s);
   const columns = box.width > 0 ? Math.max(1, Math.floor((box.width + box.gapX) / (minWidth + box.gapX))) : 1;
   // Until a card is measured, guess from the artwork's shape.
   const cardWidth = box.width > 0 ? (box.width - box.gapX * (columns - 1)) / columns : minWidth;
@@ -211,7 +216,7 @@ export function VirtualMediaGrid({ items, shape, onPlay, linkFor }: { items: Ite
     <div ref={outer} style={{ height: rows > 0 ? rows * stride - box.gapY : 0, position: "relative" }}>
       <div
         ref={grid}
-        className="grid gap-x-5 gap-y-7"
+        className="grid gap-x-5 gap-y-7 phone:gap-x-3 phone:gap-y-5"
         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, transform: `translateY(${first * stride}px)` }}
       >
         {items.slice(first * columns, last * columns).map((i) => (

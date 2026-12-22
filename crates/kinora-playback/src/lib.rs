@@ -11,6 +11,7 @@
 mod config;
 mod error;
 mod events;
+mod frame;
 mod player;
 mod queue;
 mod state;

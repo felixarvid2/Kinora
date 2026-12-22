@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* A phone, upright or on its side; the same condition as `usePhone`. */
+@custom-variant phone {
+  @media (max-width: 767px), (max-height: 499px) {
+    @slot;
+  }
+}
+/* No pointer that hovers: what a desktop shows on hover is always there. */
+@custom-variant touch (@media (hover: none));
+
 /* Kinora design tokens. Components use the Tailwind colours below
    (bg-surface, text-muted, ...), which resolve to these variables, so the
    light theme only redefines the variables. */
@@ -77,6 +86,16 @@
     -webkit-font-smoothing: antialiased;
     user-select: none;
     overflow: hidden;
+  }
+  /* The film shows under the page (Android, `WatchScreen`). */
+  html.watching,
+  html.watching body {
+    background: transparent;
+  }
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
   input,
   textarea,

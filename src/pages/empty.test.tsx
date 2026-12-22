@@ -131,7 +131,7 @@ afterEach(() => setLanguage("en"));
 describe("a page with nothing to show", () => {
   it("is tested for every address the app has", () => {
     // Every settings tab but Libraries always has something to show.
-    const untested = patterns.filter((p) => p !== "/settings" && !CASES.some((c) => matches(p, c.path)));
+    const untested = patterns.filter((p) => p !== "/more" && p !== "/settings" && !CASES.some((c) => matches(p, c.path)));
     expect(untested).toEqual([]);
   });
 

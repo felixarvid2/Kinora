@@ -102,7 +102,7 @@ export function ItemDetailPage() {
 
   return (
     <article className="animate-fade-up">
-      <div className="relative -mx-10 -mt-9 mb-10 px-10 pt-9 pb-10">
+      <div className="relative -mx-10 -mt-9 mb-10 px-10 pt-9 pb-10 phone:-mx-4 phone:-mt-5 phone:mb-4 phone:px-4 phone:pt-5 phone:pb-4">
         <div
           aria-hidden
           className="absolute inset-0 -z-10"
@@ -113,11 +113,11 @@ export function ItemDetailPage() {
           }
         />
         <Breadcrumbs item={item} />
-        <div className="flex gap-8">
-          <Artwork item={item} className={clsx("shrink-0 shadow-card ring-1 ring-line", item.kind === "episode" ? "w-80" : "w-56")} />
+        <div className="flex gap-8 phone:gap-5 phone:max-md:flex-col">
+          <Artwork item={item} className={clsx("shrink-0 shadow-card ring-1 ring-line", item.kind === "episode" ? "w-80 phone:max-md:w-full" : "w-56 phone:w-40")} />
           <div className="flex min-w-0 flex-1 flex-col justify-end">
             {item.kind === "episode" && item.parentTitle && <div className="mb-1 text-sm font-medium text-accent">{item.parentTitle}</div>}
-            <h1 className="font-display text-4xl font-semibold tracking-tight text-balance">{item.title}</h1>
+            <h1 className="font-display text-4xl font-semibold tracking-tight text-balance phone:text-2xl">{item.title}</h1>
             {item.originalTitle && item.originalTitle !== item.title && <div className="mt-1 text-sm text-muted">{item.originalTitle}</div>}
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
               {meta.map((m, i) => (
@@ -216,7 +216,7 @@ export function ItemDetailPage() {
               </p>
             )}
             {progress != null && !item.watched && (
-              <div className="mt-4 h-1 w-72 overflow-hidden rounded-full bg-surface-3">
+              <div className="mt-4 h-1 w-72 max-w-full overflow-hidden rounded-full bg-surface-3">
                 <div className="accent-gradient h-full" style={{ width: `${progress * 100}%` }} />
               </div>
             )}
@@ -244,7 +244,7 @@ export function ItemDetailPage() {
         <Section title={t("Cast & crew")}>
           <div className="flex flex-wrap gap-3">
             {item.credits.slice(0, 24).map((c, i) => (
-              <Link key={i} to={`/person/${c.personId}`} className="flex w-48 items-center gap-2.5 rounded-xl border border-line bg-surface px-3 py-2 transition-colors hover:border-accent/50">
+              <Link key={i} to={`/person/${c.personId}`} className="flex w-48 items-center gap-2.5 rounded-xl phone:max-md:w-[calc(50%-6px)] border border-line bg-surface px-3 py-2 transition-colors hover:border-accent/50">
                 <PersonAvatar name={c.name} photo={c.photoPath} size="size-9" />
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{c.name}</span>
@@ -363,10 +363,10 @@ function EpisodeList({ episodes, onPlay, onToggle }: { episodes: ItemSummary[]; 
         {episodes.map((e) => {
           const progress = progressOf(e);
           return (
-            <li key={e.id} className="group flex items-center gap-5 rounded-2xl border border-transparent p-2 pr-4 transition-colors hover:border-line hover:bg-surface">
-              <button type="button" onClick={() => onPlay(e)} aria-label={t("Play {title}", { title: e.title })} className="relative w-52 shrink-0">
+            <li key={e.id} className="group flex items-center gap-5 phone:gap-3 rounded-2xl border border-transparent p-2 pr-4 phone:px-0 transition-colors hover:border-line hover:bg-surface">
+              <button type="button" onClick={() => onPlay(e)} aria-label={t("Play {title}", { title: e.title })} className="relative w-52 shrink-0 phone:w-32">
                 <Artwork item={e} shape="wide">
-                  <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100">
                     <Play size={22} fill="currentColor" className="text-white" />
                   </span>
                   {progress != null && !e.watched && (
@@ -404,13 +404,13 @@ function TrackList({ tracks, onPlay }: { tracks: ItemSummary[]; onPlay: (track: 
           {tracks.map((tr) => (
             <tr key={tr.id} className="group cursor-pointer border-b border-line last:border-0 hover:bg-surface" onDoubleClick={() => onPlay(tr)}>
               <td className="w-12 py-2.5 pl-3 text-muted tabular-nums">
-                <span className="group-hover:hidden">{multiDisc ? `${tr.discNumber ?? 1}-` : ""}{tr.trackNumber ?? "–"}</span>
-                <button type="button" aria-label={t("Play {title}", { title: tr.title })} onClick={() => onPlay(tr)} className="hidden text-accent group-hover:inline">
+                <span className="group-hover:hidden touch:hidden">{multiDisc ? `${tr.discNumber ?? 1}-` : ""}{tr.trackNumber ?? "–"}</span>
+                <button type="button" aria-label={t("Play {title}", { title: tr.title })} onClick={() => onPlay(tr)} className="hidden text-accent group-hover:inline touch:inline touch:p-2">
                   <Play size={14} fill="currentColor" />
                 </button>
               </td>
               <td className="py-2.5 font-medium">{tr.title}</td>
-              <td className="py-2.5 text-muted">{tr.parentTitle}</td>
+              <td className="py-2.5 text-muted phone:max-md:hidden">{tr.parentTitle}</td>
               <td className="py-2.5 pr-3 text-right text-muted tabular-nums">{formatRuntime(tr.runtimeMs, "track")}</td>
             </tr>
           ))}

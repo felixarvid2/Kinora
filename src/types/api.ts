@@ -749,3 +749,14 @@ export interface RestoreStatus {
   /** Set when a backup was restored at this start: where the previous library was kept. */
   previousKeptAt: string | null;
 }
+
+/** A folder on the phone, for the file picker (Android). */
+export interface DeviceFolder {
+  /** Null for the list of storage volumes. */
+  path: string | null;
+  name: string;
+  parent: string | null;
+  /** Nothing is above it. */
+  top: boolean;
+  entries: { name: string; path: string; isDir: boolean; size: number | null }[];
+}

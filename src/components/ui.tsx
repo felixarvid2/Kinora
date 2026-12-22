@@ -18,7 +18,7 @@ export function Button({
     <button
       type="button"
       className={clsx(
-        "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium transition-[background,opacity,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40",
+        "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg px-4 whitespace-nowrap touch:h-10 text-sm font-medium transition-[background,opacity,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40",
         variant === "primary" && "accent-gradient text-white shadow-[0_8px_24px_-10px_var(--k-accent)] hover:brightness-110",
         variant === "secondary" && "bg-surface-2 text-fg hover:bg-surface-3",
         variant === "ghost" && "text-muted hover:bg-surface-2 hover:text-fg",
@@ -48,7 +48,7 @@ export function IconButton({
       title={label}
       aria-pressed={active}
       className={clsx(
-        "inline-flex size-9 items-center justify-center rounded-lg transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35",
+        "inline-flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35",
         active ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
         className,
       )}
@@ -62,20 +62,20 @@ export function IconButton({
 /** `pageName` names the page for screen readers when the title does not (a greeting). */
 export function PageHeader({ title, subtitle, actions, pageName }: { title: string; subtitle?: string; actions?: ReactNode; pageName?: string }) {
   return (
-    <header className="mb-8 flex items-end justify-between gap-6">
+    <header className="mb-8 flex items-end justify-between gap-6 phone:mb-5 phone:flex-wrap phone:gap-x-4 phone:gap-y-3">
       <div>
-        <h1 className="font-display text-3xl font-semibold tracking-tight" data-page-name={pageName}>{title}</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight phone:text-2xl" data-page-name={pageName}>{title}</h1>
         {subtitle && <p className="mt-1.5 text-sm text-muted">{subtitle}</p>}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 items-center gap-2 phone:shrink phone:flex-wrap">{actions}</div>}
     </header>
   );
 }
 
 export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="mb-10 animate-fade-up">
-      <div className="mb-4 flex items-center justify-between">
+    <section className="mb-10 animate-fade-up phone:mb-8">
+      <div className="mb-4 flex items-center justify-between gap-3">
         <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
         {action}
       </div>
@@ -85,7 +85,7 @@ export function Section({ title, action, children }: { title: string; action?: R
 }
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={clsx("rounded-2xl border border-line bg-surface p-5", className)}>{children}</div>;
+  return <div className={clsx("rounded-2xl border border-line bg-surface p-5 phone:p-4", className)}>{children}</div>;
 }
 
 /** `page` when it stands in for a whole page (nothing found, nothing
@@ -104,7 +104,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line px-8 py-14 text-center">
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line px-8 py-14 phone:px-5 phone:py-9 text-center">
       <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
         <Icon size={22} aria-hidden />
       </div>
@@ -185,12 +185,12 @@ export function Toggle({
 
 export function Field({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-6 py-3">
+    <div className="flex items-start justify-between gap-6 py-3 phone:flex-col phone:gap-2.5">
       <div>
         <div className="text-sm font-medium">{label}</div>
         {description && <div className="mt-0.5 text-xs leading-relaxed text-muted">{description}</div>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="shrink-0 phone:max-w-full phone:min-w-0">{children}</div>
     </div>
   );
 }
@@ -211,7 +211,7 @@ export function Select<T extends string>({
       aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value as T)}
-      className="h-9 min-w-44 rounded-lg border border-line bg-surface-2 px-3 text-sm text-fg outline-none focus:border-accent"
+      className="h-9 min-w-44 rounded-lg phone:max-w-full phone:min-w-0 border border-line bg-surface-2 px-3 text-sm text-fg outline-none focus:border-accent"
     >
       {options.map((o) => (
         <option key={o.value} value={o.value}>
@@ -245,7 +245,7 @@ export function Chip({ active, onClick, children, icon: Icon }: { active: boolea
       aria-pressed={active}
       onClick={onClick}
       className={clsx(
-        "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors duration-150",
+        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors duration-150",
         active ? "border-accent/60 bg-accent-soft text-accent" : "border-line text-muted hover:border-fg/20 hover:text-fg",
       )}
     >

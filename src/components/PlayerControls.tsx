@@ -203,7 +203,7 @@ export function QueueMenu() {
   return (
     <Popover trigger={(open, toggle) => <IconButton icon={ListMusic} label={t("Queue")} active={open} onClick={toggle} disabled={!entries.length} />}>
       {(close) => (
-        <div className="w-80" aria-label={t("Play queue")}>
+        <div className="w-80 phone:w-full" aria-label={t("Play queue")}>
           <div className="flex items-center gap-1 px-1 pb-1">
             <span className="flex-1 px-1.5 pt-1 text-[11px] font-semibold tracking-[0.08em] text-faint uppercase">
               {t("Queue · {n}", { n: entries.length })}
@@ -236,7 +236,7 @@ export function QueueMenu() {
                   </span>
                 </button>
                 {i !== current && (
-                  <IconButton icon={X} label={t("Remove {title} from the queue", { title: e.title })} size={13} className="opacity-0 group-hover:opacity-100 focus:opacity-100" onClick={() => void run({ type: "remove", index: i })} />
+                  <IconButton icon={X} label={t("Remove {title} from the queue", { title: e.title })} size={13} className="opacity-0 group-hover:opacity-100 focus:opacity-100 touch:opacity-100" onClick={() => void run({ type: "remove", index: i })} />
                 )}
               </li>
             ))}

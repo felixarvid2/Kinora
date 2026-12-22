@@ -84,7 +84,7 @@ export function HomePage() {
                   onClick={() => void open(p.location)}
                   className="group relative flex h-36 flex-col justify-end overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-surface-2 to-surface p-4 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-accent/40"
                 >
-                  <div className="absolute top-4 right-4 flex size-10 items-center justify-center rounded-full bg-surface-3 text-fg opacity-0 transition-opacity group-hover:opacity-100">
+                  <div className="absolute top-4 right-4 flex size-10 items-center justify-center rounded-full bg-surface-3 text-fg opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100">
                     <Play size={16} fill="currentColor" className="ml-0.5" />
                   </div>
                   <div className="truncate font-semibold">{displayName(p.location)}</div>

@@ -1,7 +1,10 @@
 //! Kinora desktop application: wires the subsystems together and exposes
 //! them to the React frontend as Tauri commands.
 
+#[cfg(target_os = "android")]
+mod android;
 mod commands;
+mod device;
 mod dlna;
 mod downloads;
 mod error;
@@ -20,7 +23,8 @@ use tauri::Manager;
 pub use error::{CommandError, CommandResult};
 pub use state::AppState;
 
-/// Start the desktop application. Blocks until the last window closes.
+/// Start the application. Blocks until the last window closes.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = match AppPaths::discover().and_then(|p| p.ensure().map(|()| p)) {
         Ok(p) => p,
@@ -64,6 +68,9 @@ pub fn run() {
             start_plugins(app.handle().clone());
             start_library(app.handle().clone());
             library::LibraryService::start_network_rescans(app.handle().clone());
+            #[cfg(target_os = "android")]
+            android::ready(app.handle().clone());
+            #[cfg(not(target_os = "android"))]
             open_from_command_line(app.handle().clone());
             Ok(())
         })
@@ -85,6 +92,7 @@ pub fn run() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 /// Play a file or URL given on the command line ("Open with Kinora").
 fn open_from_command_line(app: tauri::AppHandle) {
     let Some(location) = std::env::args().skip(1).find(|a| !a.starts_with('-')) else {

@@ -13,3 +13,9 @@ __pycache__/
 src-tauri/windows/bin/
 src-tauri/windows/lib/
 src-tauri/windows/downloads/
+src-tauri/android/build/
+src-tauri/android/downloads/
+src-tauri/gen/android/app/src/main/assets/licenses/
+*.jks
+*.keystore
+*.apk

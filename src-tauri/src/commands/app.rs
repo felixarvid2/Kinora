@@ -33,17 +33,26 @@ pub async fn backup_database(
     state: State<'_, AppState>,
     destination: Option<String>,
 ) -> CommandResult<String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| CommandError::Internal(e.to_string()))?
+        .as_secs();
+    let ours = state.paths.backups().join(format!("library-{stamp}.db"));
+    state.db.backup_to(&ours).await?;
     let dest = match destination {
-        Some(d) => std::path::PathBuf::from(d),
-        None => {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|e| CommandError::Internal(e.to_string()))?
-                .as_secs();
-            state.paths.backups().join(format!("library-{stamp}.db"))
+        Some(d) => {
+            // SQLite writes to our own folder only: memory cards and shared
+            // storage do not have the locks it needs.
+            let dest = std::path::PathBuf::from(d);
+            let copied = tokio::fs::copy(&ours, &dest).await;
+            let _ = tokio::fs::remove_file(&ours).await;
+            copied.map_err(|e| {
+                CommandError::Invalid(format!("cannot write {}: {e}", dest.display()))
+            })?;
+            dest
         }
+        None => ours,
     };
-    state.db.backup_to(&dest).await?;
     // Re-open the copy read-only and check it before reporting success.
     let schema = kinora_db::Database::verify_backup(&dest).await?;
     tracing::info!(path = %dest.display(), schema, "database backed up and verified");
@@ -86,6 +95,10 @@ pub async fn cancel_restore(state: State<'_, AppState>) -> CommandResult<bool> {
 /// Quit and start again (to finish a restore).
 #[tauri::command]
 pub fn restart_app(app: tauri::AppHandle) {
+    #[cfg(target_os = "android")]
+    if crate::android::restart().is_ok() {
+        return;
+    }
     app.restart();
 }
 

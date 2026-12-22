@@ -8,7 +8,7 @@ const ICONS = { info: Info, success: CircleCheck, error: CircleAlert };
 export function Toasts() {
   const { toasts, dismiss } = useToasts();
   return (
-    <div className="pointer-events-none fixed right-5 bottom-24 z-50 flex w-96 flex-col gap-2" aria-live="polite">
+    <div className="pointer-events-none fixed right-5 bottom-24 z-50 flex w-96 flex-col gap-2 phone:right-3 phone:bottom-32 phone:left-3 phone:mx-auto phone:w-auto phone:max-w-md" aria-live="polite">
       {toasts.map((item) => {
         const Icon = ICONS[item.kind];
         return (

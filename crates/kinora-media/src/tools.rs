@@ -7,6 +7,9 @@ use std::path::PathBuf;
 pub fn tool_path(name: &str) -> PathBuf {
     let file = if cfg!(windows) {
         format!("{name}.exe")
+    } else if cfg!(target_os = "android") {
+        // An app may only run files from its library folder.
+        format!("lib{name}.so")
     } else {
         name.to_string()
     };

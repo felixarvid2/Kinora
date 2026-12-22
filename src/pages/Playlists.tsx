@@ -234,7 +234,7 @@ function EntryRow({
             <ListMusic size={16} />
           </div>
         )}
-        <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100">
+        <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100">
           <Play size={14} fill="currentColor" />
         </span>
       </button>
@@ -248,7 +248,7 @@ function EntryRow({
       </div>
       <span className="text-xs text-muted tabular-nums">{item?.runtimeMs ? formatRuntime(item.runtimeMs, item.kind) : ""}</span>
       {editable && (
-        <div className="flex opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+        <div className="flex opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 touch:opacity-100">
           <IconButton icon={ArrowUp} label={t("Move up")} size={15} disabled={index === 0} onClick={() => onMove(index - 1)} />
           <IconButton icon={ArrowDown} label={t("Move down")} size={15} disabled={last} onClick={() => onMove(index + 1)} />
           <IconButton icon={X} label={t("Remove from playlist")} size={15} onClick={onRemove} />

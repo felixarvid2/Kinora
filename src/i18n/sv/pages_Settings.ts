@@ -188,4 +188,5 @@ export default {
   "Music data from {source} (CC0) and the Cover Art Archive.": "Musikdata från {source} (CC0) och Cover Art Archive.",
   "Metadata is cached locally and refreshed at most every two weeks.":
     "Metadata cachas lokalt och uppdateras som mest varannan vecka.",
+  "Uses the decoders of the phone, falling back to software when they do not support a file.": "Använder telefonens avkodare och går över till programvara när de inte stöder en fil.",
 };

@@ -105,6 +105,7 @@ pub struct Player {
     shared: Arc<Shared>,
     surface: VideoSurface,
     screenshot_dir: PathBuf,
+    own_screenshots: bool,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -171,6 +172,7 @@ impl Player {
             shared,
             surface: config.surface,
             screenshot_dir: config.screenshot_dir,
+            own_screenshots: config.own_screenshots,
             thread: Some(thread),
         })
     }
@@ -354,6 +356,26 @@ impl Player {
         self.set("ab-loop-b", "no")
     }
 
+    /// Draw the video into `window` (an Android `Surface`, as a JNI global
+    /// reference that stays valid until [`Player::detach_surface`] returns).
+    pub fn attach_surface(&self, window: i64, width: i32, height: i32) -> PlaybackResult<()> {
+        self.set("wid", window)?;
+        self.resize_surface(width, height)?;
+        self.set("force-window", "yes")?;
+        self.set("vo", "gpu")
+    }
+
+    pub fn resize_surface(&self, width: i32, height: i32) -> PlaybackResult<()> {
+        self.set("android-surface-size", format!("{width}x{height}").as_str())
+    }
+
+    /// Let go of the surface; the sound goes on.
+    pub fn detach_surface(&self) -> PlaybackResult<()> {
+        self.set("vo", "null")?;
+        self.set("force-window", "no")?;
+        self.set("wid", 0i64)
+    }
+
     /// Save a PNG of the current frame to the screenshot folder; returns its path.
     pub fn screenshot(&self, with_subtitles: bool) -> PlaybackResult<PathBuf> {
         let stamp = std::time::SystemTime::now()
@@ -361,13 +383,16 @@ impl Player {
             .map(|d| d.as_millis())
             .unwrap_or_default();
         let path = self.screenshot_dir.join(format!("kinora-{stamp}.png"));
+        let what = if with_subtitles { "subtitles" } else { "video" };
+        if self.own_screenshots {
+            self.ensure_alive()?;
+            crate::frame::save(&self.mpv, what, &path)?;
+            return Ok(path);
+        }
         let path_str = path
             .to_str()
             .ok_or_else(|| PlaybackError::Invalid("screenshot path is not UTF-8".into()))?;
-        self.command(
-            "screenshot-to-file",
-            &[path_str, if with_subtitles { "subtitles" } else { "video" }],
-        )?;
+        self.command("screenshot-to-file", &[path_str, what])?;
         Ok(path)
     }
 

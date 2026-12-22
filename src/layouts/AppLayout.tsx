@@ -1,9 +1,12 @@
-import { useEffect } from "react";
-import { Outlet, useLocation } from "react-router";
+import { useEffect, useRef } from "react";
+import { Outlet, useLocation, useNavigate } from "react-router";
 import { Sidebar } from "@/components/Sidebar";
 import { NowPlayingBar } from "@/components/NowPlayingBar";
+import { BottomNav, TopBar } from "@/components/BottomNav";
+import { DevicePicker } from "@/components/DevicePicker";
 import { Toasts } from "@/components/Toasts";
-import { usePlayer } from "@/stores/player";
+import { isActive, usePlayer } from "@/stores/player";
+import { isAndroid, usePhone } from "@/lib/device";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
@@ -12,8 +15,23 @@ import { useScans } from "@/stores/scans";
 import { useMetadata } from "@/stores/metadata";
 import { initArt } from "@/services/backend";
 
+/** On Android a film shows on the Now Playing page: go there when one starts. */
+function useFilmOnScreen() {
+  const film = usePlayer((p) => (isActive(p.snapshot) && p.snapshot.hasVideo ? p.snapshot.location : null));
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const here = useRef(pathname);
+  here.current = pathname;
+  useEffect(() => {
+    if (isAndroid() && film && here.current !== "/player") navigate("/player");
+  }, [film, navigate]);
+  return isAndroid() && !!film && pathname === "/player";
+}
+
 export function AppLayout() {
   usePlayerShortcuts();
+  const phone = usePhone();
+  const watching = useFilmOnScreen();
   const pageName = useRouteFocus();
   const { pathname } = useLocation();
   useEffect(() => {
@@ -37,15 +55,18 @@ export function AppLayout() {
 
   return (
     <div className="flex h-full flex-col">
+      {phone && !watching && <TopBar />}
       <div className="flex min-h-0 flex-1">
-        <Sidebar />
+        {!phone && !watching && <Sidebar />}
         <main key={pageKey(pathname)} className="min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[1400px] px-10 pt-9 pb-12">
+          <div className="mx-auto max-w-[1400px] px-10 pt-9 pb-12 phone:px-4 phone:pt-5 phone:pb-8">
             <Outlet />
           </div>
         </main>
       </div>
       <NowPlayingBar />
+      {phone && !watching && <BottomNav />}
+      <DevicePicker />
       <Toasts />
       {/* A new element for each page: WebKitGTK reports an added element in a
           live region to screen readers, but not changed text. */}

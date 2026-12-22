@@ -1,0 +1,7 @@
+<resources>
+    <string name="playback_channel">Uppspelning</string>
+    <string name="play">Spela upp</string>
+    <string name="pause">Pausa</string>
+    <string name="next">Nästa</string>
+    <string name="previous">Föregående</string>
+</resources>

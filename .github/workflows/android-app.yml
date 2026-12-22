@@ -1,0 +1,90 @@
+name: android-app
+
+# Installs the Android app of a CI run in an emulator and uses it. CI calls it
+# for its own package; start it by hand to try the test on an earlier one.
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The CI run whose package to use
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  use:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest system with "all files access", with the package for
+          # phones: the emulator translates it.
+          - { api: 30, abi: arm64-v8a, device: pixel_4 }
+          - { api: 34, abi: x86_64, device: pixel_6 }
+          - { api: 36, abi: x86_64, device: medium_tablet }
+    name: use (Android API ${{ matrix.api }}, ${{ matrix.abi }}, ${{ matrix.device }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out (SHA-256 repository)
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: kinora-android-${{ matrix.abi }}-unsigned
+          path: package
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Emulator
+        env:
+          IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          yes | "$sdk/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null || true
+          echo no | "$sdk/avdmanager" create avd -n kinora -k "$IMAGE" -d ${{ matrix.device }}
+          printf 'hw.ramSize=4096\nhw.cpu.ncore=4\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> ~/.android/avd/kinora.avd/config.ini
+          nohup "$ANDROID_HOME/emulator/emulator" -avd kinora -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -no-snapshot -no-metrics > emulator.log 2>&1 &
+          sudo apt-get update -q && sudo apt-get install -qy ffmpeg > /dev/null
+      - name: Sign it for this test
+        run: |
+          keytool -genkeypair -keystore test.jks -storepass kinora-test -alias test -keyalg RSA -keysize 2048 -dname CN=test
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/zipalign" -P 16 -f 4 package/*.apk aligned.apk
+          "$tools/apksigner" sign --ks test.jks --ks-pass pass:kinora-test --out kinora.apk aligned.apk
+          ls -l kinora.apk
+      - name: Wait for the emulator
+        run: |
+          adb=$ANDROID_HOME/platform-tools/adb
+          timeout 400 bash -c "until [ \"\$($adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')\" = 1 ]; do sleep 2; done" || { cat emulator.log; exit 1; }
+          $adb shell settings put global window_animation_scale 0
+          $adb shell settings put global transition_animation_scale 0
+          sleep 5
+      - name: A folder on the network
+        run: |
+          mkdir -p nas/Films && ffmpeg -v error -f lavfi -i testsrc2=size=320x240:rate=25:duration=5 nas/Films/film.mkv
+          scripts/webdav-test-server.sh start nas
+      - name: Use the app
+        run: node scripts/android-app-test.mjs kinora.apk screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-app-screenshots-${{ matrix.api }}
+          path: screenshots
+          retention-days: 14

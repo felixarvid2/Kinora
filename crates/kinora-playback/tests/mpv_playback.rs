@@ -646,3 +646,42 @@ fn a_frame_step_right_after_a_seek_ends_paused() {
     p.play().unwrap();
     wait_state(&rx, "plays on", |s| !s.paused && s.position > 2.5);
 }
+
+/// Screenshots without mpv's PNG encoder, as on Android.
+#[test]
+fn a_screenshot_can_be_written_without_mpvs_encoder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let mut config = PlayerConfig::headless(dir.path().to_path_buf());
+    config.own_screenshots = true;
+    let (tx, rx) = channel();
+    let player = Player::new(config, move |e| {
+        let _ = tx.send(e);
+    })
+    .unwrap();
+    assert!(player.screenshot(true).is_err(), "nothing plays");
+    let options = LoadOptions {
+        paused: true,
+        ..Default::default()
+    };
+    player.load(clip.to_str().unwrap(), options).unwrap();
+    wait_state(&rx, "the clip opens", |s| {
+        s.width == Some(320) && s.has_video
+    });
+    // The first frame may be a moment behind its size.
+    let until = Instant::now() + Duration::from_secs(10);
+    let path = loop {
+        match player.screenshot(true) {
+            Ok(path) => break path,
+            Err(e) if Instant::now() > until => panic!("{e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let png = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
+    let mut reader = png.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width, info.height), (320, 240));
+    let colours: std::collections::HashSet<_> = pixels.chunks_exact(3).collect();
+    assert!(colours.len() > 20, "{} colours", colours.len());
+}

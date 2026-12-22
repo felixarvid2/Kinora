@@ -24,8 +24,6 @@ kinora-network.workspace = true
 kinora-plugins.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
-# Opens a link a plugin action returned, once the user agreed.
-open = "5"
 raw-window-handle = "0.6"
 serde.workspace = true
 serde_json.workspace = true
@@ -34,12 +32,22 @@ tokio.workspace = true
 tracing.workspace = true
 time.workspace = true
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# Opens a link a plugin action returned, once the user agreed.
+open = "5"
+
 [dev-dependencies]
 tempfile.workspace = true
 kinora-server.workspace = true
 sqlx.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Already in the tree through Tauri; the app's own calls to and from Kotlin.
+jni = "0.21"
+# Android has no OpenSSL of its own; the trust store is the phone's.
+native-tls = { version = "0.2", features = ["vendored"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Embedded video under X11 (a child window mpv draws into); pure Rust, so

@@ -1,0 +1,451 @@
+// Installs Kinora on an Android device or emulator and uses it: asks for the
+// files, makes libraries, watches a film, plays music with the app away, and
+// so on. Every part runs even when one before it failed.
+//
+//   node scripts/android-app-test.mjs <kinora.apk> <folder for screenshots>
+//
+// Needs adb with one device, ffmpeg, and Node 22 (WebSocket). The page is
+// reached through the WebView's debugging port, which is open for release
+// builds only on test devices ("userdebug", such as the emulator). A WebDAV
+// server from scripts/webdav-test-server.sh is used when it runs.
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const [apk, shots] = process.argv.slice(2).map((p) => resolve(p));
+const PORT = 9334;
+const APP = "app.kinora";
+const SD = "/storage/emulated/0";
+mkdirSync(shots, { recursive: true });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 28, timeout: 180_000 });
+const shell = (command) => adb("shell", command).trim();
+const quiet = (command) => spawnSync("adb", ["shell", command], { encoding: "utf8" }).stdout?.trim() ?? "";
+function check(ok, what, got) {
+  if (!ok) throw new Error(`${what}${got === undefined ? "" : `: ${JSON.stringify(got)}`}`);
+  console.log(`  ok: ${what}`);
+}
+async function until(what, seconds, fn) {
+  const end = Date.now() + seconds * 1000;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await fn();
+      if (last) {
+        console.log(`  ok: ${what}`);
+        return last;
+      }
+    } catch (e) {
+      last = String(e);
+    }
+    await sleep(400);
+  }
+  throw new Error(`not within ${seconds} s: ${what} (last: ${JSON.stringify(last)?.slice(0, 600)})`);
+}
+
+/** The whole screen, with the video that the page alone does not have. */
+function screen(name) {
+  const png = execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1 << 28 });
+  const file = join(shots, `${name}.png`);
+  writeFileSync(file, png);
+  return file;
+}
+/** How many different colours the middle of a picture has; a page has few. */
+function colours(file) {
+  const raw = execFileSync(
+    "ffmpeg",
+    ["-v", "error", "-i", file, "-vf", "crop=iw/2:ih/3:iw/4:0,scale=160:90:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"],
+    { maxBuffer: 1 << 28 },
+  );
+  const seen = new Set();
+  for (let i = 0; i < raw.length; i += 3) seen.add(((raw[i] >> 4) << 8) | ((raw[i + 1] >> 4) << 4) | (raw[i + 2] >> 4));
+  return seen.size;
+}
+
+// --- The debugger of the app's page.
+let ws;
+let next = 0;
+const waiting = new Map();
+async function connect() {
+  ws?.close();
+  const page = await until("the page answers", 90, async () => {
+    const pid = quiet(`pidof ${APP}`);
+    if (!pid) throw new Error("the app is not running");
+    adb("forward", `tcp:${PORT}`, `localabstract:webview_devtools_remote_${pid}`);
+    const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+    return targets.find((t) => t.type === "page");
+  });
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = () => no(new Error("no debugger")))));
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    waiting.get(m.id)?.(m);
+    waiting.delete(m.id);
+  };
+}
+const send = (method, params = {}) =>
+  new Promise((ok, no) => {
+    const id = ++next;
+    const timer = setTimeout(() => no(new Error(`${method} got no answer`)), 40_000);
+    waiting.set(id, (m) => {
+      clearTimeout(timer);
+      if (m.error) no(new Error(`${method}: ${m.error.message}`));
+      else ok(m.result);
+    });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+const evaluate = async (expression) => {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+  return r.result.value;
+};
+const invoke = async (command, args = {}) => {
+  const r = await evaluate(
+    `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})
+      .then((ok) => ({ ok }), (error) => ({ error }))`,
+  );
+  if (r.error) throw new Error(`${command}: ${JSON.stringify(r.error)}`);
+  return r.ok;
+};
+const state = () => invoke("player_state");
+const go = (path) => evaluate(`void (location.hash = ${JSON.stringify(`#${path}`)})`);
+const text = () => evaluate("document.body.innerText");
+/** Touch the middle of the first element that fits, as a finger does. */
+async function tap(what, find) {
+  const at = await until(`there is ${what} to touch`, 20, () =>
+    evaluate(`(() => {
+      const e = [...document.querySelectorAll("button, a")].find((e) => e.offsetParent !== null && (${find})(e.getAttribute("aria-label") ?? e.innerText.trim(), e));
+      if (!e) return null;
+      e.scrollIntoView({ block: "nearest" });
+      const r = e.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`),
+  );
+  const point = { x: at.x, y: at.y, id: 0 };
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+const named = (name) => `(n) => n === ${JSON.stringify(name)}`;
+
+const failures = [];
+async function part(name, fn) {
+  console.log(`\n${name}`);
+  const start = Date.now();
+  try {
+    await fn();
+    console.log(`  (${((Date.now() - start) / 1000).toFixed(1)} s)`);
+  } catch (e) {
+    failures.push(`${name}: ${e.message}`);
+    console.log(`  FAILED: ${e.message}`);
+    try {
+      screen(`failed-${failures.length}`);
+    } catch {}
+  }
+}
+const launch = () => shell(`am start -W -n ${APP}/.MainActivity`);
+const mediaState = () => {
+  const dump = shell("dumpsys media_session");
+  const own = dump.slice(dump.indexOf(`package=${APP}`));
+  return dump.includes(`package=${APP}`) ? own.match(/state=PlaybackState \{state=(?:\w+\()?(\d+)/)?.[1] : null;
+};
+const PLAYING = "3";
+const PAUSED = "2";
+
+// --- Films and a song.
+const media = mkdtempSync(join(tmpdir(), "kinora-"));
+for (const d of ["Movies/Mina filmer åäö", "Music/Kinora"]) mkdirSync(join(media, d), { recursive: true });
+const films = join(media, "Movies/Mina filmer åäö");
+const ffmpeg = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
+for (const [name, seconds] of [["Dune Part Two (2024)", 120], ["Gräns (2018)", 5]]) {
+  ffmpeg("-f", "lavfi", "-i", `testsrc2=size=640x360:rate=25:duration=${seconds}`, "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`,
+    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", join(films, `${name}.mkv`));
+}
+writeFileSync(join(films, "Dune Part Two (2024).sv.srt"), "1\n00:00:00,000 --> 00:01:59,000\nHej från Kinora\n");
+ffmpeg("-f", "lavfi", "-i", "color=orange:size=300x300", "-frames:v", "1", join(media, "cover.png"));
+for (const n of [1, 2]) {
+  ffmpeg("-f", "lavfi", "-i", `sine=frequency=${220 * n}:duration=120`, "-i", join(media, "cover.png"), "-map", "0", "-map", "1", "-c:a", "libmp3lame", "-c:v", "copy",
+    "-disposition:v", "attached_pic", "-metadata", `title=Song ${n}`, "-metadata", "artist=Test Artist", "-metadata", "album=Test Album", "-metadata", `track=${n}`, join(media, `Music/Kinora/${n}.mp3`));
+}
+
+console.log(`Android ${shell("getprop ro.build.version.release")} (API ${shell("getprop ro.build.version.sdk")}), ${shell("getprop ro.product.cpu.abilist")}`);
+quiet(`pm uninstall ${APP}`);
+adb("logcat", "-c");
+adb("install", "-g", apk);
+adb("push", films, `${SD}/Movies/`);
+adb("push", join(media, "Music/Kinora"), `${SD}/Music/`);
+const [wide, high] = shell("wm size").match(/(\d+)x(\d+)/).slice(1).map(Number);
+const TABLET = (Math.min(wide, high) * 160) / Number(shell("wm density").match(/(\d+)\s*$/)[1]) >= 600;
+const FILMS = `${SD}/Movies/Mina filmer åäö`;
+const DUNE = `${FILMS}/Dune Part Two (2024).mkv`;
+
+await part("It starts", async () => {
+  console.log(launch().replace(/^/gm, "    "));
+  await connect();
+  await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
+  const info = await invoke("app_info");
+  check(info.os === "android", "the app says it runs on Android", info);
+  const nav = await evaluate(`[...document.querySelectorAll("nav a")].map((a) => a.innerText.trim())`);
+  check(TABLET ? nav.length >= 10 : nav.length === 5, "every place is in the menu", nav);
+  screen("home");
+});
+
+await part("Files on the phone", async () => {
+  await go("/");
+  await tap("Open file", named("Open file"));
+  await tap("the way to give access", named("Allow access"));
+  await until("Android asks for access to the files", 20, () => /Settings|permission/i.test(quiet("dumpsys window | grep mCurrentFocus")));
+  await sleep(1500);
+  screen("access");
+  // The switch on that page.
+  shell(`appops set ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+  launch();
+  await tap("the folder of films", named("Movies"));
+  await tap("the folder in it", named("Mina filmer åäö"));
+  await until("the film is in the list", 10, async () => (await text()).includes("Dune Part Two (2024).mkv"));
+  await sleep(500);
+  screen("picker");
+  check(!(await text()).includes(".srt"), "files that are no films are left out");
+  shell("input keyevent KEYCODE_BACK");
+  await until("back goes up a folder", 10, async () => !(await text()).includes("Dune Part Two (2024).mkv"));
+  shell("input keyevent KEYCODE_BACK");
+  await sleep(500);
+  shell("input keyevent KEYCODE_BACK");
+  await until("and closes the list at the top", 10, () => evaluate(`!document.querySelector("dialog[open]")`));
+});
+
+let dune;
+await part("Libraries", async () => {
+  const movies = await invoke("create_library", { name: "Filmer", kind: "movies" });
+  await invoke("add_library_folder", { libraryId: movies.id, path: FILMS });
+  // ffprobe reads the films and ffmpeg makes the pictures.
+  const items = await until("both films have a length and a picture", 120, async () => {
+    const list = await invoke("list_items", { query: { libraryId: movies.id } });
+    return list.length === 2 && list.every((i) => i.runtimeMs > 0 && i.poster) && list;
+  });
+  dune = items.find((i) => i.title === "Dune Part Two");
+  check(dune?.year === 2024 && Math.abs(dune.runtimeMs - 120_000) < 500, "the name and length are right", items);
+  const music = await invoke("create_library", { name: "Musik", kind: "music" });
+  await invoke("add_library_folder", { libraryId: music.id, path: `${SD}/Music/Kinora` });
+  await until("the album is there with its cover", 60, async () => (await invoke("list_items", { query: { kinds: ["album"] } })).some((a) => a.title === "Test Album" && a.poster));
+  await go("/movies");
+  await until("the page shows both films with their pictures", 30, () =>
+    evaluate(`document.body.innerText.includes("Gräns") && [...document.querySelectorAll("main img")].filter((i) => i.complete && i.naturalWidth > 0).length >= 2`),
+  );
+  await sleep(500);
+  screen("movies");
+  shell(`cp "${FILMS}/Gräns (2018).mkv" "${FILMS}/Sent (2020).mkv"`);
+  await until("a film added later appears by itself", 60, async () => (await invoke("list_items", { query: { libraryId: movies.id } })).length === 3);
+});
+
+/** The film is on the screen: many colours, and other ones a moment later. */
+async function filmShows(name) {
+  await until("the film is on the screen", 25, async () => {
+    const n = colours(screen(name));
+    if (n < 40) throw new Error(`${n} colours`);
+    console.log(`     (${n} colours)`);
+    return true;
+  });
+}
+
+await part("A film", async () => {
+  await go("/movies");
+  await tap("the film", `(n, e) => e.tagName === "A" && e.innerText.includes("Dune Part Two")`);
+  await until("its page opens", 15, async () => (await text()).includes("Mark watched"));
+  await sleep(700);
+  screen("item");
+  await tap("Play", named("Play"));
+  const s = await until("it plays", 60, async () => {
+    const s = await state();
+    return s?.position > 2 && s.hasVideo && s;
+  });
+  console.log(`     decoder: ${s.hwdec ?? "software"}, ${s.width}x${s.height}`);
+  check(s.location === DUNE, "it is the file itself", s.location);
+  check(s.tracks.some((t) => t.kind === "subtitle"), "with the subtitle file beside it", s.tracks);
+  check((await evaluate("location.hash")) === "#/player", "the film has the whole screen");
+  await filmShows("film");
+  // Android 16 leaves that to the user on a large screen.
+  if (!TABLET) await until("the phone turns to the side", 10, () => /ROTATION_(90|270)|mCurrentRotation=[13]/.test(quiet("dumpsys window displays | grep -i rotation")));
+  const before = (await state()).position;
+  await sleep(3000);
+  const after = (await state()).position;
+  check(after - before > 2 && after - before < 4.5, "it keeps time", after - before);
+  await until("the controls go away by themselves", 15, () => evaluate(`!document.querySelector('[aria-label="Pause"]')`));
+  screen("film-only");
+  shell(`input tap ${Math.max(wide, high) / 2} ${Math.min(wide, high) / 4}`);
+  await until("a touch brings them back", 10, () => evaluate(`!!document.querySelector('[aria-label="Pause"]')`));
+  screen("film-controls");
+  await tap("Pause", named("Pause"));
+  await until("the film pauses", 10, async () => (await state()).paused);
+  await tap("the subtitles", named("Subtitles"));
+  await until("the subtitles can be chosen", 10, async () => (await text()).includes("Find subtitles"));
+  await sleep(500);
+  screen("film-subtitles");
+  shell("input keyevent KEYCODE_BACK");
+  await until("back closes the menu, not the film", 10, async () => !(await text()).includes("Find subtitles"));
+  check((await evaluate("location.hash")) === "#/player", "the film is still there");
+  await invoke("player_command", { command: { type: "seek_to", seconds: 60 } });
+  await until("seeking works", 15, async () => Math.abs((await state()).position - 60) < 2);
+  await invoke("player_command", { command: { type: "play" } });
+});
+
+await part("A screenshot", async () => {
+  const saved = await invoke("player_screenshot", { withSubtitles: true });
+  check(saved.startsWith("Pictures/Kinora/"), "it goes to the phone's pictures", saved);
+  adb("pull", `${SD}/${saved}`, join(shots, "from-kinora.png"));
+  check(colours(join(shots, "from-kinora.png")) > 40, "it shows the film");
+});
+
+await part("Buttons outside the app", async () => {
+  await until("Android knows what plays", 15, () => mediaState() === PLAYING);
+  check(shell("dumpsys media_session").includes("Dune Part Two"), "with its title");
+  shell("input keyevent KEYCODE_MEDIA_PAUSE");
+  await until("the pause button of a headset pauses", 10, async () => (await state()).paused && mediaState() === PAUSED);
+  shell("input keyevent KEYCODE_MEDIA_PLAY");
+  await until("the play button plays", 10, async () => !(await state()).paused);
+  shell("cmd statusbar expand-notifications");
+  await sleep(2500);
+  screen("notification");
+  shell("cmd statusbar collapse");
+  await sleep(1000);
+});
+
+await part("Away from a film and back", async () => {
+  await invoke("player_command", { command: { type: "play" } });
+  shell("input keyevent KEYCODE_HOME");
+  await until("the film pauses when the app goes away", 15, () => mediaState() === PAUSED);
+  await sleep(1000);
+  launch();
+  await until("it is there again, paused", 15, async () => (await state()).paused);
+  await invoke("player_command", { command: { type: "play" } });
+  await filmShows("film-again");
+  shell("input keyevent KEYCODE_BACK");
+  await until("back leaves the film", 15, async () => (await evaluate("location.hash")) !== "#/player");
+  await until("the bottom bar is back", 10, () => evaluate(`!!document.querySelector("nav a")`));
+  if (!TABLET) await until("the phone may be upright again", 15, () => /ROTATION_0|mCurrentRotation=0/.test(quiet("dumpsys window displays | grep -i 'mCurrentRotation\\|mRotation='")));
+  await sleep(800);
+  screen("mini-player");
+  await invoke("player_command", { command: { type: "stop" } });
+  await until("where it stopped is remembered", 15, async () => (await invoke("home_rows")).continueWatching.some((i) => i.id === dune.id && i.positionMs > 50_000));
+});
+
+await part("Music with the app away", async () => {
+  const tracks = await invoke("list_items", { query: { kinds: ["track"], sort: "number" } });
+  await invoke("play_items", { ids: tracks.map((t) => t.id), start: 0 });
+  await until("the song plays", 30, async () => (await state()).position > 1);
+  check(!(await state()).hasVideo, "its cover is not a film");
+  await go("/player");
+  await sleep(1200);
+  screen("music");
+  shell("input keyevent KEYCODE_HOME");
+  await sleep(2000);
+  const before = (await state()).position;
+  await sleep(4000);
+  const after = (await state()).position;
+  check(after - before > 3, "it goes on with the app away", after - before);
+  shell("input keyevent KEYCODE_MEDIA_NEXT");
+  await until("the next button takes the next song", 15, () => /Song 2/.test(shell("dumpsys media_session")));
+  shell("input keyevent KEYCODE_SLEEP");
+  await sleep(4000);
+  check((await state()).position > 1 && !(await state()).paused, "and with the screen off");
+  shell("input keyevent KEYCODE_WAKEUP");
+  shell("wm dismiss-keyguard");
+  launch();
+  await sleep(1000);
+  await invoke("player_command", { command: { type: "stop" } });
+  await until("the notification goes when it stops", 15, () => mediaState() !== PLAYING);
+});
+
+await part("Open with Kinora", async () => {
+  shell(`content call --uri content://media --method scan_volume --arg external_primary`);
+  const row = await until("Android has listed the film", 30, () =>
+    shell(`content query --uri content://media/external/video/media --projection _id:_display_name`).split("\n").find((l) => l.includes("Gräns")),
+  );
+  const id = row.match(/_id=(\d+)/)[1];
+  shell(`am start -a android.intent.action.VIEW -d content://media/external/video/media/${id} -t video/x-matroska --grant-read-uri-permission -n ${APP}/.MainActivity`);
+  const s = await until("the film another app offers plays", 40, async () => {
+    const s = await state();
+    return s?.location?.includes("Gr") && s.position > 0.5 && s;
+  });
+  check(s.location === `${FILMS}/Gräns (2018).mkv`, "as the file in the library", s.location);
+  await invoke("player_command", { command: { type: "stop" } });
+  // Without access to all files only the document itself can be read.
+  shell(`appops set ${APP} MANAGE_EXTERNAL_STORAGE deny`);
+  shell(`am start -a android.intent.action.VIEW -d content://media/external/video/media/${id} -t video/x-matroska --grant-read-uri-permission -n ${APP}/.MainActivity`);
+  await connect();
+  await until("and without access to the files", 40, async () => {
+    const s = await state();
+    return s?.location?.startsWith("content://") && s.position > 0.5;
+  });
+  await invoke("player_command", { command: { type: "stop" } });
+  shell(`appops set ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+  await sleep(1000);
+  launch();
+  await connect();
+  await go("/");
+});
+
+await part("A backup", async () => {
+  const path = `${SD}/Download/kinora-test.db`;
+  await invoke("backup_database", { destination: path });
+  check(Number(shell(`stat -c %s ${path}`)) > 20_000, "it is in the folder chosen");
+  await invoke("backup_database", { destination: path });
+});
+
+await part("The internet and the network", async () => {
+  const found = await invoke("search_metadata", { itemId: dune.id, query: "Dune" }).catch((e) => String(e));
+  console.log(`     film search without a key: ${JSON.stringify(found).slice(0, 200)}`);
+  const show = await invoke("create_library", { name: "Serier", kind: "tv" });
+  shell(`mkdir -p "${SD}/Movies/Serier/Severance" && cp "${FILMS}/Gräns (2018).mkv" "${SD}/Movies/Serier/Severance/Severance S01E01.mkv"`);
+  await invoke("add_library_folder", { libraryId: show.id, path: `${SD}/Movies/Serier` });
+  const item = await until("the series is there", 60, async () => (await invoke("list_items", { query: { kinds: ["show"] } }))[0]);
+  const hits = await invoke("search_metadata", { itemId: item.id, query: "Severance" });
+  check(hits.length > 0, "a series is found at TVmaze over HTTPS", hits);
+
+  if (spawnSync("curl", ["-s", "http://127.0.0.1:8090/"]).status !== 0) return console.log("     (no WebDAV server to try)");
+  // 10.0.2.2 is the emulator's name for the computer it runs on.
+  const source = await invoke("add_network_source", { name: "NAS", uri: "http://10.0.2.2:8090/media", username: "kinora", password: "test-pass" });
+  const listing = await invoke("browse_network", { id: source.id, path: "" });
+  check(listing.entries.length > 0, "a folder on the network opens with its password", listing);
+  shell(`am force-stop ${APP}`);
+  launch();
+  await connect();
+  await until("the app is there again", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
+  check((await invoke("browse_network", { id: source.id, path: "" })).entries.length > 0, "the password is kept");
+  check((await invoke("list_libraries")).length === 3, "and the libraries");
+  const secrets = quiet(`su 0 grep -rl test-pass /data/data/${APP}`);
+  check(secrets === "", "the password is nowhere in clear text", secrets);
+});
+
+await part("Swedish, and every page", async () => {
+  const settings = await invoke("get_settings");
+  settings.interface.language = "sv";
+  await invoke("save_settings", { settings });
+  await evaluate("location.reload()");
+  await sleep(1500);
+  await connect();
+  await until("the interface is in Swedish", 30, async () => (await text()).includes("Hem"));
+  for (const page of ["/", "/movies", "/music", "/more", "/network", "/downloads", "/plugins", "/settings/libraries", "/settings/playback", "/settings/data", "/settings/about"]) {
+    await go(page);
+    await sleep(900);
+    const wide = await evaluate(`(() => { const m = document.querySelector("main"); return m.scrollWidth - m.clientWidth; })()`);
+    check(wide <= 0, `${page} fits`, wide);
+    screen(`sv${page.replaceAll("/", "-")}`);
+  }
+});
+
+await part("It ran without crashing", async () => {
+  const log = adb("logcat", "-d");
+  writeFileSync(join(shots, "logcat.txt"), log);
+  const bad = log.split("\n").filter((l) => /FATAL EXCEPTION|Fatal signal|ANR in app\.kinora|JNI DETECTED ERROR/.test(l));
+  check(bad.length === 0, "no crash in Android's log", bad.slice(0, 5));
+  const own = quiet(`su 0 cat /data/data/${APP}/files/kinora/logs/*`);
+  writeFileSync(join(shots, "kinora.log"), own);
+  const errors = own.split("\n").filter((l) => /\bERROR\b/.test(l));
+  check(errors.length === 0, "no error in Kinora's", errors.slice(0, 5));
+});
+
+ws?.close();
+console.log(failures.length ? `\n${failures.length} parts failed:\n${failures.join("\n")}` : "\nEverything works.");
+process.exit(failures.length ? 1 : 0);

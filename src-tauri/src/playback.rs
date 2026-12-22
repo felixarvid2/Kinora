@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use kinora_core::AppSettings;
+#[cfg(not(target_os = "android"))]
 use kinora_core::settings::VideoSurfaceMode;
 use kinora_db::{Database, PositionUpdate};
 use kinora_playback::{
@@ -285,11 +286,15 @@ impl PlaybackService {
     ) -> CommandResult<OpenResult> {
         let state = app.state::<AppState>();
         let settings = state.settings.read().await.clone();
+        #[cfg(target_os = "android")]
+        let (location, title, document) = crate::android::open_document(location, title)?;
         let location = canonical_location(&location)?;
         let (location, stream_url) = app
             .state::<crate::network::NetworkService>()
             .resolve(&state.db, &location)
             .await?;
+        #[cfg(target_os = "android")]
+        let stream_url = stream_url.or(document);
 
         let saved = state.db.get_position(&location).await?;
         let mut options = LoadOptions::default();
@@ -392,6 +397,9 @@ impl PlaybackService {
         shots: &std::path::Path,
     ) -> CommandResult<Player> {
         ensure_c_numeric_locale();
+        #[cfg(target_os = "android")]
+        let surface = VideoSurface::Attached;
+        #[cfg(not(target_os = "android"))]
         let surface = match settings.playback.video_surface {
             VideoSurfaceMode::Window => VideoSurface::OwnWindow,
             VideoSurfaceMode::Embedded => embedded_surface(app).unwrap_or_else(|| {
@@ -404,8 +412,11 @@ impl PlaybackService {
         let config = PlayerConfig::from_settings(settings, surface, shots.to_path_buf());
         let app = app.clone();
         let inner = Arc::clone(&self.inner);
-        Player::new(config, move |event| handle_event(&app, &inner, event))
-            .map_err(|e| CommandError::Playback(e.to_string()))
+        let player = Player::new(config, move |event| handle_event(&app, &inner, event))
+            .map_err(|e| CommandError::Playback(e.to_string()))?;
+        #[cfg(target_os = "android")]
+        crate::android::give_surface(&player);
+        Ok(player)
     }
 }
 
@@ -442,6 +453,8 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
     match event {
         PlayerEvent::State(snapshot) => {
             let _ = app.emit(STATE_EVENT, &snapshot);
+            #[cfg(target_os = "android")]
+            crate::android::show_playing(app, &snapshot);
             let due = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 match guard.session.as_mut() {
@@ -674,6 +687,7 @@ async fn save_position_with(
     .await
 }
 
+#[cfg(not(target_os = "android"))]
 /// The native window mpv should render into, when embedding works here:
 /// the main window on Windows; under X11 a child window that follows the
 /// player page's video area (`video_area`). Wayland has no `wid` support.

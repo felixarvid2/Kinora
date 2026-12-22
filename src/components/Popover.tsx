@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
+import { useBack } from "@/lib/back";
 
 /** A button that opens a floating panel; closes on outside click or Escape. */
 export function Popover({
@@ -15,6 +16,7 @@ export function Popover({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  useBack(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
@@ -38,6 +40,8 @@ export function Popover({
             "absolute z-40 max-h-[60vh] min-w-64 animate-fade-up overflow-y-auto rounded-xl border border-line bg-surface-2 p-1.5 shadow-card",
             side === "top" ? "bottom-full mb-2" : "top-full mt-2",
             align === "right" ? "right-0" : "left-0",
+            // A phone has no room beside the button: along the bottom.
+            "phone:fixed phone:inset-x-2 phone:top-auto phone:bottom-2 phone:mx-auto phone:mb-0 phone:max-h-[80vh] phone:max-w-md phone:text-fg",
           )}
         >
           {children(() => setOpen(false))}
@@ -69,7 +73,7 @@ export function MenuItem({
       aria-checked={!!selected}
       onClick={onClick}
       className={clsx(
-        "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors",
+        "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm touch:min-h-11 transition-colors",
         selected ? "bg-accent-soft text-fg" : "text-muted hover:bg-surface-3 hover:text-fg",
       )}
     >

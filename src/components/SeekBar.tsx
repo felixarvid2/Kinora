@@ -44,7 +44,7 @@ export function SeekBar({
         aria-valuemax={Math.round(total)}
         aria-valuenow={Math.round(shown)}
         aria-valuetext={t("{position} of {duration}", { position: formatTime(shown), duration: formatTime(total) })}
-        className="group relative h-5 flex-1 cursor-pointer touch-none"
+        className="group relative h-5 flex-1 touch:h-9 cursor-pointer touch-none"
         onPointerMove={(e) => {
           setHover(timeAt(e.clientX));
           if (drag !== null) setDrag(timeAt(e.clientX));
@@ -61,7 +61,7 @@ export function SeekBar({
         // The arrow keys seek everywhere while something plays (see
         // `usePlayerShortcuts`); a handler here would seek twice.
       >
-        <div className="absolute top-1/2 right-0 left-0 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-surface-3 transition-[height] group-hover:h-1.5">
+        <div className="absolute top-1/2 right-0 left-0 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-surface-3 transition-[height] group-hover:h-1.5 touch:h-1.5">
           {loopA != null && (
             <div
               className="absolute inset-y-0 bg-accent/30"
@@ -79,7 +79,7 @@ export function SeekBar({
           />
         ))}
         <div
-          className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 scale-0 rounded-full bg-white shadow transition-transform group-hover:scale-100"
+          className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 scale-0 rounded-full bg-white shadow transition-transform group-hover:scale-100 touch:scale-100"
           style={{ left: pct(shown) }}
         />
         {hover !== null && total > 0 && (

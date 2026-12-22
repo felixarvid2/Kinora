@@ -20,6 +20,7 @@ import { DownloadsPage } from "./Downloads";
 import { HomePage } from "./Home";
 import { ItemDetailPage } from "./ItemDetail";
 import { LibraryPage } from "./Library";
+import { MorePage } from "./More";
 import { MediaServerPage, NetworkBrowserPage, NetworkPage } from "./Network";
 import { PersonPage } from "./Person";
 import { PlayerPage } from "./Player";
@@ -103,6 +104,12 @@ describe("home", () => {
     await mockCall("player_open", { location: "/media/loose/Concert.mkv", resume: false });
     await mockCall("player_command", { command: { type: "pause" } });
     await expectOneHeading(renderPage("/", "/", <HomePage />), /^Good (night|morning|afternoon|evening)$/);
+  });
+});
+
+describe("more", () => {
+  it("draws one heading", async () => {
+    await expectOneHeading(renderPage("/more", "/more", <MorePage />), "More");
   });
 });
 

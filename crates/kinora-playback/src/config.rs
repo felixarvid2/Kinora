@@ -11,6 +11,9 @@ pub enum VideoSurface {
     /// mpv renders into an existing native window (HWND on Windows, X11
     /// window id on Linux) via the `wid` option.
     Embedded(i64),
+    /// Android: the video waits for a surface, which comes and goes with the
+    /// app ([`crate::Player::attach_surface`]).
+    Attached,
     /// No video output at all (audio-only playback, tests, headless use).
     Headless,
 }
@@ -39,6 +42,8 @@ pub struct PlayerConfig {
     pub screenshot_dir: PathBuf,
     /// Override mpv's audio output (`null` in tests).
     pub audio_output: Option<String>,
+    /// Write screenshots without mpv's image encoder (`frame.rs`).
+    pub own_screenshots: bool,
 }
 
 /// Audio outputs to try, in order, ending with `null` so a machine without
@@ -60,6 +65,21 @@ pub fn default_audio_outputs() -> Option<&'static str> {
         None
     }
 }
+
+/// For [`VideoSurface::Attached`]. No video output until there is a surface;
+/// the app draws the controls; a phone has less memory to read ahead into.
+const ANDROID: &[(&str, &str)] = &[
+    ("vo", "null"),
+    ("gpu-context", "android"),
+    ("opengl-es", "yes"),
+    ("ao", "audiotrack,opensles"),
+    // A cover is not a film: music goes on with the screen off.
+    ("audio-display", "no"),
+    ("osc", "no"),
+    ("input-default-bindings", "no"),
+    ("demuxer-max-bytes", "64MiB"),
+    ("demuxer-max-back-bytes", "32MiB"),
+];
 
 /// Video outputs to try: mpv's own order without SDL. Names a build lacks
 /// are skipped with a warning.
@@ -86,7 +106,7 @@ pub fn gpu_context_for(
     }
     let set = |v: Option<&str>| v.is_some_and(|v| !v.is_empty());
     match surface {
-        VideoSurface::Headless => None,
+        VideoSurface::Headless | VideoSurface::Attached => None,
         // A window id is an X11 window.
         VideoSurface::Embedded(_) => Some("x11egl"),
         VideoSurface::OwnWindow if set(wayland_display) => Some("wayland"),
@@ -121,6 +141,7 @@ impl PlayerConfig {
             },
             screenshot_dir,
             audio_output: default_audio_outputs().map(String::from),
+            own_screenshots: cfg!(target_os = "android"),
         }
     }
 
@@ -211,6 +232,12 @@ impl PlayerConfig {
                     ("cursor-autohide", "no".into()),
                 ]);
             }
+            VideoSurface::Attached => {
+                o.extend(ANDROID.iter().map(|(k, v)| (*k, v.to_string())));
+                if self.hwdec != HwDecode::No {
+                    o.push(("hwdec", "mediacodec,mediacodec-copy".into()));
+                }
+            }
             VideoSurface::Headless => {
                 o.extend([("vo", "null".into()), ("osc", "no".into())]);
             }
@@ -276,6 +303,27 @@ mod tests {
             gpu_context_for(&VideoSurface::Headless, None, Some(":0")),
             None
         );
+    }
+
+    #[test]
+    fn on_android_the_video_waits_for_a_surface() {
+        let mut c = PlayerConfig::from_settings(
+            &AppSettings::default(),
+            VideoSurface::Attached,
+            "/tmp".into(),
+        );
+        // mpv takes the last value given.
+        let last = |c: &PlayerConfig, key: &str| {
+            let o = c.mpv_options();
+            o.iter().rfind(|(k, _)| *k == key).map(|(_, v)| v.clone())
+        };
+        assert_eq!(last(&c, "vo").as_deref(), Some("null"));
+        assert_eq!(
+            last(&c, "hwdec").as_deref(),
+            Some("mediacodec,mediacodec-copy")
+        );
+        c.hwdec = HwDecode::No;
+        assert_eq!(last(&c, "hwdec").as_deref(), Some("no"));
     }
 
     #[test]

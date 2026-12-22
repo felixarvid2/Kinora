@@ -16,6 +16,10 @@ mod settings;
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         app::app_info,
+        crate::device::storage_access,
+        crate::device::ask_for_storage_access,
+        crate::device::browse_device,
+        crate::device::watching,
         app::backup_database,
         app::restore_status,
         app::restore_database,

@@ -1,6 +1,7 @@
 //! Passwords for network sources. They are kept in the OS keychain
 //! (Keychain on macOS, Credential Manager on Windows, the Secret Service on
-//! Linux); the database stores only the entry's name (`credential_ref`).
+//! Linux; on Android a store the app provides, with a key in the phone's
+//! keystore); the database stores only the entry's name (`credential_ref`).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -21,10 +22,45 @@ pub trait CredentialStore: Send + Sync {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KeyringStore;
 
+/// The keychain of a system the `keyring` crate does not know.
+#[cfg(target_os = "android")]
+static PROVIDED: std::sync::OnceLock<Box<dyn CredentialStore>> = std::sync::OnceLock::new();
+
+/// Give [`KeyringStore`] its keychain, once, before it is first used.
+#[cfg(target_os = "android")]
+pub fn provide_store(store: Box<dyn CredentialStore>) {
+    let _ = PROVIDED.set(store);
+}
+
+#[cfg(target_os = "android")]
+fn provided() -> Result<&'static dyn CredentialStore> {
+    PROVIDED
+        .get()
+        .map(|s| &**s)
+        .ok_or_else(|| NetworkError::Keychain("there is no keychain".into()))
+}
+
+#[cfg(target_os = "android")]
+impl CredentialStore for KeyringStore {
+    fn set(&self, reference: &str, password: &str) -> Result<()> {
+        provided()?.set(reference, password)
+    }
+
+    fn get(&self, reference: &str) -> Result<Option<String>> {
+        provided()?.get(reference)
+    }
+
+    fn delete(&self, reference: &str) -> Result<()> {
+        provided()?.delete(reference)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 fn entry(reference: &str) -> Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, reference).map_err(|e| NetworkError::Keychain(e.to_string()))
 }
 
+#[cfg(not(target_os = "android"))]
 impl CredentialStore for KeyringStore {
     fn set(&self, reference: &str, password: &str) -> Result<()> {
         entry(reference)?

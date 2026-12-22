@@ -242,9 +242,10 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         }
       />
 
-      <div className="mb-7 flex flex-wrap items-center gap-3">
+      <div className="mb-7 flex flex-wrap items-center gap-3 phone:mb-5 phone:gap-2">
         {meta.views.length > 1 && <Segmented label={t("View")} value={view} onChange={setView} options={meta.views.map((v) => ({ ...v, label: t(v.label) }))} />}
-        <label className="relative">
+        {/* A phone has the search at the top of the page. */}
+        <label className="relative phone:hidden">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
           <input
             type="search"
@@ -335,7 +336,7 @@ function MorePages({ shown, total, loading, onMore }: { shown: number; total: nu
 
 function SkeletonGrid() {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-5 gap-y-7" aria-hidden>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-5 gap-y-7 phone:grid-cols-[repeat(auto-fill,minmax(100px,1fr))] phone:gap-x-3" aria-hidden>
       {Array.from({ length: 12 }, (_, i) => (
         <div key={i}>
           <div className="aspect-[2/3] animate-pulse rounded-xl bg-surface-2" />

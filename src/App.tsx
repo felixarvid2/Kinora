@@ -12,6 +12,7 @@ import { PersonPage } from "@/pages/Person";
 import { PluginsPage } from "@/pages/Plugins";
 import { DownloadsPage } from "@/pages/Downloads";
 import { CollectionDetailPage, CollectionsPage } from "@/pages/Collections";
+import { MorePage } from "@/pages/More";
 import { PlaylistDetailPage, PlaylistsPage } from "@/pages/Playlists";
 import { useSettings } from "@/stores/settings";
 import { setLanguage } from "@/i18n";
@@ -39,6 +40,7 @@ export const routes = [
       { path: "remote/:id", element: <RemoteServerPage /> },
       { path: "downloads", element: <DownloadsPage /> },
       { path: "plugins", element: <PluginsPage /> },
+      { path: "more", element: <MorePage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "settings/:tab", element: <SettingsPage /> },
     ],
