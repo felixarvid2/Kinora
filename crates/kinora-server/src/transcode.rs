@@ -450,7 +450,7 @@ impl Transcoder {
         if let Some(mut child) = refused {
             // ffmpeg first: it would write into the folder again.
             let _ = child.kill().await;
-            let _ = std::fs::remove_dir_all(&dir);
+            remove(&dir).await;
             return Err(TranscodeError::Busy);
         }
         let mut waiting = Waiting {
@@ -600,7 +600,22 @@ impl Drop for Waiting<'_> {
 
 async fn end(mut job: Job) {
     let _ = job.child.kill().await;
-    let _ = tokio::fs::remove_dir_all(&job.dir).await;
+    remove(&job.dir).await;
+}
+
+/// Remove a session's folder. Windows can hold on to the files of a program
+/// for a moment after its end, so this tries for two seconds.
+async fn remove(dir: &std::path::Path) {
+    for _ in 0..20 {
+        match tokio::fs::remove_dir_all(dir).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                tracing::debug!(error = %e, "the transcoding folder is still in use");
+            }
+            _ => return,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tracing::warn!(dir = %dir.display(), "could not remove a transcoding folder");
 }
 
 #[cfg(test)]
