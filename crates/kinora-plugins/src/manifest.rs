@@ -299,7 +299,10 @@ network = ["api.example.org", "127.0.0.1:8080"]
             assert!(Manifest::parse(&text).is_err(), "accepted {to}");
         }
         assert!("files:/".parse::<Permission>().is_err());
-        assert_eq!("network:*".parse::<Permission>().unwrap().to_string(), "network:*");
+        assert_eq!(
+            "network:*".parse::<Permission>().unwrap().to_string(),
+            "network:*"
+        );
     }
 
     #[test]

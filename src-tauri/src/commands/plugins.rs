@@ -76,7 +76,11 @@ pub async fn load_stream_subtitle(
         .take(12)
         .collect::<String>()
         .to_ascii_lowercase();
-    let lang = if lang.is_empty() { "und".to_string() } else { lang };
+    let lang = if lang.is_empty() {
+        "und".to_string()
+    } else {
+        lang
+    };
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     url.hash(&mut h);

@@ -394,10 +394,7 @@ impl PluginService {
         headers: &[(String, String)],
     ) -> CommandResult<FetchedPage> {
         let plugin = self.stream_plugin(id)?;
-        plugin
-            .fetch_page(url, headers)
-            .await
-            .map_err(plugin_error)
+        plugin.fetch_page(url, headers).await.map_err(plugin_error)
     }
 
     /// Download a subtitle file a stream plugin found, under its permissions.
@@ -407,10 +404,7 @@ impl PluginService {
         url: &str,
     ) -> CommandResult<kinora_plugins::FetchedPage> {
         let plugin = self.stream_plugin(id)?;
-        let page = plugin
-            .fetch_page(url, &[])
-            .await
-            .map_err(plugin_error)?;
+        let page = plugin.fetch_page(url, &[]).await.map_err(plugin_error)?;
         if page.status < 200 || page.status >= 300 {
             return Err(CommandError::Invalid(format!(
                 "the subtitle server answered {}",

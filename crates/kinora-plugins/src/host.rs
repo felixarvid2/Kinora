@@ -436,9 +436,8 @@ impl LoadedPlugin {
             return Err(PluginError::Plugin("this is not a metadata plugin".into()));
         }
         let mut store = self.store()?;
-        let bindings =
-            MetadataProvider::instantiate(&mut store, self.wasm()?, &self.host.linker)
-                .map_err(|e| call_error(&e))?;
+        let bindings = MetadataProvider::instantiate(&mut store, self.wasm()?, &self.host.linker)
+            .map_err(|e| call_error(&e))?;
         Ok((store, bindings))
     }
 
@@ -447,9 +446,8 @@ impl LoadedPlugin {
             return Err(PluginError::Plugin("this is not a subtitle plugin".into()));
         }
         let mut store = self.store()?;
-        let bindings =
-            SubtitleProvider::instantiate(&mut store, self.wasm()?, &self.host.linker)
-                .map_err(|e| call_error(&e))?;
+        let bindings = SubtitleProvider::instantiate(&mut store, self.wasm()?, &self.host.linker)
+            .map_err(|e| call_error(&e))?;
         Ok((store, bindings))
     }
 
@@ -603,14 +601,17 @@ impl LoadedPlugin {
     /// Fetch a page for a stream plugin: follows up to five redirects,
     /// checks the grant for every hop, allows a small set of request headers
     /// and returns at most [`MAX_FETCH_BYTES`] of text.
-    pub async fn fetch_page(
-        &self,
-        url: &str,
-        headers: &[(String, String)],
-    ) -> Result<FetchedPage> {
+    pub async fn fetch_page(&self, url: &str, headers: &[(String, String)]) -> Result<FetchedPage> {
         let mut current =
             url::Url::parse(url).map_err(|e| PluginError::Permission(format!("not a URL: {e}")))?;
-        let allowed = ["accept", "accept-language", "user-agent", "cookie", "referer", "origin"];
+        let allowed = [
+            "accept",
+            "accept-language",
+            "user-agent",
+            "cookie",
+            "referer",
+            "origin",
+        ];
         let mut clean_headers: Vec<(String, String)> = Vec::new();
         for (name, value) in headers {
             let lower = name.trim().to_ascii_lowercase();
@@ -784,10 +785,7 @@ fn tidy_subtitle(s: WitSubtitle) -> Option<SubtitleResult> {
 
 /// Check a subtitle file's size and that it looks like `format`; return
 /// it as UTF-8 text without a byte-order mark.
-pub fn check_subtitle(
-    bytes: &[u8],
-    format: SubtitleFormat,
-) -> std::result::Result<String, String> {
+pub fn check_subtitle(bytes: &[u8], format: SubtitleFormat) -> std::result::Result<String, String> {
     if bytes.is_empty() {
         return Err("the subtitle file is empty".into());
     }

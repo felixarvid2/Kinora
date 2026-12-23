@@ -11,9 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use librqbit::{
-    AddTorrent, AddTorrentOptions, DhtSessionConfig, Session, SessionOptions,
-};
+use librqbit::{AddTorrent, AddTorrentOptions, DhtSessionConfig, Session, SessionOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -246,7 +244,12 @@ fn pick_file(
     if videos.is_empty() {
         return None;
     }
-    if let Some(hint) = request.filename.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(hint) = request
+        .filename
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let wanted = hint.to_lowercase();
         let base = wanted.rsplit(['/', '\\']).next().unwrap_or(&wanted);
         if let Some(found) = videos.iter().find(|(_, name, _)| {
@@ -367,9 +370,13 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     }
     let path = target.split('?').next().unwrap_or("");
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let (Some(&"t"), Some(given), Some(id), Some(idx), Some(name)) =
-        (parts.first(), parts.get(1), parts.get(2), parts.get(3), parts.get(4))
-    else {
+    let (Some(&"t"), Some(given), Some(id), Some(idx), Some(name)) = (
+        parts.first(),
+        parts.get(1),
+        parts.get(2),
+        parts.get(3),
+        parts.get(4),
+    ) else {
         return respond(&mut sock, "404 Not Found").await;
     };
     if !same_secret(given, secret) {
