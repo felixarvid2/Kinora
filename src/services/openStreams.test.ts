@@ -16,18 +16,23 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("add-on addresses", () => {
-  it("accepts loopback addresses in the forms people paste", () => {
+  it("accepts loopback and private LAN addresses in the forms people paste", () => {
     expect(normalizeAddonUrl("http://127.0.0.1:8787")).toBe("http://127.0.0.1:8787");
     expect(normalizeAddonUrl("127.0.0.1:8787/")).toBe("http://127.0.0.1:8787");
     expect(normalizeAddonUrl("http://localhost:9000/manifest.json")).toBe("http://localhost:9000");
     expect(normalizeAddonUrl("http://127.0.0.1:8787/base/")).toBe("http://127.0.0.1:8787/base");
+    expect(normalizeAddonUrl("http://192.168.1.20:8787/manifest.json")).toBe("http://192.168.1.20:8787");
+    expect(normalizeAddonUrl("10.0.2.2:8787")).toBe("http://10.0.2.2:8787");
+    expect(normalizeAddonUrl("http://172.20.5.7:8787")).toBe("http://172.20.5.7:8787");
+    expect(normalizeAddonUrl("http://media.local:8787")).toBe("http://media.local:8787");
   });
 
   it("refuses other hosts, other schemes and credentials", () => {
     expect(() => normalizeAddonUrl("")).toThrow(/Enter the add-on address/);
     expect(() => normalizeAddonUrl("https://example.com")).toThrow(/this computer/);
     expect(() => normalizeAddonUrl("https://127.0.0.1:8787")).toThrow(/http/);
-    expect(() => normalizeAddonUrl("http://example.com:8787")).toThrow(/this computer/);
+    expect(() => normalizeAddonUrl("http://example.com:8787")).toThrow(/local network/);
+    expect(() => normalizeAddonUrl("http://8.8.8.8:8787")).toThrow(/local network/);
     expect(() => normalizeAddonUrl("http://user:pw@127.0.0.1:8787")).toThrow(/user name or password/);
     expect(() => normalizeAddonUrl("http://127.0.0.1:8787/?x=1")).toThrow(/query string/);
     expect(() => normalizeAddonUrl("not a url at all")).toThrow();

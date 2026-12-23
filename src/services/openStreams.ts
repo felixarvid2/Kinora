@@ -108,9 +108,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const PRIVATE_V4 = /^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})$/;
+
+function validPrivateIpv4(host: string): boolean {
+  return PRIVATE_V4.test(host) && host.split(".").every((part) => Number(part) <= 255);
+}
+
+/** Whether the host is loopback, a private IPv4/LAN address, or a `.local` name. */
+export function isLocalAddonHost(input: string): boolean {
+  const host = input.toLowerCase().replace(/^\[|\]$/g, "");
+  return (
+    host === "127.0.0.1" ||
+    host === "localhost" ||
+    host === "::1" ||
+    host.endsWith(".local") ||
+    validPrivateIpv4(host)
+  );
+}
+
 /**
- * Validate and tidy an add-on base URL. Only http on this computer is
- * accepted; a pasted `/manifest.json` is stripped so either form works.
+ * Validate and tidy an add-on base URL. Loopback and private LAN addresses
+ * over http are accepted (so a phone can reach an add-on running on a
+ * computer); a pasted `/manifest.json` is stripped so either form works.
  */
 export function normalizeAddonUrl(input: string): string {
   let raw = input.trim();
@@ -123,14 +142,14 @@ export function normalizeAddonUrl(input: string): string {
     throw new Error(`“${input.trim()}” is not a valid address.`);
   }
   if (url.protocol !== "http:") {
-    throw new Error("The add-on must run on this computer over http:// (127.0.0.1 or localhost).");
+    throw new Error("The add-on must run on this computer or local network over http:// (loopback or a private address).");
   }
   if (url.username || url.password) {
     throw new Error("The add-on address must not contain a user name or password.");
   }
   const host = url.hostname.toLowerCase();
-  if (host !== "127.0.0.1" && host !== "localhost") {
-    throw new Error("The add-on must run on this computer: use 127.0.0.1 or localhost.");
+  if (!isLocalAddonHost(host)) {
+    throw new Error("The add-on must run on this computer or local network: use 127.0.0.1, localhost or a private LAN address.");
   }
   if (url.search || url.hash) {
     throw new Error("The add-on address must not have a query string or fragment.");
