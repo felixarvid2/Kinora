@@ -1,7 +1,7 @@
 // Plugins for the browser-only mock backend: one demo plugin, installable
 // from any folder name.
 
-import type { PluginOffer, PluginView } from "@/types/api";
+import type { PluginOffer, PluginView, StreamPluginInfo } from "@/types/api";
 
 const demo: PluginView = {
   id: "org.kinora.example.tvmaze",
@@ -18,11 +18,42 @@ const demo: PluginView = {
 };
 
 let plugins: PluginView[] = [];
+let streamPluginScript = "";
+let streamPluginPage: { status: number; url: string; contentType: string | null; body: string } = {
+  status: 404,
+  url: "",
+  contentType: null,
+  body: JSON.stringify({ error: "not in the mock" }),
+};
+
+/** Tests can seed a stream plugin in the browser preview. */
+export function setMockStreamPlugin(info: StreamPluginInfo | null, script = "") {
+  streamPlugins = info ? [info] : [];
+  streamPluginScript = script;
+}
+
+let streamPlugins: StreamPluginInfo[] = [];
 
 export function pluginCommand(command: string, a: Record<string, unknown>): unknown {
   switch (command) {
     case "list_plugins":
       return plugins;
+    case "stream_plugins":
+      return streamPlugins;
+    case "stream_plugin_script":
+      if (!streamPlugins.some((p) => p.id === a.id)) throw new Error("the plugin is not running");
+      return streamPluginScript;
+    case "stream_plugin_fetch":
+      return streamPluginPage;
+    case "stream_plugin_torrent":
+      return { url: "http://127.0.0.1:9/torrent", filename: "mock.mkv", size: 100 };
+    case "load_stream_subtitle":
+      return "(browser preview)/subtitles/mock.srt";
+    case "set_mock_stream_plugin": {
+      const info = a.info as StreamPluginInfo | null;
+      setMockStreamPlugin(info, String(a.script ?? ""));
+      return null;
+    }
     case "inspect_plugin": {
       const offer: PluginOffer = {
         path: String(a.path),

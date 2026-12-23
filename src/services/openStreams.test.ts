@@ -64,6 +64,16 @@ describe("stream parsing", () => {
     expect(generic).toMatchObject({ kind: "direct", quality: "1080p", filename: "Film.1080p.mkv", container: "mkv", sourceLabel: "cdn.example" });
   });
 
+  it("accepts magnet links and .torrent URLs as torrents, without losing them", () => {
+    const parsed = parseStreams([
+      { url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Film.mkv", "x-kinora": { kind: "torrent", filename: "Film.mkv", quality: "1080p" } },
+      { url: "https://archive.org/download/sample/sample_archive.torrent", behaviorHints: { filename: "sample.mp4" } },
+    ]);
+    expect(parsed.streams).toHaveLength(2);
+    expect(parsed.streams[0]).toMatchObject({ kind: "torrent", url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Film.mkv", filename: "Film.mkv", quality: "1080p" });
+    expect(parsed.streams[1]).toMatchObject({ kind: "torrent", url: "https://archive.org/download/sample/sample_archive.torrent", filename: "sample.mp4", sourceLabel: "BitTorrent", container: "mp4" });
+  });
+
   it("labels a direct archive.org stream as HTTPS", () => {
     const parsed = parseStreams([{ url: "https://archive.org/download/sample/sample.mp4" }]);
     expect(parsed.streams[0]).toMatchObject({ kind: "direct", sourceLabel: "HTTPS", filename: "sample.mp4", quality: "HTTPS", container: "mp4" });

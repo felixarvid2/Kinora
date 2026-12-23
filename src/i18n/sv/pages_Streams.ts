@@ -3,6 +3,7 @@ export default {
   CC0: "CC0",
   "Open licence": "Öppen licens",
   "Add-on connected at {url}": "Tillägget är anslutet på {url}",
+  "Running inside Kinora · no server needed": "Körs inuti Kinora · ingen server behövs",
   "Change add-on": "Byt tillägg",
   "The add-on is not answering": "Tillägget svarar inte",
   "Looking for the add-on at {url}…": "Letar efter tillägget på {url}…",

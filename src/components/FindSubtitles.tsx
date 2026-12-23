@@ -1,14 +1,42 @@
 // "Find subtitles": asks the installed subtitle plugins for subtitles to
 // what is playing and loads the one picked into the player.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, LoaderCircle, Search } from "lucide-react";
 import { Dialog } from "./Dialog";
 import { Button, TextInput } from "./ui";
 import { backend } from "@/services/backend";
+import { loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { toast } from "@/stores/toasts";
-import type { PluginSubtitle, SubtitleQuery } from "@/types/api";
+import type { PluginSubtitle, StreamSubtitleObject, SubtitleQuery } from "@/types/api";
 import { t } from "@/i18n";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Read the subtitle objects an Open Streams plugin found. */
+function parseStreamSubtitles(raw: unknown): StreamSubtitleObject[] {
+  if (!isRecord(raw) || !Array.isArray(raw.subtitles)) return [];
+  const out: StreamSubtitleObject[] = [];
+  for (const item of raw.subtitles) {
+    if (!isRecord(item)) continue;
+    const id = typeof item.id === "string" ? item.id : "";
+    const url = typeof item.url === "string" ? item.url : "";
+    const lang = typeof item.lang === "string" ? item.lang : "";
+    if (!id || !/^https?:\/\//i.test(url)) continue;
+    out.push({ id, url, lang, ...(typeof item.label === "string" && item.label ? { label: item.label } : {}) });
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
+function subtitleFormat(url: string): "srt" | "vtt" | "ass" {
+  const path = url.split(/[?#]/)[0]!.toLowerCase();
+  if (path.endsWith(".vtt")) return "vtt";
+  if (path.endsWith(".ass") || path.endsWith(".ssa")) return "ass";
+  return "srt";
+}
 
 export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [query, setQuery] = useState<SubtitleQuery | null>(null);
@@ -17,18 +45,57 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState<string | null>(null);
+  const [streamPlugin, setStreamPlugin] = useState<LoadedStreamPlugin | null>(null);
+  const streamUrls = useRef(new Map<string, StreamSubtitleObject>());
 
-  const search = async (q: SubtitleQuery) => {
+  const search = async (q: SubtitleQuery, plugin: LoadedStreamPlugin | null) => {
     setSearching(true);
     setError(null);
-    try {
-      setResults(await backend.searchPluginSubtitles(q));
-    } catch (e) {
-      setResults(null);
-      setError((e as Error).message);
-    } finally {
-      setSearching(false);
+    streamUrls.current.clear();
+    let streamResults: PluginSubtitle[] = [];
+    let streamOk = false;
+    let streamError: string | null = null;
+    if (plugin?.api.subtitles) {
+      try {
+        const raw = await plugin.api.subtitles({
+          type: q.season != null && q.episode != null ? "series" : "movie",
+          title: q.title,
+          ...(q.year != null ? { year: q.year } : {}),
+          ...(q.season != null && q.episode != null ? { season: q.season, episode: q.episode } : {}),
+        });
+        streamOk = true;
+        streamResults = parseStreamSubtitles(raw).map((sub) => {
+          const key = `${plugin.info.id}/${sub.id}`;
+          streamUrls.current.set(key, sub);
+          return {
+            plugin: plugin.info.id,
+            pluginName: plugin.info.name,
+            id: sub.id,
+            language: sub.lang,
+            name: sub.label ?? `${plugin.info.name} · ${sub.lang || "?"}`,
+            format: subtitleFormat(sub.url),
+            hearingImpaired: /\b(sdh|hi)\b/i.test(sub.label ?? ""),
+          };
+        });
+      } catch (e) {
+        streamError = (e as Error).message;
+      }
     }
+    let pluginResults: PluginSubtitle[] = [];
+    let pluginError: string | null = null;
+    try {
+      pluginResults = await backend.searchPluginSubtitles(q);
+    } catch (e) {
+      pluginError = (e as Error).message;
+    }
+    const merged = [...streamResults, ...pluginResults];
+    setResults(merged);
+    if (merged.length === 0) {
+      setError(streamOk ? null : (streamError ?? pluginError));
+    } else {
+      setError(null);
+    }
+    setSearching(false);
   };
 
   useEffect(() => {
@@ -36,13 +103,13 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
     setResults(null);
     setError(null);
     let live = true;
-    backend
-      .subtitleQuery()
-      .then((q) => {
+    Promise.all([backend.subtitleQuery(), loadStreamPlugin().catch(() => null)])
+      .then(([q, plugin]) => {
         if (!live) return;
         setQuery(q);
         setTitle(q.title);
-        void search(q);
+        setStreamPlugin(plugin);
+        void search(q, plugin);
       })
       .catch((e: Error) => live && setError(e.message));
     return () => {
@@ -53,7 +120,17 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
   const load = async (s: PluginSubtitle) => {
     setLoading(`${s.plugin}/${s.id}`);
     try {
-      await backend.loadPluginSubtitle(s.plugin, s.id);
+      const stream = streamUrls.current.get(`${s.plugin}/${s.id}`);
+      if (stream) {
+        await backend.loadStreamSubtitle({
+          plugin: s.plugin,
+          url: stream.url,
+          language: stream.lang,
+          name: s.name,
+        });
+      } else {
+        await backend.loadPluginSubtitle(s.plugin, s.id);
+      }
       toast.success(t("Loaded subtitles: {name}", { name: s.name }));
       onClose();
     } catch (e) {
@@ -70,7 +147,7 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
         className="mb-2 flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (query && title.trim()) void search({ ...query, title: title.trim() });
+          if (query && title.trim()) void search({ ...query, title: title.trim() }, streamPlugin);
         }}
       >
         <TextInput aria-label={t("Title")} className="flex-1" value={title} onChange={(e) => setTitle(e.target.value)} />

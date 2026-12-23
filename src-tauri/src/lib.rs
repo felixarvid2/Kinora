@@ -61,6 +61,9 @@ pub fn run() {
             app.manage(dlna::MediaServers::default());
             app.manage(remote::RemoteService::default());
             app.manage(downloads::DownloadService::default());
+            app.manage(kinora_torrent::TorrentService::new(
+                paths.root().join("cache").join("torrents"),
+            ));
             app.manage(playback::PlaybackService::new());
             app.manage(video_area::VideoArea::default());
             app.manage(library::LibraryService::default());

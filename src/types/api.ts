@@ -687,7 +687,42 @@ export interface PluginManifest {
   permissions: { network: string[] };
 }
 
-export type PluginKind = "metadata-provider" | "subtitle-provider" | "item-actions";
+export type PluginKind = "metadata-provider" | "subtitle-provider" | "item-actions" | "stream-provider";
+
+/** A running stream-provider plugin. */
+export interface StreamPluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+}
+
+export interface StreamPluginPage {
+  status: number;
+  url: string;
+  contentType: string | null;
+  body: string;
+}
+
+export interface StreamTorrentRequest {
+  source: string;
+  filename?: string;
+  season?: number;
+  episode?: number;
+}
+
+export interface StreamTorrentStream {
+  url: string;
+  filename: string;
+  size: number;
+}
+
+export interface StreamSubtitleObject {
+  id: string;
+  url: string;
+  lang: string;
+  label?: string;
+}
 
 /** What is playing, as a subtitle plugin search. */
 export interface SubtitleQuery {

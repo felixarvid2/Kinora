@@ -59,6 +59,8 @@ use subtitle_world::exports::kinora::plugin::subtitles::{
 const MAX_CANDIDATES: usize = 50;
 const MAX_SUBTITLES: usize = 100;
 const MAX_ACTIONS: usize = 10;
+const MAX_FETCH_BYTES: usize = 4 << 20;
+const MAX_REDIRECTS: usize = 5;
 /// The largest subtitle file Kinora accepts from a plugin.
 pub const MAX_SUBTITLE_BYTES: usize = 4 << 20;
 /// The largest component Kinora compiles.
@@ -231,6 +233,16 @@ pub enum ActionOutcome {
     OpenUrl(String),
 }
 
+/// A page fetched for a stream plugin.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchedPage {
+    pub status: u16,
+    pub url: String,
+    pub content_type: Option<String>,
+    pub body: String,
+}
+
 /// Compiles plugins. One per process is enough; it is cheap to clone.
 #[derive(Clone)]
 pub struct PluginHost {
@@ -296,8 +308,15 @@ impl PluginHost {
         }
         let path: PathBuf = dir.join(&manifest.component);
         let bytes = read_file(&path, MAX_COMPONENT_BYTES).map_err(PluginError::Load)?;
-        let component = Component::new(&self.engine, &bytes)
-            .map_err(|e| PluginError::Load(format!("{e:#}")))?;
+        let (component, script) = if manifest.kind == PluginKind::StreamProvider {
+            let script = String::from_utf8(bytes)
+                .map_err(|_| PluginError::Load("the stream plugin script is not UTF-8".into()))?;
+            (None, Some(script))
+        } else {
+            let component = Component::new(&self.engine, &bytes)
+                .map_err(|e| PluginError::Load(format!("{e:#}")))?;
+            (Some(component), None)
+        };
         let plugin = LoadedPlugin {
             host: self.clone(),
             hosts: granted
@@ -308,10 +327,13 @@ impl PluginHost {
                 .collect(),
             manifest,
             component,
+            script,
         };
         // Fail now, not at the first search, when it targets another world
         // or imports what Kinora does not offer.
-        plugin.instantiate()?;
+        if plugin.component.is_some() {
+            plugin.instantiate()?;
+        }
         Ok(plugin)
     }
 }
@@ -320,7 +342,8 @@ impl PluginHost {
 pub struct LoadedPlugin {
     host: PluginHost,
     manifest: Manifest,
-    component: Component,
+    component: Option<Component>,
+    script: Option<String>,
     hosts: Vec<String>,
 }
 
@@ -375,19 +398,34 @@ impl LoadedPlugin {
 
     /// Instantiate the component for the world its manifest names; fails
     /// when it targets another world or imports what Kinora does not offer.
+    /// The JavaScript source of a stream-provider plugin.
+    pub fn script(&self) -> Option<&str> {
+        self.script.as_deref()
+    }
+
+    fn wasm(&self) -> Result<&Component> {
+        self.component
+            .as_ref()
+            .ok_or_else(|| PluginError::Plugin("this plugin has no WebAssembly component".into()))
+    }
+
     fn instantiate(&self) -> Result<()> {
         let mut store = self.store()?;
+        let component = self.wasm()?;
         let linked = match self.manifest.kind {
             PluginKind::MetadataProvider => {
-                MetadataProvider::instantiate(&mut store, &self.component, &self.host.linker)
-                    .map(drop)
+                MetadataProvider::instantiate(&mut store, component, &self.host.linker).map(drop)
             }
             PluginKind::SubtitleProvider => {
-                SubtitleProvider::instantiate(&mut store, &self.component, &self.host.linker)
-                    .map(drop)
+                SubtitleProvider::instantiate(&mut store, component, &self.host.linker).map(drop)
             }
             PluginKind::ItemActions => {
-                ItemActions::instantiate(&mut store, &self.component, &self.host.linker).map(drop)
+                ItemActions::instantiate(&mut store, component, &self.host.linker).map(drop)
+            }
+            PluginKind::StreamProvider => {
+                return Err(PluginError::Plugin(
+                    "stream plugins have no WebAssembly component".into(),
+                ));
             }
         };
         linked.map_err(|e| call_error(&e))
@@ -398,9 +436,8 @@ impl LoadedPlugin {
             return Err(PluginError::Plugin("this is not a metadata plugin".into()));
         }
         let mut store = self.store()?;
-        let bindings =
-            MetadataProvider::instantiate(&mut store, &self.component, &self.host.linker)
-                .map_err(|e| call_error(&e))?;
+        let bindings = MetadataProvider::instantiate(&mut store, self.wasm()?, &self.host.linker)
+            .map_err(|e| call_error(&e))?;
         Ok((store, bindings))
     }
 
@@ -409,9 +446,8 @@ impl LoadedPlugin {
             return Err(PluginError::Plugin("this is not a subtitle plugin".into()));
         }
         let mut store = self.store()?;
-        let bindings =
-            SubtitleProvider::instantiate(&mut store, &self.component, &self.host.linker)
-                .map_err(|e| call_error(&e))?;
+        let bindings = SubtitleProvider::instantiate(&mut store, self.wasm()?, &self.host.linker)
+            .map_err(|e| call_error(&e))?;
         Ok((store, bindings))
     }
 
@@ -422,7 +458,7 @@ impl LoadedPlugin {
             ));
         }
         let mut store = self.store()?;
-        let bindings = ItemActions::instantiate(&mut store, &self.component, &self.host.linker)
+        let bindings = ItemActions::instantiate(&mut store, self.wasm()?, &self.host.linker)
             .map_err(|e| call_error(&e))?;
         Ok((store, bindings))
     }
@@ -562,6 +598,85 @@ impl LoadedPlugin {
             .collect())
     }
 
+    /// Fetch a page for a stream plugin: follows up to five redirects,
+    /// checks the grant for every hop, allows a small set of request headers
+    /// and returns at most [`MAX_FETCH_BYTES`] of text.
+    pub async fn fetch_page(&self, url: &str, headers: &[(String, String)]) -> Result<FetchedPage> {
+        let mut current =
+            url::Url::parse(url).map_err(|e| PluginError::Permission(format!("not a URL: {e}")))?;
+        let allowed = [
+            "accept",
+            "accept-language",
+            "user-agent",
+            "cookie",
+            "referer",
+            "origin",
+        ];
+        let mut clean_headers: Vec<(String, String)> = Vec::new();
+        for (name, value) in headers {
+            let lower = name.trim().to_ascii_lowercase();
+            if !allowed.contains(&lower.as_str()) {
+                continue;
+            }
+            if value.len() > 2048 || value.chars().any(|c| c == '\r' || c == '\n' || c == '\0') {
+                return Err(PluginError::Permission(format!(
+                    "invalid value for the {lower} header"
+                )));
+            }
+            clean_headers.push((lower, value.clone()));
+        }
+        for _ in 0..=MAX_REDIRECTS {
+            granted(&self.hosts, &current).map_err(PluginError::Permission)?;
+            let mut req = self.host.client.get(current.clone());
+            for (name, value) in &clean_headers {
+                req = req.header(name.as_str(), value.as_str());
+            }
+            let mut response = req
+                .send()
+                .await
+                .map_err(|e| PluginError::Plugin(format!("request failed: {e}")))?;
+            let status = response.status().as_u16();
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                let Some(location) = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                else {
+                    return Err(PluginError::Plugin("redirect without a location".into()));
+                };
+                current = current.join(location).map_err(|e| {
+                    PluginError::Permission(format!("invalid redirect address: {e}"))
+                })?;
+                continue;
+            }
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| clip(s, 200));
+            let mut body = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| PluginError::Plugin(format!("reading the page failed: {e}")))?
+            {
+                if body.len() + chunk.len() > MAX_FETCH_BYTES {
+                    return Err(PluginError::Plugin(format!(
+                        "the page is larger than {MAX_FETCH_BYTES} bytes"
+                    )));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            return Ok(FetchedPage {
+                status,
+                url: current.to_string(),
+                content_type,
+                body: String::from_utf8_lossy(&body).into_owned(),
+            });
+        }
+        Err(PluginError::Plugin("too many redirects".into()))
+    }
+
     /// True when `url` is an http(s) URL on a host granted to this plugin.
     /// Kinora fetches nothing a plugin names (an image) unless this holds,
     /// so a plugin cannot reach other hosts through Kinora.
@@ -670,10 +785,7 @@ fn tidy_subtitle(s: WitSubtitle) -> Option<SubtitleResult> {
 
 /// Check a subtitle file's size and that it looks like `format`; return
 /// it as UTF-8 text without a byte-order mark.
-pub(crate) fn check_subtitle(
-    bytes: &[u8],
-    format: SubtitleFormat,
-) -> std::result::Result<String, String> {
+pub fn check_subtitle(bytes: &[u8], format: SubtitleFormat) -> std::result::Result<String, String> {
     if bytes.is_empty() {
         return Err("the subtitle file is empty".into());
     }
@@ -861,7 +973,7 @@ fn granted(hosts: &[String], url: &url::Url) -> std::result::Result<(), String> 
         Some(port) => format!("{host}:{port}"),
         None => host.to_string(),
     };
-    if hosts.contains(&key) {
+    if hosts.iter().any(|h| h == "*") || hosts.contains(&key) {
         Ok(())
     } else {
         Err(format!("{key} was not granted to this plugin"))

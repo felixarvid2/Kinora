@@ -1,0 +1,16 @@
+[package]
+name = "kinora-torrent"
+description = "BitTorrent streaming for Kinora plugins using librqbit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+getrandom = "0.3"
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time"] }
+tracing.workspace = true

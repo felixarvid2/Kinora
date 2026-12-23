@@ -1,0 +1,453 @@
+//! BitTorrent streaming for stream plugins.
+//!
+//! A plugin returns a magnet link or a `.torrent` URL. This starts a librqbit
+//! session in the app, picks the requested video file and serves it through a
+//! small loopback HTTP server with range requests, so mpv can play it like any
+//! other URL. Nothing runs outside Kinora.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use librqbit::{AddTorrent, AddTorrentOptions, DhtSessionConfig, Session, SessionOptions};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const ADD_TIMEOUT: Duration = Duration::from_secs(45);
+const MAX_HEAD: usize = 16 * 1024;
+const CHUNK: usize = 128 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum TorrentError {
+    #[error("enter a magnet link or a .torrent address")]
+    Invalid,
+    #[error("the torrent could not be added: {0}")]
+    Add(String),
+    #[error("the torrent has no playable video file")]
+    NoVideo,
+    #[error("the torrent stream failed: {0}")]
+    Stream(String),
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentRequest {
+    /// A `magnet:` URI, a 40-character info hash, or an HTTP(S) `.torrent` URL.
+    pub source: String,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub season: Option<u32>,
+    #[serde(default)]
+    pub episode: Option<u32>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentStream {
+    pub url: String,
+    pub filename: String,
+    pub size: u64,
+}
+
+struct Entry {
+    torrent: Arc<librqbit::ManagedTorrent>,
+    file_index: usize,
+    filename: String,
+    size: u64,
+}
+
+type Entries = Arc<Mutex<HashMap<u64, Entry>>>;
+
+struct Inner {
+    session: Arc<Session>,
+    entries: Entries,
+    addr: SocketAddr,
+    secret: String,
+    next_id: std::sync::atomic::AtomicU64,
+}
+
+pub struct TorrentService {
+    cache_dir: PathBuf,
+    inner: tokio::sync::Mutex<Option<Arc<Inner>>>,
+}
+
+impl TorrentService {
+    pub fn new(cache_dir: PathBuf) -> Self {
+        Self {
+            cache_dir,
+            inner: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    async fn inner(&self) -> Result<Arc<Inner>, TorrentError> {
+        let mut guard = self.inner.lock().await;
+        if let Some(inner) = guard.as_ref() {
+            return Ok(Arc::clone(inner));
+        }
+        tokio::fs::create_dir_all(&self.cache_dir)
+            .await
+            .map_err(|e| TorrentError::Stream(format!("cache folder: {e}")))?;
+        let opts = SessionOptions {
+            dht: Some(DhtSessionConfig {
+                persistence: None,
+                ..Default::default()
+            }),
+            persistence: None,
+            ..Default::default()
+        };
+        let session = Session::new_with_opts(self.cache_dir.clone(), opts)
+            .await
+            .map_err(|e| TorrentError::Stream(e.to_string()))?;
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .map_err(|e| TorrentError::Stream(format!("stream server: {e}")))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|e| TorrentError::Stream(e.to_string()))?;
+        let secret = random_hex(16);
+        let entries: Entries = Arc::new(Mutex::new(HashMap::new()));
+        let server_secret = secret.clone();
+        let server_entries = Arc::clone(&entries);
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, peer)) = listener.accept().await else {
+                    continue;
+                };
+                if !peer.ip().is_loopback() {
+                    continue;
+                }
+                let secret = server_secret.clone();
+                let entries = Arc::clone(&server_entries);
+                tokio::spawn(async move {
+                    if let Err(e) = serve(sock, &secret, &entries).await {
+                        tracing::debug!(error = %e, "torrent stream request ended");
+                    }
+                });
+            }
+        });
+        let inner = Arc::new(Inner {
+            session,
+            entries,
+            addr,
+            secret,
+            next_id: std::sync::atomic::AtomicU64::new(1),
+        });
+        *guard = Some(Arc::clone(&inner));
+        Ok(inner)
+    }
+
+    /// Open one torrent and return a loopback URL mpv can play.
+    pub async fn open(&self, request: &TorrentRequest) -> Result<TorrentStream, TorrentError> {
+        let source = request.source.trim();
+        let bare_hash = source.len() == 40 && source.bytes().all(|b| b.is_ascii_hexdigit());
+        let valid = source.starts_with("magnet:")
+            || source.starts_with("http://")
+            || source.starts_with("https://")
+            || bare_hash;
+        if !valid {
+            return Err(TorrentError::Invalid);
+        }
+        let source = if bare_hash {
+            format!("magnet:?xt=urn:btih:{source}")
+        } else {
+            source.to_string()
+        };
+        let inner = self.inner().await?;
+        let response = tokio::time::timeout(
+            ADD_TIMEOUT,
+            inner.session.add_torrent(
+                AddTorrent::from_url(source),
+                Some(AddTorrentOptions::default()),
+            ),
+        )
+        .await
+        .map_err(|_| TorrentError::Add("timed out waiting for metadata".into()))?
+        .map_err(|e| TorrentError::Add(e.to_string()))?;
+        let torrent = response
+            .into_handle()
+            .ok_or_else(|| TorrentError::Add("the torrent returned no handle".into()))?;
+        let files: Vec<(usize, String, u64)> = torrent
+            .with_metadata(|meta| {
+                meta.file_infos
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| (i, f.relative_filename.to_string_lossy().into_owned(), f.len))
+                    .collect()
+            })
+            .map_err(|e| TorrentError::Add(e.to_string()))?;
+        let picked = pick_file(&files, request).ok_or(TorrentError::NoVideo)?;
+        let entry_id = inner
+            .next_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let filename = picked.1;
+        let size = picked.2;
+        inner
+            .entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                entry_id,
+                Entry {
+                    torrent,
+                    file_index: picked.0,
+                    filename: filename.clone(),
+                    size,
+                },
+            );
+        let url = format!(
+            "http://{}/t/{}/{}/{}/{}",
+            inner.addr,
+            inner.secret,
+            entry_id,
+            picked.0,
+            percent_encode(&filename)
+        );
+        Ok(TorrentStream {
+            url,
+            filename,
+            size,
+        })
+    }
+}
+
+fn valid_extension(name: &str) -> bool {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "mp4" | "m4v" | "webm" | "mkv" | "mov" | "ogv" | "avi" | "mpg" | "mpeg" | "ts"
+    )
+}
+
+fn video_files(files: &[(usize, String, u64)]) -> Vec<(usize, String, u64)> {
+    files
+        .iter()
+        .filter(|(_, name, len)| {
+            let lower = name.to_lowercase().replace('\\', "/");
+            *len >= 50_000
+                && valid_extension(&lower)
+                && !lower.starts_with('.')
+                && !lower.contains("/sample/")
+                && !lower.contains("sample.")
+        })
+        .cloned()
+        .collect()
+}
+
+fn pick_file(
+    files: &[(usize, String, u64)],
+    request: &TorrentRequest,
+) -> Option<(usize, String, u64)> {
+    let videos = video_files(files);
+    if videos.is_empty() {
+        return None;
+    }
+    if let Some(hint) = request
+        .filename
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let wanted = hint.to_lowercase();
+        let base = wanted.rsplit(['/', '\\']).next().unwrap_or(&wanted);
+        if let Some(found) = videos.iter().find(|(_, name, _)| {
+            let n = name.to_lowercase();
+            n == wanted || n.ends_with(&format!("/{base}")) || n == base
+        }) {
+            return Some(found.clone());
+        }
+    }
+    if let (Some(season), Some(episode)) = (request.season, request.episode) {
+        let s = format!("s{season:02}");
+        let e = format!("e{episode:02}");
+        if let Some(found) = videos.iter().find(|(_, name, _)| {
+            let n = name.to_lowercase();
+            n.contains(&format!("{s}{e}"))
+                || n.contains(&format!("{season}x{episode:02}"))
+                || n.contains(&format!("{season}.{episode}"))
+                || n.contains(&format!("{season}-{episode}"))
+        }) {
+            return Some(found.clone());
+        }
+    }
+    videos.into_iter().max_by_key(|(_, _, len)| *len)
+}
+
+fn random_hex(n: usize) -> String {
+    let mut buf = vec![0u8; n];
+    getrandom::fill(&mut buf).expect("the operating system's random generator works");
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+fn percent_encode(segment: &str) -> String {
+    let mut out = String::new();
+    for b in segment.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn content_type(path: &str) -> &'static str {
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "mkv" | "mk3d" => "video/x-matroska",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "mov" => "video/quicktime",
+        "ts" | "m2ts" => "video/mp2t",
+        _ => "application/octet-stream",
+    }
+}
+
+fn parse_range(header: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
+        return Ok(None);
+    };
+    let first = spec.split(',').next().unwrap_or("").trim();
+    let (a, b) = first.split_once('-').ok_or(())?;
+    let range = match (a.trim(), b.trim()) {
+        ("", "") => return Err(()),
+        ("", n) => {
+            let n: u64 = n.parse().map_err(|_| ())?;
+            if n == 0 {
+                return Err(());
+            }
+            (size.saturating_sub(n), size.saturating_sub(1))
+        }
+        (s, "") => (s.parse().map_err(|_| ())?, size.saturating_sub(1)),
+        (s, e) => {
+            let s: u64 = s.parse().map_err(|_| ())?;
+            let e: u64 = e.parse().map_err(|_| ())?;
+            (s, e.min(size.saturating_sub(1)))
+        }
+    };
+    if size == 0 || range.0 >= size || range.0 > range.1 {
+        return Err(());
+    }
+    Ok(Some(range))
+}
+
+async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io::Result<()> {
+    let mut head = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = sock.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        head.extend_from_slice(&buf[..n]);
+        if head.len() > MAX_HEAD {
+            return respond(&mut sock, "431 Request Header Fields Too Large").await;
+        }
+    }
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let mut lines = text.split("\r\n");
+    let mut request = lines.next().unwrap_or("").split(' ');
+    let method = request.next().unwrap_or("").to_string();
+    let target = request.next().unwrap_or("").to_string();
+    let range_header = lines
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("range"))
+        .map(|(_, v)| v.trim().to_string());
+    if method != "GET" && method != "HEAD" {
+        return respond(&mut sock, "405 Method Not Allowed").await;
+    }
+    let path = target.split('?').next().unwrap_or("");
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let (Some(&"t"), Some(given), Some(id), Some(idx), Some(name)) = (
+        parts.first(),
+        parts.get(1),
+        parts.get(2),
+        parts.get(3),
+        parts.get(4),
+    ) else {
+        return respond(&mut sock, "404 Not Found").await;
+    };
+    if !same_secret(given, secret) {
+        return respond(&mut sock, "404 Not Found").await;
+    }
+    let (Ok(id), Ok(index)) = (id.parse::<u64>(), idx.parse::<usize>()) else {
+        return respond(&mut sock, "404 Not Found").await;
+    };
+    let entry = entries
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .map(|e| (e.torrent.clone(), e.file_index, e.filename.clone(), e.size));
+    let Some((torrent, file_index, filename, size)) = entry else {
+        return respond(&mut sock, "404 Not Found").await;
+    };
+    if file_index != index {
+        return respond(&mut sock, "404 Not Found").await;
+    }
+    let (status, start, end) = match parse_range(range_header.as_deref(), size) {
+        Ok(Some((s, e))) => ("206 Partial Content", s, e),
+        Ok(None) => ("200 OK", 0, size.saturating_sub(1)),
+        Err(()) => {
+            sock.write_all(
+                format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let length = if size == 0 { 0 } else { end - start + 1 };
+    let mut headers = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nContent-Disposition: inline; filename*=UTF-8''{}\r\nConnection: close\r\n",
+        content_type(&filename),
+        percent_encode(&filename)
+    );
+    if status.starts_with("206") {
+        headers.push_str(&format!("Content-Range: bytes {start}-{end}/{size}\r\n"));
+    }
+    headers.push_str("\r\n");
+    sock.write_all(headers.as_bytes()).await?;
+    if method == "HEAD" || length == 0 || name.is_empty() {
+        return Ok(());
+    }
+    let mut stream = torrent
+        .stream(file_index)
+        .await
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    if start > 0 {
+        stream.seek(std::io::SeekFrom::Start(start)).await?;
+    }
+    let mut remaining = length;
+    let mut buf = vec![0u8; CHUNK];
+    while remaining > 0 {
+        let want = (remaining as usize).min(buf.len());
+        let n = stream.read(&mut buf[..want]).await?;
+        if n == 0 {
+            break;
+        }
+        sock.write_all(&buf[..n]).await?;
+        remaining -= n as u64;
+    }
+    Ok(())
+}
+
+async fn respond(sock: &mut TcpStream, status: &str) -> std::io::Result<()> {
+    sock.write_all(
+        format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .await
+}

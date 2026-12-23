@@ -29,6 +29,8 @@ pub enum PluginKind {
     SubtitleProvider,
     /// Offers actions in an item page's menu (`item-actions` world).
     ItemActions,
+    /// Provides catalogs, metadata, streams and subtitles to Kinora's Streams page.
+    StreamProvider,
 }
 
 /// Permissions a plugin asks for. Anything not listed is not available.
@@ -163,13 +165,17 @@ impl Manifest {
             ));
         }
         let c = &self.component;
-        if !c.ends_with(".wasm")
+        let expected = match self.kind {
+            PluginKind::StreamProvider => ".js",
+            _ => ".wasm",
+        };
+        if !c.ends_with(expected)
             || c.starts_with('.')
             || c.contains(['/', '\\', ':'])
             || c.chars().any(char::is_control)
         {
             return bad(format!(
-                "component {c:?} must be a .wasm file name beside the manifest"
+                "component {c:?} must be a {expected} file name beside the manifest"
             ));
         }
         if self.permissions.network.len() > MAX_NETWORK_HOSTS {
@@ -212,9 +218,12 @@ pub fn valid_id(id: &str) -> bool {
 /// `host` or `host:port`: a lowercase DNS name or an IPv4 address, no
 /// scheme, path, user or wildcard.
 pub(crate) fn check_host(entry: &str) -> Result<()> {
+    if entry == "*" {
+        return Ok(());
+    }
     let bad = || {
         Err(PluginError::Manifest(format!(
-            "network host {entry:?} must be a lowercase host name, optionally with :port (no scheme, path or wildcard)"
+            "network host {entry:?} must be a lowercase host name, optionally with :port, or *"
         )))
     };
     let (host, port) = match entry.rsplit_once(':') {
@@ -290,6 +299,27 @@ network = ["api.example.org", "127.0.0.1:8080"]
             assert!(Manifest::parse(&text).is_err(), "accepted {to}");
         }
         assert!("files:/".parse::<Permission>().is_err());
-        assert!("network:*".parse::<Permission>().is_err());
+        assert_eq!(
+            "network:*".parse::<Permission>().unwrap().to_string(),
+            "network:*"
+        );
+    }
+
+    #[test]
+    fn stream_plugins_are_javascript_and_may_ask_for_any_host() {
+        let text = GOOD
+            .replace("metadata-provider", "stream-provider")
+            .replace("plugin.wasm", "plugin.js")
+            .replace(
+                "network = [\"api.example.org\", \"127.0.0.1:8080\"]",
+                "network = [\"*\"]",
+            );
+        let m = Manifest::parse(&text).unwrap();
+        assert_eq!(m.kind, PluginKind::StreamProvider);
+        assert_eq!(m.requested().len(), 1);
+        assert_eq!(m.requested()[0].to_string(), "network:*");
+        // A stream plugin needs a script, and a WASM plugin needs a component.
+        assert!(Manifest::parse(&text.replace("plugin.js", "plugin.wasm")).is_err());
+        assert!(Manifest::parse(&GOOD.replace("plugin.wasm", "plugin.js")).is_err());
     }
 }
