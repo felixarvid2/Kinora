@@ -250,7 +250,7 @@ function AddonConnection({
           )}
         </div>
       </form>
-      <p className="mt-2 text-xs text-faint">{t("Only add-ons on this computer are accepted (127.0.0.1 or localhost).")}</p>
+      <p className="mt-2 text-xs text-faint">{t("Loopback and private local-network add-ons are accepted (127.0.0.1, localhost, 10.x, 172.16–31.x, 192.168.x or *.local).")}</p>
     </Card>
   );
 }

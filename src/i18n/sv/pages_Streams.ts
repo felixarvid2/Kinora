@@ -13,7 +13,8 @@ export default {
   "Connecting…": "Ansluter…",
   Connect: "Anslut",
   Retry: "Försök igen",
-  "Only add-ons on this computer are accepted (127.0.0.1 or localhost).": "Bara tillägg på den här datorn godtas (127.0.0.1 eller localhost).",
+  "Loopback and private local-network add-ons are accepted (127.0.0.1, localhost, 10.x, 172.16–31.x, 192.168.x or *.local).":
+    "Tillägg på samma enhet eller i det lokala nätverket godtas (127.0.0.1, localhost, 10.x, 172.16–31.x, 192.168.x eller *.local).",
   "Public-domain and openly licensed films and series from the Internet Archive, streamed over BitTorrent or HTTPS.":
     "Filmer och serier i public domain och med öppna licenser från Internet Archive, strömmade över BitTorrent eller HTTPS.",
   "Not available for this title": "Finns inte för den här titeln",
