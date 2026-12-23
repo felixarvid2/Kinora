@@ -122,6 +122,12 @@ through Kinora's built-in BitTorrent client (`librqbit`), which serves the
 chosen video file over loopback with HTTP range requests. Direct HTTPS
 streams play as they are.
 
+The page loads the script from `kinora-plugin://localhost/<id>` (on Windows and
+Android `http://kinora-plugin.localhost/<id>`), which the app answers only for a
+stream plugin that is running. The content security policy lets scripts in from
+there and from the app itself, and still refuses `eval` and `new Function`, also
+in a plugin's own code.
+
 Stream scripts are **not sandboxed**. They run in Kinora's page, so a script
 can call the same commands as Kinora's own interface, also those that read
 files, and share its web storage. The host list is checked for every request

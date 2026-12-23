@@ -56,6 +56,11 @@ export function setMockStreamPlugin(info: StreamPluginInfo | null, script = "") 
   streamPluginScript = script;
 }
 
+/** The script as the function the app would serve it as. */
+export function mockPluginFactory(script: string) {
+  return new Function("host", `${script}\nreturn KinoraOpenStreamsPlugin;`) as (host: unknown) => unknown;
+}
+
 let streamPlugins: StreamPluginInfo[] = [];
 
 export function pluginCommand(command: string, a: Record<string, unknown>): unknown {

@@ -45,15 +45,6 @@ pub async fn install_bundled_plugin(
     plugins.install_bundled(&state).await
 }
 
-/// The JavaScript source of a stream-provider plugin.
-#[tauri::command]
-pub fn stream_plugin_script(
-    plugins: State<'_, Arc<PluginService>>,
-    id: String,
-) -> CommandResult<String> {
-    plugins.stream_script(&id)
-}
-
 /// Fetch a page for a stream-provider plugin, under its granted hosts.
 #[tauri::command]
 pub async fn stream_plugin_fetch(

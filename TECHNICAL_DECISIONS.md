@@ -1090,6 +1090,15 @@ where GitHub is not reached. The copy is taken with
 `scripts/update-open-streams.sh`; the page offers it as an update when it is
 newer than the one installed, and never replaces a newer one with it.
 
+**The script comes from the app, not from a string.** The page used to run it
+with `new Function`, which `'unsafe-eval'` in `default-src` was meant to allow.
+Tauri adds a `script-src` with the hashes of the page's own scripts, and that one
+counts instead, so no built app ran a stream plugin; only the development server,
+which sends no policy, did. `'unsafe-eval'` in `script-src` would have let any
+string in the page become code. The app serves the scripts of running stream
+plugins at `kinora-plugin:` instead, and the policy names that. `e2e/csp.mjs` and
+the Android test run Open Streams under the real policy.
+
 **Torrents after a restart.** librqbit treats files that are already there as an
 error unless it may overwrite them. It checks what they hold first, so a film
 begun before a restart goes on from what was downloaded.

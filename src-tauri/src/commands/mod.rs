@@ -110,7 +110,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         plugins::stream_plugins,
         plugins::bundled_plugin,
         plugins::install_bundled_plugin,
-        plugins::stream_plugin_script,
         plugins::stream_plugin_fetch,
         plugins::stream_plugin_torrent,
         plugins::load_stream_subtitle,

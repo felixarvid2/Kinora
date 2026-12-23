@@ -17,6 +17,7 @@ use kinora_plugins::{
     SubtitleQuery, SubtitleResult, valid_id,
 };
 use serde::Serialize;
+use tauri::http::{HeaderValue, Response, StatusCode, header};
 
 use crate::{AppState, CommandError, CommandResult};
 
@@ -490,12 +491,40 @@ impl PluginService {
         Ok(plugin)
     }
 
-    pub fn stream_script(&self, id: &str) -> CommandResult<String> {
+    /// A stream plugin's script as the page loads it: it leaves a function in
+    /// `__kinoraStreamPlugins` that runs the script with its `host`.
+    fn stream_script(&self, id: &str) -> CommandResult<String> {
         let plugin = self.stream_plugin(id)?;
-        plugin
+        let script = plugin
             .script()
-            .map(str::to_owned)
-            .ok_or_else(|| CommandError::Invalid("the stream plugin has no script".into()))
+            .ok_or_else(|| CommandError::Invalid("the stream plugin has no script".into()))?;
+        let id = serde_json::Value::from(id);
+        Ok(format!(
+            "(window.__kinoraStreamPlugins ??= {{}})[{id}] = function (host) {{\n{script}\nreturn KinoraOpenStreamsPlugin;\n}};\n"
+        ))
+    }
+
+    /// Answer the page's request for `kinora-plugin://localhost/<id>`. The
+    /// content security policy forbids evaluating strings as code, so the page
+    /// loads a stream plugin's script from here: only one that is running.
+    pub fn serve_script(&self, path: &str) -> Response<Vec<u8>> {
+        let (status, body) = match self.stream_script(path.trim_start_matches('/')) {
+            Ok(script) => (StatusCode::OK, script),
+            Err(e) => {
+                tracing::warn!(error = %e, "no script for the page");
+                (StatusCode::NOT_FOUND, String::new())
+            }
+        };
+        let mut response = Response::new(body.into_bytes());
+        *response.status_mut() = status;
+        let headers = response.headers_mut();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/javascript; charset=utf-8"),
+        );
+        // A plugin installed again may have another script.
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
     }
 
     pub async fn stream_fetch(
@@ -957,7 +986,19 @@ mod tests {
         let view = service.install_bundled(&state).await.unwrap();
         assert_eq!((view.status, &view.granted), ("running", &view.requested));
         assert_eq!(service.stream_plugins().len(), 1);
-        assert_eq!(service.stream_script(&id).unwrap(), BUNDLED_SCRIPT);
+        let served = service.serve_script(&format!("/{id}"));
+        assert_eq!(served.status(), StatusCode::OK);
+        assert_eq!(
+            served.headers()[header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        let body = std::str::from_utf8(served.body()).unwrap();
+        assert!(body.contains(BUNDLED_SCRIPT));
+        assert!(body.contains(&format!("[\"{id}\"] = function (host)")));
+        assert_eq!(
+            service.serve_script("/org.example.other").status(),
+            StatusCode::NOT_FOUND
+        );
         let folders: Vec<_> = std::fs::read_dir(state.paths.plugins())
             .unwrap()
             .map(|e| e.unwrap().file_name())

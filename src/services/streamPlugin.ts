@@ -61,7 +61,6 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
   const plugins = await backend.streamPlugins();
   const info = plugins[0];
   if (!info) return null;
-  const script = await backend.streamPluginScript(info.id);
   const key = `kinora.streamPlugin.${info.id}.`;
   const storage = {
     getItem(name: string): string | null {
@@ -93,8 +92,8 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
   };
   let bundle: Bundle;
   try {
-    const factory = new Function("host", `${script}\nreturn KinoraOpenStreamsPlugin;`) as (host: unknown) => Bundle;
-    bundle = factory(host);
+    const factory = await backend.streamPluginFactory(info.id, info.version);
+    bundle = factory(host) as Bundle;
   } catch (e) {
     throw new Error(`The ${info.name} plugin script could not be loaded: ${errorMessage(e)}`);
   }
