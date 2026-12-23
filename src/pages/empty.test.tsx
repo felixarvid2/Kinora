@@ -1,7 +1,7 @@
 // A page with nothing to show says so and says what to do, in both languages.
 
 import { screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLanguage, t } from "@/i18n";
 import { answerWith, mockCall } from "@/services/mock";
 import { matches, patterns, renderApp, resetStores, seed } from "@/test/app";
@@ -121,12 +121,37 @@ const CASES: Case[] = [
     text: "No title on this server matches. Try another word.",
   },
   { path: "/downloads", title: "No downloads yet", text: "Open a film or episode on one of your Kinora servers (Network → Kinora servers) and choose Download to keep a copy on this computer. Copies play without the server; where you stop is sent to the server when it can be reached." },
+  {
+    path: "/streams",
+    given: async () => {
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/manifest.json")) {
+          return json({
+            id: "org.kinora.open-streams",
+            name: "Open Streams",
+            version: "0.1.0",
+            types: ["movie"],
+            resources: ["catalog"],
+            catalogs: [{ type: "movie", id: "open-streams", name: "Open Streams" }],
+          });
+        }
+        return json({ metas: [] });
+      }));
+    },
+    title: "No films in the catalog",
+    text: "The add-on's catalog is empty right now.",
+  },
   { path: "/plugins", title: "No plugins installed", text: "You see what it asks for before anything is installed." },
   { path: "/settings/libraries", title: "No libraries yet", text: "Add a library and choose the folders it should contain." },
 ];
 
 beforeEach(resetStores);
-afterEach(() => setLanguage("en"));
+afterEach(() => {
+  setLanguage("en");
+  vi.unstubAllGlobals();
+});
 
 describe("a page with nothing to show", () => {
   it("is tested for every address the app has", () => {

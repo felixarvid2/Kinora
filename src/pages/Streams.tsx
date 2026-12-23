@@ -1,0 +1,1392 @@
+// Streams: browse the Open Streams add-on's catalogs of public-domain and
+// openly licensed films and series from the Internet Archive, pick an episode
+// and a quality, and play over BitTorrent (through the add-on's range server)
+// or HTTPS.
+
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
+import clsx from "clsx";
+import {
+  ArrowLeft,
+  Check,
+  Clock,
+  ExternalLink,
+  Film,
+  Flame,
+  Link2,
+  LoaderCircle,
+  Pencil,
+  Play,
+  Plug,
+  Plus,
+  Popcorn,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Tv,
+  TriangleAlert,
+  Wifi,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { Button, Card, EmptyState, ErrorState, PageHeader, TextInput } from "@/components/ui";
+import { backend } from "@/services/backend";
+import {
+  ADDON_URL_KEY,
+  DEFAULT_ADDON_URL,
+  fetchAddonCatalog,
+  fetchAddonManifest,
+  fetchAddonMeta,
+  fetchAddonStreams,
+  fetchCustomSources,
+  normalizeAddonUrl,
+  pickCatalog,
+  previewCustomSource,
+  deleteCustomSource,
+  saveCustomSource,
+  type AddonManifest,
+  type AddonMeta,
+  type AddonStream,
+  type CatalogMeta,
+  type CustomSource,
+  type CustomSourceInput,
+  type CustomSourcePreview,
+  type SeriesVideo,
+} from "@/services/openStreams";
+import { formatBytes } from "@/lib/items";
+import { usePlayer } from "@/stores/player";
+import { toast } from "@/stores/toasts";
+import { t, tn } from "@/i18n";
+
+const PAGE_SIZE = 24;
+const FIXED_QUALITIES = ["4K", "1080p", "720p", "480p"] as const;
+
+type BrowseKind = "movie" | "series";
+type BrowseSort = "popular" | "newest";
+
+function storedAddonUrl(): string {
+  try {
+    return normalizeAddonUrl(localStorage.getItem(ADDON_URL_KEY) ?? DEFAULT_ADDON_URL);
+  } catch {
+    return DEFAULT_ADDON_URL;
+  }
+}
+
+function hueOf(text: string): number {
+  let h = 0;
+  for (const ch of text) h = (h * 31 + ch.codePointAt(0)!) % 360;
+  return h;
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function episodeCode(season: number, episode: number): string {
+  return season > 0 ? `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}` : `E${String(episode).padStart(2, "0")}`;
+}
+
+function licenseLabel(url: string | undefined): string {
+  const l = (url ?? "").toLowerCase();
+  if (l.includes("publicdomain/mark")) return t("Public Domain Mark");
+  if (l.includes("publicdomain/zero") || l.includes("cc0")) return t("CC0");
+  if (l.includes("licenses/by")) {
+    if (l.includes("by-sa")) return "CC BY-SA";
+    if (l.includes("by-nc")) return "CC BY-NC";
+    if (l.includes("by-nd")) return "CC BY-ND";
+    return "CC BY";
+  }
+  return t("Open licence");
+}
+
+/** Poster, or a generated title card when there is none or it fails to load. */
+function Poster({ src, title, className }: { src?: string; title: string; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  const hue = hueOf(title);
+  return (
+    <div className={clsx("relative aspect-[2/3] overflow-hidden rounded-xl bg-surface-2", className)}>
+      {src && !failed ? (
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className="absolute inset-0 size-full object-cover" />
+      ) : (
+        <div
+          aria-hidden
+          className="absolute inset-0 flex flex-col justify-end p-3"
+          style={{
+            background: `radial-gradient(120% 90% at 15% 0%, hsl(${hue} 70% 58% / 0.55), transparent 60%), linear-gradient(160deg, hsl(${hue} 35% 22%), hsl(${(hue + 40) % 360} 30% 11%))`,
+          }}
+        >
+          <Film className="absolute top-1/2 left-1/2 -translate-1/2 text-white/25" size={40} />
+          <span className="font-display line-clamp-3 text-base leading-tight font-semibold text-white/90 drop-shadow">{title}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatusDot({ ok }: { ok: boolean }) {
+  return <span aria-hidden className={clsx("inline-block size-2 rounded-full", ok ? "bg-emerald-400" : "bg-danger")} />;
+}
+
+/** The add-on connection status and its address form. */
+function AddonConnection({
+  manifest,
+  error,
+  busy,
+  baseUrl,
+  draftUrl,
+  onDraftChange,
+  onConnect,
+  onRetry,
+  editing,
+  setEditing,
+}: {
+  manifest: AddonManifest | null;
+  error: Error | null;
+  busy: boolean;
+  baseUrl: string;
+  draftUrl: string;
+  onDraftChange: (value: string) => void;
+  onConnect: (e: FormEvent) => void;
+  onRetry: () => void;
+  editing: boolean;
+  setEditing: (editing: boolean) => void;
+}) {
+  const offline = !manifest && !!error;
+  if (manifest && !editing) {
+    return (
+      <Card className="mb-8 flex flex-wrap items-center justify-between gap-3 py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+            <Plug size={17} aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <StatusDot ok />
+              <span>{manifest.name}</span>
+              <span className="font-normal text-faint">{manifest.version}</span>
+            </div>
+            <div className="truncate text-xs text-muted">{t("Add-on connected at {url}", { url: baseUrl })}</div>
+          </div>
+        </div>
+        <Button variant="ghost" icon={SlidersHorizontal} onClick={() => setEditing(true)}>
+          {t("Change add-on")}
+        </Button>
+      </Card>
+    );
+  }
+
+  return (
+    <Card className="mb-8">
+      {offline ? (
+        <div className="flex items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-danger/15 text-danger">
+            <WifiOff size={18} aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <h2 className="font-semibold">{t("The add-on is not answering")}</h2>
+            <p className="mt-1 text-sm leading-relaxed text-muted">{error.message}</p>
+          </div>
+        </div>
+      ) : busy && !manifest ? (
+        <div className="flex items-center gap-3 text-sm text-muted" role="status">
+          <LoaderCircle size={18} className="animate-spin text-accent" aria-hidden />
+          {t("Looking for the add-on at {url}…", { url: baseUrl })}
+        </div>
+      ) : manifest ? (
+        <div className="flex items-center gap-2 text-sm">
+          <StatusDot ok />
+          <span className="font-semibold">{manifest.name}</span>
+          <span className="text-faint">{manifest.version}</span>
+          <span className="min-w-0 truncate text-muted">· {baseUrl}</span>
+        </div>
+      ) : null}
+
+      {offline && (
+        <div className="mt-5 rounded-xl border border-line bg-surface-2/50 p-4 text-sm">
+          <div className="font-medium">{t("Start it in a terminal")}</div>
+          <pre className="mt-2 overflow-x-auto rounded-lg bg-surface px-3 py-2 font-mono text-xs leading-relaxed text-fg">
+            {"cd kinora-plugins/plugins/open-streams\nnpm install\nnpm start"}
+          </pre>
+          <p className="mt-2 text-xs leading-relaxed text-muted">
+            {t("It listens on 127.0.0.1:8787 and talks to the Internet Archive. Keep the terminal open while you watch, then press Try again.")}
+          </p>
+        </div>
+      )}
+
+      <form onSubmit={onConnect} className={clsx("mt-4 flex flex-col gap-2 sm:flex-row", offline && "mt-5")}>
+        <div className="relative min-w-0 flex-1">
+          <Link2 size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
+          <TextInput
+            aria-label={t("Add-on address")}
+            value={draftUrl}
+            onChange={(e) => onDraftChange(e.target.value)}
+            placeholder={DEFAULT_ADDON_URL}
+            className="h-10 w-full pl-9 font-mono text-xs"
+            spellCheck={false}
+          />
+        </div>
+        <div className="flex gap-2">
+          <Button type="submit" variant="primary" icon={busy ? LoaderCircle : manifest ? Wifi : Plug} disabled={busy} className="h-10">
+            {busy ? t("Connecting…") : manifest ? t("Connect") : t("Try again")}
+          </Button>
+          {manifest && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                onDraftChange(baseUrl);
+                setEditing(false);
+              }}
+            >
+              {t("Cancel")}
+            </Button>
+          )}
+          {!manifest && error && (
+            <Button variant="ghost" icon={RefreshCw} onClick={onRetry} disabled={busy}>
+              {t("Retry")}
+            </Button>
+          )}
+        </div>
+      </form>
+      <p className="mt-2 text-xs text-faint">{t("Only add-ons on this computer are accepted (127.0.0.1 or localhost).")}</p>
+    </Card>
+  );
+}
+
+
+interface PageForm {
+  name: string;
+  url: string;
+  itemSelector: string;
+  titleSelector: string;
+  linkSelector: string;
+  posterSelector: string;
+  descriptionSelector: string;
+  yearSelector: string;
+  streamSelector: string;
+  streamRegex: string;
+}
+
+const EMPTY_PAGE_FORM: PageForm = {
+  name: "",
+  url: "",
+  itemSelector: "",
+  titleSelector: "",
+  linkSelector: "",
+  posterSelector: "",
+  descriptionSelector: "",
+  yearSelector: "",
+  streamSelector: "",
+  streamRegex: "",
+};
+
+function formFromSource(source: CustomSource): PageForm {
+  return {
+    name: source.name,
+    url: source.url,
+    itemSelector: source.itemSelector ?? "",
+    titleSelector: source.titleSelector ?? "",
+    linkSelector: source.linkSelector ?? "",
+    posterSelector: source.posterSelector ?? "",
+    descriptionSelector: source.descriptionSelector ?? "",
+    yearSelector: source.yearSelector ?? "",
+    streamSelector: source.streamSelector ?? "",
+    streamRegex: source.streamRegex ?? "",
+  };
+}
+
+function formInput(form: PageForm): CustomSourceInput {
+  return {
+    type: "movie",
+    name: form.name,
+    url: form.url,
+    itemSelector: form.itemSelector,
+    titleSelector: form.titleSelector,
+    linkSelector: form.linkSelector,
+    posterSelector: form.posterSelector,
+    descriptionSelector: form.descriptionSelector,
+    yearSelector: form.yearSelector,
+    streamSelector: form.streamSelector,
+    streamRegex: form.streamRegex,
+  };
+}
+
+/** Manage the pages the add-on scrapes and pick one as the active catalog. */
+function CustomPages({
+  baseUrl,
+  selectedCatalogId,
+  onSelectCatalog,
+  onChanged,
+}: {
+  baseUrl: string;
+  selectedCatalogId: string | null;
+  onSelectCatalog: (catalogId: string | null) => void;
+  onChanged: () => void;
+}) {
+  const [sources, setSources] = useState<CustomSource[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const [listOpen, setListOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<PageForm>(EMPTY_PAGE_FORM);
+  const [busy, setBusy] = useState<"test" | "save" | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<CustomSourcePreview | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setSources(await fetchCustomSources(baseUrl));
+      setError(null);
+    } catch (e) {
+      setError(e as Error);
+    } finally {
+      setLoading(false);
+    }
+  }, [baseUrl]);
+
+  useEffect(() => {
+    setFormOpen(false);
+    setListOpen(false);
+    setPreview(null);
+    setFormError(null);
+    void refresh();
+  }, [refresh]);
+
+  const openAdd = () => {
+    setEditingId(null);
+    setForm(EMPTY_PAGE_FORM);
+    setFormError(null);
+    setPreview(null);
+    setFormOpen(true);
+    setListOpen(false);
+  };
+
+  const openEdit = (source: CustomSource) => {
+    setEditingId(source.id);
+    setForm(formFromSource(source));
+    setFormError(null);
+    setPreview(null);
+    setFormOpen(true);
+    setListOpen(false);
+  };
+
+  const closeForm = () => {
+    setFormOpen(false);
+    setEditingId(null);
+    setPreview(null);
+    setFormError(null);
+  };
+
+  const setField = (key: keyof PageForm, value: string) => setForm((previous) => ({ ...previous, [key]: value }));
+
+  const testPage = async () => {
+    setBusy("test");
+    setFormError(null);
+    setPreview(null);
+    try {
+      setPreview(await previewCustomSource(baseUrl, formInput(form)));
+    } catch (e) {
+      setFormError(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy("save");
+    setFormError(null);
+    try {
+      const saved = await saveCustomSource(baseUrl, formInput(form), editingId ?? undefined);
+      setSources((previous) => (editingId ? previous.map((s) => (s.id === saved.id ? saved : s)) : [...previous, saved]));
+      toast.success(editingId ? t("Saved {name}", { name: saved.name }) : t("{name} added", { name: saved.name }));
+      closeForm();
+      onChanged();
+    } catch (err) {
+      setFormError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = async (source: CustomSource) => {
+    setDeleting(source.id);
+    try {
+      await deleteCustomSource(baseUrl, source.id);
+      setSources((previous) => previous.filter((s) => s.id !== source.id));
+      if (selectedCatalogId === `custom-${source.id}`) onSelectCatalog(null);
+      if (editingId === source.id) closeForm();
+      toast.success(t("{name} removed", { name: source.name }));
+      onChanged();
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setDeleting(null);
+    }
+  };
+
+  const field = (label: string, key: keyof PageForm, placeholder: string, help?: string) => (
+    <label className="block min-w-0">
+      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+      <TextInput
+        aria-label={label}
+        value={form[key]}
+        onChange={(e) => setField(key, e.target.value)}
+        placeholder={placeholder}
+        className="h-9 w-full font-mono text-xs"
+        spellCheck={false}
+      />
+      {help && <span className="mt-1 block text-[11px] leading-relaxed text-faint">{help}</span>}
+    </label>
+  );
+
+  return (
+    <Card className="mb-7">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+              <Sparkles size={15} aria-hidden />
+            </span>
+            <h2 className="text-sm font-semibold">{t("Pages you add")}</h2>
+          </div>
+          <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-muted">
+            {t("Point the add-on at a page you have the right to use and choose what to pick from it. Each page becomes its own catalog under Streams.")}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {sources.length > 0 && !formOpen && (
+            <Button
+              variant="ghost"
+              icon={listOpen ? X : SlidersHorizontal}
+              onClick={() => setListOpen((open) => !open)}
+            >
+              {listOpen ? t("Close") : t("Manage pages")}
+            </Button>
+          )}
+          {!formOpen && (
+            <Button variant="secondary" icon={Plus} onClick={openAdd}>
+              {t("Add page")}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {loading && sources.length === 0 && !error && (
+        <div className="mt-3 flex items-center gap-2 text-xs text-muted" role="status">
+          <LoaderCircle size={14} className="animate-spin text-accent" aria-hidden />
+          {t("Looking for saved pages…")}
+        </div>
+      )}
+      {error && !formOpen && (
+        <p className="mt-3 text-xs leading-relaxed text-danger" role="alert">
+          {t("Could not read the saved pages: {error}", { error: error.message })}
+        </p>
+      )}
+
+      {sources.length > 0 && !formOpen && (
+        <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label={t("Pick a catalog")}>
+          <Pill active={selectedCatalogId === null} onClick={() => onSelectCatalog(null)}>
+            {t("Internet Archive")}
+          </Pill>
+          {sources.map((source) => (
+            <Pill
+              key={source.id}
+              active={selectedCatalogId === `custom-${source.id}`}
+              onClick={() => onSelectCatalog(`custom-${source.id}`)}
+            >
+              {source.name}
+            </Pill>
+          ))}
+        </div>
+      )}
+
+      {listOpen && !formOpen && (
+        <ul className="mt-4 space-y-2">
+          {sources.map((source) => (
+            <li
+              key={source.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-2/40 px-3 py-2"
+            >
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium">{source.name}</div>
+                <div className="truncate font-mono text-xs text-faint">{source.url}</div>
+              </div>
+              <div className="flex shrink-0 gap-1">
+                <Button variant="ghost" icon={Pencil} onClick={() => openEdit(source)}>
+                  {t("Edit")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  icon={deleting === source.id ? LoaderCircle : Trash2}
+                  disabled={deleting !== null}
+                  onClick={() => void remove(source)}
+                >
+                  {t("Delete")}
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {formOpen && (
+        <form onSubmit={(e) => void save(e)} className="mt-5 border-t border-line pt-5">
+          <h3 className="text-sm font-semibold">{editingId ? t("Edit page") : t("Add a page to scrape")}</h3>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            {t("Selectors are CSS selectors, like article.film or a[href$='.mp4']. Leave a field empty to let the add-on try common patterns.")}
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {field(t("Page name"), "name", "My open films")}
+            {field(t("Page address"), "url", "https://example.org/films", t("Use {search} and {page} in the address if the site has them."))}
+            {field(t("Item selector"), "itemSelector", "article.film", t("CSS selector for each film. Leave empty when the page is one film."))}
+            {field(t("Title selector"), "titleSelector", "h2 a")}
+            {field(t("Link selector"), "linkSelector", "h2 a", t("Leave empty to use the first link in each item."))}
+            {field(t("Poster selector"), "posterSelector", "img")}
+            {field(t("Description selector"), "descriptionSelector", "p.summary")}
+            {field(t("Year selector"), "yearSelector", ".year")}
+            {field(t("Video link selector"), "streamSelector", "video source, a[href$='.mp4']", t("Leave both video fields empty to find common video links automatically."))}
+            {field(t("Video link regex"), "streamRegex", "https?://[^\"']+\\.mp4")}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              type="submit"
+              icon={busy === "save" ? LoaderCircle : Check}
+              disabled={busy !== null}
+            >
+              {busy === "save" ? t("Saving…") : t("Save page")}
+            </Button>
+            <Button
+              variant="secondary"
+              icon={busy === "test" ? LoaderCircle : RefreshCw}
+              disabled={busy !== null}
+              onClick={() => void testPage()}
+            >
+              {busy === "test" ? t("Testing…") : t("Test page")}
+            </Button>
+            <Button variant="ghost" onClick={closeForm} disabled={busy !== null}>
+              {t("Cancel")}
+            </Button>
+          </div>
+
+          {formError && (
+            <p className="mt-3 text-xs leading-relaxed text-danger" role="alert">
+              {formError}
+            </p>
+          )}
+
+          {preview && (
+            <div className="mt-4 rounded-xl border border-line bg-surface-2/50 p-3 text-xs" role="status">
+              <div className="font-medium">
+                {tn(preview.items.length, "Found 1 film", "Found {n} films")}
+              </div>
+              {preview.items.length > 0 && (
+                <p className="mt-1 text-muted">{preview.items.map((item) => item.name).join(" · ")}</p>
+              )}
+              {preview.items.length > 0 &&
+                (preview.streamError ? (
+                  <p className="mt-2 text-danger">
+                    {t("Video links could not be checked: {error}", { error: preview.streamError })}
+                  </p>
+                ) : preview.streams.length > 0 ? (
+                  <p className="mt-2 text-muted">
+                    {tn(preview.streams.length, "Found 1 video link: {names}", "Found {n} video links: {names}", {
+                      names: preview.streams.map((stream) => stream.filename).join(", "),
+                    })}
+                  </p>
+                ) : (
+                  <p className="mt-2 text-danger">
+                    {t("No video links found. Check the video selectors or regex.")}
+                  </p>
+                ))}
+              {preview.items.length === 0 && (
+                <p className="mt-1 text-muted">{t("No films matched. Check the page address and the item selector.")}</p>
+              )}
+            </div>
+          )}
+        </form>
+      )}
+    </Card>
+  );
+}
+
+function Pill({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={clsx(
+        "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        active ? "bg-surface-3 text-fg shadow-sm" : "text-muted hover:text-fg",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function QualityChip({ active, available, onClick, children }: { active: boolean; available: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      title={available ? undefined : t("Not available for this title")}
+      className={clsx(
+        "inline-flex h-8 items-center rounded-full border px-3 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        active
+          ? "border-accent/60 bg-accent-soft text-accent"
+          : available
+            ? "border-line text-muted hover:border-fg/20 hover:text-fg"
+            : "border-dashed border-line text-faint hover:text-muted",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function StreamsPage() {
+  const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
+  const [draftUrl, setDraftUrl] = useState(baseUrl);
+  const [editing, setEditing] = useState(false);
+  const [manifest, setManifest] = useState<AddonManifest | null>(null);
+  const [manifestError, setManifestError] = useState<Error | null>(null);
+  const [connecting, setConnecting] = useState(true);
+  const [manifestRun, setManifestRun] = useState(0);
+  const [kind, setKind] = useState<BrowseKind>("movie");
+  const [sort, setSort] = useState<BrowseSort>("popular");
+  const [customCatalogId, setCustomCatalogId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<CatalogMeta | null>(null);
+  const [metas, setMetas] = useState<CatalogMeta[]>([]);
+  const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<Error | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const catalogRun = useRef(0);
+
+  const customCatalogs = manifest ? manifest.catalogs.filter((c) => c.id.startsWith("custom-")) : [];
+  const activeCustomCatalog = customCatalogId ? (customCatalogs.find((c) => c.id === customCatalogId) ?? null) : null;
+  const catalog = manifest ? (activeCustomCatalog ?? pickCatalog(manifest, kind, sort)) : null;
+
+  // Fetch the manifest whenever the address changes, the user retries, or the add-on is reconnected.
+  useEffect(() => {
+    const controller = new AbortController();
+    setConnecting(true);
+    setManifestError(null);
+    fetchAddonManifest(baseUrl, controller.signal)
+      .then((m) => {
+        if (controller.signal.aborted) return;
+        setManifest(m);
+        setManifestError(null);
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        setManifest(null);
+        setManifestError(e as Error);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setConnecting(false);
+      });
+    return () => controller.abort();
+  }, [baseUrl, manifestRun]);
+
+  // Wait for typing to pause before searching.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const loadCatalog = useCallback(
+    async (search: string, skip: number, append: boolean) => {
+      if (!manifest || !catalog) return;
+      const run = ++catalogRun.current;
+      setCatalogLoading(true);
+      setCatalogError(null);
+      try {
+        const page = await fetchAddonCatalog(baseUrl, catalog, { search, skip });
+        if (run !== catalogRun.current) return;
+        setMetas((previous) => {
+          if (!append) return page.metas;
+          const seen = new Set(previous.map((m) => m.id));
+          return [...previous, ...page.metas.filter((m) => !seen.has(m.id))];
+        });
+        setHasMore(page.metas.length >= PAGE_SIZE);
+      } catch (e) {
+        if (run !== catalogRun.current) return;
+        setCatalogError(e as Error);
+        if (!append) {
+          setMetas([]);
+          setHasMore(false);
+        }
+      } finally {
+        if (run === catalogRun.current) setCatalogLoading(false);
+      }
+    },
+    [baseUrl, manifest, catalog],
+  );
+
+  // Refresh the catalog when the add-on, tab, sort order or search changes.
+  useEffect(() => {
+    if (manifest && catalog) void loadCatalog(debounced, 0, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manifest, catalog, debounced]);
+
+  const resetBrowse = () => {
+    catalogRun.current++;
+    setMetas([]);
+    setCatalogError(null);
+    setHasMore(false);
+    setCatalogLoading(false);
+  };
+
+  const chooseKind = (next: BrowseKind) => {
+    if (next === kind) return;
+    resetBrowse();
+    setKind(next);
+    setSort("popular");
+    setCustomCatalogId(null);
+    setSelected(null);
+    setQuery("");
+    setDebounced("");
+  };
+
+  const chooseSort = (next: BrowseSort) => {
+    if (next === sort) return;
+    resetBrowse();
+    setCustomCatalogId(null);
+    setSort(next);
+  };
+
+  const chooseCustomCatalog = (id: string | null) => {
+    if (id === customCatalogId) return;
+    resetBrowse();
+    setSelected(null);
+    setQuery("");
+    setDebounced("");
+    setCustomCatalogId(id);
+  };
+
+  // If a page was deleted while it was selected, fall back to the built-in catalogs.
+  useEffect(() => {
+    if (!customCatalogId || connecting || !manifest) return;
+    if (!manifest.catalogs.some((c) => c.id === customCatalogId)) {
+      setCustomCatalogId(null);
+      resetBrowse();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manifest, customCatalogId, connecting]);
+
+  const reconnect = () => {
+    resetBrowse();
+    setSelected(null);
+    setCustomCatalogId(null);
+    setManifest(null);
+    setManifestError(null);
+    setManifestRun((n) => n + 1);
+  };
+
+  const connect = (e: FormEvent) => {
+    e.preventDefault();
+    let next: string;
+    try {
+      next = normalizeAddonUrl(draftUrl);
+    } catch (err) {
+      toast.error(errorText(err));
+      return;
+    }
+    setEditing(false);
+    setSelected(null);
+    setQuery("");
+    setDebounced("");
+    resetBrowse();
+    try {
+      localStorage.setItem(ADDON_URL_KEY, next);
+    } catch {
+      // Storage can be unavailable; the address still works for this session.
+    }
+    if (next === baseUrl) {
+      reconnect();
+    } else {
+      setCustomCatalogId(null);
+      setBaseUrl(next);
+      setDraftUrl(next);
+    }
+  };
+
+  const ready = !!manifest && !!catalog;
+  const searching = catalogLoading && !catalogError;
+
+  return (
+    <>
+      <PageHeader
+        title={t("Streams")}
+        subtitle={t("Public-domain and openly licensed films and series from the Internet Archive, streamed over BitTorrent or HTTPS.")}
+      />
+
+      {selected ? (
+        <StreamDetail key={selected.id} baseUrl={baseUrl} item={selected} onBack={() => setSelected(null)} />
+      ) : (
+        <>
+          <AddonConnection
+            manifest={manifest}
+            error={manifestError}
+            busy={connecting}
+            baseUrl={baseUrl}
+            draftUrl={draftUrl}
+            onDraftChange={setDraftUrl}
+            onConnect={connect}
+            onRetry={reconnect}
+            editing={editing || !manifest}
+            setEditing={setEditing}
+          />
+
+          {manifest && manifest.id === "org.kinora.open-streams" && (
+            <CustomPages
+              baseUrl={baseUrl}
+              selectedCatalogId={customCatalogId}
+              onSelectCatalog={chooseCustomCatalog}
+              onChanged={() => {
+                resetBrowse();
+                setSelected(null);
+                setManifestRun((n) => n + 1);
+              }}
+            />
+          )}
+
+          {manifest && !activeCustomCatalog && (
+            <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
+              <div role="tablist" aria-label={t("Browse")} className="inline-flex rounded-xl bg-surface-2 p-1">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={kind === "movie"}
+                  onClick={() => chooseKind("movie")}
+                  className={clsx(
+                    "inline-flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    kind === "movie" ? "bg-surface-3 text-fg shadow-sm" : "text-muted hover:text-fg",
+                  )}
+                >
+                  <Film size={15} aria-hidden />
+                  {t("Movies")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={kind === "series"}
+                  onClick={() => chooseKind("series")}
+                  className={clsx(
+                    "inline-flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    kind === "series" ? "bg-surface-3 text-fg shadow-sm" : "text-muted hover:text-fg",
+                  )}
+                >
+                  <Tv size={15} aria-hidden />
+                  {t("TV Shows")}
+                </button>
+              </div>
+
+              <div role="group" aria-label={t("Sort by")} className="inline-flex rounded-xl bg-surface-2 p-1">
+                <Pill active={sort === "popular"} onClick={() => chooseSort("popular")}>
+                  <Flame size={14} aria-hidden />
+                  {t("Popular")}
+                </Pill>
+                <Pill active={sort === "newest"} onClick={() => chooseSort("newest")}>
+                  <Sparkles size={14} aria-hidden />
+                  {t("Newest")}
+                </Pill>
+              </div>
+            </div>
+          )}
+
+          {manifest && !catalog && !connecting && (
+            <EmptyState
+              icon={kind === "series" ? Tv : Film}
+              title={kind === "series" ? t("No series in this add-on") : t("No films in this add-on")}
+              action={
+                kind === "series" ? (
+                  <Button icon={Film} onClick={() => chooseKind("movie")}>
+                    {t("Show films")}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {t("This add-on has no catalog for this tab.")}
+            </EmptyState>
+          )}
+
+          {ready && (
+            <>
+              <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <label className="relative block w-full max-w-md">
+                  <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
+                  <TextInput
+                    type="search"
+                    aria-label={activeCustomCatalog ? t("Search this page") : t("Search open films and series")}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={
+                      activeCustomCatalog ? t("Search this page") : kind === "series" ? t("Search series") : t("Search films")
+                    }
+                    className="h-10 w-full pl-9"
+                  />
+                </label>
+                <p className="text-xs leading-relaxed text-muted">
+                  {activeCustomCatalog
+                    ? t("Sources come from {name}. Check its terms before watching.", { name: activeCustomCatalog.name })
+                    : t("Torrent sources use the Archive's own BitTorrents; HTTPS is there as a fallback.")}
+                </p>
+              </div>
+
+              {catalogError && <ErrorState error={catalogError} onRetry={() => void loadCatalog(debounced, 0, false)} />}
+
+              {!catalogError && metas.length === 0 && searching && (
+                <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-sm text-muted" role="status">
+                  <LoaderCircle size={18} className="animate-spin text-accent" aria-hidden />
+                  {debounced
+                    ? activeCustomCatalog
+                      ? t("Searching {name}…", { name: activeCustomCatalog.name })
+                      : t("Searching the Internet Archive…")
+                    : t("Loading films…")}
+                </div>
+              )}
+
+              {!catalogError && metas.length === 0 && !searching && (
+                <EmptyState
+                  icon={Popcorn}
+                  title={debounced ? t("No films found") : kind === "series" ? t("No series in the catalog") : t("No films in the catalog")}
+                  action={
+                    debounced ? (
+                      <Button
+                        icon={RefreshCw}
+                        onClick={() => {
+                          setQuery("");
+                          setDebounced("");
+                        }}
+                      >
+                        {t("Clear search")}
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {debounced
+                    ? t("Nothing matched “{query}”. Try a shorter title or an actor's name.", { query: debounced })
+                    : t("The add-on's catalog is empty right now.")}
+                </EmptyState>
+              )}
+
+              {metas.length > 0 && (
+                <>
+                  <ul
+                    aria-label={t("Open films")}
+                    className="grid gap-x-5 gap-y-7"
+                    style={{ gridTemplateColumns: "repeat(auto-fill, minmax(158px, 1fr))" }}
+                  >
+                    {metas.map((m) => (
+                      <li key={m.id} className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setSelected(m)}
+                          aria-label={t("Open {title}", { title: m.name })}
+                          className="group block w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        >
+                          <Poster
+                            src={m.poster}
+                            title={m.name}
+                            className="shadow-card ring-1 ring-line transition-[transform,box-shadow] duration-200 group-hover:-translate-y-1 group-hover:ring-accent/50"
+                          />
+                          <span className="mt-2.5 flex items-center gap-1.5 text-sm font-medium">
+                            {m.type === "series" && <Tv size={13} className="shrink-0 text-accent" aria-hidden />}
+                            <span className="truncate" title={m.name}>
+                              {m.name}
+                            </span>
+                          </span>
+                          <span className="block truncate text-xs text-muted">{m.releaseInfo || "\u00a0"}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-8 flex items-center justify-center gap-3">
+                    {searching && (
+                      <span className="flex items-center gap-2 text-sm text-muted" role="status">
+                        <LoaderCircle size={16} className="animate-spin text-accent" aria-hidden />
+                        {t("Loading more…")}
+                      </span>
+                    )}
+                    {hasMore && !catalogLoading && (
+                      <Button icon={RefreshCw} onClick={() => void loadCatalog(debounced, metas.length, true)}>
+                        {t("Show more")}
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function StreamDetail({ baseUrl, item, onBack }: { baseUrl: string; item: CatalogMeta; onBack: () => void }) {
+  const navigate = useNavigate();
+  const [meta, setMeta] = useState<AddonMeta | null>(null);
+  const [videos, setVideos] = useState<SeriesVideo[]>([]);
+  const [videoId, setVideoId] = useState<string | null>(null);
+  const [metaLoading, setMetaLoading] = useState(true);
+  const [metaError, setMetaError] = useState<Error | null>(null);
+  const [streams, setStreams] = useState<AddonStream[] | null>(null);
+  const [streamsLoading, setStreamsLoading] = useState(item.type !== "series");
+  const [streamsError, setStreamsError] = useState<Error | null>(null);
+  const [quality, setQuality] = useState<string | null>(null);
+  const [starting, setStarting] = useState<string | null>(null);
+  const [run, setRun] = useState(0);
+
+  // Metadata and the episode list come first for a series; a film can play
+  // even when its detail request fails, so that error is not fatal there.
+  useEffect(() => {
+    const controller = new AbortController();
+    setMetaLoading(true);
+    setMetaError(null);
+    fetchAddonMeta(baseUrl, item.type, item.id, controller.signal)
+      .then((details) => {
+        if (controller.signal.aborted) return;
+        setMeta(details);
+        const list = [...(details.videos ?? [])].sort((a, b) => a.season - b.season || a.episode - b.episode);
+        setVideos(list);
+        if (item.type === "series") {
+          setVideoId((previous) => (previous && list.some((v) => v.id === previous) ? previous : (list[0]?.id ?? null)));
+        }
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        if (item.type === "series") {
+          setMetaError(e as Error);
+          setVideos([]);
+          setVideoId(null);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setMetaLoading(false);
+      });
+    return () => controller.abort();
+  }, [baseUrl, item.id, item.type, run]);
+
+  const streamItemId = item.type === "series" ? videoId : item.id;
+
+  useEffect(() => {
+    if (!streamItemId) {
+      setStreams(null);
+      setStreamsLoading(false);
+      setStreamsError(null);
+      return;
+    }
+    const controller = new AbortController();
+    setStreams(null);
+    setStreamsLoading(true);
+    setStreamsError(null);
+    fetchAddonStreams(baseUrl, item.type, streamItemId, controller.signal)
+      .then((found) => {
+        if (controller.signal.aborted) return;
+        setStreams(found.streams);
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        setStreams(null);
+        setStreamsError(e as Error);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setStreamsLoading(false);
+      });
+    return () => controller.abort();
+  }, [baseUrl, item.type, streamItemId, run]);
+
+  const selectedVideo = videos.find((v) => v.id === videoId) ?? null;
+  const seasons = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
+  const activeSeason = selectedVideo?.season ?? seasons[0] ?? 0;
+  const seasonVideos = videos.filter((v) => v.season === activeSeason);
+
+  const availableQualities = new Set((streams ?? []).map((s) => s.quality));
+  const extraQualities = [...availableQualities].filter((q) => q && !(FIXED_QUALITIES as readonly string[]).includes(q));
+  const qualityOptions = [...FIXED_QUALITIES, ...extraQualities];
+  const filteredStreams = (streams ?? []).filter((s) => !quality || s.quality === quality);
+
+  const play = async (stream: AddonStream) => {
+    setStarting(stream.url);
+    try {
+      const baseTitle = meta?.name ?? item.name;
+      const title = item.type === "series" && selectedVideo ? `${baseTitle} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : baseTitle;
+      const result = await backend.playLocations([stream.url], 0, [title]);
+      await usePlayer.getState().refresh();
+      if (result.start > 1) {
+        toast.info(t("Resuming at {time}", { time: `${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}` }));
+      }
+      navigate("/player");
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setStarting(null);
+    }
+  };
+
+  const title = meta?.name ?? item.name;
+  const description = meta?.description ?? item.description;
+  const poster = meta?.poster ?? item.poster;
+  const licenseUrl = meta?.["x-kinora"]?.licenseUrl;
+  const sourceName = meta?.["x-kinora"]?.sourceName;
+  const archiveUrl = meta?.["x-kinora"]?.archiveUrl ?? meta?.["x-kinora"]?.pageUrl ?? meta?.externalUrl;
+  const sourcesBusy = streamsLoading || (item.type === "series" && metaLoading);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={onBack}
+        className="mb-6 inline-flex items-center gap-2 rounded-lg text-sm font-medium text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        <ArrowLeft size={16} aria-hidden />
+        {t("Back to films")}
+      </button>
+
+      <div className="mb-8 grid gap-6 md:grid-cols-[210px_minmax(0,1fr)]">
+        <Poster src={poster} title={title} className="shadow-card ring-1 ring-line" />
+        <div className="min-w-0">
+          <h2 className="font-display text-2xl font-semibold tracking-tight">{title}</h2>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-muted">
+            {meta?.releaseInfo && <span>{meta.releaseInfo}</span>}
+            {meta?.releaseInfo && <span aria-hidden>·</span>}
+            <span>{item.type === "series" ? t("TV series") : t("Film")}</span>
+            <span aria-hidden>·</span>
+            <span>{sourceName ?? t("Internet Archive")}</span>
+            {licenseUrl && (
+              <>
+                <span aria-hidden>·</span>
+                <span className="rounded-full border border-line px-2 py-0.5 text-xs">{licenseLabel(licenseUrl)}</span>
+              </>
+            )}
+          </div>
+          {description && <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted">{description}</p>}
+          {meta?.credits && (
+            <p className="mt-3 text-xs text-faint">
+              {t("Credits")}: {meta.credits}
+            </p>
+          )}
+          {archiveUrl && (
+            <p className="mt-3 flex items-center gap-1.5 text-xs text-faint">
+              <ExternalLink size={12} aria-hidden />
+              <span className="break-all">{archiveUrl}</span>
+            </p>
+          )}
+        </div>
+      </div>
+
+      {item.type === "series" && metaError && (
+        <ErrorState error={metaError} onRetry={() => setRun((n) => n + 1)} />
+      )}
+
+      {item.type === "series" && metaLoading && !metaError && (
+        <div className="mb-8 flex items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-sm text-muted" role="status">
+          <LoaderCircle size={18} className="animate-spin text-accent" aria-hidden />
+          {t("Looking up episodes…")}
+        </div>
+      )}
+
+      {item.type === "series" && !metaLoading && !metaError && videos.length === 0 && (
+        <EmptyState icon={Tv} title={t("No episodes found")}>
+          {t("The add-on found no playable episodes for this series.")}
+        </EmptyState>
+      )}
+
+      {videos.length > 0 && (
+        <section aria-label={t("Episodes")} className="mb-8">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-lg font-semibold tracking-tight">{t("Episodes")}</h2>
+            <span className="text-xs text-faint">
+              {videos.length === 1 ? t("1 episode") : t("{n} episodes", { n: videos.length })}
+            </span>
+          </div>
+
+          {seasons.length > 1 && (
+            <div role="group" aria-label={t("Seasons")} className="mb-3 flex flex-wrap gap-2">
+              {seasons.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  aria-pressed={s === activeSeason}
+                  onClick={() => {
+                    const first = videos.find((v) => v.season === s);
+                    if (first) setVideoId(first.id);
+                  }}
+                  className={clsx(
+                    "inline-flex h-8 items-center rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    s === activeSeason ? "border-accent/60 bg-accent-soft text-accent" : "border-line text-muted hover:text-fg",
+                  )}
+                >
+                  {t("Season {n}", { n: s })}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="grid max-h-80 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
+            {seasonVideos.map((v) => {
+              const active = v.id === videoId;
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  aria-pressed={active}
+                  aria-label={`${episodeCode(v.season, v.episode)} ${v.title}`}
+                  onClick={() => setVideoId(v.id)}
+                  className={clsx(
+                    "flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    active ? "border-accent/60 bg-accent-soft" : "border-line bg-surface hover:border-fg/20",
+                  )}
+                >
+                  <span className={clsx("shrink-0 font-mono text-xs font-semibold", active ? "text-accent" : "text-faint")}>
+                    {episodeCode(v.season, v.episode)}
+                  </span>
+                  <span className="truncate" title={v.title}>
+                    {v.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <section aria-label={t("Sources")}>
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-lg font-semibold tracking-tight">{t("Sources")}</h2>
+          {selectedVideo && (
+            <span className="text-xs text-muted">
+              {episodeCode(selectedVideo.season, selectedVideo.episode)} · {selectedVideo.title}
+            </span>
+          )}
+        </div>
+
+        {!streamsLoading && streams && streams.length > 0 && (
+          <div role="group" aria-label={t("Quality")} className="mb-5 flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-xs font-semibold tracking-wide text-faint uppercase">{t("Quality")}</span>
+            <QualityChip active={quality === null} available onClick={() => setQuality(null)}>
+              {t("All")}
+            </QualityChip>
+            {qualityOptions.map((q) => (
+              <QualityChip key={q} active={quality === q} available={availableQualities.has(q)} onClick={() => setQuality(q)}>
+                {q}
+              </QualityChip>
+            ))}
+          </div>
+        )}
+
+        {sourcesBusy && (
+          <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-sm text-muted" role="status">
+            <LoaderCircle size={18} className="animate-spin text-accent" aria-hidden />
+            {t("Looking up sources…")}
+          </div>
+        )}
+
+        {!sourcesBusy && streamsError && (
+          <ErrorState error={streamsError} onRetry={() => setRun((n) => n + 1)} />
+        )}
+
+        {!sourcesBusy && !streamsError && streams && streams.length === 0 && (
+          <EmptyState icon={TriangleAlert} title={t("No playable sources")}>
+            {item.type === "series" && selectedVideo
+              ? t("The add-on found no BitTorrent or HTTPS source for this episode.")
+              : t("The add-on found no BitTorrent or HTTPS source for this film.")}
+          </EmptyState>
+        )}
+
+        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && (
+          <EmptyState
+            icon={TriangleAlert}
+            title={t("No {quality} source for this title", { quality: quality ?? "" })}
+            action={
+              <Button icon={RefreshCw} onClick={() => setQuality(null)}>
+                {t("Show all qualities")}
+              </Button>
+            }
+          >
+            {t("Pick another quality, or show every source that exists for this title.")}
+          </EmptyState>
+        )}
+
+        {!sourcesBusy && !streamsError && filteredStreams.length > 0 && (
+          <ul className="space-y-3">
+            {filteredStreams.map((stream, index) => {
+              const busy = starting === stream.url;
+              return (
+                <li
+                  key={`${stream.url}-${index}`}
+                  className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span
+                      className={clsx(
+                        "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                        stream.kind === "torrent" ? "bg-accent-soft text-accent" : "bg-surface-2 text-muted",
+                      )}
+                    >
+                      {stream.kind === "torrent" ? <Wifi size={18} aria-hidden /> : <Link2 size={18} aria-hidden />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold">{stream.kind === "torrent" ? t("BitTorrent") : stream.sourceLabel}</span>
+                        {stream.quality && (
+                          <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">{stream.quality}</span>
+                        )}
+                        {stream.container && (
+                          <span className="rounded bg-surface-2 px-1.5 py-px text-[10px] font-medium tracking-wide text-muted uppercase">{stream.container}</span>
+                        )}
+                        {stream.size && <span className="text-xs text-muted">{formatBytes(stream.size)}</span>}
+                      </div>
+                      <div className="mt-1 truncate text-sm text-fg/90" title={stream.filename}>
+                        {stream.filename}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-xs text-faint">
+                        {stream.kind === "torrent" ? (
+                          <>
+                            <Clock size={12} aria-hidden />
+                            {t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
+                          </>
+                        ) : (
+                          <>
+                            <Link2 size={12} aria-hidden />
+                            {/^https?:\/\/archive\.org\//i.test(stream.url)
+                              ? t("Direct HTTPS from the Internet Archive.")
+                              : t("Direct link from {host}.", { host: stream.sourceLabel })}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    variant={stream.kind === "torrent" && index === 0 ? "primary" : "secondary"}
+                    icon={busy ? LoaderCircle : Play}
+                    disabled={starting !== null}
+                    onClick={() => void play(stream)}
+                    aria-label={t("Play {name}", { name: stream.filename })}
+                    className="h-10 shrink-0"
+                  >
+                    {busy ? t("Starting…") : t("Play")}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}

@@ -31,6 +31,7 @@ other devices. No account, no subscription, no cloud.
 | 🌐 **Network shares** | Browse and play SMB, WebDAV and DLNA without mounting anything, or make a share a library. Passwords stay in the system keychain. |
 | 🖥️ **Media server** | `kinora-server` serves your library to other computers on your home network, with accounts, transcoding and offline downloads. Runs on a Raspberry Pi. |
 | 🧩 **Plugins** | Sandboxed WebAssembly plugins for metadata, subtitles and item actions. They get no file access, and network access only to the hosts you allow. |
+| 🍿 **Streams** | Browse public-domain and openly licensed films and TV series from the Internet Archive with the [Open Streams add-on](https://github.com/felixarvid2/kinora-plugins/tree/main/plugins/open-streams): popular and newest catalogs, episode lists, quality choices from 4K to 480p, torrent and HTTPS sources, subtitles, custom pages, and streaming over BitTorrent or HTTPS. |
 | 📱 **Android and Android TV** | The whole app on phones, tablets and TVs: your files, shares and servers, a film screen for touch, music with the screen off, and everything with the remote control on a TV. |
 | 🇸🇪 **English and Swedish** | Choose the language under Settings → Interface. |
 

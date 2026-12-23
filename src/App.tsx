@@ -11,6 +11,7 @@ import { SearchPage } from "@/pages/Search";
 import { PersonPage } from "@/pages/Person";
 import { PluginsPage } from "@/pages/Plugins";
 import { DownloadsPage } from "@/pages/Downloads";
+import { StreamsPage } from "@/pages/Streams";
 import { CollectionDetailPage, CollectionsPage } from "@/pages/Collections";
 import { MorePage } from "@/pages/More";
 import { PlaylistDetailPage, PlaylistsPage } from "@/pages/Playlists";
@@ -39,6 +40,7 @@ export const routes = [
       { path: "network/:id", element: <NetworkBrowserPage /> },
       { path: "remote/:id", element: <RemoteServerPage /> },
       { path: "downloads", element: <DownloadsPage /> },
+      { path: "streams", element: <StreamsPage /> },
       { path: "plugins", element: <PluginsPage /> },
       { path: "more", element: <MorePage /> },
       { path: "settings", element: <SettingsPage /> },

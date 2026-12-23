@@ -1,0 +1,389 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StreamsPage } from "./Streams";
+import { usePlayer } from "@/stores/player";
+import { DEFAULT_ADDON_URL } from "@/services/openStreams";
+
+const MANIFEST = {
+  id: "org.kinora.open-streams",
+  name: "Open Streams",
+  version: "0.1.0",
+  description: "Public-domain films from the Internet Archive.",
+  types: ["movie", "series"],
+  resources: ["catalog", { name: "stream", types: ["movie", "series"], idPrefixes: ["ia:"] }],
+  catalogs: [
+    { type: "movie", id: "movies-popular", name: "Popular Movies", extra: [{ name: "search", isRequired: false }] },
+    { type: "movie", id: "movies-newest", name: "Newest Movies", extra: [{ name: "search", isRequired: false }] },
+    { type: "series", id: "series-popular", name: "Popular Series", extra: [{ name: "search", isRequired: false }] },
+    { type: "series", id: "series-newest", name: "Newest Series", extra: [{ name: "search", isRequired: false }] },
+  ],
+  idPrefixes: ["ia:"],
+};
+
+const SERIES_CATALOG = {
+  metas: [
+    {
+      id: "ia:series",
+      type: "series",
+      name: "A Sample Series",
+      poster: "https://archive.org/services/img/series",
+      description: "A classic series.",
+      releaseInfo: "2010",
+    },
+  ],
+};
+
+const SERIES_META = {
+  meta: {
+    id: "ia:series",
+    type: "series",
+    name: "A Sample Series",
+    description: "A classic series about sample episodes.",
+    releaseInfo: "2010",
+    videos: [
+      { id: "ia:series:1:1", title: "Home Town", season: 1, episode: 1 },
+      { id: "ia:series:1:2", title: "Stopover", season: 1, episode: 2 },
+    ],
+    "x-kinora": { licenseUrl: "http://creativecommons.org/publicdomain/mark/1.0/", archiveUrl: "https://archive.org/details/series" },
+  },
+};
+
+const SERIES_EPISODE_ONE = {
+  streams: [
+    {
+      name: "Open Streams Torrent\n4K",
+      title: "series-s01e01-4k.mkv",
+      url: "http://127.0.0.1:8787/torrent/series/0",
+      "x-kinora": { kind: "torrent", quality: "4K", filename: "series-s01e01-4k.mkv", size: 2147483648, container: "mkv" },
+    },
+    {
+      name: "Open Streams Direct\n480p",
+      title: "series-s01e01-480.mp4",
+      url: "https://archive.org/download/series/series-s01e01-480.mp4",
+      "x-kinora": { kind: "direct", quality: "480p", filename: "series-s01e01-480.mp4", size: 68512128, container: "mp4" },
+    },
+  ],
+};
+
+const CATALOG = {
+  metas: [
+    {
+      id: "ia:sample",
+      type: "movie",
+      name: "A Sample Film",
+      poster: "https://archive.org/services/img/sample",
+      description: "A short description.",
+      releaseInfo: "1935",
+    },
+  ],
+};
+
+const META = {
+  meta: {
+    id: "ia:sample",
+    type: "movie",
+    name: "A Sample Film",
+    poster: "https://archive.org/services/img/sample",
+    description: "The full description of the sample film.",
+    releaseInfo: "1935",
+    credits: "The Sample Studio",
+    externalUrl: "https://archive.org/details/sample",
+    "x-kinora": {
+      licenseUrl: "http://creativecommons.org/publicdomain/mark/1.0/",
+      collections: ["feature_films"],
+      archiveUrl: "https://archive.org/details/sample",
+    },
+  },
+};
+
+const STREAMS = {
+  streams: [
+    {
+      name: "Open Streams Torrent\n480p",
+      title: "sample.mp4\n64.5 MB · 480p · BitTorrent · Internet Archive",
+      url: "http://127.0.0.1:8787/torrent/sample/0",
+      behaviorHints: { filename: "sample.mp4", videoSize: 68512128 },
+      "x-kinora": { kind: "torrent", quality: "480p", filename: "sample.mp4", size: 68512128, container: "mp4" },
+    },
+    {
+      name: "Open Streams Direct\n480p",
+      title: "sample-https.mp4\n64.5 MB · 480p · HTTPS · Internet Archive",
+      url: "https://archive.org/download/sample/sample-https.mp4",
+      behaviorHints: { filename: "sample-https.mp4", videoSize: 68512128 },
+      "x-kinora": { kind: "direct", quality: "480p", filename: "sample-https.mp4", size: 68512128, container: "mp4" },
+    },
+  ],
+};
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function mockAddon(): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === `${DEFAULT_ADDON_URL}/manifest.json`) return json(MANIFEST);
+    if (url === `${DEFAULT_ADDON_URL}/sources`) return json({ sources: [] });
+    if (url.includes("/catalog/movie/movies-popular/search=chaplin.json")) {
+      return json({ metas: [{ id: "ia:hit", type: "movie", name: "Search Hit", releaseInfo: "1915" }] });
+    }
+    if (url === `${DEFAULT_ADDON_URL}/catalog/movie/movies-popular.json`) return json(CATALOG);
+    if (url === `${DEFAULT_ADDON_URL}/catalog/movie/movies-newest.json`) {
+      return json({ metas: [{ id: "ia:new", type: "movie", name: "Newest Sample", releaseInfo: "2023" }] });
+    }
+    if (url === `${DEFAULT_ADDON_URL}/catalog/series/series-popular.json`) return json(SERIES_CATALOG);
+    if (url === `${DEFAULT_ADDON_URL}/catalog/series/series-newest.json`) return json(SERIES_CATALOG);
+    if (url === `${DEFAULT_ADDON_URL}/meta/movie/ia%3Asample.json`) return json(META);
+    if (url === `${DEFAULT_ADDON_URL}/stream/movie/ia%3Asample.json`) return json(STREAMS);
+    if (url === `${DEFAULT_ADDON_URL}/meta/series/ia%3Aseries.json`) return json(SERIES_META);
+    if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A1.json`) return json(SERIES_EPISODE_ONE);
+    return json({ error: "not found" }, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={["/streams"]}>
+      <Routes>
+        <Route path="/streams" element={<StreamsPage />} />
+        <Route path="/player" element={<h1>Player page</h1>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  usePlayer.setState({ snapshot: null, queue: null, error: null });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("streams page", () => {
+  it("connects to the add-on and lists its films", async () => {
+    mockAddon();
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 1, name: "Streams" })).toBeInTheDocument();
+    expect(await screen.findByText("A Sample Film")).toBeInTheDocument();
+    expect(screen.getByText("Add-on connected at http://127.0.0.1:8787")).toBeInTheDocument();
+    expect(screen.getByText("Open Streams")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open A Sample Film" })).toBeInTheDocument();
+  });
+
+  it("searches the catalog after a pause in typing", async () => {
+    const fetchMock = mockAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("A Sample Film");
+    await user.type(screen.getByRole("searchbox", { name: "Search open films and series" }), "chaplin");
+    expect(await screen.findByRole("button", { name: "Open Search Hit" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/movie/movies-popular/search=chaplin.json"))).toBe(true);
+  });
+
+  it("switches between Movies and TV Shows and between Popular and Newest", async () => {
+    const fetchMock = mockAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("A Sample Film");
+
+    const moviesTab = screen.getByRole("tab", { name: "Movies" });
+    const showsTab = screen.getByRole("tab", { name: "TV Shows" });
+    expect(moviesTab).toHaveAttribute("aria-selected", "true");
+    expect(showsTab).toHaveAttribute("aria-selected", "false");
+
+    await user.click(screen.getByRole("button", { name: "Newest" }));
+    expect(await screen.findByRole("button", { name: "Open Newest Sample" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/movie/movies-newest.json"))).toBe(true);
+
+    await user.click(showsTab);
+    expect(await screen.findByRole("button", { name: "Open A Sample Series" })).toBeInTheDocument();
+    expect(showsTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Movies" })).toHaveAttribute("aria-selected", "false");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/series/series-popular.json"))).toBe(true);
+    expect(screen.getByRole("searchbox", { name: "Search open films and series" })).toHaveAttribute("placeholder", "Search series");
+  });
+
+  it("shows episodes for a series, filters sources by quality and plays the chosen episode", async () => {
+    mockAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+
+    expect(await screen.findByRole("heading", { level: 2, name: "A Sample Series" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Episodes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /S01E01 Home Town/ })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("button", { name: "Play series-s01e01-4k.mkv" })).toBeInTheDocument();
+
+    // A quality with no source says so and offers a way back.
+    await user.click(screen.getByRole("button", { name: "720p" }));
+    expect(screen.queryByRole("button", { name: "Play series-s01e01-4k.mkv" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "No 720p source for this title" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all qualities" }));
+    expect(screen.getByRole("button", { name: "Play series-s01e01-4k.mkv" })).toBeInTheDocument();
+
+    // Choosing 4K leaves only the 4K source.
+    await user.click(screen.getByRole("button", { name: "4K" }));
+    expect(screen.getByRole("button", { name: "Play series-s01e01-4k.mkv" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Play series-s01e01-480.mp4" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Play series-s01e01-4k.mkv" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Player page" })).toBeInTheDocument();
+    await waitFor(() => expect(usePlayer.getState().snapshot?.location).toBe("http://127.0.0.1:8787/torrent/series/0"));
+    expect(usePlayer.getState().queue?.entries[0]?.title).toBe("A Sample Series · S01E01 · Home Town");
+  });
+
+  it("opens a film, lists torrent and HTTPS sources, and plays one", async () => {
+    mockAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+
+    expect(await screen.findByRole("heading", { level: 2, name: "A Sample Film" })).toBeInTheDocument();
+    expect(await screen.findByText("The full description of the sample film.")).toBeInTheDocument();
+    expect(screen.getByText("Public Domain Mark")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Sources" })).toBeInTheDocument();
+    expect(screen.getByText("BitTorrent")).toBeInTheDocument();
+    expect(screen.getByText("HTTPS")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play sample.mp4" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play sample-https.mp4" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Play sample.mp4" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Player page" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(usePlayer.getState().snapshot?.location).toBe("http://127.0.0.1:8787/torrent/sample/0");
+    });
+    expect(usePlayer.getState().queue?.entries[0]?.title).toBe("A Sample Film");
+  });
+
+  it("goes back from a film to the catalog without losing it", async () => {
+    mockAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await screen.findByRole("heading", { level: 2, name: "Sources" });
+    await user.click(screen.getByRole("button", { name: "Back to films" }));
+    expect(await screen.findByRole("button", { name: "Open A Sample Film" })).toBeInTheDocument();
+  });
+
+  it("explains how to start the add-on when it is not running", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("connection refused"); }));
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "The add-on is not answering" })).toBeInTheDocument();
+    expect(screen.getByText(/Could not reach the add-on at http:\/\/127\.0\.0\.1:8787/)).toBeInTheDocument();
+    expect(screen.getByText(/npm start/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Add-on address" })).toHaveValue(DEFAULT_ADDON_URL);
+  });
+
+  it("adds a page, tests it and browses it as its own catalog", async () => {
+    const sources: Array<Record<string, unknown>> = [];
+    const customManifest = {
+      ...MANIFEST,
+      catalogs: [...MANIFEST.catalogs, { type: "movie", id: "custom-openfilms", name: "Open Films", extra: [{ name: "search", isRequired: false }] }],
+      idPrefixes: ["ia:", "cs:"],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === `${DEFAULT_ADDON_URL}/manifest.json`) return json(sources.length > 0 ? customManifest : MANIFEST);
+      if (url === `${DEFAULT_ADDON_URL}/sources` && method === "GET") return json({ sources });
+      if (url === `${DEFAULT_ADDON_URL}/sources/preview` && method === "POST") {
+        return json({
+          source: { id: "openfilms", name: "Open Films", type: "movie", url: "https://pages.test/films", itemSelector: "article" },
+          items: [{ id: "cs:openfilms:abc", type: "movie", name: "Scraped Film", poster: "https://pages.test/poster.jpg", releaseInfo: "1935" }],
+          streams: [{ url: "https://cdn.example/film.mp4", name: "Open Films\n720p", "x-kinora": { kind: "direct", quality: "720p", filename: "film.mp4", container: "mp4", sourceName: "Open Films" } }],
+        });
+      }
+      if (url === `${DEFAULT_ADDON_URL}/sources` && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const saved = { ...body, id: "openfilms" };
+        sources.push(saved);
+        return json({ source: saved }, 201);
+      }
+      if (url === `${DEFAULT_ADDON_URL}/catalog/movie/custom-openfilms.json`) {
+        return json({ metas: [{ id: "cs:openfilms:abc", type: "movie", name: "Scraped Film", poster: "https://pages.test/poster.jpg", releaseInfo: "1935" }] });
+      }
+      if (url === `${DEFAULT_ADDON_URL}/meta/movie/cs%3Aopenfilms%3Aabc.json`) {
+        return json({
+          meta: {
+            id: "cs:openfilms:abc",
+            type: "movie",
+            name: "Scraped Film",
+            poster: "https://pages.test/poster.jpg",
+            description: "A page someone chose to scrape.",
+            releaseInfo: "1935",
+            externalUrl: "https://pages.test/film/one",
+            "x-kinora": { sourceName: "Open Films", pageUrl: "https://pages.test/film/one" },
+          },
+        });
+      }
+      if (url === `${DEFAULT_ADDON_URL}/stream/movie/cs%3Aopenfilms%3Aabc.json`) {
+        return json({
+          streams: [
+            {
+              url: "https://cdn.example/film.mp4",
+              name: "Open Films\n720p",
+              title: "film.mp4\n720p · HTTPS · Open Films",
+              behaviorHints: { filename: "film.mp4" },
+              "x-kinora": { kind: "direct", quality: "720p", filename: "film.mp4", container: "mp4", sourceName: "Open Films" },
+            },
+          ],
+        });
+      }
+      if (url === `${DEFAULT_ADDON_URL}/catalog/movie/movies-popular.json`) return json(CATALOG);
+      return json({ error: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("A Sample Film");
+
+    await user.click(screen.getByRole("button", { name: "Add page" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "Add a page to scrape" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Page name"), "Open Films");
+    await user.type(screen.getByLabelText("Page address"), "https://pages.test/films");
+    await user.type(screen.getByLabelText("Item selector"), "article");
+    await user.click(screen.getByRole("button", { name: "Test page" }));
+    expect(await screen.findByText("Found 1 film")).toBeInTheDocument();
+    expect(screen.getByText(/Found 1 video link: film\.mp4/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save page" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open Films" })).toBeInTheDocument());
+    expect(sources).toHaveLength(1);
+    expect(sources[0]).toMatchObject({ name: "Open Films", url: "https://pages.test/films", itemSelector: "article" });
+
+    await user.click(screen.getByRole("button", { name: "Open Films" }));
+    expect(await screen.findByRole("button", { name: "Open Scraped Film" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search this page" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/movie/custom-openfilms.json"))).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Open Scraped Film" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Scraped Film" })).toBeInTheDocument();
+    expect(await screen.findByText("Direct link from cdn.example.")).toBeInTheDocument();
+    expect(screen.getAllByText("Open Films").length).toBeGreaterThan(0);
+  });
+
+  it("retries the manifest when Try again is pressed", async () => {
+    let available = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (!available) throw new TypeError("connection refused");
+      const url = String(input);
+      if (url.endsWith("/manifest.json")) return json(MANIFEST);
+      if (url.includes("/catalog/")) return json(CATALOG);
+      return json({ error: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 2, name: "The add-on is not answering" });
+    available = true;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("A Sample Film")).toBeInTheDocument();
+  });
+});
