@@ -5,6 +5,7 @@ export default {
   Music: "Musik",
   Collections: "Samlingar",
   Playlists: "Spellistor",
+  Streams: "Strömmar",
   Network: "Nätverk",
   Downloads: "Nedladdningar",
   Plugins: "Tillägg",

@@ -56,7 +56,9 @@ afterEach(() => setLanguage("en"));
 
 describe("a page that cannot be loaded", () => {
   it("is tested for every address the app has", () => {
-    const untested = patterns.filter((p) => p !== "/more" && !CASES.some(([path]) => matches(p, path)));
+    // Streams talks to an HTTP add-on rather than a Tauri command; its offline
+    // and retry states are covered in Streams.test.tsx.
+    const untested = patterns.filter((p) => p !== "/more" && p !== "/streams" && !CASES.some(([path]) => matches(p, path)));
     // The player page and the settings tabs are in the list by address.
     expect(untested).toEqual([]);
   });

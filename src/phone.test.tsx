@@ -46,7 +46,7 @@ describe("navigation", () => {
     expect(screen.getByRole("searchbox", { name: "Search all libraries" })).toBeVisible();
     fireEvent.click(within(nav).getByRole("link", { name: "More" }));
     const main = screen.getByRole("main");
-    expect(within(main).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/collections", "/playlists", "/network", "/downloads", "/plugins", "/settings"]);
+    expect(within(main).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/collections", "/playlists", "/streams", "/network", "/downloads", "/plugins", "/settings"]);
     fireEvent.click(within(main).getByRole("link", { name: "Settings" }));
     expect(at()).toBe("/settings");
     expect(within(nav).getByRole("link", { name: "More" })).toHaveAttribute("aria-current", "page");

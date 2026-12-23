@@ -29,6 +29,7 @@ import { PluginsPage } from "./Plugins";
 import { RemoteServerPage } from "./RemoteServer";
 import { SearchPage } from "./Search";
 import { SettingsPage } from "./Settings";
+import { StreamsPage } from "./Streams";
 
 type View = ReturnType<typeof render>;
 
@@ -238,6 +239,12 @@ describe("downloads", () => {
     });
     await mockCall("download_item", { id: server.id, item: 101 });
     await expectOneHeading(renderPage("/downloads", "/downloads", <DownloadsPage />), "Downloads");
+  });
+});
+
+describe("streams", () => {
+  it("draws one heading when the add-on is offline", async () => {
+    await expectOneHeading(renderPage("/streams", "/streams", <StreamsPage />), "Streams");
   });
 });
 

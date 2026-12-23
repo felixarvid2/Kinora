@@ -8,6 +8,7 @@ import {
   ListMusic,
   type LucideIcon,
   Music,
+  Popcorn,
   Puzzle,
   Search,
   Settings,
@@ -37,6 +38,7 @@ export const ORGANISE: NavItem[] = [
   { to: "/playlists", label: msg("Playlists"), icon: ListMusic },
 ];
 export const SOURCES: NavItem[] = [
+  { to: "/streams", label: msg("Streams"), icon: Popcorn },
   { to: "/network", label: msg("Network"), icon: Globe },
   { to: "/downloads", label: msg("Downloads"), icon: Download },
   { to: "/plugins", label: msg("Plugins"), icon: Puzzle },

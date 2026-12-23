@@ -560,7 +560,7 @@ if (TV) {
     launch();
     await connect();
     await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
-    for (const path of ["/tv", "/collections", "/playlists", "/network", "/downloads", "/plugins", "/settings", "/settings/playback", "/settings/about"]) {
+    for (const path of ["/tv", "/collections", "/playlists", "/streams", "/network", "/downloads", "/plugins", "/settings", "/settings/playback", "/settings/about"]) {
       await go(path);
       await sleep(1500);
       const at = await until(`${path} has something in focus`, 8, async () => (await evaluate(`!document.querySelector("dialog[open]") && !!document.activeElement.closest("main")`)) && focused());
@@ -811,7 +811,7 @@ await part("Swedish, and every page", async () => {
   await sleep(1500);
   await connect();
   await until("the interface is in Swedish", 30, async () => (await text()).includes("Hem"));
-  for (const page of ["/", "/movies", "/music", "/more", "/network", "/downloads", "/plugins", "/settings/libraries", "/settings/playback", "/settings/data", "/settings/about"]) {
+  for (const page of ["/", "/movies", "/music", "/more", "/streams", "/network", "/downloads", "/plugins", "/settings/libraries", "/settings/playback", "/settings/data", "/settings/about"]) {
     await go(page);
     await sleep(700);
     await until(`${page} is loaded`, 20, () => evaluate(`!document.querySelector("main .animate-pulse, main [aria-busy=true]")`));
