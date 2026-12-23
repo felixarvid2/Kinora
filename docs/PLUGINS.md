@@ -4,9 +4,10 @@ A plugin is a folder with two files:
 
 - `kinora-plugin.toml`, the manifest: who the plugin is and what it asks to
   be allowed;
-- a WebAssembly **component** (named in the manifest, usually
+- a **component** named in the manifest: a WebAssembly component (usually
   `plugin.wasm`) that implements one of the worlds in
-  [`crates/kinora-plugins/wit/plugin.wit`](../crates/kinora-plugins/wit/plugin.wit).
+  [`crates/kinora-plugins/wit/plugin.wit`](../crates/kinora-plugins/wit/plugin.wit),
+  or for a `stream-provider`, a JavaScript bundle (`plugin.js`).
 
 Users install it from the Plugins page by choosing the folder. Kinora shows
 the manifest and the permissions it asks for; nothing is allowed until the
@@ -14,9 +15,10 @@ user ticks it. Kinora copies the two files into `plugins/<id>/` in its data
 folder, compiles the component and checks that it loads before anything is
 recorded.
 
-The only kind of plugin so far is a **metadata provider**: it is asked for
-matches when the user uses "Fix match" on an item, and its results are
-listed after the built-in provider's.
+There are four kinds of plugin: **metadata providers** (asked for matches
+when the user uses "Fix match" on an item), **subtitle providers**,
+**item actions**, and **stream providers** (catalogs and streams in the
+Streams page, without a separate server).
 
 ## What a plugin can do
 
@@ -90,6 +92,39 @@ and opens only a link an action has just returned, once. An action plugin
 needs no permissions to offer links; ask for network hosts only if `run`
 itself must fetch something.
 
+## Stream plugins
+
+A plugin with `kind = "stream-provider"` names a JavaScript file as its
+`component`, for example `component = "plugin.js"`. The script is bundled
+with its dependencies and exposes `KinoraOpenStreamsPlugin.create(host)`,
+which returns an object with:
+
+- `manifest()`: catalogs and item id prefixes, in Stremio's manifest shape;
+- `catalog(type, id, search, skip)`, `meta(type, id)` and `streams(type, id)`;
+- `subtitles(query)` for "Find subtitles…" in the player;
+- `listSources`, `addSource`, `updateSource`, `deleteSource`,
+  `previewSource` for the Streams page's "Pages you add".
+
+`host.fetch(url, { headers })` sends a GET through Kinora, following up to
+five redirects with every hop checked against the plugin's granted hosts
+(4 MiB body limit; `accept`, `accept-language`, `user-agent`, `cookie`,
+`referer` and `origin` headers pass through). `host.storage` is a small
+per-plugin string store backed by the app's storage.
+
+When a stream plugin is installed and turned on, the Streams page loads its
+script, serves its Stremio routes in-process instead of asking an HTTP
+add-on, and opens its torrent streams (magnet links and `.torrent` URLs)
+through Kinora's built-in BitTorrent client (`librqbit`), which serves the
+chosen video file over loopback with HTTP range requests. Direct HTTPS
+streams play as they are.
+
+Stream scripts run in Kinora's page rather than in the WebAssembly sandbox
+and cannot read user files, but they share the page's own web storage; the
+user sees what the plugin asks for before installing it, and should install
+only plugins they trust. A stream plugin usually asks for
+`network = ["*"]`: the host list is checked for every request it makes.
+Its torrent cache lives under `cache/torrents/` in Kinora's data folder.
+
 ## What Kinora does with results
 
 Kinora tidies what a metadata plugin returns: at most 50 candidates, text cut to a
@@ -108,11 +143,11 @@ version = "0.1.0"
 description = "Finds films on example.org."   # up to 500 characters
 author = "You"                  # up to 100 characters
 api = "0.1"                     # the WIT package version this targets
-kind = "metadata-provider"     # or "subtitle-provider", "item-actions"
-component = "plugin.wasm"       # a .wasm file name beside the manifest
+kind = "metadata-provider"     # or "subtitle-provider", "item-actions", "stream-provider"
+component = "plugin.wasm"       # a .wasm file name; a stream plugin uses "plugin.js"
 
 [permissions]
-# Exact host names (or host:port). No schemes, paths or wildcards.
+# Exact host names (or host:port), or "*" for any http(s) host.
 network = ["api.example.org", "images.example.org"]
 ```
 

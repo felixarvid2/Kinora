@@ -1,11 +1,113 @@
 //! Installing and managing plugins.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use serde::Deserialize;
 use tauri::State;
 
-use crate::plugins::{PluginOffer, PluginService, PluginView};
+use crate::plugins::{PluginOffer, PluginService, PluginView, StreamPlugin};
 use crate::{AppState, CommandResult};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamFetchRequest {
+    pub url: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+}
+
+/// Running stream-provider plugins.
+#[tauri::command]
+pub fn stream_plugins(plugins: State<'_, Arc<PluginService>>) -> Vec<StreamPlugin> {
+    plugins.stream_plugins()
+}
+
+/// The JavaScript source of a stream-provider plugin.
+#[tauri::command]
+pub fn stream_plugin_script(
+    plugins: State<'_, Arc<PluginService>>,
+    id: String,
+) -> CommandResult<String> {
+    plugins.stream_script(&id)
+}
+
+/// Fetch a page for a stream-provider plugin, under its granted hosts.
+#[tauri::command]
+pub async fn stream_plugin_fetch(
+    plugins: State<'_, Arc<PluginService>>,
+    id: String,
+    request: StreamFetchRequest,
+) -> CommandResult<kinora_plugins::FetchedPage> {
+    let headers: Vec<(String, String)> = request.headers.into_iter().collect();
+    plugins.stream_fetch(&id, &request.url, &headers).await
+}
+
+/// Download a subtitle a stream plugin found and load it into the player.
+/// Returns the saved file's path.
+#[tauri::command]
+pub async fn load_stream_subtitle(
+    state: State<'_, AppState>,
+    plugins: State<'_, Arc<PluginService>>,
+    playback: State<'_, crate::playback::PlaybackService>,
+    plugin: String,
+    url: String,
+    language: String,
+    name: String,
+) -> CommandResult<String> {
+    let page = plugins.stream_subtitle(&plugin, &url).await?;
+    let head = page.body.trim_start();
+    let format = if head.starts_with("WEBVTT") {
+        kinora_plugins::SubtitleFormat::Vtt
+    } else if head.starts_with("[Script Info]") {
+        kinora_plugins::SubtitleFormat::Ass
+    } else {
+        kinora_plugins::SubtitleFormat::Srt
+    };
+    let text = kinora_plugins::check_subtitle(page.body.as_bytes(), format)
+        .map_err(crate::CommandError::Invalid)?;
+    let dir = state.paths.subtitle_cache();
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| crate::CommandError::Internal(e.to_string()))?;
+    let lang: String = language
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(12)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let lang = if lang.is_empty() { "und".to_string() } else { lang };
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut h);
+    name.hash(&mut h);
+    let path = dir.join(format!(
+        "{plugin}-{:016x}.{lang}.{}",
+        h.finish(),
+        format.extension()
+    ));
+    tokio::fs::write(&path, text)
+        .await
+        .map_err(|e| crate::CommandError::Internal(e.to_string()))?;
+    let path_string = path.to_string_lossy().into_owned();
+    playback.with_player(|p| p.add_subtitle(&path_string))?;
+    if let Some(location) = playback.session_location() {
+        state.db.remember_subtitle(&location, &path_string).await?;
+    }
+    Ok(path_string)
+}
+
+/// Open a magnet link or torrent URL in Kinora's built-in BitTorrent client.
+#[tauri::command]
+pub async fn stream_plugin_torrent(
+    torrents: State<'_, kinora_torrent::TorrentService>,
+    request: kinora_torrent::TorrentRequest,
+) -> CommandResult<kinora_torrent::TorrentStream> {
+    torrents
+        .open(&request)
+        .await
+        .map_err(|e| crate::CommandError::Invalid(e.to_string()))
+}
 
 /// Read a plugin folder's manifest for the install dialog (runs nothing).
 #[tauri::command]

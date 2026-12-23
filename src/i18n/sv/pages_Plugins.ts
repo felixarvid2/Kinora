@@ -1,13 +1,16 @@
 export default {
   "Send requests to {host}": "Skicka förfrågningar till {host}",
+  "Send requests to any site": "Skicka förfrågningar till vilken webbplats som helst",
+  Streams: "Strömmar",
   Running: "Körs",
   "Turned off": "Avstängt",
   "Not running · {reason}": "Körs inte · {reason}",
   "it could not be loaded": "det gick inte att läsa in",
   "Install plugin…": "Installera tillägg…",
   "Extend Kinora without changing its core.": "Bygg ut Kinora utan att ändra dess kärna.",
-  "Plugins are sandboxed WebAssembly components. They cannot read or write your files, and they reach only the network hosts you allow when installing them.":
-    "Tillägg är WebAssembly-komponenter som körs i en sandlåda. De kan inte läsa eller skriva dina filer och når bara de nätverksvärdar du tillåter när du installerar dem.",
+  "Metadata, subtitle and item action plugins are sandboxed WebAssembly components. Stream plugins run a bundled script inside Kinora's page. None of them can read your files, and they reach only the network hosts you allow when installing them.":
+    "Metadata-, undertext- och objektåtgärdstillägg är WebAssembly-komponenter som körs i en sandlåda. Strömtillägg kör ett medföljande skript inuti Kinoras sida. Inget av dem kan läsa dina filer, och de når bara de nätverksvärdar du tillåter när du installerar dem.",
+  "Stream plugins add catalogs and streams to “{button}”.": "Strömtillägg lägger till kataloger och strömmar i ”{button}”.",
   "Metadata plugins add their results to “{button}”.": "Metadatatillägg lägger till sina resultat i ”{button}”.",
   "No plugins installed": "Inga tillägg installerade",
   "Choose a folder that holds a {file} and its component.": "Välj en mapp som innehåller en {file} och dess komponent.",

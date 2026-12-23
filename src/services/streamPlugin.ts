@@ -1,0 +1,210 @@
+// Loads an installed stream-provider plugin and exposes it as an in-process
+// add-on, so the Streams page works without an HTTP server.
+
+import { backend } from "./backend";
+import { PLUGIN_ADDON_URL, setVirtualAddon } from "./openStreams";
+import type { StreamPluginInfo } from "@/types/api";
+
+export interface StreamPluginApi {
+  manifest(): unknown;
+  catalog(type: string, id: string, search: string, skip: number): Promise<unknown>;
+  meta(type: string, id: string): Promise<unknown>;
+  streams(type: string, id: string): Promise<unknown>;
+  listSources(): unknown;
+  addSource(input: unknown): unknown;
+  updateSource(id: string, input: unknown): unknown;
+  deleteSource(id: string): unknown;
+  previewSource(input: unknown): Promise<unknown>;
+  subtitles?(query: {
+    type: "movie" | "series";
+    title: string;
+    year?: number;
+    season?: number;
+    episode?: number;
+  }): Promise<unknown>;
+}
+
+export interface LoadedStreamPlugin {
+  info: StreamPluginInfo;
+  api: StreamPluginApi;
+}
+
+interface Bundle {
+  create(host: unknown): StreamPluginApi;
+}
+
+interface HostResponse {
+  status: number;
+  url: string;
+  contentType: string | null;
+  body: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function decodePart(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Load the first installed, enabled stream plugin. */
+export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
+  const plugins = await backend.streamPlugins();
+  const info = plugins[0];
+  if (!info) return null;
+  const script = await backend.streamPluginScript(info.id);
+  const key = `kinora.streamPlugin.${info.id}.`;
+  const storage = {
+    getItem(name: string): string | null {
+      try {
+        return localStorage.getItem(key + name);
+      } catch {
+        return null;
+      }
+    },
+    setItem(name: string, value: string): void {
+      try {
+        localStorage.setItem(key + name, value);
+      } catch {
+        // Storage can be unavailable; the session still works.
+      }
+    },
+    removeItem(name: string): void {
+      try {
+        localStorage.removeItem(key + name);
+      } catch {
+        // ignore
+      }
+    },
+  };
+  const host = {
+    fetch: async (url: string, init?: { headers?: Record<string, string> }): Promise<HostResponse> =>
+      backend.streamPluginFetch(info.id, { url, headers: init?.headers ?? {} }),
+    storage,
+  };
+  let bundle: Bundle;
+  try {
+    const factory = new Function("host", `${script}\nreturn KinoraOpenStreamsPlugin;`) as (host: unknown) => Bundle;
+    bundle = factory(host);
+  } catch (e) {
+    throw new Error(`The ${info.name} plugin script could not be loaded: ${errorMessage(e)}`);
+  }
+  if (!bundle || typeof bundle.create !== "function") {
+    throw new Error(`The ${info.name} plugin script has no create function`);
+  }
+  const api = bundle.create(host);
+  return { info, api };
+}
+
+function pathExtras(raw: string | undefined): { search: string; skip: number } {
+  let search = "";
+  let skip = 0;
+  if (raw) {
+    for (const pair of raw.split("&")) {
+      const eq = pair.indexOf("=");
+      const key = eq >= 0 ? decodePart(pair.slice(0, eq)) : decodePart(pair);
+      const value = eq >= 0 ? decodePart(pair.slice(eq + 1)) : "";
+      if (key === "search") search = value.trim().slice(0, 100);
+      if (key === "skip") {
+        const n = Number(value);
+        if (Number.isFinite(n) && n > 0) skip = Math.min(Math.floor(n), 480);
+      }
+    }
+  }
+  return { search, skip };
+}
+
+/** A virtual add-on handler that answers the Stremio routes from a plugin API. */
+export function makeVirtualAddon(plugin: LoadedStreamPlugin) {
+  return async (path: string, init?: { method?: string; body?: unknown }): Promise<{ status: number; body: unknown }> => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    let body: unknown = init?.body;
+    if (typeof init?.body === "string") {
+      try {
+        body = JSON.parse(init.body) as unknown;
+      } catch {
+        return { status: 400, body: { error: "the request body is not valid JSON" } };
+      }
+    }
+    const pathname = path.split("?")[0] || "/";
+    try {
+      if (pathname === "/manifest.json") {
+        return { status: 200, body: plugin.api.manifest() };
+      }
+      if (pathname.startsWith("/catalog/")) {
+        const match = /^\/catalog\/([^/]+)\/([^/]+?)(?:\/(.+))?\.json$/.exec(pathname);
+        if (!match) return { status: 404, body: { error: "not found" } };
+        const type = decodePart(match[1]!);
+        const id = decodePart(match[2]!);
+        if (type !== "movie" && type !== "series") return { status: 404, body: { error: "unknown catalog" } };
+        const { search, skip } = pathExtras(match[3]);
+        return { status: 200, body: await plugin.api.catalog(type, id, search, skip) };
+      }
+      if (pathname.startsWith("/meta/")) {
+        const match = /^\/meta\/([^/]+)\/(.+)\.json$/.exec(pathname);
+        if (!match) return { status: 404, body: { error: "not found" } };
+        const type = decodePart(match[1]!);
+        const id = decodePart(match[2]!);
+        if (type !== "movie" && type !== "series") return { status: 404, body: { error: "unknown item" } };
+        return { status: 200, body: await plugin.api.meta(type, id) };
+      }
+      if (pathname.startsWith("/stream/")) {
+        const match = /^\/stream\/([^/]+)\/(.+)\.json$/.exec(pathname);
+        if (!match) return { status: 404, body: { error: "not found" } };
+        const type = decodePart(match[1]!);
+        const id = decodePart(match[2]!);
+        if (type !== "movie" && type !== "series") {
+          return { status: 200, body: { streams: [] } };
+        }
+        try {
+          return { status: 200, body: await plugin.api.streams(type, id) };
+        } catch {
+          return { status: 200, body: { streams: [] } };
+        }
+      }
+      if (pathname === "/sources" && (method === "GET" || method === "HEAD")) {
+        return { status: 200, body: plugin.api.listSources() };
+      }
+      if (pathname === "/sources" && method === "POST") {
+        return { status: 201, body: plugin.api.addSource(body) };
+      }
+      if (pathname === "/sources/preview" && method === "POST") {
+        return { status: 200, body: await plugin.api.previewSource(body) };
+      }
+      const sourceMatch = /^\/sources\/([^/]+)$/.exec(pathname);
+      if (sourceMatch) {
+        const id = decodePart(sourceMatch[1]!);
+        if (method === "PUT") return { status: 200, body: plugin.api.updateSource(id, body) };
+        if (method === "DELETE") {
+          const answer = plugin.api.deleteSource(id);
+          if (isRecord(answer) && answer.ok === false) {
+            return { status: 404, body: { error: `there is no source with id "${id}"` } };
+          }
+          return { status: 200, body: answer };
+        }
+      }
+      return { status: 404, body: { error: "not found" } };
+    } catch (e) {
+      return { status: 400, body: { error: errorMessage(e) } };
+    }
+  };
+}
+
+/** Make the plugin the active add-on client while its page is open. */
+export function activateStreamPlugin(plugin: LoadedStreamPlugin) {
+  setVirtualAddon(makeVirtualAddon(plugin));
+  return PLUGIN_ADDON_URL;
+}
+
+export function deactivateStreamPlugin() {
+  setVirtualAddon(null);
+}

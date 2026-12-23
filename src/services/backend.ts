@@ -53,6 +53,10 @@ import type {
   PluginView,
   SearchQuery,
   SearchResults,
+  StreamPluginInfo,
+  StreamPluginPage,
+  StreamTorrentRequest,
+  StreamTorrentStream,
 } from "@/types/api";
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
@@ -213,6 +217,13 @@ export const backend = {
   listPlugins: () => call<PluginView[]>("list_plugins"),
   setPluginEnabled: (id: string, enabled: boolean) => call<PluginView>("set_plugin_enabled", { id, enabled }),
   removePlugin: (id: string) => call<void>("remove_plugin", { id }),
+  streamPlugins: () => call<StreamPluginInfo[]>("stream_plugins"),
+  streamPluginScript: (id: string) => call<string>("stream_plugin_script", { id }),
+  streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
+    call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
+  streamPluginTorrent: (request: StreamTorrentRequest) => call<StreamTorrentStream>("stream_plugin_torrent", { request }),
+  loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string }) =>
+    call<string>("load_stream_subtitle", request),
   setRemoteStreamQuality: (id: number, maxHeight: number | null) =>
     call<RemoteServer>("set_remote_stream_quality", { id, maxHeight }),
   remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),

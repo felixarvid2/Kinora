@@ -13,14 +13,22 @@ import { t } from "@/i18n";
 
 /** What a plugin does, in a word or two. */
 function kindLabel(kind: PluginKind): string {
-  return kind === "subtitle-provider" ? t("Subtitles") : kind === "item-actions" ? t("Item actions") : t("Metadata");
+  return kind === "stream-provider"
+    ? t("Streams")
+    : kind === "subtitle-provider"
+      ? t("Subtitles")
+      : kind === "item-actions"
+        ? t("Item actions")
+        : t("Metadata");
 }
 
 /** A permission string as a sentence for the install dialog. */
 export function describePermission(p: string): string {
   const [kind, ...rest] = p.split(":");
   const value = rest.join(":");
-  if (kind === "network") return t("Send requests to {host}", { host: value });
+  if (kind === "network") {
+    return value === "*" ? t("Send requests to any site") : t("Send requests to {host}", { host: value });
+  }
   return p;
 }
 
@@ -60,7 +68,8 @@ export function PluginsPage() {
     <>
       <PageHeader title={t("Plugins")} subtitle={t("Extend Kinora without changing its core.")} actions={plugins?.length ? install : undefined} />
       <p className="mb-6 max-w-2xl text-sm leading-relaxed text-muted">
-        {t("Plugins are sandboxed WebAssembly components. They cannot read or write your files, and they reach only the network hosts you allow when installing them.")}{" "}
+        {t("Metadata, subtitle and item action plugins are sandboxed WebAssembly components. Stream plugins run a bundled script inside Kinora's page. None of them can read your files, and they reach only the network hosts you allow when installing them.")}{" "}
+        {t("Stream plugins add catalogs and streams to “{button}”.", { button: t("Streams") })}{" "}
         {t("Metadata plugins add their results to “{button}”.", { button: t("Fix match") })}{" "}
         {t("Subtitle plugins are asked from “{item}” in the player's subtitle menu.", { item: t("Find subtitles…") })}{" "}
         {t("Item action plugins add actions to the {button} menu on a title's page.", { button: t("Plugin actions") })}

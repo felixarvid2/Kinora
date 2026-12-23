@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use kinora_metadata::{Candidate, Details, LookupKind};
 use kinora_plugins::{
-    ActionItem, ActionOutcome, ItemAction, Limits, LoadedPlugin, MANIFEST_FILE,
+    ActionItem, ActionOutcome, FetchedPage, ItemAction, Limits, LoadedPlugin, MANIFEST_FILE,
     MAX_COMPONENT_BYTES, Manifest, MediaKind, Permission, PluginHost, PluginKind, SearchQuery,
     SubtitleQuery, SubtitleResult, valid_id,
 };
@@ -94,6 +94,16 @@ pub struct PluginSubtitle {
     pub plugin_name: String,
     #[serde(flatten)]
     pub subtitle: SubtitleResult,
+}
+
+/// A running stream-provider plugin, as the Streams page sees it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamPlugin {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -338,6 +348,76 @@ impl PluginService {
             lock(&self.errors).remove(id);
         }
         self.view(state, id).await
+    }
+
+    /// Running stream-provider plugins.
+    pub fn stream_plugins(&self) -> Vec<StreamPlugin> {
+        let mut out: Vec<StreamPlugin> = lock(&self.loaded)
+            .values()
+            .filter(|p| p.manifest().kind == PluginKind::StreamProvider)
+            .map(|p| StreamPlugin {
+                id: p.manifest().id.clone(),
+                name: p.manifest().name.clone(),
+                version: p.manifest().version.clone(),
+                description: p.manifest().description.clone(),
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        out
+    }
+
+    fn stream_plugin(&self, id: &str) -> CommandResult<Arc<LoadedPlugin>> {
+        let plugin = lock(&self.loaded)
+            .get(id)
+            .cloned()
+            .ok_or_else(|| CommandError::Invalid(format!("the plugin {id} is not running")))?;
+        if plugin.manifest().kind != PluginKind::StreamProvider {
+            return Err(CommandError::Invalid(format!(
+                "{id} is not a stream plugin"
+            )));
+        }
+        Ok(plugin)
+    }
+
+    pub fn stream_script(&self, id: &str) -> CommandResult<String> {
+        let plugin = self.stream_plugin(id)?;
+        plugin
+            .script()
+            .map(str::to_owned)
+            .ok_or_else(|| CommandError::Invalid("the stream plugin has no script".into()))
+    }
+
+    pub async fn stream_fetch(
+        &self,
+        id: &str,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> CommandResult<FetchedPage> {
+        let plugin = self.stream_plugin(id)?;
+        plugin
+            .fetch_page(url, headers)
+            .await
+            .map_err(plugin_error)
+    }
+
+    /// Download a subtitle file a stream plugin found, under its permissions.
+    pub async fn stream_subtitle(
+        &self,
+        id: &str,
+        url: &str,
+    ) -> CommandResult<kinora_plugins::FetchedPage> {
+        let plugin = self.stream_plugin(id)?;
+        let page = plugin
+            .fetch_page(url, &[])
+            .await
+            .map_err(plugin_error)?;
+        if page.status < 200 || page.status >= 300 {
+            return Err(CommandError::Invalid(format!(
+                "the subtitle server answered {}",
+                page.status
+            )));
+        }
+        Ok(page)
     }
 
     pub async fn remove(&self, state: &AppState, id: &str) -> CommandResult<()> {

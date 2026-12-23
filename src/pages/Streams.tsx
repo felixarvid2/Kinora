@@ -56,6 +56,8 @@ import {
   type SeriesVideo,
 } from "@/services/openStreams";
 import { formatBytes } from "@/lib/items";
+import type { StreamPluginInfo } from "@/types/api";
+import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { usePlayer } from "@/stores/player";
 import { toast } from "@/stores/toasts";
 import { t, tn } from "@/i18n";
@@ -142,6 +144,7 @@ function AddonConnection({
   onRetry,
   editing,
   setEditing,
+  plugin,
 }: {
   manifest: AddonManifest | null;
   error: Error | null;
@@ -153,8 +156,28 @@ function AddonConnection({
   onRetry: () => void;
   editing: boolean;
   setEditing: (editing: boolean) => void;
+  plugin?: StreamPluginInfo | null;
 }) {
   const offline = !manifest && !!error;
+  if (manifest && plugin) {
+    return (
+      <Card className="mb-8 flex flex-wrap items-center justify-between gap-3 py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+            <Plug size={17} aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <StatusDot ok />
+              <span>{manifest.name}</span>
+              <span className="font-normal text-faint">{manifest.version}</span>
+            </div>
+            <div className="truncate text-xs text-muted">{t("Running inside Kinora · no server needed")}</div>
+          </div>
+        </div>
+      </Card>
+    );
+  }
   if (manifest && !editing) {
     return (
       <Card className="mb-8 flex flex-wrap items-center justify-between gap-3 py-4">
@@ -657,6 +680,8 @@ function QualityChip({ active, available, onClick, children }: { active: boolean
 export function StreamsPage() {
   const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
+  const [plugin, setPlugin] = useState<LoadedStreamPlugin | null>(null);
+  const [pluginChecked, setPluginChecked] = useState(false);
   const [editing, setEditing] = useState(false);
   const [manifest, setManifest] = useState<AddonManifest | null>(null);
   const [manifestError, setManifestError] = useState<Error | null>(null);
@@ -678,8 +703,34 @@ export function StreamsPage() {
   const activeCustomCatalog = customCatalogId ? (customCatalogs.find((c) => c.id === customCatalogId) ?? null) : null;
   const catalog = manifest ? (activeCustomCatalog ?? pickCatalog(manifest, kind, sort)) : null;
 
+  // An installed stream plugin replaces the HTTP add-on automatically.
+  useEffect(() => {
+    let live = true;
+    loadStreamPlugin()
+      .then((loaded) => {
+        if (!live) return;
+        if (loaded) {
+          setPlugin(loaded);
+          const virtual = activateStreamPlugin(loaded);
+          setBaseUrl(virtual);
+          setDraftUrl(virtual);
+        }
+        setPluginChecked(true);
+      })
+      .catch((e) => {
+        if (!live) return;
+        console.error("stream plugin could not be loaded:", e);
+        setPluginChecked(true);
+      });
+    return () => {
+      live = false;
+      deactivateStreamPlugin();
+    };
+  }, []);
+
   // Fetch the manifest whenever the address changes, the user retries, or the add-on is reconnected.
   useEffect(() => {
+    if (!pluginChecked) return;
     const controller = new AbortController();
     setConnecting(true);
     setManifestError(null);
@@ -698,7 +749,7 @@ export function StreamsPage() {
         if (!controller.signal.aborted) setConnecting(false);
       });
     return () => controller.abort();
-  }, [baseUrl, manifestRun]);
+  }, [baseUrl, manifestRun, pluginChecked]);
 
   // Wait for typing to pause before searching.
   useEffect(() => {
@@ -834,7 +885,13 @@ export function StreamsPage() {
       />
 
       {selected ? (
-        <StreamDetail key={selected.id} baseUrl={baseUrl} item={selected} onBack={() => setSelected(null)} />
+        <StreamDetail
+          key={selected.id}
+          baseUrl={baseUrl}
+          item={selected}
+          pluginId={plugin?.info.id ?? null}
+          onBack={() => setSelected(null)}
+        />
       ) : (
         <>
           <AddonConnection
@@ -848,6 +905,7 @@ export function StreamsPage() {
             onRetry={reconnect}
             editing={editing || !manifest}
             setEditing={setEditing}
+            plugin={plugin?.info ?? null}
           />
 
           {manifest && manifest.id === "org.kinora.open-streams" && (
@@ -1037,7 +1095,17 @@ export function StreamsPage() {
   );
 }
 
-function StreamDetail({ baseUrl, item, onBack }: { baseUrl: string; item: CatalogMeta; onBack: () => void }) {
+function StreamDetail({
+  baseUrl,
+  item,
+  pluginId,
+  onBack,
+}: {
+  baseUrl: string;
+  item: CatalogMeta;
+  pluginId?: string | null;
+  onBack: () => void;
+}) {
   const navigate = useNavigate();
   const [meta, setMeta] = useState<AddonMeta | null>(null);
   const [videos, setVideos] = useState<SeriesVideo[]>([]);
@@ -1125,7 +1193,16 @@ function StreamDetail({ baseUrl, item, onBack }: { baseUrl: string; item: Catalo
     try {
       const baseTitle = meta?.name ?? item.name;
       const title = item.type === "series" && selectedVideo ? `${baseTitle} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : baseTitle;
-      const result = await backend.playLocations([stream.url], 0, [title]);
+      let location = stream.url;
+      if (pluginId && stream.kind === "torrent") {
+        const opened = await backend.streamPluginTorrent({
+          source: stream.url,
+          filename: stream.filename,
+          ...(selectedVideo ? { season: selectedVideo.season, episode: selectedVideo.episode } : {}),
+        });
+        location = opened.url;
+      }
+      const result = await backend.playLocations([location], 0, [title]);
       await usePlayer.getState().refresh();
       if (result.start > 1) {
         toast.info(t("Resuming at {time}", { time: `${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}` }));

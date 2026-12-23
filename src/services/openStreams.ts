@@ -7,6 +7,16 @@
 
 export const DEFAULT_ADDON_URL = "http://127.0.0.1:8787";
 export const ADDON_URL_KEY = "kinora.openStreams.addonUrl";
+/** Virtual base address used when a stream-provider plugin runs inside Kinora. */
+export const PLUGIN_ADDON_URL = "http://open-streams.plugin";
+
+type VirtualAddon = (path: string, init?: { method?: string; body?: unknown }) => Promise<{ status: number; body: unknown }>;
+let virtualAddon: VirtualAddon | null = null;
+
+/** Route the add-on client to an in-process plugin instead of HTTP. */
+export function setVirtualAddon(handler: VirtualAddon | null) {
+  virtualAddon = handler;
+}
 
 export interface CatalogExtra {
   name: string;
@@ -134,6 +144,7 @@ export function isLocalAddonHost(input: string): boolean {
 export function normalizeAddonUrl(input: string): string {
   let raw = input.trim();
   if (!raw) throw new Error("Enter the add-on address.");
+  if (raw === PLUGIN_ADDON_URL) return PLUGIN_ADDON_URL;
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) raw = `http://${raw}`;
   let url: URL;
   try {
@@ -167,6 +178,23 @@ interface JsonRequest {
 
 async function requestJson(url: string, options: JsonRequest = {}): Promise<unknown> {
   const { method, body, signal } = options;
+  if (virtualAddon && url.startsWith(PLUGIN_ADDON_URL)) {
+    const path = url.slice(PLUGIN_ADDON_URL.length) || "/";
+    if (signal?.aborted) throw new Error("The request was cancelled.");
+    try {
+      const answer = await virtualAddon(path, { method, body });
+      if (answer.status < 200 || answer.status >= 300) {
+        const detail =
+          isRecord(answer.body) && typeof answer.body.error === "string" ? `: ${answer.body.error}` : "";
+        throw new Error(`The add-on answered ${answer.status}${detail}.`);
+      }
+      return answer.body;
+    } catch (e) {
+      if (signal?.aborted) throw new Error("The request was cancelled.");
+      if (e instanceof Error) throw e;
+      throw new Error(String(e));
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   const abort = () => controller.abort();
@@ -368,18 +396,24 @@ export function parseStreams(rawStreams: unknown[]): StreamsResponse {
   for (const item of rawStreams) {
     if (!isRecord(item)) continue;
     const raw = item as RawStream;
-    if (typeof raw.url !== "string" || !/^https?:\/\//i.test(raw.url)) continue;
-    let url: URL;
-    try {
-      url = new URL(raw.url);
-    } catch {
-      continue;
+    if (typeof raw.url !== "string" || !raw.url) continue;
+    const magnet = raw.url.startsWith("magnet:?");
+    const torrentUrl = /^https?:\/\//i.test(raw.url) && /\.torrent(?:[?#]|$)/i.test(raw.url);
+    if (!magnet && !/^https?:\/\//i.test(raw.url)) continue;
+    let parsedUrl: URL | null = null;
+    if (!magnet) {
+      try {
+        parsedUrl = new URL(raw.url);
+      } catch {
+        continue;
+      }
     }
     const hints = isRecord(raw.behaviorHints) ? raw.behaviorHints : undefined;
     const x = isRecord(raw["x-kinora"]) ? raw["x-kinora"] : undefined;
     const name = typeof raw.name === "string" ? raw.name : undefined;
     const title = typeof raw.title === "string" ? raw.title : undefined;
-    const kind: StreamKind = x?.kind === "torrent" || x?.kind === "direct" ? x.kind : typeof raw.infoHash === "string" ? "torrent" : "direct";
+    const kind: StreamKind =
+      x?.kind === "torrent" || x?.kind === "direct" ? x.kind : magnet || torrentUrl || typeof raw.infoHash === "string" ? "torrent" : "direct";
     const niceName = name?.split("\n")[0]?.trim() ?? "";
     const quality =
       typeof x?.quality === "string" && x.quality
@@ -395,7 +429,12 @@ export function parseStreams(rawStreams: unknown[]): StreamsResponse {
     const size = sizeRaw && Number.isFinite(sizeRaw) && sizeRaw > 0 ? sizeRaw : undefined;
     const container =
       (typeof x?.container === "string" && x.container) || containerFromName(filename);
-    const sourceLabel = kind === "torrent" ? "BitTorrent" : url.hostname === "archive.org" ? "HTTPS" : url.hostname;
+    const sourceLabel =
+      kind === "torrent"
+        ? "BitTorrent"
+        : parsedUrl?.hostname === "archive.org"
+          ? "HTTPS"
+          : (parsedUrl?.hostname ?? "Kinora");
     streams.push({
       url: raw.url,
       kind,
