@@ -15,6 +15,10 @@ user ticks it. Kinora copies the two files into `plugins/<id>/` in its data
 folder, compiles the component and checks that it loads before anything is
 recorded.
 
+Open Streams is the exception: the app has it inside
+([`plugins/open-streams`](../plugins/open-streams/README.md)), and the Streams
+page installs it with one button and everything it asks for.
+
 There are four kinds of plugin: **metadata providers** (asked for matches
 when the user uses "Fix match" on an item), **subtitle providers**,
 **item actions**, and **stream providers** (catalogs and streams in the

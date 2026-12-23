@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { shareTorrent } from "./torrent-test-server.mjs";
 
 const [apk, shots] = process.argv.slice(2).map((p) => resolve(p));
 const PORT = 9334;
@@ -801,6 +802,58 @@ await part("The internet and the network", async () => {
   check(search("10.0.2.2") !== "", "the address is found in the app's files");
   const secrets = search("test-pass");
   check(secrets === "", "the password is nowhere in clear text", secrets);
+});
+
+await part("Open Streams, inside the app", async () => {
+  await go("/streams");
+  await until("it is offered, and no terminal", 30, async () => {
+    const page = await text();
+    return page.includes("Install Open Streams") && !page.includes("npm start");
+  });
+  screen("streams-install");
+  await tap("Install", named("Install"));
+  await until("it runs in the app", 30, async () => (await text()).includes("Running inside Kinora"));
+  check((await invoke("list_plugins")).some((p) => p.id === "org.kinora.open-streams" && p.status === "running" && p.granted.length === 1), "with what it asked for");
+  // Its films come from the Internet Archive, which is down now and then.
+  const archive = await fetch("https://archive.org/advancedsearch.php?q=mediatype:movies&rows=1&output=json", { signal: AbortSignal.timeout(20_000) }).then((r) => r.ok, () => false);
+  const films = `document.querySelectorAll('ul[aria-label="Open films"] li').length`;
+  if (archive) await until("it lists films", 60, () => evaluate(films));
+  else console.log("     (the Internet Archive does not answer, so its films are not tried)");
+  await sleep(1500);
+  screen("streams-films");
+  shell(`am force-stop ${APP}`);
+  launch();
+  await connect();
+  await until("the app is there again", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
+  await go("/streams");
+  await until("it is still installed", 30, async () => (await text()).includes("Running inside Kinora"));
+});
+
+await part("A film over BitTorrent", async () => {
+  const share = await shareTorrent(join(films, "Gräns (2018).mkv"), { host: "10.0.2.2" });
+  try {
+    const play = async (what, source) => {
+      const { url, filename } = await invoke("stream_plugin_torrent", { request: { source } });
+      check(filename === "Gräns (2018).mkv", `${what} has the film`, filename);
+      await invoke("play_locations", { locations: [url], start: 0, titles: ["Gräns"] });
+      await until("it plays", 60, async () => {
+        const s = await state();
+        return s?.location === url && s.hasVideo && s.position > 2;
+      });
+      await invoke("player_command", { command: { type: "seek_to", seconds: 40 } });
+      await until("it seeks", 30, async () => (await state()).position > 41);
+      await invoke("player_command", { command: { type: "stop" } });
+    };
+    await play("a magnet link", share.magnet);
+    // The files of the last run are there: they are used, not in the way.
+    shell(`am force-stop ${APP}`);
+    launch();
+    await connect();
+    await until("the app is there again", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
+    await play("a .torrent file, after a restart,", share.torrent);
+  } finally {
+    share.stop();
+  }
 });
 
 await part("Swedish, and every page", async () => {

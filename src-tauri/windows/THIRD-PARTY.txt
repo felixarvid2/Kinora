@@ -1,6 +1,9 @@
 Kinora for Windows comes with these programs and libraries, unchanged.
 Kinora itself is GPL-3.0-or-later: https://github.com/felixarvid2/Kinora
 
+Open Streams (inside the app), GPL-3.0-or-later: https://github.com/felixarvid2/kinora-plugins
+  Its script contains node-html-parser, MIT, and what that needs: https://github.com/taoqf/node-html-parser
+
 libmpv (libmpv-2.dll), mpv v0.42.0-5-g55d3feb45, GPL-2.0-or-later (GPL-3.0
 with the FFmpeg it contains)
   Built by   https://sourceforge.net/projects/mpv-player-windows/files/libmpv/

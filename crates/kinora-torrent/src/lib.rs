@@ -100,7 +100,7 @@ impl TorrentService {
         };
         let session = Session::new_with_opts(self.cache_dir.clone(), opts)
             .await
-            .map_err(|e| TorrentError::Stream(e.to_string()))?;
+            .map_err(|e| TorrentError::Stream(format!("{e:#}")))?;
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|e| TorrentError::Stream(format!("stream server: {e}")))?;
@@ -160,12 +160,17 @@ impl TorrentService {
             ADD_TIMEOUT,
             inner.session.add_torrent(
                 AddTorrent::from_url(source),
-                Some(AddTorrentOptions::default()),
+                Some(AddTorrentOptions {
+                    // What an earlier run of the app downloaded is checked
+                    // and used; without this its files are an error.
+                    overwrite: true,
+                    ..Default::default()
+                }),
             ),
         )
         .await
         .map_err(|_| TorrentError::Add("timed out waiting for metadata".into()))?
-        .map_err(|e| TorrentError::Add(e.to_string()))?;
+        .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
         let torrent = response
             .into_handle()
             .ok_or_else(|| TorrentError::Add("the torrent returned no handle".into()))?;

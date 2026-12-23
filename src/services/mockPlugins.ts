@@ -1,7 +1,7 @@
 // Plugins for the browser-only mock backend: one demo plugin, installable
 // from any folder name.
 
-import type { PluginOffer, PluginView, StreamPluginInfo } from "@/types/api";
+import type { BundledPlugin, PluginOffer, PluginView, StreamPluginInfo } from "@/types/api";
 
 const demo: PluginView = {
   id: "org.kinora.example.tvmaze",
@@ -18,6 +18,30 @@ const demo: PluginView = {
 };
 
 let plugins: PluginView[] = [];
+
+const bundled: PluginView = {
+  id: "org.kinora.open-streams",
+  name: "Open Streams",
+  version: "0.1.0",
+  description: "Internet Archive films and series, torrent indexers, subtitles and pages you add.",
+  author: "Kinora",
+  kind: "stream-provider",
+  enabled: true,
+  requested: ["network:*"],
+  granted: ["network:*"],
+  status: "running",
+  error: null,
+};
+
+/** What the preview's Open Streams runs: catalogs with nothing in them. */
+const EMPTY_STREAMS = `var KinoraOpenStreamsPlugin = { create: () => ({
+  manifest: () => ({ id: "org.kinora.open-streams", name: "Open Streams", version: "0.1.0", types: ["movie"], resources: ["catalog"],
+    catalogs: [{ type: "movie", id: "movies-popular", name: "Popular Movies" }] }),
+  catalog: async () => ({ metas: [] }),
+  meta: async () => ({}),
+  streams: async () => ({ streams: [] }),
+  listSources: () => ({ sources: [] }),
+}) };`;
 let streamPluginScript = "";
 let streamPluginPage: { status: number; url: string; contentType: string | null; body: string } = {
   status: 404,
@@ -38,6 +62,20 @@ export function pluginCommand(command: string, a: Record<string, unknown>): unkn
   switch (command) {
     case "list_plugins":
       return plugins;
+    case "bundled_plugin": {
+      const { id, name, version, description, author, kind } = bundled;
+      const offer: BundledPlugin = {
+        manifest: { id, name, version, description, author, kind, api: "0.1", component: "plugin.js", permissions: { network: ["*"] } },
+        requested: bundled.requested,
+        installed: plugins.find((p) => p.id === id) ?? null,
+        newer: false,
+      };
+      return offer;
+    }
+    case "install_bundled_plugin":
+      plugins = [...plugins.filter((p) => p.id !== bundled.id), bundled];
+      setMockStreamPlugin(bundled, EMPTY_STREAMS);
+      return bundled;
     case "stream_plugins":
       return streamPlugins;
     case "stream_plugin_script":
@@ -69,10 +107,12 @@ export function pluginCommand(command: string, a: Record<string, unknown>): unkn
       return p;
     }
     case "set_plugin_enabled": {
+      if (a.id === bundled.id) setMockStreamPlugin(a.enabled ? bundled : null, EMPTY_STREAMS);
       plugins = plugins.map((p) => (p.id === a.id ? { ...p, enabled: Boolean(a.enabled), status: a.enabled ? "running" : "disabled" } : p));
       return plugins.find((p) => p.id === a.id);
     }
     case "remove_plugin":
+      if (a.id === bundled.id) setMockStreamPlugin(null);
       plugins = plugins.filter((p) => p.id !== a.id);
       return null;
   }

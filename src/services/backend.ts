@@ -5,6 +5,7 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  BundledPlugin,
   ArtworkChoices,
   PickableArt,
   AppInfo,
@@ -217,6 +218,8 @@ export const backend = {
   listPlugins: () => call<PluginView[]>("list_plugins"),
   setPluginEnabled: (id: string, enabled: boolean) => call<PluginView>("set_plugin_enabled", { id, enabled }),
   removePlugin: (id: string) => call<void>("remove_plugin", { id }),
+  bundledPlugin: () => call<BundledPlugin>("bundled_plugin"),
+  installBundledPlugin: () => call<PluginView>("install_bundled_plugin"),
   streamPlugins: () => call<StreamPluginInfo[]>("stream_plugins"),
   streamPluginScript: (id: string) => call<string>("stream_plugin_script", { id }),
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>

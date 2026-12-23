@@ -80,7 +80,7 @@ jobs:
           printf 'hw.ramSize=4096\nhw.cpu.ncore=4\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/kinora.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd kinora -no-window -no-audio -no-boot-anim \
             -gpu swiftshader_indirect -no-snapshot -no-metrics > emulator.log 2>&1 &
-          sudo apt-get update -q && sudo apt-get install -qy ffmpeg > /dev/null
+          sudo apt-get update -q && sudo apt-get install -qy ffmpeg aria2 > /dev/null
       - name: Sign it for this test
         run: |
           keytool -genkeypair -keystore test.jks -storepass kinora-test -alias test -keyalg RSA -keysize 2048 -dname CN=test
