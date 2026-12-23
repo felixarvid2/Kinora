@@ -8,8 +8,8 @@ export default {
   "it could not be loaded": "det gick inte att läsa in",
   "Install plugin…": "Installera tillägg…",
   "Extend Kinora without changing its core.": "Bygg ut Kinora utan att ändra dess kärna.",
-  "Metadata, subtitle and item action plugins are sandboxed WebAssembly components. Stream plugins run a bundled script inside Kinora's page. None of them can read your files, and they reach only the network hosts you allow when installing them.":
-    "Metadata-, undertext- och objektåtgärdstillägg är WebAssembly-komponenter som körs i en sandlåda. Strömtillägg kör ett medföljande skript inuti Kinoras sida. Inget av dem kan läsa dina filer, och de når bara de nätverksvärdar du tillåter när du installerar dem.",
+  "Metadata, subtitle and item action plugins are sandboxed WebAssembly components: they cannot read your files, and they reach only the network hosts you allow when installing them. Stream plugins are scripts that run inside Kinora itself, outside that sandbox.":
+    "Metadata-, undertext- och objektåtgärdstillägg är WebAssembly-komponenter som körs i en sandlåda: de kan inte läsa dina filer och når bara de nätverksvärdar du tillåter när du installerar dem. Strömtillägg är skript som körs inuti själva Kinora, utanför sandlådan.",
   "Stream plugins add catalogs and streams to “{button}”.": "Strömtillägg lägger till kataloger och strömmar i ”{button}”.",
   "Metadata plugins add their results to “{button}”.": "Metadatatillägg lägger till sina resultat i ”{button}”.",
   "No plugins installed": "Inga tillägg installerade",
@@ -30,6 +30,8 @@ export default {
   Install: "Installera",
   "It asks to": "Det ber om att få",
   "Nothing: it gets no network access and no files.": "Ingenting: det får varken nätverksåtkomst eller filer.",
+  "A stream plugin runs inside Kinora, not in a sandbox: it can do what Kinora can, also with your files. Install it only if you trust whoever made it.":
+    "Ett strömtillägg körs inuti Kinora, inte i en sandlåda: det kan göra det Kinora kan, även med dina filer. Installera det bara om du litar på den som har gjort det.",
   "Nothing is allowed unless you tick it. Plugins never get access to your files.":
     "Inget tillåts om du inte kryssar i det. Tillägg får aldrig tillgång till dina filer.",
   "Subtitle plugins are asked from “{item}” in the player's subtitle menu.":

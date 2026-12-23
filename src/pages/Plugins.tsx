@@ -68,7 +68,7 @@ export function PluginsPage() {
     <>
       <PageHeader title={t("Plugins")} subtitle={t("Extend Kinora without changing its core.")} actions={plugins?.length ? install : undefined} />
       <p className="mb-6 max-w-2xl text-sm leading-relaxed text-muted">
-        {t("Metadata, subtitle and item action plugins are sandboxed WebAssembly components. Stream plugins run a bundled script inside Kinora's page. None of them can read your files, and they reach only the network hosts you allow when installing them.")}{" "}
+        {t("Metadata, subtitle and item action plugins are sandboxed WebAssembly components: they cannot read your files, and they reach only the network hosts you allow when installing them. Stream plugins are scripts that run inside Kinora itself, outside that sandbox.")}{" "}
         {t("Stream plugins add catalogs and streams to “{button}”.", { button: t("Streams") })}{" "}
         {t("Metadata plugins add their results to “{button}”.", { button: t("Fix match") })}{" "}
         {t("Subtitle plugins are asked from “{item}” in the player's subtitle menu.", { item: t("Find subtitles…") })}{" "}
@@ -153,6 +153,8 @@ function InstallDialog({ offer, onClose, onInstalled }: { offer: PluginOffer | n
   useEffect(() => setGranted([]), [offer]);
   if (!offer) return <Dialog open={false} title={t("Install plugin")} onClose={onClose}>{null}</Dialog>;
   const m = offer.manifest;
+  // Its script runs in this page: the sandbox and its promises are not for it.
+  const inPage = m.kind === "stream-provider";
   const install = async () => {
     setBusy(true);
     try {
@@ -194,7 +196,7 @@ function InstallDialog({ offer, onClose, onInstalled }: { offer: PluginOffer | n
         </div>
         <fieldset>
           <legend className="mb-2 font-medium">{t("It asks to")}</legend>
-          {offer.requested.length === 0 && <p className="text-muted">{t("Nothing: it gets no network access and no files.")}</p>}
+          {offer.requested.length === 0 && !inPage && <p className="text-muted">{t("Nothing: it gets no network access and no files.")}</p>}
           <ul className="space-y-2">
             {offer.requested.map((perm) => (
               <li key={perm}>
@@ -209,10 +211,15 @@ function InstallDialog({ offer, onClose, onInstalled }: { offer: PluginOffer | n
               </li>
             ))}
           </ul>
-          {offer.requested.length > 0 && (
+          {offer.requested.length > 0 && !inPage && (
             <p className="mt-3 text-xs text-faint">{t("Nothing is allowed unless you tick it. Plugins never get access to your files.")}</p>
           )}
         </fieldset>
+        {inPage && (
+          <p role="note" className="rounded-lg border border-line p-3 leading-relaxed">
+            {t("A stream plugin runs inside Kinora, not in a sandbox: it can do what Kinora can, also with your files. Install it only if you trust whoever made it.")}
+          </p>
+        )}
       </div>
     </Dialog>
   );

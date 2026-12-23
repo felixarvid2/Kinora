@@ -118,11 +118,12 @@ through Kinora's built-in BitTorrent client (`librqbit`), which serves the
 chosen video file over loopback with HTTP range requests. Direct HTTPS
 streams play as they are.
 
-Stream scripts run in Kinora's page rather than in the WebAssembly sandbox
-and cannot read user files, but they share the page's own web storage; the
-user sees what the plugin asks for before installing it, and should install
-only plugins they trust. A stream plugin usually asks for
-`network = ["*"]`: the host list is checked for every request it makes.
+Stream scripts are **not sandboxed**. They run in Kinora's page, so a script
+can call the same commands as Kinora's own interface, also those that read
+files, and share its web storage. The host list is checked for every request
+made with `host.fetch`, but a script could send others past it. The install
+dialog says so, and only plugins from someone the user trusts should be
+installed. A stream plugin usually asks for `network = ["*"]`.
 Its torrent cache lives under `cache/torrents/` in Kinora's data folder.
 
 ## What Kinora does with results
