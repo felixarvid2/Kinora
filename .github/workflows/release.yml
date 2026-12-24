@@ -77,11 +77,16 @@ jobs:
           TAG: ${{ steps.pick.outputs.tag }}
         run: |
           scripts/release-files.py run "$TAG"
-          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '[.protection_rules[].type] | join(" ")' || true)
-          [[ " $rules " == *" required_reviewers "* ]] || {
-            echo "::error::The environment 'release' is missing, or nobody has to approve its use (Settings > Environments). See docs/RELEASING.md."
+          # One line for each environment: its name, and the rules it has.
+          seen=$(gh api "repos/$GITHUB_REPOSITORY/environments?per_page=100" --jq '.environments[] | "\(.name): \([.protection_rules[].type] | join(" "))"')
+          printf 'Environments and their rules:\n%s\n' "${seen:-none}"
+          if ! grep -q '^release: ' <<< "$seen"; then
+            echo "::error::There is no environment called 'release' (Settings > Environments). See docs/RELEASING.md."
             exit 1
-          }
+          elif ! grep -qE '^release: (.* )?required_reviewers( |$)' <<< "$seen"; then
+            echo "::error::Nobody has to approve the use of the environment 'release': set Required reviewers and save (Settings > Environments > release)."
+            exit 1
+          fi
 
   sign:
     needs: pick
