@@ -7,7 +7,7 @@ import type { StreamPluginInfo } from "@/types/api";
 
 export interface StreamPluginApi {
   manifest(): unknown;
-  catalog(type: string, id: string, search: string, skip: number): Promise<unknown>;
+  catalog(type: string, id: string, search: string, skip: number, genre?: string): Promise<unknown>;
   meta(type: string, id: string): Promise<unknown>;
   streams(type: string, id: string): Promise<unknown>;
   listSources(): unknown;
@@ -107,14 +107,16 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
   return { info, api };
 }
 
-function pathExtras(raw: string | undefined): { search: string; skip: number } {
+function pathExtras(raw: string | undefined): { search: string; skip: number; genre: string } {
   let search = "";
+  let genre = "";
   let skip = 0;
   if (raw) {
     for (const pair of raw.split("&")) {
       const eq = pair.indexOf("=");
       const key = eq >= 0 ? decodePart(pair.slice(0, eq)) : decodePart(pair);
       const value = eq >= 0 ? decodePart(pair.slice(eq + 1)) : "";
+      if (key === "genre") genre = value;
       if (key === "search") search = value.trim().slice(0, 100);
       if (key === "skip") {
         const n = Number(value);
@@ -122,7 +124,7 @@ function pathExtras(raw: string | undefined): { search: string; skip: number } {
       }
     }
   }
-  return { search, skip };
+  return { search, skip, genre };
 }
 
 /** A virtual add-on handler that answers the Stremio routes from a plugin API. */
@@ -148,8 +150,8 @@ export function makeVirtualAddon(plugin: LoadedStreamPlugin) {
         const type = decodePart(match[1]!);
         const id = decodePart(match[2]!);
         if (type !== "movie" && type !== "series") return { status: 404, body: { error: "unknown catalog" } };
-        const { search, skip } = pathExtras(match[3]);
-        return { status: 200, body: await plugin.api.catalog(type, id, search, skip) };
+        const { search, skip, genre } = pathExtras(match[3]);
+        return { status: 200, body: await plugin.api.catalog(type, id, search, skip, genre) };
       }
       if (pathname.startsWith("/meta/")) {
         const match = /^\/meta\/([^/]+)\/(.+)\.json$/.exec(pathname);

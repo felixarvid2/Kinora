@@ -782,6 +782,7 @@ export function StreamsPage() {
   const [connecting, setConnecting] = useState(true);
   const [manifestRun, setManifestRun] = useState(0);
   const [kind, setKind] = useState<BrowseKind>("movie");
+  const [genre, setGenre] = useState("");
   const [sort, setSort] = useState<BrowseSort>("popular");
   const [customCatalogId, setCustomCatalogId] = useState<string | null>(null);
   const [selected, setSelected] = useState<CatalogMeta | null>(null);
@@ -796,6 +797,8 @@ export function StreamsPage() {
   const customCatalogs = manifest ? manifest.catalogs.filter((c) => c.id.startsWith("custom-")) : [];
   const activeCustomCatalog = customCatalogId ? (customCatalogs.find((c) => c.id === customCatalogId) ?? null) : null;
   const catalog = manifest ? (activeCustomCatalog ?? pickCatalog(manifest, kind, sort)) : null;
+  const genres = catalog?.extra?.find(e => e.name === "genre")?.options ?? [];
+  const activeGenre = !activeCustomCatalog && genres.includes(genre) ? genre : "";
 
   // An installed stream plugin replaces the HTTP add-on automatically.
   useEffect(() => {
@@ -881,7 +884,7 @@ export function StreamsPage() {
       setCatalogLoading(true);
       setCatalogError(null);
       try {
-        const page = await fetchAddonCatalog(baseUrl, catalog, { search, skip });
+        const page = await fetchAddonCatalog(baseUrl, catalog, { search, skip, genre: activeGenre });
         if (run !== catalogRun.current) return;
         setMetas((previous) => {
           if (!append) return page.metas;
@@ -900,14 +903,14 @@ export function StreamsPage() {
         if (run === catalogRun.current) setCatalogLoading(false);
       }
     },
-    [baseUrl, manifest, catalog],
+    [baseUrl, manifest, catalog, activeGenre],
   );
 
   // Refresh the catalog when the add-on, tab, sort order or search changes.
   useEffect(() => {
     if (manifest && catalog) void loadCatalog(debounced, 0, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manifest, catalog, debounced]);
+  }, [manifest, catalog, debounced, activeGenre]);
 
   const resetBrowse = () => {
     catalogRun.current++;
@@ -1073,6 +1076,18 @@ export function StreamsPage() {
                   {t("TV Shows")}
                 </button>
               </div>
+
+              {genres.length > 0 && (
+                <select
+                  aria-label={t("Genre")}
+                  className="h-11 rounded-xl bg-surface-2 px-4 text-sm text-fg focus-visible:outline-accent"
+                  value={activeGenre}
+                  onChange={event => { resetBrowse(); setGenre(event.target.value); }}
+                >
+                  <option value="">{t("All genres")}</option>
+                  {genres.map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              )}
 
               <div role="group" aria-label={t("Sort by")} className="inline-flex rounded-xl bg-surface-2 p-1">
                 <Pill active={sort === "popular"} onClick={() => chooseSort("popular")}>
@@ -1251,7 +1266,7 @@ function StreamDetail({
       .then((details) => {
         if (controller.signal.aborted) return;
         setMeta(details);
-        const list = [...(details.videos ?? [])].sort((a, b) => a.season - b.season || a.episode - b.episode);
+        const list = [...(details.videos ?? [])].sort((a, b) => Number(a.season === 0) - Number(b.season === 0) || a.season - b.season || a.episode - b.episode);
         setVideos(list);
         if (item.type === "series") {
           setVideoId((previous) => (previous && list.some((v) => v.id === previous) ? previous : (list[0]?.id ?? null)));

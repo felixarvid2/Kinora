@@ -291,9 +291,10 @@ export function pickCatalog(manifest: AddonManifest, type: "movie" | "series" = 
   );
 }
 
-function catalogPath(catalog: AddonCatalog, search: string, skip: number): string {
+function catalogPath(catalog: AddonCatalog, search: string, skip: number, genre?: string): string {
   const extra: string[] = [];
   const text = search.trim();
+  if (genre) extra.push(`genre=${encodeURIComponent(genre)}`);
   if (text) extra.push(`search=${encodeURIComponent(text)}`);
   if (skip > 0) extra.push(`skip=${skip}`);
   const suffix = extra.length ? `/${extra.join("&")}` : "";
@@ -304,11 +305,11 @@ function catalogPath(catalog: AddonCatalog, search: string, skip: number): strin
 export async function fetchAddonCatalog(
   baseInput: string,
   catalog: AddonCatalog,
-  options: { search?: string; skip?: number } = {},
+  options: { search?: string; skip?: number; genre?: string } = {},
   signal?: AbortSignal,
 ): Promise<CatalogResponse> {
   const base = normalizeAddonUrl(baseInput);
-  const raw = await requestJson(`${base}/catalog/${catalogPath(catalog, options.search ?? "", options.skip ?? 0)}`, { signal });
+  const raw = await requestJson(`${base}/catalog/${catalogPath(catalog, options.search ?? "", options.skip ?? 0, options.genre)}`, { signal });
   if (!isRecord(raw) || !Array.isArray(raw.metas)) {
     throw new Error("The add-on sent a catalog without a list of films.");
   }
@@ -339,11 +340,12 @@ export async function fetchAddonMeta(baseInput: string, type: string, id: string
   const x = isRecord(m["x-kinora"]) ? m["x-kinora"] : undefined;
   const videos: SeriesVideo[] = Array.isArray(m.videos)
     ? m.videos.flatMap((v) => {
-        if (!isRecord(v) || typeof v.id !== "string" || typeof v.title !== "string") return [];
+        if (!isRecord(v) || typeof v.id !== "string") return [];
         const season = Number(v.season ?? 0);
-        const episode = Number(v.episode ?? 0);
+        const episode = Number(v.episode ?? v.number ?? 0);
         if (!Number.isFinite(season) || !Number.isFinite(episode)) return [];
-        return [{ id: v.id, title: v.title, season, episode, overview: typeof v.overview === "string" ? v.overview : undefined }];
+        const title = typeof v.title === "string" ? v.title : typeof v.name === "string" ? v.name : `S${season}E${episode}`;
+        return [{ id: v.id, title, season, episode, overview: typeof v.overview === "string" ? v.overview : undefined }];
       })
     : [];
   return {

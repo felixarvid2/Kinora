@@ -68,7 +68,7 @@ var KinoraOpenStreamsPlugin = (() => {
 
   // src/archive.ts
   var ARCHIVE_BASE = "https://archive.org";
-  var ADDON_VERSION = "0.2.2";
+  var ADDON_VERSION = "0.2.3";
   var USER_AGENT = `KinoraOpenStreams/${ADDON_VERSION} (+https://github.com/felixarvid2/Kinora)`;
   var OPEN_COLLECTIONS = ["feature_films", "prelinger", "animationandcartoons"];
   var OPEN_FORMATS = ["mp4", "m4v", "webm", "mkv", "mov", "ogv", "avi", "mpg", "mpeg", "ts"];
@@ -345,11 +345,23 @@ var KinoraOpenStreamsPlugin = (() => {
     const { id, name, poster, background, description, releaseInfo } = item;
     return { id, name, type, poster: poster ?? "", background, description, releaseInfo, posterShape: "poster" };
   }
-  async function cinemaCatalog(fetchImpl, type, search, skip, rows) {
+  async function cinemaCatalog(fetchImpl, type, search, skip, rows, genre = "", newest = false) {
     const query = search.trim();
-    const suffix = query ? "/search=" + encodeURIComponent(query) : "";
-    const { metas } = await request(fetchImpl, `catalog/${type}/top${suffix}`);
-    const titles = (metas ?? []).map((item) => preview(type, item)).filter((item) => item !== void 0);
+    const source = newest && !query ? "year" : "top";
+    const suffix = query ? "/search=" + encodeURIComponent(query) : genre && !newest ? "/genre=" + encodeURIComponent(genre) : "";
+    const paths = [`catalog/${type}/${source}${suffix}`];
+    if (newest && genre && !query) paths.push(`catalog/${type}/top/genre=${encodeURIComponent(genre)}`);
+    const pages = await Promise.allSettled(paths.map((path) => request(fetchImpl, path)));
+    if (pages.every((page) => page.status === "rejected")) throw new Error("Cinemeta catalog unavailable");
+    const metas = pages.flatMap((page) => page.status === "fulfilled" ? page.value.metas ?? [] : []);
+    const now = Date.now();
+    const candidates = metas.filter((item) => (!genre || item?.genres?.includes(genre)) && (!newest || !item?.released || Date.parse(item.released) <= now));
+    if (newest) {
+      const date = (item) => Date.parse(item.released ?? "") || 0;
+      candidates.sort((a, b) => date(b) - date(a));
+    }
+    const unique = new Map(candidates.map((item) => [item?.id, item]));
+    const titles = [...unique.values()].map((item) => preview(type, item)).filter((item) => item !== void 0);
     return { metas: titles.slice(skip, skip + rows), cacheMaxAge: 600 };
   }
   async function cinemaMeta(fetchImpl, type, id) {
@@ -360,11 +372,19 @@ var KinoraOpenStreamsPlugin = (() => {
     return { meta: {
       ...item,
       externalUrl: `https://www.imdb.com/title/${id}/`,
-      videos: type === "series" ? meta?.videos?.filter((v) => /^tt\d+:\d+:\d+$/.test(v.id)) : void 0
+      videos: type === "series" ? (meta?.videos ?? []).flatMap((v) => {
+        const parts = v?.id?.split(":");
+        const season = Number(v?.season ?? parts?.[1]);
+        const episode = Number(v?.episode ?? v?.number ?? parts?.[2]);
+        if (!Number.isInteger(season) || season < 0 || !Number.isInteger(episode) || episode < 0) return [];
+        const title = v.title?.trim() || v.name?.trim() || `S${season}E${episode}`;
+        return [{ id: `${id}:${season}:${episode}`, season, episode, title, overview: v.overview }];
+      }) : void 0
     } };
   }
-  async function popularCatalog(fetchImpl, type, search, skip, rows, archivePage) {
-    const cinema = await cinemaCatalog(fetchImpl, type, search, 0, skip + rows).catch(() => ({ metas: [] }));
+  async function combinedCatalog(fetchImpl, type, search, skip, rows, archivePage, genre = "", newest = false) {
+    if (genre) return cinemaCatalog(fetchImpl, type, search, skip, rows, genre, newest);
+    const cinema = await cinemaCatalog(fetchImpl, type, search, 0, skip + rows, "", newest).catch(() => ({ metas: [] }));
     const metas = cinema.metas.slice(skip);
     if (metas.length === rows) return { metas };
     const offset = Math.max(0, skip - cinema.metas.length);
@@ -400,13 +420,15 @@ var KinoraOpenStreamsPlugin = (() => {
   function manifest(customSources = [], options = {}) {
     const prefixes = customSources.length > 0 ? ["ia:", "cs:"] : ["ia:"];
     const subtitlesEnabled = options.subtitles !== false;
+    const genres = "Action Adventure Animation Biography Comedy Crime Documentary Drama Family Fantasy History Horror Mystery Romance Sci-Fi Sport Thriller War Western".split(" ");
+    const filters2 = [{ name: "search", isRequired: false }, { name: "genre", options: genres }];
     const catalogs = [
       { type: "movie", id: "cinema-movies", name: "Popular Movies \xB7 Cinemeta", extra: [{ name: "search" }, { name: "skip" }] },
       { type: "series", id: "cinema-series", name: "Popular Series \xB7 Cinemeta", extra: [{ name: "search" }, { name: "skip" }] },
-      { type: "movie", id: CATALOG_MOVIES_POPULAR, name: "Popular Movies", extra: [{ name: "search", isRequired: false }] },
-      { type: "movie", id: CATALOG_MOVIES_NEWEST, name: "Newest Movies", extra: [{ name: "search", isRequired: false }] },
-      { type: "series", id: CATALOG_SERIES_POPULAR, name: "Popular Series", extra: [{ name: "search", isRequired: false }] },
-      { type: "series", id: CATALOG_SERIES_NEWEST, name: "Newest Series", extra: [{ name: "search", isRequired: false }] }
+      { type: "movie", id: CATALOG_MOVIES_POPULAR, name: "Popular Movies", extra: filters2 },
+      { type: "movie", id: CATALOG_MOVIES_NEWEST, name: "Newest Movies", extra: filters2 },
+      { type: "series", id: CATALOG_SERIES_POPULAR, name: "Popular Series", extra: filters2 },
+      { type: "series", id: CATALOG_SERIES_NEWEST, name: "Newest Series", extra: filters2 }
     ];
     for (const source of customSources) {
       catalogs.push({
@@ -8227,13 +8249,13 @@ ${formatSize(hit.size)} \xB7 ${hit.quality} \xB7 BitTorrent \xB7 ${hit.siteName}
       }
     };
     const manifestBody = () => manifest(sources.list(), { subtitles: true });
-    const catalog = async (type, id, search, skip) => {
+    const catalog = async (type, id, search, skip, genre = "") => {
       const rows = 24;
       if (type === "movie" && id === "cinema-movies" || type === "series" && id === "cinema-series") {
         return cinemaCatalog(fetchImpl, type, search, skip, rows);
       }
       if (type === "movie" && id === CATALOG_MOVIES_POPULAR || type === "series" && id === CATALOG_SERIES_POPULAR) {
-        return popularCatalog(fetchImpl, type, search, skip, rows, (offset) => type === "movie" ? catalogForArchive(search, offset, rows) : curatedSeriesCatalog(archive, { sort: "popular", search, skip: offset, rows }));
+        return combinedCatalog(fetchImpl, type, search, skip, rows, (offset) => type === "movie" ? catalogForArchive(search, offset, rows) : curatedSeriesCatalog(archive, { sort: "popular", search, skip: offset, rows }), genre);
       }
       if (id.startsWith("custom-")) {
         if (type !== "movie") return { metas: [] };
@@ -8242,11 +8264,18 @@ ${formatSize(hit.size)} \xB7 ${hit.quality} \xB7 BitTorrent \xB7 ${hit.siteName}
       if (type === "movie" && id === "open-streams") {
         return catalogForArchive(search, skip, rows);
       }
-      if (type === "movie" && id === CATALOG_MOVIES_NEWEST) {
-        return curatedMoviesCatalog(archive, { sort: "newest", search, skip, rows });
-      }
-      if (type === "series" && id === CATALOG_SERIES_NEWEST) {
-        return curatedSeriesCatalog(archive, { sort: "newest", search, skip, rows });
+      if (type === "movie" && id === CATALOG_MOVIES_NEWEST || type === "series" && id === CATALOG_SERIES_NEWEST) {
+        const archiveCatalog = type === "movie" ? curatedMoviesCatalog : curatedSeriesCatalog;
+        return combinedCatalog(
+          fetchImpl,
+          type,
+          search,
+          skip,
+          rows,
+          (offset) => archiveCatalog(archive, { sort: "newest", search, skip: offset, rows }),
+          genre,
+          true
+        );
       }
       throw new Error("unknown catalog");
     };
