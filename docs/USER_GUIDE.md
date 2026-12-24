@@ -328,7 +328,8 @@ opens it in your browser only if you choose **Open link**.
 → Streams**) and choose **Install**. It runs inside the app, without a server,
 a computer or a terminal. It sends requests to the Internet Archive, torrent
 sites and the pages you add, and with BitTorrent others who share the same file
-can see your IP address.
+can see your IP address. When a torrent holds several films, only the one you
+choose is downloaded.
 
 To install another plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants

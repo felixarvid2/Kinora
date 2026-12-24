@@ -119,8 +119,8 @@ When a stream plugin is installed and turned on, the Streams page loads its
 script, serves its Stremio routes in-process instead of asking an HTTP
 add-on, and opens its torrent streams (magnet links and `.torrent` URLs)
 through Kinora's built-in BitTorrent client (`librqbit`), which serves the
-chosen video file over loopback with HTTP range requests. Direct HTTPS
-streams play as they are.
+chosen video file over loopback with HTTP range requests. Only that file of the
+torrent is downloaded. Direct HTTPS streams play as they are.
 
 The page loads the script from `kinora-plugin://localhost/<id>` (on Windows and
 Android `http://kinora-plugin.localhost/<id>`), which the app answers only for a

@@ -10,7 +10,7 @@
 // builds only on test devices ("userdebug", such as the emulator). A WebDAV
 // server from scripts/webdav-test-server.sh is used when it runs.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { shareTorrent } from "./torrent-test-server.mjs";
@@ -830,12 +830,23 @@ await part("Open Streams, inside the app", async () => {
 });
 
 await part("A film over BitTorrent", async () => {
-  const share = await shareTorrent(join(films, "Gräns (2018).mkv"), { host: "10.0.2.2" });
+  // Two films in one torrent, of which only the chosen one is downloaded.
+  const both = join(mkdtempSync(join(tmpdir(), "kinora-films-")), "Two films");
+  const [first, second] = ["Dune Part Two (2024).mkv", "Gräns (2018).mkv"];
+  mkdirSync(both);
+  for (const name of [first, second]) copyFileSync(join(films, name), join(both, name));
+  const share = await shareTorrent(both, { host: "10.0.2.2" });
+  const onDevice = (name) => {
+    const du = (folder) => `du -k "${folder}/kinora/cache/torrents/Two films/${name}"`;
+    const out = quiet(`su 0 ${du(`/data/data/${APP}/files`)}`) || quiet(`run-as ${APP} ${du("files")}`);
+    check(/^\d+/.test(out), `${name} has a size on the device`, out);
+    return parseInt(out, 10) * 1024;
+  };
   try {
-    const play = async (what, source) => {
-      const { url, filename } = await invoke("stream_plugin_torrent", { request: { source } });
-      check(filename === "Gräns (2018).mkv", `${what} has the film`, filename);
-      await invoke("play_locations", { locations: [url], start: 0, titles: ["Gräns"] });
+    const play = async (what, source, name) => {
+      const { url, filename } = await invoke("stream_plugin_torrent", { request: { source, filename: name } });
+      check(filename === name, `${what} has the film`, filename);
+      await invoke("play_locations", { locations: [url], start: 0, titles: [name] });
       await until("it plays", 60, async () => {
         const s = await state();
         return s?.location === url && s.hasVideo && s.position > 2;
@@ -844,13 +855,17 @@ await part("A film over BitTorrent", async () => {
       await until("it seeks", 30, async () => (await state()).position > 41);
       await invoke("player_command", { command: { type: "stop" } });
     };
-    await play("a magnet link", share.magnet);
+    await play("a magnet link", share.magnet, second);
+    // A piece can hold the end of one film and the start of the next.
+    const other = onDevice(first);
+    check(other <= 256 * 1024 && other < statSync(join(both, first)).size / 2, "the other film is not downloaded", other);
+    await play("the same torrent", share.magnet, first);
     // The files of the last run are there: they are used, not in the way.
     shell(`am force-stop ${APP}`);
     launch();
     await connect();
     await until("the app is there again", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
-    await play("a .torrent file, after a restart,", share.torrent);
+    await play("a .torrent file, after a restart,", share.torrent, second);
   } finally {
     share.stop();
   }
