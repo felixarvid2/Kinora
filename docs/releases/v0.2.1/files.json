@@ -1,0 +1,12 @@
+{
+  "run": 51537439994,
+  "commit": "caf54463eb2ff8eac0025cc363e7d3dc52d0c92a393d03dfa35500f1154c6cfb",
+  "sha256": {
+    "Kinora_0.2.1_android-arm64.apk": "201092b328cf79a0dc8e27770b3d5d798f4022a4c5cd91bcdd77ffee1445e513",
+    "Kinora_0.2.1_android-arm32.apk": "e061f3c3d0fdc083c88f325c8624caf2d7dd8aae417fe8cdbc3281f46dad289a",
+    "Kinora_0.2.1_android-x86_64.apk": "e55381d1bcd471f7420365fbdaa9d2f81964ee30d9a112f932e455e77d5dba31",
+    "Kinora_0.2.1_x64-setup.exe": "57429fef898a59e2730d10342daa947c9b73e41eb08378dc552f7ea08a11fbf7",
+    "Kinora_0.2.1_amd64.deb": "b197ac63cfd6e6012e3e79d039a35a4d4b7e3e2820820b6ff7ef5834db15c489",
+    "kinora-server_0.2.1_linux-arm64": "9ab1c6968df87ab1da8cb78c8765e6fbc4e27bbd4d9664d4414eb1b65409d34f"
+  }
+}
