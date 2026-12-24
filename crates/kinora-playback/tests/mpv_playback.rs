@@ -197,6 +197,17 @@ fn plays_seeks_and_reports_tracks() {
             .count()
             >= 2
     );
+    // The Cast sender needs the local sidecar path or embedded stream index.
+    assert!(
+        s.tracks
+            .iter()
+            .any(|t| t.external_filename.as_deref() == ext_srt.to_str())
+    );
+    assert!(
+        s.tracks
+            .iter()
+            .any(|t| t.kind == TrackKind::Subtitle && !t.external && t.ff_index.is_some())
+    );
     p.set_subtitle_delay(0.5).unwrap();
     p.set_audio_delay(-0.25).unwrap();
     wait_state(&rx, "delays", |s| {

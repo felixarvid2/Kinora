@@ -59,7 +59,7 @@ From the [latest release](https://github.com/felixarvid2/Kinora/releases):
 | Android 8+ | `…_android-arm64.apk` | Open it on the phone and allow the browser to install it. |
 | Android TV, 32-bit | `…_android-arm32.apk` | For TVs and boxes that refuse the file above: [how to install it](docs/USER_GUIDE.md#on-a-tv). |
 | Windows (64-bit) | `…_x64-setup.exe` | Run it. Everything it needs is inside. |
-| Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_0.3.0_amd64.deb` |
+| Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_0.4.0_amd64.deb` |
 | Raspberry Pi (64-bit) | `kinora-server_…_linux-arm64` | The media server: [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). |
 
 CI also builds them on every push (**Actions → the latest green `ci` run → Artifacts**; the Android

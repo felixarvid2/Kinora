@@ -459,6 +459,10 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r({ type: "skipped", reason: "the browser preview has no network lookups" });
     case "running_scans":
       return r([]);
+    case "cast_devices":
+      return r([]);
+    case "cast_start":
+      return Promise.reject(new Error("Chromecast requires the Kinora app."));
     case "player_state":
       return r(db.snapshot);
     case "player_command":

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import {
   Camera,
+  Cast,
   ChevronLeft,
   ChevronRight,
   Film,
@@ -20,6 +21,7 @@ import { SeekBar } from "@/components/SeekBar";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
+import { CastButton } from "@/components/CastButton";
 import { WatchScreen } from "@/components/WatchScreen";
 import { isAndroid } from "@/lib/device";
 import { isActive, usePlayer } from "@/stores/player";
@@ -83,6 +85,26 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
       <TrackList s={s} />
     </>
   );
+  if (s.castDevice) {
+    const sub = s.tracks.find((track) => track.kind === "subtitle" && track.id === s.subtitleTrack);
+    return (
+      <Card>
+        <div className="mx-auto flex max-w-2xl flex-col items-center gap-5 py-6">
+          <Cast size={44} className="text-accent" />
+          <p className="text-accent">{t("Casting to {device}", { device: s.castDevice })}</p>
+          <h1 className="max-w-full truncate text-2xl font-semibold">{title}</h1>
+          {sub && <p className="text-sm text-muted">{t("Subtitles on TV · {track}", { track: trackLabel(sub) })}</p>}
+          {s.buffering && <p role="status">{t("Buffering")}</p>}
+          <div className="w-full">
+            <SeekBar position={s.position} duration={s.duration} chapters={s.chapters} onSeek={(seconds) => send({ type: "seek_to", seconds })} />
+          </div>
+          <TransportButtons s={s} size="lg" />
+          <VolumeControl s={s} />
+          <Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
+        </div>
+      </Card>
+    );
+  }
   if (isAndroid() && s.hasVideo) {
     return <WatchScreen s={s} title={title} subtitle={fromQueue?.subtitle}>{panels}</WatchScreen>;
   }
@@ -97,6 +119,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             {s.hasVideo ? <Film size={56} strokeWidth={1.5} /> : <Music2 size={56} strokeWidth={1.5} />}
           </div>
           <div className="min-w-0 flex-1">
+            {s.hasVideo && <div className="float-right"><CastButton key={s.location} s={s} /></div>}
             <div className="mb-1 text-xs font-semibold tracking-[0.1em] text-accent uppercase">
               {s.buffering ? t("Buffering") : s.paused ? t("Paused") : t("Now playing")}
             </div>

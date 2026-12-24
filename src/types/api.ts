@@ -103,6 +103,7 @@ export interface AudioDevice {
 }
 
 export interface PlaybackSnapshot {
+  castDevice?: string;
   location: string | null;
   mediaTitle: string | null;
   idle: boolean;

@@ -198,7 +198,7 @@ fn handle(app: &AppHandle, name: &str, value: &str) {
                     let playback = app.state::<PlaybackService>();
                     if playback
                         .snapshot()
-                        .is_some_and(|s| s.has_video && !s.paused)
+                        .is_some_and(|s| s.has_video && !s.paused && s.cast_device.is_none())
                     {
                         let _ = playback.with_player(Player::pause);
                     }
@@ -230,6 +230,24 @@ fn handle(app: &AppHandle, name: &str, value: &str) {
             let (name, value) = (name.to_string(), value.to_string());
             tauri::async_runtime::spawn(async move {
                 let playback = app.state::<PlaybackService>();
+                if let Some(s) = playback.snapshot().filter(|s| s.cast_device.is_some()) {
+                    use kinora_cast::Control;
+                    let command = match (name.as_str(), value.as_str()) {
+                        ("media", "play") => Control::Pause(false),
+                        ("media", "pause") => Control::Pause(true),
+                        ("media", "toggle") => Control::Pause(!s.paused),
+                        ("media", "forward") => Control::Seek(s.position + 10.),
+                        ("media", "rewind") => Control::Seek(s.position - 10.),
+                        ("media", "stop") => Control::Stop,
+                        ("media_seek", ms) => match ms.parse::<f64>() {
+                            Ok(ms) => Control::Seek(ms / 1000.),
+                            Err(_) => return,
+                        },
+                        _ => return,
+                    };
+                    let _ = playback.cast_control(command);
+                    return;
+                }
                 let result = match (name.as_str(), value.as_str()) {
                     ("media", "play") => playback.with_player(Player::play),
                     ("media", "pause") => playback.with_player(Player::pause),
@@ -296,6 +314,23 @@ fn call(name: &str, args: Value) -> CommandResult<Value> {
     };
     let mut value: Value = serde_json::from_str(&text).map_err(|e| error(e.to_string()))?;
     Ok(value["value"].take())
+}
+
+/// Android filters Wi-Fi multicast packets while no app needs them.
+pub struct Multicast;
+
+impl Multicast {
+    pub fn acquire() -> Option<Self> {
+        call("cast_multicast", json!({"enable":true}))
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for Multicast {
+    fn drop(&mut self) {
+        let _ = call("cast_multicast", json!({"enable":false}));
+    }
 }
 
 pub fn storage_allowed() -> CommandResult<bool> {

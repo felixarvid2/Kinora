@@ -1,0 +1,15 @@
+export default {
+  "Cast to Chromecast": "Casta till Chromecast",
+  "Keep Kinora open on the same Wi-Fi as your Chromecast.": "Håll Kinora öppet på samma wifi som din Chromecast.",
+  "Subtitles on TV · {track}": "Undertexter på tv:n · {track}",
+  "No subtitles selected. Choose a track in the player before casting.": "Ingen undertext vald. Välj ett spår i spelaren innan du castar.",
+  "Connecting to Chromecast…": "Ansluter till Chromecast…",
+  "Looking for devices…": "Söker efter enheter…",
+  "Choose a device": "Välj en enhet",
+  "No Chromecast found. Try its IP address.": "Hittade ingen Chromecast. Prova att ange IP-adressen.",
+  "Search again": "Sök igen",
+  "Chromecast IP address": "Chromecastens IP-adress",
+  "Start casting": "Casta",
+  "Casting to {device}": "Castar till {device}",
+  "Stop casting": "Sluta casta",
+};

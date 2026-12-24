@@ -87,6 +87,27 @@ continues from there next time; unfinished items are listed under *Continue
 watching* on the home page. Once you pass the *watched* threshold (90 % by
 default, Settings → Playback) the item counts as watched.
 
+### Cast to Chromecast (experimental)
+
+1. Connect your phone or computer and Chromecast to the same local network.
+2. Start the movie in Kinora. For Internet Archive titles, choose **BitTorrent**
+   or **HTTPS** in **Streams**. Prefer MP4 with H.264 video and AAC audio.
+3. Select a track under **Subtitles** and check its timing. You can use
+   **Find subtitles…** or open an SRT file.
+4. On **Now playing**, choose **Cast to Chromecast**, check the subtitle
+   track shown and select your TV. If discovery fails, enter the Chromecast's
+   local IPv4 address.
+
+Keep Kinora running. Allow incoming traffic from your TV through the firewall.
+Use a trusted network since the TV fetches the movie and selected WebVTT track
+over HTTP. Guest networks that isolate devices will prevent this.
+
+Pause, seek and adjust volume in Kinora. **Stop casting** leaves local playback
+paused at the TV's position. To change tracks, stop casting, select the track
+and cast again. Use receiver-compatible media such as MP4 or WebM. Kinora
+does not transcode video or convert bitmap subtitles. If extracting embedded
+text from a torrent times out, select an external subtitle file.
+
 ### Keyboard shortcuts
 
 | Key | Action |

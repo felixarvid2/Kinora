@@ -38,6 +38,9 @@ pub struct PlaybackSnapshot {
     pub audio_device: String,
     pub audio_devices: Vec<AudioDevice>,
     pub has_video: bool,
+    /// Set by the app while the receiver owns playback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cast_device: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +63,10 @@ pub struct Track {
     pub default: bool,
     pub forced: bool,
     pub external: bool,
+    #[serde(skip)]
+    pub external_filename: Option<String>,
+    #[serde(skip)]
+    pub ff_index: Option<u32>,
     pub selected: bool,
     pub channels: Option<i64>,
     pub width: Option<i64>,
@@ -146,6 +153,10 @@ struct RawTrack {
     forced: bool,
     #[serde(default)]
     external: bool,
+    #[serde(rename = "external-filename")]
+    external_filename: Option<String>,
+    #[serde(rename = "ff-index")]
+    ff_index: Option<i64>,
     #[serde(default)]
     selected: bool,
     #[serde(rename = "demux-channel-count")]
@@ -175,6 +186,8 @@ pub(crate) fn parse_tracks(json: &str) -> Vec<Track> {
                 default: t.default,
                 forced: t.forced,
                 external: t.external,
+                external_filename: t.external_filename,
+                ff_index: t.ff_index.and_then(|i| i.try_into().ok()),
                 selected: t.selected,
                 channels: t.channels,
                 width: t.width,
@@ -226,7 +239,7 @@ mod tests {
         let json = r#"[
             {"id":1,"type":"video","codec":"h264","demux-w":1920,"demux-h":1080,"selected":true,"default":true},
             {"id":1,"type":"audio","lang":"swe","codec":"aac","demux-channel-count":6,"title":"Svenska"},
-            {"id":2,"type":"sub","lang":"eng","external":true,"forced":true}
+            {"id":2,"type":"sub","lang":"eng","external":true,"external-filename":"/movie.srt","ff-index":0,"forced":true}
         ]"#;
         let t = parse_tracks(json);
         assert_eq!(t.len(), 3);
@@ -235,6 +248,9 @@ mod tests {
         assert_eq!(t[1].channels, Some(6));
         assert_eq!(t[1].title.as_deref(), Some("Svenska"));
         assert!(t[2].external && t[2].forced);
+        assert_eq!(t[2].external_filename.as_deref(), Some("/movie.srt"));
+        assert_eq!(t[2].ff_index, Some(0));
+        assert!(!serde_json::to_string(&t).unwrap().contains("movie.srt"));
     }
 
     #[test]
