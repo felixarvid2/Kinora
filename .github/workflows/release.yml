@@ -1,9 +1,12 @@
 name: release
 
 # Publishes a release when its notes, docs/releases/vX.Y.Z.md, are pushed to
-# the default branch, and updates it when they change. It builds nothing: the
-# files are those of the CI run in docs/releases/vX.Y.Z/files.json, which were
-# tested there. How: docs/RELEASING.md.
+# the default branch, and updates its text when they change. It builds
+# nothing: the files are those a green CI run of the same code made and tested.
+# How: docs/RELEASING.md.
+#
+# Only the job `sign` gets the key of the Android app, from the environment
+# `release`, where it waits until the owner has approved it.
 on:
   push:
     branches: [claude/new-session-6dmhd7]
@@ -13,44 +16,138 @@ on:
       tag:
         description: Release tag, e.g. v0.1.0
         required: true
+      check:
+        description: Only try the key and the files, publish nothing
+        type: boolean
+        default: false
 
 permissions:
   actions: read
-  contents: write
+  contents: read
 
 concurrency: release
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  release:
+  pick:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       BEFORE: ${{ github.event.before }}
       ASKED: ${{ inputs.tag }}
+      CHECK: ${{ inputs.check || false }}
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      what: ${{ steps.pick.outputs.what }}
     steps:
-      - name: Check out (SHA-256 repository)
+      - &checkout
+        name: Check out (SHA-256 repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
           git config --local http.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           git fetch -q origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
-      - name: Pick the tag
+      - name: Pick the tag, and what to do
+        id: pick
         run: |
           tag="${ASKED:-$(basename "$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- 'docs/releases/v*.md' | sort -V | tail -1)" .md)}"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && -f "docs/releases/$tag.md" ]] || { echo "Bad tag: '$tag'"; exit 1; }
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-      - name: The tested files, with their signatures
+          if [ "$CHECK" = true ]; then
+            what=sign
+          elif [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            what=notes   # Published: its files stay as they are.
+          elif [ -f "docs/releases/$tag/files.json" ]; then
+            what=signed  # By hand, with `release-files.py prepare`.
+          else
+            what=sign
+          fi
+          echo "$tag: $what"
+          printf 'tag=%s\nwhat=%s\n' "$tag" "$what" >> "$GITHUB_OUTPUT"
+      # Before anybody is asked to approve anything.
+      - name: Is there a tested run, and is the key guarded?
+        if: steps.pick.outputs.what == 'sign'
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          scripts/release-files.py run "$TAG"
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '[.protection_rules[].type] | join(" ")' || true)
+          [[ " $rules " == *" required_reviewers "* ]] || {
+            echo "::error::The environment 'release' is missing, or nobody has to approve its use (Settings > Environments). See docs/RELEASING.md."
+            exit 1
+          }
+
+  sign:
+    needs: pick
+    if: needs.pick.outputs.what == 'sign'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    env:
+      TAG: ${{ needs.pick.outputs.tag }}
+    steps:
+      - *checkout
+      - &tools
+        name: Android's tools
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0" > /dev/null || true
+          test -x "$ANDROID_HOME/build-tools/36.1.0/apksigner"
+      - name: Sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: scripts/release-files.py sign "$TAG" signatures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signatures
+          path: signatures
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [pick, sign]
+    if: ${{ !cancelled() && needs.pick.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.pick.outputs.tag }}
+      WHAT: ${{ needs.pick.outputs.what }}
+      CHECK: ${{ inputs.check || false }}
+    steps:
+      - *checkout
+      - name: New notes for a published release
+        if: env.WHAT == 'notes'
+        run: gh release edit "$TAG" --notes-file "docs/releases/$TAG.md"
+      - *tools
+      - uses: actions/download-artifact@v4
+        if: env.WHAT == 'sign'
+        with:
+          name: signatures
+          path: signatures
+      - name: The tested files, with their signatures
+        if: env.WHAT != 'notes'
+        run: |
+          if [ -d signatures ]; then
+            rm -rf "docs/releases/$TAG"
+            mv signatures "docs/releases/$TAG"
+          fi
           scripts/release-files.py assemble "$TAG" files
           ls -l files
       - name: Publish
+        if: env.WHAT != 'notes' && env.CHECK != 'true'
         run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file "docs/releases/$TAG.md"
-          else
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
             if ! git ls-remote --exit-code origin "refs/tags/$TAG" > /dev/null; then
               git tag "$TAG"
               git push -q origin "refs/tags/$TAG"
@@ -59,4 +156,4 @@ jobs:
             gh release create "$TAG" --verify-tag --draft --prerelease --title "Kinora ${TAG#v}" --notes-file "docs/releases/$TAG.md"
           fi
           gh release upload "$TAG" files/* --clobber
-          gh release edit "$TAG" --draft=false
+          gh release edit "$TAG" --notes-file "docs/releases/$TAG.md" --draft=false

@@ -4,32 +4,51 @@ A release is a file: when `docs/releases/vX.Y.Z.md` reaches the default branch,
 [`release.yml`](../.github/workflows/release.yml) publishes `vX.Y.Z` with that file as its text.
 Changing the file later updates the release.
 
-The workflow builds nothing. It publishes the packages of one CI run, the ones that were installed and
-used there, and refuses if
+The workflow builds nothing. It publishes the packages of the newest CI run of the same code, the ones
+that were installed and used there, and refuses if
 
 - any job of that run was not green (macOS is the exception: there is no package for it),
 - anything but documents has changed since that run's commit,
-- a file is not, byte for byte, the one that was prepared.
+- a file is not, byte for byte, the one that was signed.
 
 ## Steps
 
 1. Set the version in `Cargo.toml`, `package.json` and `src-tauri/tauri.conf.json`, and push.
 2. Wait until the `ci` run of that commit is green.
-3. Where the signing key of the Android app is:
+3. Write `docs/releases/vX.Y.Z.md`: what is new, which file is for which device, what has been tested and
+   what has not. Commit it **without** `[skip ci]`, and push.
+4. The `release` run waits before its job `sign`. The owner of the key opens it, looks at what changed in
+   `release.yml` and `scripts/release-files.py` since the last release, and presses
+   **Review deployments → release → Approve and deploy**.
+5. Look at the release and its files.
 
-   ```sh
-   export ANDROID_HOME=…  KINORA_KEY_PASSWORD_FILE=…
-   scripts/release-files.py prepare vX.Y.Z <number of the CI run> kinora-release.jks
-   ```
-
-   It signs that run's packages and writes `docs/releases/vX.Y.Z/`: the run, the checksums and the
-   signatures.
-4. Write `docs/releases/vX.Y.Z.md`: what is new, which file is for which device, what has been tested and
-   what has not. Commit it with the folder, **without** `[skip ci]`, and push.
-5. Look at the `release` run, then at the release and its files.
+To try the key and the files without publishing: **Actions → release → Run workflow**, with the tag of the
+version the code has now, and **Only try the key and the files** ticked.
 
 ## The signing key
 
-Android only updates an app with a package signed with the same key. The key is not in this repository and
-not among GitHub's secrets: only signatures leave the machine it is on, and those are public in every
-package anyway. Whoever loses the key can never update the installed apps again.
+Android only updates an app with a package signed with the same key. Whoever loses the key can never update
+the installed apps again, and GitHub does not show a secret to anyone, so the owner keeps a copy elsewhere.
+
+The key is not in this repository. It is in the environment `release` (**Settings → Environments**), which
+must have
+
+- **Required reviewers**: the owner of the key. Without it the workflow refuses to sign.
+- **Deployment branches and tags → Selected branches**: only the default branch.
+- the secrets `ANDROID_KEYSTORE_BASE64` (`base64 -w0 kinora-release.jks`) and `ANDROID_KEYSTORE_PASSWORD`.
+
+They are secrets of the environment, not of the repository: a secret of the repository can be used by any
+workflow on any branch, with nobody asked. The job that has the key cannot write to the repository, and the
+one that publishes does not have the key: it gets the signatures, which are public in every package anyway.
+
+### By hand
+
+Where the key is a file, without the environment:
+
+```sh
+export ANDROID_HOME=…  KINORA_KEY_PASSWORD_FILE=…
+scripts/release-files.py prepare vX.Y.Z <number of the CI run> kinora-release.jks
+```
+
+It writes `docs/releases/vX.Y.Z/`: the run, the checksums and the signatures. Commit the folder with the
+notes. The workflow then uses those and asks for no approval.

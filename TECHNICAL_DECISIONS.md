@@ -1044,7 +1044,8 @@ crate has nothing for Android. Android's own backup is off for the app.
 
 **Signing.** Android takes an update only with the same key as before. CI builds
 unsigned packages, tests them with a throwaway key, and never has the real
-one; releases are signed where the key is ([docs/RELEASING.md](docs/RELEASING.md)).
+one; releases are signed in a job that waits for the owner's approval
+([docs/RELEASING.md](docs/RELEASING.md)).
 
 **Television.** The same package again: it is listed on a TV's home screen, and
 the page is told that it is on one (`window.__KINORA_TV__`). A WebView moves

@@ -1,21 +1,34 @@
 #!/usr/bin/env python3
 """The files of a release: those a green CI run made and tested, not new ones.
 
-    scripts/release-files.py prepare  v0.1.0 <CI run> <release.jks>
+    scripts/release-files.py run      v0.1.0
+    scripts/release-files.py sign     v0.1.0 <folder>
     scripts/release-files.py assemble v0.1.0 <folder>
+    scripts/release-files.py prepare  v0.1.0 <CI run> <release.jks>
 
-`prepare` runs where the key of the Android app is. It signs that run's
-packages and writes docs/releases/<tag>/: `files.json` (the run, its commit,
-every file and its SHA-256) and the signature of each Android package, which
-is public: anyone can take it out of the package. The key stays where it is.
+release.yml runs the first three, each in a job of its own:
 
-`assemble` runs in release.yml. It fetches the same packages, puts the
-signatures in and stops unless every file is the one in `files.json`, the run
-was green, and nothing but documents has changed since its commit.
+`run` finds the CI run to release: green, and of this very code.
 
-Both need `gh`, and `prepare` the password in the file that
-KINORA_KEY_PASSWORD_FILE names. See docs/RELEASING.md.
+`sign` is the only one with the key of the Android app, in the secrets
+ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD. It signs that run's
+packages and writes `files.json` (the run, its commit, every file and its
+SHA-256) and the signature of each Android package, which is public: anyone
+can take it out of the package.
+
+`assemble` fetches the same packages, puts the signatures of
+docs/releases/<tag>/ in and stops unless every file is the one in
+`files.json`, the run was green, and nothing but documents has changed since
+its commit.
+
+`prepare` is `sign` by hand, where the key is a file: it writes to
+docs/releases/<tag>/ and reads the password from the file that
+KINORA_KEY_PASSWORD_FILE names.
+
+All need `gh`. See docs/RELEASING.md.
 """
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -68,11 +81,39 @@ def tool(name, *args):
 def check_run(run):
     """Every job was green, on the commit the run says."""
     info = gh(f"actions/runs/{run}")
+    # A pull request, also from a stranger's fork, brings its own idea of what CI does.
+    if info["event"] not in ("push", "workflow_dispatch") or info["head_repository"]["full_name"] != REPO:
+        sys.exit(f"CI run {run} is not of a branch in {REPO}")
     jobs = gh(f"actions/runs/{run}/jobs?per_page=100")["jobs"]
     bad = [f"{j['name']}: {j['conclusion'] or j['status']}" for j in jobs if j["conclusion"] != "success" and j["name"] not in NOT_NEEDED]
     if bad or not jobs or info["path"] != ".github/workflows/ci.yml":
         sys.exit(f"CI run {run} is not green:\n  " + "\n  ".join(bad))
     return info["head_sha"]
+
+
+def changed_since(commit):
+    """What differs from the code of a commit, documents aside."""
+    git = ["git", "-C", str(ROOT)]
+    if subprocess.run([*git, "cat-file", "-e", f"{commit}^{{commit}}"], stderr=subprocess.DEVNULL).returncode:
+        subprocess.run([*git, "fetch", "-q", "origin", commit], check=True)
+    return subprocess.run([*git, "diff", "--name-only", commit, "HEAD", "--", ".", *DOCUMENTS], check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def find_run(tag):
+    """The newest CI run that is green and of this very code."""
+    version = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"]
+    if tag != f"v{version}":
+        sys.exit(f"this code is version {version}, not {tag}")
+    why = "no CI run is of this code: push it, and wait until its run is green"
+    for info in gh("actions/workflows/ci.yml/runs?status=completed&per_page=50")["workflow_runs"]:
+        if info["event"] == "pull_request" or changed_since(info["head_sha"]):
+            continue
+        try:
+            check_run(info["id"])
+            return info["id"]
+        except SystemExit as e:
+            why = e.code
+    sys.exit(why)
 
 
 def fetch(run, artifact, folder):
@@ -109,7 +150,7 @@ def with_signature(apk, signature):
     return bytes(apk)
 
 
-def sign(unsigned, signed, key, password):
+def sign_package(unsigned, signed, key, password):
     # v1 signatures are files in the package, for Androids older than Kinora runs on.
     aligned = signed.with_suffix(".aligned")
     tool("zipalign", "-P", "16", "-f", "4", unsigned, aligned)
@@ -123,9 +164,8 @@ def check_signature(apk):
         sys.exit(f"{apk.name} is not signed with Kinora's key:\n{out}")
 
 
-def prepare(tag, run, key):
+def write_signatures(tag, run, key, password, out):
     commit, version = check_run(run), tag.removeprefix("v")
-    out = ROOT / "docs/releases" / tag
     out.mkdir(parents=True, exist_ok=True)
     sums = {}
     with tempfile.TemporaryDirectory() as tmp:
@@ -134,7 +174,7 @@ def prepare(tag, run, key):
             path = fetch(run, artifact, tmp)
             if android:
                 signed = tmp / name
-                sign(path, signed, key, os.environ["KINORA_KEY_PASSWORD_FILE"])
+                sign_package(path, signed, key, password)
                 check_signature(signed)
                 data = signed.read_bytes()
                 begin, listing, _ = block(data)
@@ -145,6 +185,26 @@ def prepare(tag, run, key):
     (out / "files.json").write_text(json.dumps({"run": int(run), "commit": commit, "sha256": sums}, indent=2) + "\n")
 
 
+def prepare(tag, run, key):
+    write_signatures(tag, run, key, os.environ["KINORA_KEY_PASSWORD_FILE"], ROOT / "docs/releases" / tag)
+
+
+def sign(tag, folder):
+    secrets = [os.environ.pop(name, "").strip() for name in ("ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD")]
+    if not all(secrets):
+        sys.exit("the environment `release` lacks ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PASSWORD: see docs/RELEASING.md")
+    run = find_run(tag)
+    # A folder only this user can read, gone when this is done.
+    with tempfile.TemporaryDirectory() as tmp:
+        key, password = pathlib.Path(tmp, "release.jks"), pathlib.Path(tmp, "password")
+        try:
+            key.write_bytes(base64.b64decode("".join(secrets[0].split()), validate=True))
+        except binascii.Error:
+            sys.exit("ANDROID_KEYSTORE_BASE64 is not the text of the key: paste the whole of it")
+        password.write_text(secrets[1] + "\n")
+        write_signatures(tag, run, key, password, pathlib.Path(folder))
+
+
 def assemble(tag, folder):
     folder = pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -153,7 +213,7 @@ def assemble(tag, folder):
     run, commit = wanted["run"], wanted["commit"]
     if check_run(run) != commit:
         sys.exit(f"run {run} was not made from {commit}")
-    changed = subprocess.run(["git", "diff", "--name-only", commit, "HEAD", "--", ".", *DOCUMENTS], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+    changed = changed_since(commit)
     if changed:
         sys.exit(f"changed since the packages were made:\n{changed}")
     with tempfile.TemporaryDirectory() as tmp:
@@ -167,7 +227,7 @@ def assemble(tag, folder):
             target = folder / name
             if android:
                 signed = tmp / name
-                sign(path, signed, key, password)
+                sign_package(path, signed, key, password)
                 target.write_bytes(with_signature(signed.read_bytes(), (here / f"{name}.signature").read_bytes()))
                 check_signature(target)
             else:
@@ -179,4 +239,5 @@ def assemble(tag, folder):
 
 
 if __name__ == "__main__":
-    {"prepare": prepare, "assemble": assemble}[sys.argv[1]](*sys.argv[2:])
+    commands = {"run": lambda tag: print(find_run(tag)), "sign": sign, "prepare": prepare, "assemble": assemble}
+    commands[sys.argv[1]](*sys.argv[2:])
