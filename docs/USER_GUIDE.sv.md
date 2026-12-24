@@ -338,7 +338,8 @@ bara om du väljer **Öppna länk**.
 **Mer → Strömmar**) och välj **Installera**. Det körs inuti appen, utan server,
 dator eller terminal. Det skickar förfrågningar till Internet Archive,
 torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
-delar samma fil se din IP-adress.
+delar samma fil se din IP-adress. Finns det flera filmer i en torrent laddas bara
+den du väljer ner.
 
 För att installera ett annat tillägg öppnar du **Tillägg → Installera tillägg…** och
 väljer dess mapp. Dialogrutan visar vad tillägget är och vilka webbadresser det

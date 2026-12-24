@@ -1102,3 +1102,9 @@ the Android test run Open Streams under the real policy.
 **Torrents after a restart.** librqbit treats files that are already there as an
 error unless it may overwrite them. It checks what they hold first, so a film
 begun before a restart goes on from what was downloaded.
+
+**Only the chosen film.** A torrent can hold many films, and a phone has little
+room and maybe a paid connection. The list of files is read first, and the
+torrent is then added for the chosen one alone. Another film of the same torrent
+replaces it as the chosen one; what is already there stays. The others get at
+most the part of a piece they share with it.

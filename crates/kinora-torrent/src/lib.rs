@@ -5,13 +5,15 @@
 //! small loopback HTTP server with range requests, so mpv can play it like any
 //! other URL. Nothing runs outside Kinora.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use librqbit::{AddTorrent, AddTorrentOptions, DhtSessionConfig, Session, SessionOptions};
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, Session, SessionOptions,
+};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -156,14 +158,13 @@ impl TorrentService {
             source.to_string()
         };
         let inner = self.inner().await?;
-        let response = tokio::time::timeout(
+        // The list of files first: only the chosen one is downloaded.
+        let listed = tokio::time::timeout(
             ADD_TIMEOUT,
             inner.session.add_torrent(
                 AddTorrent::from_url(source),
                 Some(AddTorrentOptions {
-                    // What an earlier run of the app downloaded is checked
-                    // and used; without this its files are an error.
-                    overwrite: true,
+                    list_only: true,
                     ..Default::default()
                 }),
             ),
@@ -171,19 +172,53 @@ impl TorrentService {
         .await
         .map_err(|_| TorrentError::Add("timed out waiting for metadata".into()))?
         .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
-        let torrent = response
-            .into_handle()
-            .ok_or_else(|| TorrentError::Add("the torrent returned no handle".into()))?;
-        let files: Vec<(usize, String, u64)> = torrent
-            .with_metadata(|meta| {
-                meta.file_infos
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| (i, f.relative_filename.to_string_lossy().into_owned(), f.len))
-                    .collect()
+        let AddTorrentResponse::ListOnly(listed) = listed else {
+            return Err(TorrentError::Add("the torrent did not list files".into()));
+        };
+        let files: Vec<(usize, String, u64)> = listed
+            .info
+            .iter_file_details()
+            .enumerate()
+            .map(|(i, f)| {
+                let name = f.filename.to_pathbuf().to_string_lossy().into_owned();
+                (i, name, f.len)
             })
-            .map_err(|e| TorrentError::Add(e.to_string()))?;
+            .collect();
         let picked = pick_file(&files, request).ok_or(TorrentError::NoVideo)?;
+        let response = inner
+            .session
+            .add_torrent(
+                AddTorrent::from_bytes(listed.torrent_bytes),
+                Some(AddTorrentOptions {
+                    only_files: Some(vec![picked.0]),
+                    initial_peers: Some(listed.seen_peers),
+                    // What an earlier run of the app downloaded is checked
+                    // and used; without this its files are an error.
+                    overwrite: true,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
+        let torrent = match response {
+            // Opened before, maybe for another of its files.
+            AddTorrentResponse::AlreadyManaged(_, torrent) => {
+                torrent
+                    .wait_until_initialized()
+                    .await
+                    .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
+                inner
+                    .session
+                    .update_only_files(&torrent, &HashSet::from([picked.0]))
+                    .await
+                    .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
+                torrent
+            }
+            AddTorrentResponse::Added(_, torrent) => torrent,
+            AddTorrentResponse::ListOnly(_) => {
+                return Err(TorrentError::Add("the torrent returned no handle".into()));
+            }
+        };
         let entry_id = inner
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

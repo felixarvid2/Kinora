@@ -1,4 +1,4 @@
-// Shares one file over BitTorrent for a test: a tracker that knows a single
+// Shares a file, or a folder's files, over BitTorrent for a test: a tracker that knows a single
 // peer, the .torrent file, and aria2c as that peer. Nothing outside this
 // computer takes part.
 //
@@ -9,7 +9,7 @@
 // `host` is this computer's IPv4 address as the app sees it.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -20,16 +20,20 @@ const PIECE = 1 << 16;
 function bencode(v) {
   if (typeof v === "number") return Buffer.from(`i${v}e`);
   if (typeof v === "string") v = Buffer.from(v);
+  if (Array.isArray(v)) return Buffer.concat([Buffer.from("l"), ...v.map(bencode), Buffer.from("e")]);
   if (Buffer.isBuffer(v)) return Buffer.concat([Buffer.from(`${v.length}:`), v]);
   return Buffer.concat([Buffer.from("d"), ...Object.keys(v).sort().flatMap((k) => [bencode(k), bencode(v[k])]), Buffer.from("e")]);
 }
 
 export async function shareTorrent(file, { host = "127.0.0.1", port = 8091, peerPort = 6891 } = {}) {
-  const data = readFileSync(file);
+  const inside = statSync(file).isDirectory() ? readdirSync(file).sort() : null;
+  const parts = inside ? inside.map((name) => readFileSync(join(file, name))) : [readFileSync(file)];
+  const data = Buffer.concat(parts);
   const pieces = [];
   for (let at = 0; at < data.length; at += PIECE) pieces.push(createHash("sha1").update(data.subarray(at, at + PIECE)).digest());
   const name = basename(file);
-  const info = { length: data.length, name, "piece length": PIECE, pieces: Buffer.concat(pieces) };
+  const size = inside ? { files: inside.map((name, i) => ({ length: parts[i].length, path: [name] })) } : { length: data.length };
+  const info = { ...size, name, "piece length": PIECE, pieces: Buffer.concat(pieces) };
   const announce = `http://${host}:${port}/announce`;
   const torrent = bencode({ announce, info });
   const hash = createHash("sha1").update(bencode(info)).digest("hex");
