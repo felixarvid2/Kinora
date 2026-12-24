@@ -78,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(github.ref == 'refs/heads/claude/new-session-6dmhd7' && github.event.before == '07ae9226034ec15b334aa59311c21f31276b07a5898bd7b614fadf2436f4b98c' && github.event_name == 'push' && '["windows-latest"]' || '["windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

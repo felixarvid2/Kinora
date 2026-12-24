@@ -3,6 +3,7 @@
 // quality, and play over BitTorrent or HTTPS. Open Streams comes with Kinora
 // and runs inside it once installed here; an add-on on the network works too.
 
+import { rememberStream } from "@/services/subtitleMatch";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import clsx from "clsx";
@@ -1315,6 +1316,8 @@ function StreamDetail({
       const baseTitle = meta?.name ?? item.name;
       const title = item.type === "series" && selectedVideo ? `${baseTitle} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : baseTitle;
       let location = stream.url;
+      let filename = stream.filename;
+      let size: number | undefined;
       if (pluginId && stream.kind === "torrent") {
         const opened = await backend.streamPluginTorrent({
           source: stream.url,
@@ -1322,8 +1325,16 @@ function StreamDetail({
           ...(selectedVideo ? { season: selectedVideo.season, episode: selectedVideo.episode } : {}),
         });
         location = opened.url;
+        filename = opened.filename;
+        size = opened.size;
       }
       const result = await backend.playLocations([location], 0, [title]);
+      const year = (meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0];
+      rememberStream({
+        location, filename, size, title: baseTitle, year: year ? Number(year) : undefined,
+        imdbId: /^tt\d{5,10}$/.test(item.id) ? item.id : undefined,
+        season: selectedVideo?.season, episode: selectedVideo?.episode,
+      });
       await usePlayer.getState().refresh();
       if (result.start > 1) {
         toast.info(t("Resuming at {time}", { time: `${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}` }));

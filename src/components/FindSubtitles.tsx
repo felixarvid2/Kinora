@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { Download, LoaderCircle, Search } from "lucide-react";
 import { Dialog } from "./Dialog";
 import { Button, TextInput } from "./ui";
+import { usePlayer } from "@/stores/player";
+import { matchesRelease, streamSuggestions, subtitleContext } from "@/services/subtitleMatch";
 import { backend } from "@/services/backend";
 import { loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { toast } from "@/stores/toasts";
@@ -57,12 +59,7 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
     let streamError: string | null = null;
     if (plugin?.api.subtitles) {
       try {
-        const raw = await plugin.api.subtitles({
-          type: q.season != null && q.episode != null ? "series" : "movie",
-          title: q.title,
-          ...(q.year != null ? { year: q.year } : {}),
-          ...(q.season != null && q.episode != null ? { season: q.season, episode: q.episode } : {}),
-        });
+        const raw = await streamSuggestions(plugin.api.subtitles.bind(plugin.api), q);
         streamOk = true;
         streamResults = parseStreamSubtitles(raw).map((sub) => {
           const key = `${plugin.info.id}/${sub.id}`;
@@ -88,7 +85,9 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
     } catch (e) {
       pluginError = (e as Error).message;
     }
-    const merged = [...streamResults, ...pluginResults];
+    const merged = [...streamResults, ...pluginResults].sort((a, b) =>
+      Number(matchesRelease(q.fileName, b.name)) - Number(matchesRelease(q.fileName, a.name))
+    );
     setResults(merged);
     if (merged.length === 0) {
       setError(streamOk ? null : (streamError ?? pluginError));
@@ -106,6 +105,8 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
     Promise.all([backend.subtitleQuery(), loadStreamPlugin().catch(() => null)])
       .then(([q, plugin]) => {
         if (!live) return;
+        const queue = usePlayer.getState().queue;
+        q = subtitleContext(q, queue?.current != null ? queue.entries[queue.current]?.location : undefined);
         setQuery(q);
         setTitle(q.title);
         setStreamPlugin(plugin);
@@ -147,14 +148,17 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
         className="mb-2 flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (query && title.trim()) void search({ ...query, title: title.trim() }, streamPlugin);
+          if (query && title.trim()) void search(title.trim() === query.title ? query : {
+            title: title.trim(), year: query.year, season: query.season, episode: query.episode,
+            languages: query.languages, fileName: null,
+          }, streamPlugin);
         }}
       >
         <TextInput aria-label={t("Title")} className="flex-1" value={title} onChange={(e) => setTitle(e.target.value)} />
         <Button type="submit" icon={searching ? LoaderCircle : Search} disabled={!query || searching}>{t("Search")}</Button>
       </form>
       {query && (
-        <p className="mb-4 text-xs text-muted">
+        <p className="mb-4 break-all text-xs text-muted">
           {[query.year, query.fileName].filter(Boolean).join(" · ")}
           {episode}
           {query.languages.length > 0 && ` · ${t("Preferred languages: {list}", { list: query.languages.join(", ") })}`}
@@ -170,7 +174,7 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
               <li key={key} className="flex items-center gap-3 px-4 py-2.5">
                 <span className="w-10 shrink-0 text-xs font-semibold uppercase text-accent">{s.language || "?"}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm">{s.name}</span>
+                  <span className="block truncate text-sm">{matchesRelease(query?.fileName ?? null, s.name) && <span className="text-accent">✓ </span>}{s.name}</span>
                   <span className="block text-xs text-muted">
                     {[s.pluginName, s.format.toUpperCase(), s.hearingImpaired ? t("For the hard of hearing") : null].filter(Boolean).join(" · ")}
                   </span>

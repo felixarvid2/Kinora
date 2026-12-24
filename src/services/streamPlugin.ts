@@ -16,6 +16,9 @@ export interface StreamPluginApi {
   deleteSource(id: string): unknown;
   previewSource(input: unknown): Promise<unknown>;
   subtitles?(query: {
+    filename?: string;
+    videoSize?: number;
+    imdbId?: string;
     type: "movie" | "series";
     title: string;
     year?: number;
