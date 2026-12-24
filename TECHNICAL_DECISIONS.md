@@ -1072,3 +1072,33 @@ emulator with Android 11 is too old for the page, so there it checks that Kinora
 says so, a scan and playback. ARM code is translated in all of these emulators.
 `src/phone.test.tsx` and `src/tv.test.tsx` test the interface. Not tested: a real
 phone or TV, their hardware decoders, HDR, surround sound, Bluetooth and calls.
+
+## TD-43 Open Streams inside the app
+
+**Choice.** The app has a copy of the Open Streams plugin in it
+(`plugins/open-streams`), and the Streams page installs it with one button. Before,
+it was a zip to download and unpack into a folder, which on a phone takes a file
+manager and access to all files; whoever had not done it was told to start a
+server in a terminal. It is not installed by itself: a stream script is not
+sandboxed and BitTorrent shows the user's address to others, so the page says so
+and the user presses the button. The add-on over HTTP is still there, behind
+"Use an add-on on your network instead".
+
+**Not downloaded instead.** A download from GitHub would bring new versions
+sooner, but needs a checksum in the app or trust in whatever is there, and fails
+where GitHub is not reached. The copy is taken with
+`scripts/update-open-streams.sh`; the page offers it as an update when it is
+newer than the one installed, and never replaces a newer one with it.
+
+**The script comes from the app, not from a string.** The page used to run it
+with `new Function`, which `'unsafe-eval'` in `default-src` was meant to allow.
+Tauri adds a `script-src` with the hashes of the page's own scripts, and that one
+counts instead, so no built app ran a stream plugin; only the development server,
+which sends no policy, did. `'unsafe-eval'` in `script-src` would have let any
+string in the page become code. The app serves the scripts of running stream
+plugins at `kinora-plugin:` instead, and the policy names that. `e2e/csp.mjs` and
+the Android test run Open Streams under the real policy.
+
+**Torrents after a restart.** librqbit treats files that are already there as an
+error unless it may overwrite them. It checks what they hold first, so a film
+begun before a restart goes on from what was downloaded.

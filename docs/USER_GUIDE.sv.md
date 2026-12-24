@@ -334,7 +334,13 @@ igen nästa gång filen spelas. *Åtgärdstillägg* lägger till åtgärder i me
 föreslå en webbsida. Kinora visar adressen först och öppnar den i webbläsaren
 bara om du väljer **Öppna länk**.
 
-För att installera ett tillägg öppnar du **Tillägg → Installera tillägg…** och
+**Open Streams** följer med Kinora: öppna **Strömmar** (på en telefon eller tv:
+**Mer → Strömmar**) och välj **Installera**. Det körs inuti appen, utan server,
+dator eller terminal. Det skickar förfrågningar till Internet Archive,
+torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
+delar samma fil se din IP-adress.
+
+För att installera ett annat tillägg öppnar du **Tillägg → Installera tillägg…** och
 väljer dess mapp. Dialogrutan visar vad tillägget är och vilka webbadresser det
 vill kontakta.
 

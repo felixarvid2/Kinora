@@ -4,7 +4,10 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StreamsPage } from "./Streams";
 import { usePlayer } from "@/stores/player";
-import { DEFAULT_ADDON_URL } from "@/services/openStreams";
+import { backend } from "@/services/backend";
+import { setMockStreamPlugin } from "@/services/mockPlugins";
+import { ADDON_URL_KEY, DEFAULT_ADDON_URL } from "@/services/openStreams";
+import type { BundledPlugin, PluginView } from "@/types/api";
 
 const MANIFEST = {
   id: "org.kinora.open-streams",
@@ -161,9 +164,24 @@ beforeEach(() => {
   usePlayer.setState({ snapshot: null, queue: null, error: null });
 });
 
-afterEach(() => {
+const OPEN_STREAMS = "org.kinora.open-streams";
+
+afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  await backend.removePlugin(OPEN_STREAMS);
+  setMockStreamPlugin(null);
 });
+
+const noAddon = () => vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("connection refused"); }));
+
+/** The offer of Open Streams when it is installed like this. */
+async function installedAs(view: Partial<PluginView>, newer = false): Promise<BundledPlugin> {
+  const installed = { ...(await backend.installBundledPlugin()), ...view };
+  const offer = { ...(await backend.bundledPlugin()), installed, newer };
+  vi.spyOn(backend, "bundledPlugin").mockResolvedValue(offer);
+  return offer;
+}
 
 describe("streams page", () => {
   it("connects to the add-on and lists its films", async () => {
@@ -272,13 +290,83 @@ describe("streams page", () => {
     expect(await screen.findByRole("button", { name: "Open A Sample Film" })).toBeInTheDocument();
   });
 
-  it("explains how to start the add-on when it is not running", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("connection refused"); }));
+  it("installs Open Streams with one press, and says nothing of a terminal", async () => {
+    noAddon();
+    const user = userEvent.setup();
     renderPage();
-    expect(await screen.findByRole("heading", { level: 2, name: "The add-on is not answering" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Install Open Streams" })).toBeInTheDocument();
+    expect(screen.getByText(/can see your IP address/)).toBeInTheDocument();
+    expect(screen.queryByText(/npm start/)).toBeNull();
+    expect(screen.queryByText(/not answering/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Install" }));
+    expect(await screen.findByText("Running inside Kinora · no server needed")).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "Movies" })).toBeInTheDocument();
+    expect((await backend.listPlugins()).find((p) => p.id === OPEN_STREAMS)?.granted).toEqual(["network:*"]);
+  });
+
+  it("says why the installation failed", async () => {
+    noAddon();
+    vi.spyOn(backend, "installBundledPlugin").mockRejectedValue(new Error("no space left"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Install" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("no space left");
+    expect(screen.getByRole("button", { name: "Install" })).toBeEnabled();
+  });
+
+  it("says why an installed plugin does not start instead of asking for a server", async () => {
+    noAddon();
+    await backend.installBundledPlugin();
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" }, "this is not a script");
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "Open Streams could not start" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/plugin script could not be loaded/);
+    await user.click(screen.getByRole("button", { name: "Install again" }));
+    expect(await screen.findByText("Running inside Kinora · no server needed")).toBeInTheDocument();
+  });
+
+  it("turns on a plugin that was turned off", async () => {
+    noAddon();
+    await backend.installBundledPlugin();
+    await backend.setPluginEnabled(OPEN_STREAMS, false);
+    const install = vi.spyOn(backend, "installBundledPlugin");
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "Open Streams is turned off" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Turn on" }));
+    expect(await screen.findByText("Running inside Kinora · no server needed")).toBeInTheDocument();
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("offers the internet access and the update an installed plugin lacks", async () => {
+    noAddon();
+    await installedAs({ granted: [] });
+    const { unmount } = renderPage();
+    expect(await screen.findByText("It may not use the internet, so it finds nothing.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow internet access" })).toBeInTheDocument();
+    unmount();
+    await installedAs({}, true);
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Update to 0.1.0" })).toBeInTheDocument();
+  });
+
+  it("keeps the add-on on the network, a press away", async () => {
+    noAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Use an add-on on your network instead" }));
+    expect(screen.getByRole("heading", { level: 2, name: "The add-on is not answering" })).toBeInTheDocument();
     expect(screen.getByText(/Could not reach the add-on at http:\/\/127\.0\.0\.1:8787/)).toBeInTheDocument();
     expect(screen.getByText(/npm start/)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Add-on address" })).toHaveValue(DEFAULT_ADDON_URL);
+  });
+
+  it("shows the address at once to who has given one", async () => {
+    noAddon();
+    localStorage.setItem(ADDON_URL_KEY, "http://192.168.1.20:8787");
+    renderPage();
+    expect(await screen.findByRole("textbox", { name: "Add-on address" })).toHaveValue("http://192.168.1.20:8787");
   });
 
   it("adds a page, tests it and browses it as its own catalog", async () => {
@@ -381,7 +469,7 @@ describe("streams page", () => {
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     renderPage();
-    await screen.findByRole("heading", { level: 2, name: "The add-on is not answering" });
+    await user.click(await screen.findByRole("button", { name: "Use an add-on on your network instead" }));
     available = true;
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("A Sample Film")).toBeInTheDocument();

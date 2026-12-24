@@ -1,7 +1,7 @@
-// Streams: browse the Open Streams add-on's catalogs of public-domain and
-// openly licensed films and series from the Internet Archive, pick an episode
-// and a quality, and play over BitTorrent (through the add-on's range server)
-// or HTTPS.
+// Streams: browse the catalogs of Open Streams, public-domain and openly
+// licensed films and series from the Internet Archive, pick an episode and a
+// quality, and play over BitTorrent or HTTPS. Open Streams comes with Kinora
+// and runs inside it once installed here; an add-on on the network works too.
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   Check,
   Clock,
+  Download,
   ExternalLink,
   Film,
   Flame,
@@ -20,6 +21,7 @@ import {
   Plug,
   Plus,
   Popcorn,
+  Power,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -56,7 +58,7 @@ import {
   type SeriesVideo,
 } from "@/services/openStreams";
 import { formatBytes } from "@/lib/items";
-import type { StreamPluginInfo } from "@/types/api";
+import type { BundledPlugin, StreamPluginInfo } from "@/types/api";
 import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { usePlayer } from "@/stores/player";
 import { toast } from "@/stores/toasts";
@@ -132,6 +134,59 @@ function StatusDot({ ok }: { ok: boolean }) {
   return <span aria-hidden className={clsx("inline-block size-2 rounded-full", ok ? "bg-emerald-400" : "bg-danger")} />;
 }
 
+/**
+ * Open Streams, which comes with the app, when it does not run: installs it,
+ * turns it on or says why it did not start.
+ */
+function BundledPluginCard({
+  bundled,
+  error,
+  busy,
+  onStart,
+  children,
+}: {
+  bundled: BundledPlugin;
+  error: Error | null;
+  busy: boolean;
+  onStart: () => void;
+  children: React.ReactNode;
+}) {
+  const { installed, manifest } = bundled;
+  const name = manifest.name;
+  const off = installed?.status === "disabled";
+  const reason = off ? null : (error?.message ?? installed?.error ?? null);
+  const failed = !!installed && !off;
+  return (
+    <Card className="mb-8">
+      <div className="flex items-start gap-3">
+        <span className={clsx("flex size-10 shrink-0 items-center justify-center rounded-xl", failed ? "bg-danger/15 text-danger" : "bg-accent-soft text-accent")}>
+          {failed ? <TriangleAlert size={18} aria-hidden /> : <Plug size={18} aria-hidden />}
+        </span>
+        <div className="min-w-0">
+          <h2 className="font-semibold">
+            {failed ? t("{name} could not start", { name }) : off ? t("{name} is turned off", { name }) : t("Install {name}", { name })}
+          </h2>
+          {reason && (
+            <p role="alert" className="mt-1 text-sm leading-relaxed break-words text-danger">
+              {reason}
+            </p>
+          )}
+          <p className="mt-1 text-sm leading-relaxed text-muted">
+            {t("It comes with Kinora and runs inside the app. No server, computer or terminal is needed.")}
+          </p>
+          <p className="mt-2 text-xs leading-relaxed text-faint">
+            {t("It sends requests to the Internet Archive, torrent sites and the pages you add. With BitTorrent, others who share the same file can see your IP address.")}
+          </p>
+        </div>
+      </div>
+      <Button variant="primary" icon={busy ? LoaderCircle : off ? Power : failed ? RefreshCw : Download} disabled={busy} onClick={onStart} className="mt-5 h-10">
+        {busy ? t("Starting…") : off ? t("Turn on") : failed ? t("Install again") : t("Install")}
+      </Button>
+      {children}
+    </Card>
+  );
+}
+
 /** The add-on connection status and its address form. */
 function AddonConnection({
   manifest,
@@ -144,7 +199,12 @@ function AddonConnection({
   onRetry,
   editing,
   setEditing,
+  checked,
   plugin,
+  bundled,
+  pluginError,
+  starting,
+  onStartPlugin,
 }: {
   manifest: AddonManifest | null;
   error: Error | null;
@@ -156,10 +216,19 @@ function AddonConnection({
   onRetry: () => void;
   editing: boolean;
   setEditing: (editing: boolean) => void;
+  /** Whether the plugins have been looked at yet. */
+  checked: boolean;
   plugin?: StreamPluginInfo | null;
+  bundled: BundledPlugin | null;
+  pluginError: Error | null;
+  starting: boolean;
+  onStartPlugin: () => void;
 }) {
+  const [ownAddon, setOwnAddon] = useState(() => storedAddonUrl() !== DEFAULT_ADDON_URL);
   const offline = !manifest && !!error;
   if (manifest && plugin) {
+    const own = bundled?.installed?.id === plugin.id ? bundled : null;
+    const notAllowed = !!own && own.requested.some((p) => !own.installed!.granted.includes(p));
     return (
       <Card className="mb-8 flex flex-wrap items-center justify-between gap-3 py-4">
         <div className="flex min-w-0 items-center gap-3">
@@ -172,9 +241,18 @@ function AddonConnection({
               <span>{manifest.name}</span>
               <span className="font-normal text-faint">{manifest.version}</span>
             </div>
-            <div className="truncate text-xs text-muted">{t("Running inside Kinora · no server needed")}</div>
+            {notAllowed ? (
+              <div className="text-xs text-danger">{t("It may not use the internet, so it finds nothing.")}</div>
+            ) : (
+              <div className="truncate text-xs text-muted">{t("Running inside Kinora · no server needed")}</div>
+            )}
           </div>
         </div>
+        {own && (notAllowed || own.newer) && (
+          <Button variant="primary" icon={starting ? LoaderCircle : notAllowed ? Wifi : Download} disabled={starting} onClick={onStartPlugin}>
+            {notAllowed ? t("Allow internet access") : t("Update to {version}", { version: own.manifest.version })}
+          </Button>
+        )}
       </Card>
     );
   }
@@ -201,8 +279,8 @@ function AddonConnection({
     );
   }
 
-  return (
-    <Card className="mb-8">
+  const form = (
+    <>
       {offline ? (
         <div className="flex items-start gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-danger/15 text-danger">
@@ -216,7 +294,7 @@ function AddonConnection({
       ) : busy && !manifest ? (
         <div className="flex items-center gap-3 text-sm text-muted" role="status">
           <LoaderCircle size={18} className="animate-spin text-accent" aria-hidden />
-          {t("Looking for the add-on at {url}…", { url: baseUrl })}
+          {checked ? t("Looking for the add-on at {url}…", { url: baseUrl }) : t("Loading…")}
         </div>
       ) : manifest ? (
         <div className="flex items-center gap-2 text-sm">
@@ -274,10 +352,21 @@ function AddonConnection({
         </div>
       </form>
       <p className="mt-2 text-xs text-faint">{t("Loopback and private local-network add-ons are accepted (127.0.0.1, localhost, 10.x, 172.16–31.x, 192.168.x or *.local).")}</p>
-    </Card>
+    </>
+  );
+  if (!offline || !bundled || (bundled.installed?.status === "running" && !pluginError)) return <Card className="mb-8">{form}</Card>;
+  // The plugin comes first; an add-on of the user's own is a button away.
+  return (
+    <BundledPluginCard bundled={bundled} error={pluginError} busy={starting} onStart={onStartPlugin}>
+      <div className="mt-6 border-t border-line pt-4">
+        <Button variant="ghost" icon={Link2} aria-expanded={ownAddon} onClick={() => setOwnAddon((v) => !v)} className="-ml-3">
+          {t("Use an add-on on your network instead")}
+        </Button>
+        {ownAddon && <div className="mt-4">{form}</div>}
+      </div>
+    </BundledPluginCard>
   );
 }
-
 
 interface PageForm {
   name: string;
@@ -682,6 +771,10 @@ export function StreamsPage() {
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [plugin, setPlugin] = useState<LoadedStreamPlugin | null>(null);
   const [pluginChecked, setPluginChecked] = useState(false);
+  const [bundled, setBundled] = useState<BundledPlugin | null>(null);
+  const [pluginError, setPluginError] = useState<Error | null>(null);
+  const [pluginRun, setPluginRun] = useState(0);
+  const [starting, setStarting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [manifest, setManifest] = useState<AddonManifest | null>(null);
   const [manifestError, setManifestError] = useState<Error | null>(null);
@@ -706,27 +799,50 @@ export function StreamsPage() {
   // An installed stream plugin replaces the HTTP add-on automatically.
   useEffect(() => {
     let live = true;
-    loadStreamPlugin()
-      .then((loaded) => {
-        if (!live) return;
-        if (loaded) {
-          setPlugin(loaded);
-          const virtual = activateStreamPlugin(loaded);
-          setBaseUrl(virtual);
-          setDraftUrl(virtual);
-        }
-        setPluginChecked(true);
-      })
-      .catch((e) => {
-        if (!live) return;
-        console.error("stream plugin could not be loaded:", e);
-        setPluginChecked(true);
-      });
+    void (async () => {
+      let loaded: LoadedStreamPlugin | null = null;
+      let failed: Error | null = null;
+      try {
+        loaded = await loadStreamPlugin();
+      } catch (e) {
+        failed = e instanceof Error ? e : new Error(String(e));
+      }
+      const offer = await backend.bundledPlugin().catch(() => null);
+      if (!live) return;
+      setPlugin(loaded);
+      setPluginError(failed);
+      setBundled(offer);
+      const address = loaded ? activateStreamPlugin(loaded) : storedAddonUrl();
+      setBaseUrl(address);
+      setDraftUrl(address);
+      setStarting(false);
+      setPluginChecked(true);
+      setManifestRun((n) => n + 1);
+    })();
     return () => {
       live = false;
       deactivateStreamPlugin();
     };
-  }, []);
+  }, [pluginRun]);
+
+  /** Install the plugin that comes with the app, or turn it on. */
+  const startPlugin = async () => {
+    if (!bundled) return;
+    setStarting(true);
+    try {
+      const { installed, manifest: offered } = bundled;
+      const now =
+        installed?.status === "disabled" && !bundled.newer
+          ? await backend.setPluginEnabled(installed.id, true)
+          : await backend.installBundledPlugin();
+      if (now.status !== "running") throw new Error(now.error ?? t("{name} could not start", { name: offered.name }));
+      if (!installed) toast.success(t("{name} installed", { name: now.name }));
+      setPluginRun((n) => n + 1);
+    } catch (e) {
+      setPluginError(e instanceof Error ? e : new Error(String(e)));
+      setStarting(false);
+    }
+  };
 
   // Fetch the manifest whenever the address changes, the user retries, or the add-on is reconnected.
   useEffect(() => {
@@ -905,7 +1021,12 @@ export function StreamsPage() {
             onRetry={reconnect}
             editing={editing || !manifest}
             setEditing={setEditing}
+            checked={pluginChecked}
             plugin={plugin?.info ?? null}
+            bundled={bundled}
+            pluginError={pluginError}
+            starting={starting}
+            onStartPlugin={() => void startPlugin()}
           />
 
           {manifest && manifest.id === "org.kinora.open-streams" && (

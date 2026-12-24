@@ -15,6 +15,10 @@ user ticks it. Kinora copies the two files into `plugins/<id>/` in its data
 folder, compiles the component and checks that it loads before anything is
 recorded.
 
+Open Streams is the exception: the app has it inside
+([`plugins/open-streams`](../plugins/open-streams/README.md)), and the Streams
+page installs it with one button and everything it asks for.
+
 There are four kinds of plugin: **metadata providers** (asked for matches
 when the user uses "Fix match" on an item), **subtitle providers**,
 **item actions**, and **stream providers** (catalogs and streams in the
@@ -117,6 +121,12 @@ add-on, and opens its torrent streams (magnet links and `.torrent` URLs)
 through Kinora's built-in BitTorrent client (`librqbit`), which serves the
 chosen video file over loopback with HTTP range requests. Direct HTTPS
 streams play as they are.
+
+The page loads the script from `kinora-plugin://localhost/<id>` (on Windows and
+Android `http://kinora-plugin.localhost/<id>`), which the app answers only for a
+stream plugin that is running. The content security policy lets scripts in from
+there and from the app itself, and still refuses `eval` and `new Function`, also
+in a plugin's own code.
 
 Stream scripts are **not sandboxed**. They run in Kinora's page, so a script
 can call the same commands as Kinora's own interface, also those that read

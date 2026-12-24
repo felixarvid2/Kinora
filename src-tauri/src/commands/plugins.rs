@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tauri::State;
 
-use crate::plugins::{PluginOffer, PluginService, PluginView, StreamPlugin};
+use crate::plugins::{BundledPlugin, PluginOffer, PluginService, PluginView, StreamPlugin};
 use crate::{AppState, CommandResult};
 
 #[derive(Debug, Deserialize)]
@@ -19,17 +19,30 @@ pub struct StreamFetchRequest {
 
 /// Running stream-provider plugins.
 #[tauri::command]
-pub fn stream_plugins(plugins: State<'_, Arc<PluginService>>) -> Vec<StreamPlugin> {
-    plugins.stream_plugins()
+pub async fn stream_plugins(
+    plugins: State<'_, Arc<PluginService>>,
+) -> CommandResult<Vec<StreamPlugin>> {
+    plugins.started().await;
+    Ok(plugins.stream_plugins())
 }
 
-/// The JavaScript source of a stream-provider plugin.
+/// The stream plugin that comes with the app, and whether it is installed.
 #[tauri::command]
-pub fn stream_plugin_script(
+pub async fn bundled_plugin(
+    state: State<'_, AppState>,
     plugins: State<'_, Arc<PluginService>>,
-    id: String,
-) -> CommandResult<String> {
-    plugins.stream_script(&id)
+) -> CommandResult<BundledPlugin> {
+    plugins.started().await;
+    plugins.bundled(&state).await
+}
+
+/// Install the stream plugin that comes with the app and turn it on.
+#[tauri::command]
+pub async fn install_bundled_plugin(
+    state: State<'_, AppState>,
+    plugins: State<'_, Arc<PluginService>>,
+) -> CommandResult<PluginView> {
+    plugins.install_bundled(&state).await
 }
 
 /// Fetch a page for a stream-provider plugin, under its granted hosts.

@@ -5,6 +5,7 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  BundledPlugin,
   ArtworkChoices,
   PickableArt,
   AppInfo,
@@ -62,8 +63,36 @@ import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
 import { pickOnDevice } from "@/stores/devicePicker";
 import { mockCall, mockListen } from "./mock";
+import { mockPluginFactory } from "./mockPlugins";
 
 export const inTauri = (): boolean => isTauri();
+
+/** Runs a stream plugin's script with its `host` and gives what it defines. */
+export type StreamPluginFactory = (host: unknown) => unknown;
+
+/**
+ * Load a stream plugin's script from the app (`serve_script` in plugins.rs).
+ * As a script element, since the content security policy forbids evaluating
+ * strings as code.
+ */
+async function loadPluginScript(id: string, version: string): Promise<StreamPluginFactory> {
+  const scope = window as { __kinoraStreamPlugins?: Record<string, StreamPluginFactory> };
+  const element = document.createElement("script");
+  element.src = `${convertFileSrc(id, "kinora-plugin")}?${encodeURIComponent(version)}`;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      element.onload = () => resolve();
+      element.onerror = () => reject(new Error("the app did not give it to the page"));
+      document.head.append(element);
+    });
+  } finally {
+    element.remove();
+  }
+  const factory = scope.__kinoraStreamPlugins?.[id];
+  if (!factory) throw new Error("it is not valid JavaScript");
+  delete scope.__kinoraStreamPlugins![id];
+  return factory;
+}
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
@@ -217,8 +246,11 @@ export const backend = {
   listPlugins: () => call<PluginView[]>("list_plugins"),
   setPluginEnabled: (id: string, enabled: boolean) => call<PluginView>("set_plugin_enabled", { id, enabled }),
   removePlugin: (id: string) => call<void>("remove_plugin", { id }),
+  bundledPlugin: () => call<BundledPlugin>("bundled_plugin"),
+  installBundledPlugin: () => call<PluginView>("install_bundled_plugin"),
   streamPlugins: () => call<StreamPluginInfo[]>("stream_plugins"),
-  streamPluginScript: (id: string) => call<string>("stream_plugin_script", { id }),
+  streamPluginFactory: async (id: string, version: string): Promise<StreamPluginFactory> =>
+    inTauri() ? loadPluginScript(id, version) : mockPluginFactory(await mockCall<string>("stream_plugin_script", { id })),
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
     call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
   streamPluginTorrent: (request: StreamTorrentRequest) => call<StreamTorrentStream>("stream_plugin_torrent", { request }),

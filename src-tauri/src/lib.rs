@@ -41,6 +41,11 @@ pub fn run() {
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("kinora-plugin", |ctx, request| {
+            ctx.app_handle()
+                .state::<std::sync::Arc<plugins::PluginService>>()
+                .serve_script(request.uri().path())
+        })
         .setup(move |app| {
             let state = tauri::async_runtime::block_on(AppState::initialise(paths.clone()))?;
             // Downloads cut off by the last exit wait for the user to resume them.

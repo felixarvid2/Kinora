@@ -88,8 +88,9 @@ node e2e/csp.mjs
 ```
 
 It serves a real image from 127.0.0.1:18690 and checks that the app refuses
-to load it or fetch it, that it does load a `data:` image, and that `eval` of
-a string is refused. Rebuild without the feature before running
+to load it or fetch it, that it does load a `data:` image, that `eval` of a
+string and a script from another host are refused, and that Open Streams, once
+installed, runs on the Streams page. Rebuild without the feature before running
 `library.mjs`, which injects axe-core with `eval`.
 
 Linux only (tauri-driver has no macOS support). Screenshots of each step are

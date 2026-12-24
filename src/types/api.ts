@@ -689,6 +689,16 @@ export interface PluginManifest {
 
 export type PluginKind = "metadata-provider" | "subtitle-provider" | "item-actions" | "stream-provider";
 
+/** The stream plugin that comes with the app, installed or not. */
+export interface BundledPlugin {
+  manifest: PluginManifest;
+  /** What installing it allows, e.g. `network:*`. */
+  requested: string[];
+  installed: PluginView | null;
+  /** The app has a newer version than the one installed. */
+  newer: boolean;
+}
+
 /** A running stream-provider plugin. */
 export interface StreamPluginInfo {
   id: string;

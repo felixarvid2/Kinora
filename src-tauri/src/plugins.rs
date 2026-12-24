@@ -17,6 +17,7 @@ use kinora_plugins::{
     SubtitleQuery, SubtitleResult, valid_id,
 };
 use serde::Serialize;
+use tauri::http::{HeaderValue, Response, StatusCode, header};
 
 use crate::{AppState, CommandError, CommandResult};
 
@@ -27,6 +28,13 @@ const ACTION_TIMEOUT: Duration = Duration::from_secs(15);
 /// Prefix of the provider name plugin candidates carry.
 pub const PROVIDER_PREFIX: &str = "plugin:";
 const MAX_MANIFEST_BYTES: u64 = 64 << 10;
+
+/// Open Streams, which comes with the app: a phone has no good way to unpack
+/// a plugin into a folder (see `plugins/open-streams/README.md`).
+const BUNDLED_MANIFEST: &str = include_str!("../../plugins/open-streams/kinora-plugin.toml");
+const BUNDLED_SCRIPT: &str = include_str!("../../plugins/open-streams/plugin.js");
+/// How long the Streams page waits for the plugins that load at start.
+const START_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A poster a plugin offered: the plugin that may fetch it, and its URL.
 pub type PluginPoster = (Arc<LoadedPlugin>, String);
@@ -60,8 +68,23 @@ pub struct PluginView {
     pub error: Option<String>,
 }
 
+/// The stream plugin that comes with the app, as the Streams page offers it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundledPlugin {
+    pub manifest: Manifest,
+    /// What installing it allows, e.g. `network:*`.
+    pub requested: Vec<String>,
+    /// The installed one, whether it runs or not.
+    pub installed: Option<PluginView>,
+    /// The app has a newer version than the one installed.
+    pub newer: bool,
+}
+
 #[derive(Default)]
 pub struct PluginService {
+    /// True once the plugins installed before have been loaded, or tried.
+    started: tokio::sync::watch::Sender<bool>,
     host: OnceLock<PluginHost>,
     loaded: Mutex<HashMap<String, Arc<LoadedPlugin>>>,
     errors: Mutex<HashMap<String, String>>,
@@ -118,6 +141,33 @@ fn plugin_error(e: kinora_plugins::PluginError) -> CommandError {
     CommandError::Invalid(e.to_string())
 }
 
+/// Every permission a plugin asks for, e.g. `network:api.example.org`.
+fn requested(manifest: &Manifest) -> Vec<String> {
+    manifest
+        .requested()
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Whether version `a` comes after `b`, by the numbers before any suffix.
+fn is_newer(a: &str, b: &str) -> bool {
+    let numbers = |v: &str| -> Vec<u64> {
+        let mut n: Vec<u64> = v
+            .split(['-', '+'])
+            .next()
+            .unwrap_or_default()
+            .split('.')
+            .map(|p| p.parse().unwrap_or(0))
+            .collect();
+        while n.last() == Some(&0) {
+            n.pop();
+        }
+        n
+    };
+    numbers(a) > numbers(b)
+}
+
 fn parse_permissions(granted: &[String]) -> CommandResult<Vec<Permission>> {
     granted
         .iter()
@@ -145,6 +195,18 @@ impl PluginService {
 
     /// Load every enabled plugin. Failures are kept for the plugin list.
     pub async fn load_installed(&self, state: &AppState) {
+        self.load_enabled(state).await;
+        self.started.send_replace(true);
+    }
+
+    /// Wait until the plugins installed before have been loaded, so that a
+    /// page opened right at the start does not find them missing.
+    pub async fn started(&self) {
+        let mut started = self.started.subscribe();
+        let _ = tokio::time::timeout(START_TIMEOUT, started.wait_for(|s| *s)).await;
+    }
+
+    async fn load_enabled(&self, state: &AppState) {
         let installed = match state.db.plugins().await {
             Ok(p) => p,
             Err(e) => {
@@ -201,11 +263,7 @@ impl PluginService {
         let installed_version = state.db.plugin(&manifest.id).await?.map(|p| p.version);
         Ok(PluginOffer {
             path: path.to_string(),
-            requested: manifest
-                .requested()
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
+            requested: requested(&manifest),
             manifest,
             installed_version,
         })
@@ -286,6 +344,62 @@ impl PluginService {
         self.view(state, &id).await
     }
 
+    /// The stream plugin that comes with the app.
+    pub async fn bundled(&self, state: &AppState) -> CommandResult<BundledPlugin> {
+        let manifest = Manifest::parse(BUNDLED_MANIFEST).map_err(plugin_error)?;
+        let installed = match state.db.plugin(&manifest.id).await? {
+            Some(p) => Some(self.view(state, &p.id).await?),
+            None => None,
+        };
+        Ok(BundledPlugin {
+            requested: requested(&manifest),
+            newer: installed
+                .as_ref()
+                .is_some_and(|p| is_newer(&manifest.version, &p.version)),
+            installed,
+            manifest,
+        })
+    }
+
+    /// Install the stream plugin that comes with the app, with everything it
+    /// asks for (the page says what that is beside the button), and turn it
+    /// on. One that is installed and newer than the app's is kept.
+    pub async fn install_bundled(&self, state: &AppState) -> CommandResult<PluginView> {
+        let bundled = self.bundled(state).await?;
+        let id = &bundled.manifest.id;
+        if let Some(p) = &bundled.installed
+            && is_newer(&p.version, &bundled.manifest.version)
+            && let folder = Self::folder(state, id)?
+            && let Ok(own) = Manifest::read(&folder)
+        {
+            let path = folder.to_string_lossy();
+            return self.install(state, &path, id, requested(&own)).await;
+        }
+        let root = state.paths.plugins();
+        let folder = root.join(format!(".{id}.bundled"));
+        let write = {
+            let folder = folder.clone();
+            let component = bundled.manifest.component.clone();
+            move || -> std::io::Result<()> {
+                std::fs::create_dir_all(&folder)?;
+                std::fs::write(folder.join(MANIFEST_FILE), BUNDLED_MANIFEST)?;
+                std::fs::write(folder.join(component), BUNDLED_SCRIPT)
+            }
+        };
+        let written = tokio::task::spawn_blocking(write)
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))?;
+        let result = match written {
+            Ok(()) => {
+                self.install(state, &folder.to_string_lossy(), id, bundled.requested)
+                    .await
+            }
+            Err(e) => Err(io(e)),
+        };
+        let _ = std::fs::remove_dir_all(&folder);
+        result
+    }
+
     pub async fn list(&self, state: &AppState) -> CommandResult<Vec<PluginView>> {
         let mut out = Vec::new();
         for p in state.db.plugins().await? {
@@ -312,9 +426,7 @@ impl PluginService {
             author: m.map(|m| m.author.clone()).unwrap_or_default(),
             kind: m.map(|m| m.kind).unwrap_or(PluginKind::MetadataProvider),
             enabled: p.enabled,
-            requested: m
-                .map(|m| m.requested().iter().map(ToString::to_string).collect())
-                .unwrap_or_default(),
+            requested: m.map(requested).unwrap_or_default(),
             granted: p.granted_permissions,
             status: if !p.enabled {
                 "disabled"
@@ -379,12 +491,40 @@ impl PluginService {
         Ok(plugin)
     }
 
-    pub fn stream_script(&self, id: &str) -> CommandResult<String> {
+    /// A stream plugin's script as the page loads it: it leaves a function in
+    /// `__kinoraStreamPlugins` that runs the script with its `host`.
+    fn stream_script(&self, id: &str) -> CommandResult<String> {
         let plugin = self.stream_plugin(id)?;
-        plugin
+        let script = plugin
             .script()
-            .map(str::to_owned)
-            .ok_or_else(|| CommandError::Invalid("the stream plugin has no script".into()))
+            .ok_or_else(|| CommandError::Invalid("the stream plugin has no script".into()))?;
+        let id = serde_json::Value::from(id);
+        Ok(format!(
+            "(window.__kinoraStreamPlugins ??= {{}})[{id}] = function (host) {{\n{script}\nreturn KinoraOpenStreamsPlugin;\n}};\n"
+        ))
+    }
+
+    /// Answer the page's request for `kinora-plugin://localhost/<id>`. The
+    /// content security policy forbids evaluating strings as code, so the page
+    /// loads a stream plugin's script from here: only one that is running.
+    pub fn serve_script(&self, path: &str) -> Response<Vec<u8>> {
+        let (status, body) = match self.stream_script(path.trim_start_matches('/')) {
+            Ok(script) => (StatusCode::OK, script),
+            Err(e) => {
+                tracing::warn!(error = %e, "no script for the page");
+                (StatusCode::NOT_FOUND, String::new())
+            }
+        };
+        let mut response = Response::new(body.into_bytes());
+        *response.status_mut() = status;
+        let headers = response.headers_mut();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/javascript; charset=utf-8"),
+        );
+        // A plugin installed again may have another script.
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
     }
 
     pub async fn stream_fetch(
@@ -821,5 +961,109 @@ impl kinora_metadata::ExtraProviders for PluginService {
             };
             Some((details, image))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn state(dir: &Path) -> AppState {
+        let paths = kinora_core::AppPaths::at(dir);
+        paths.ensure().unwrap();
+        AppState::initialise(paths).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_plugin_that_comes_with_the_app_installs_and_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path()).await;
+        let service = PluginService::default();
+        let offer = service.bundled(&state).await.unwrap();
+        assert!(offer.installed.is_none() && !offer.newer);
+        let id = offer.manifest.id.clone();
+
+        let view = service.install_bundled(&state).await.unwrap();
+        assert_eq!((view.status, &view.granted), ("running", &view.requested));
+        assert_eq!(service.stream_plugins().len(), 1);
+        let served = service.serve_script(&format!("/{id}"));
+        assert_eq!(served.status(), StatusCode::OK);
+        assert_eq!(
+            served.headers()[header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        let body = std::str::from_utf8(served.body()).unwrap();
+        assert!(body.contains(BUNDLED_SCRIPT));
+        assert!(body.contains(&format!("[\"{id}\"] = function (host)")));
+        assert_eq!(
+            service.serve_script("/org.example.other").status(),
+            StatusCode::NOT_FOUND
+        );
+        let folders: Vec<_> = std::fs::read_dir(state.paths.plugins())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(folders, [id.as_str()], "nothing is left behind");
+
+        // Turned off, it is offered as such; the button turns it on.
+        service.set_enabled(&state, &id, false).await.unwrap();
+        let offer = service.bundled(&state).await.unwrap();
+        assert_eq!(offer.installed.unwrap().status, "disabled");
+        assert_eq!(
+            service.install_bundled(&state).await.unwrap().status,
+            "running"
+        );
+
+        // It is there after a restart, also for a page that asks at once.
+        let again = Arc::new(PluginService::default());
+        let asked = tokio::spawn({
+            let again = Arc::clone(&again);
+            async move {
+                again.started().await;
+                again.stream_plugins().len()
+            }
+        });
+        tokio::task::yield_now().await;
+        again.load_installed(&state).await;
+        assert_eq!(asked.await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_newer_one_is_kept_and_an_older_one_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(&dir.path().join("data")).await;
+        let service = PluginService::default();
+        let bundled = service.bundled(&state).await.unwrap().manifest;
+        let source = dir.path().join("other");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join(&bundled.component), "var other = 1;").unwrap();
+        for (version, newer, after) in [
+            ("999.0.0", false, "999.0.0"),
+            ("0.0.1", true, bundled.version.as_str()),
+        ] {
+            let text = BUNDLED_MANIFEST.replace(
+                &format!("version = \"{}\"", bundled.version),
+                &format!("version = \"{version}\""),
+            );
+            std::fs::write(source.join(MANIFEST_FILE), text).unwrap();
+            // Without the permission it asks for, as when its box is not ticked.
+            service
+                .install(&state, &source.to_string_lossy(), &bundled.id, vec![])
+                .await
+                .unwrap();
+            assert_eq!(service.bundled(&state).await.unwrap().newer, newer);
+            let view = service.install_bundled(&state).await.unwrap();
+            assert_eq!(view.version, after);
+            assert_eq!(view.granted, view.requested);
+        }
+    }
+
+    #[test]
+    fn versions_compare_by_their_numbers() {
+        assert!(is_newer("0.10.0", "0.9.9"));
+        assert!(is_newer("1.0.1", "1"));
+        assert!(!is_newer("1.0", "1.0.0"));
+        assert!(!is_newer("0.1.0", "0.1.0-beta"));
+        assert!(!is_newer("0.1.0", "0.2.0"));
     }
 }

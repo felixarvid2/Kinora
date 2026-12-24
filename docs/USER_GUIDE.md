@@ -324,7 +324,13 @@ actions to the **Plugin actions** menu on a title's page. An action can show
 you a message or suggest a web page: Kinora shows the address first and
 opens it in your browser only if you choose **Open link**.
 
-To install a plugin, open **Plugins → Install plugin…** and choose its
+**Open Streams** comes with Kinora: open **Streams** (on a phone or TV: **More
+→ Streams**) and choose **Install**. It runs inside the app, without a server,
+a computer or a terminal. It sends requests to the Internet Archive, torrent
+sites and the pages you add, and with BitTorrent others who share the same file
+can see your IP address.
+
+To install another plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants
 to contact.
 
