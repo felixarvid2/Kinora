@@ -8,6 +8,28 @@ use tauri::{AppHandle, State};
 use crate::playback::{OpenResult, PlaybackService};
 use crate::{AppState, CommandResult};
 
+#[tauri::command]
+pub async fn cast_devices() -> CommandResult<Vec<kinora_cast::Device>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "android")]
+        let _multicast = crate::android::Multicast::acquire();
+        kinora_cast::discover().map_err(|e| crate::CommandError::Playback(e.to_string()))
+    })
+    .await
+    .map_err(|e| crate::CommandError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn cast_start(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    address: std::net::Ipv4Addr,
+    name: String,
+    location: String,
+) -> CommandResult<()> {
+    playback.cast(app, address, name, location).await
+}
+
 /// Open a file path or URL. Resumes from the stored position unless
 /// `resume` is false.
 #[tauri::command]
@@ -68,6 +90,24 @@ pub async fn player_command(
     command: PlayerCommand,
 ) -> CommandResult<()> {
     use PlayerCommand as C;
+    if let Some(s) = playback.snapshot().filter(|s| s.cast_device.is_some()) {
+        use kinora_cast::Control;
+        return playback.cast_control(match command {
+            C::Play => Control::Pause(false),
+            C::Pause => Control::Pause(true),
+            C::TogglePause => Control::Pause(!s.paused),
+            C::Stop => Control::Stop,
+            C::SeekTo { seconds } => Control::Seek(seconds),
+            C::SeekBy { seconds } => Control::Seek(s.position + seconds),
+            C::SetVolume { volume } => Control::Volume(volume),
+            C::SetMuted { muted } => Control::Mute(muted),
+            _ => {
+                return Err(crate::CommandError::Playback(
+                    "Stop casting before changing this setting".into(),
+                ));
+            }
+        });
+    }
     // Seeks may need a new stream from a server, which is async.
     match &command {
         C::SeekTo { seconds } => return playback.seek(&app, *seconds).await,

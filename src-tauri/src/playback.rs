@@ -4,6 +4,8 @@
 //! needs around it: resume points, watch history, watched state, and
 //! forwarding player state to the frontend as Tauri events.
 
+mod cast;
+
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -42,6 +44,9 @@ struct Inner {
     player: Option<Player>,
     session: Option<Session>,
     queue: Queue,
+    cast: Option<cast::Casting>,
+    /// Resolved source, kept private (can include a proxy token).
+    source: Option<(String, String)>,
     /// The playing file is a server's HLS stream that starts this far
     /// into the film: only the part it has encoded can be seeked in.
     transcoded: Option<Transcoded>,
@@ -144,7 +149,12 @@ impl PlaybackService {
     }
 
     pub fn snapshot(&self) -> Option<PlaybackSnapshot> {
-        self.lock().player.as_ref().map(Player::snapshot)
+        let inner = self.lock();
+        inner
+            .cast
+            .as_ref()
+            .map(|c| c.snapshot.clone())
+            .or_else(|| inner.player.as_ref().map(Player::snapshot))
     }
 
     /// Drop an idle player so the next file picks up new settings.
@@ -366,9 +376,14 @@ impl PlaybackService {
                     Some(self.create_player(app, &settings, &state.paths.screenshots())?);
             }
             let player = inner.player.as_ref().expect("player was just created");
+            let source = options
+                .stream_url
+                .clone()
+                .unwrap_or_else(|| location.clone());
             player
                 .load(&location, options)
                 .map_err(|e| CommandError::Playback(e.to_string()))?;
+            inner.source = Some((location.clone(), source));
             inner.transcoded = transcoded;
             if let Some(r) = inner.restarting.as_mut()
                 && r.location == location
@@ -450,28 +465,44 @@ pub fn is_url(location: &str) -> bool {
     })
 }
 
+fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapshot) {
+    let _ = app.emit(STATE_EVENT, &snapshot);
+    #[cfg(target_os = "android")]
+    crate::android::show_playing(app, &snapshot);
+    let due = {
+        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.session.as_mut() {
+            Some(s) if !snapshot.paused && s.last_saved.elapsed() >= SAVE_INTERVAL => {
+                s.last_saved = Instant::now();
+                true
+            }
+            _ => false,
+        }
+    };
+    if due && let Some(location) = snapshot.location.clone() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            save_position(&app, &location, &snapshot).await;
+        });
+    }
+}
+
 fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) {
     match event {
         PlayerEvent::State(snapshot) => {
-            let _ = app.emit(STATE_EVENT, &snapshot);
-            #[cfg(target_os = "android")]
-            crate::android::show_playing(app, &snapshot);
-            let due = {
-                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                match guard.session.as_mut() {
-                    Some(s) if !snapshot.paused && s.last_saved.elapsed() >= SAVE_INTERVAL => {
-                        s.last_saved = Instant::now();
-                        true
+            {
+                let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.cast.is_some() {
+                    // mpv can be unpaused directly in its own window.
+                    if !snapshot.paused
+                        && let Some(player) = &guard.player
+                    {
+                        let _ = player.pause();
                     }
-                    _ => false,
+                    return;
                 }
-            };
-            if due && let Some(location) = snapshot.location.clone() {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    save_position(&app, &location, &snapshot).await;
-                });
             }
+            publish(app, inner, snapshot);
         }
         PlayerEvent::FileLoaded { location } => {
             let (title, restarted) = {
@@ -536,11 +567,19 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                 {
                     guard.transcoded = None;
                 }
-                let snapshot = guard.player.as_ref().map(Player::snapshot);
+                let snapshot = guard
+                    .cast
+                    .take_if(|c| c.snapshot.location.as_ref() == Some(&location))
+                    .map(|c| c.snapshot)
+                    .or_else(|| guard.player.as_ref().map(Player::snapshot));
                 let session = guard.session.take().filter(|s| s.location == location);
                 (session, snapshot)
             };
             let (session, snapshot) = session;
+            let position = snapshot
+                .as_ref()
+                .filter(|s| s.cast_device.is_some())
+                .map_or(position, |s| s.position);
             if let Some(message) = &error {
                 let _ = app.emit(
                     ERROR_EVENT,
@@ -590,6 +629,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             });
         }
         PlayerEvent::Shutdown => {
+            inner.lock().unwrap_or_else(|e| e.into_inner()).cast = None;
             tracing::info!("player shut down; a new one is created on the next open");
         }
     }

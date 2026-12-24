@@ -10,6 +10,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -40,6 +41,9 @@ object Bridge {
   private lateinit var context: Context
   private var activity = WeakReference<MainActivity>(null)
   private val main = Handler(Looper.getMainLooper())
+  private val multicast by lazy {
+    context.getSystemService(WifiManager::class.java).createMulticastLock("Kinora Cast")
+  }
   private val secrets by lazy { Secrets(context) }
 
   // Rust.
@@ -107,6 +111,10 @@ object Bridge {
         "secret_set" -> secrets.set(args.getString("key"), args.getString("value"))
         "secret_get" -> secrets.get(args.getString("key"))
         "secret_delete" -> secrets.delete(args.getString("key"))
+        "cast_multicast" -> {
+          if (args.getBoolean("enable")) multicast.acquire() else multicast.release()
+          true
+        }
         "storage_allowed" -> storageAllowed()
         "storage_ask" -> onMain { askForStorage() }
         "storage_roots" -> storageRoots()

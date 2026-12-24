@@ -1,0 +1,212 @@
+//! An individual Cast session exposes exactly one movie and, optionally,
+//! one WebVTT track. Never give the receiver a loopback URL or credentials.
+
+use std::{
+    convert::Infallible,
+    net::IpAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use anyhow::{Result, ensure};
+use axum::body::{Body, Bytes};
+use hyper::{
+    Method, Request, Response, StatusCode, header::*, server::conn::http1, service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use tokio::{
+    net::TcpListener,
+    task::{JoinHandle, JoinSet},
+};
+use tower_http::services::ServeFile;
+
+pub(crate) struct Relay {
+    pub movie: String,
+    pub captions: Option<String>,
+    fetched: Arc<AtomicBool>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        // Dropping the accept loop's JoinSet also closes in-flight requests.
+        self.task.abort();
+    }
+}
+
+struct Routes {
+    source: String,
+    client: Option<reqwest::Client>,
+    movie: String,
+    mime: &'static str,
+    captions: String,
+    vtt: Option<Bytes>,
+    fetched: Arc<AtomicBool>,
+}
+
+impl Relay {
+    pub fn captions_requested(&self) -> bool {
+        self.fetched.load(Ordering::Relaxed)
+    }
+
+    pub async fn start(
+        local: IpAddr,
+        peer: IpAddr,
+        source: String,
+        mime: &'static str,
+        vtt: Option<Vec<u8>>,
+    ) -> Result<Self> {
+        let client = if let Ok(url) = reqwest::Url::parse(&source)
+            && matches!(url.scheme(), "http" | "https")
+        {
+            Some(
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .connect_timeout(Duration::from_secs(10))
+                    .build()?,
+            )
+        } else {
+            ensure!(
+                std::path::Path::new(&source).is_absolute()
+                    && tokio::fs::metadata(&source).await?.is_file(),
+                "Cannot cast this source"
+            );
+            None
+        };
+        let listener = TcpListener::bind((local, 0)).await?;
+        let mut secret = [0; 16];
+        getrandom::fill(&mut secret).map_err(|_| anyhow::anyhow!("Cannot create a Cast URL"))?;
+        let base = format!("/{:032x}", u128::from_be_bytes(secret));
+        let host = format!("http://{}", listener.local_addr()?);
+        let fetched = Arc::new(AtomicBool::new(false));
+        let routes = Arc::new(Routes {
+            fetched: fetched.clone(),
+            movie: format!("{base}/video"),
+            captions: format!("{base}/subtitles.vtt"),
+            mime,
+            source,
+            client,
+            vtt: vtt.map(Bytes::from),
+        });
+        let movie = format!("{host}{}", routes.movie);
+        let captions = routes
+            .vtt
+            .as_ref()
+            .map(|_| format!("{host}{}", routes.captions));
+        let task = tokio::spawn(async move {
+            let mut active = JoinSet::new();
+            while let Ok((socket, from)) = listener.accept().await {
+                while active.try_join_next().is_some() {}
+                if from.ip() != peer || active.len() >= 16 {
+                    continue;
+                }
+                let routes = routes.clone();
+                active.spawn(async move {
+                    let service = service_fn(move |req| {
+                        let routes = routes.clone();
+                        async move { Ok::<_, Infallible>(routes.respond(req).await) }
+                    });
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(socket), service)
+                        .await;
+                });
+            }
+        });
+        Ok(Self {
+            movie,
+            captions,
+            fetched,
+            task,
+        })
+    }
+}
+
+fn empty(status: StatusCode) -> Response<Body> {
+    let mut res = Response::new(Body::empty());
+    *res.status_mut() = status;
+    res
+}
+
+impl Routes {
+    async fn respond(&self, req: Request<hyper::body::Incoming>) -> Response<Body> {
+        let path = req.uri().path();
+        let movie = path == self.movie;
+        if !movie && (path != self.captions || self.vtt.is_none()) {
+            return empty(StatusCode::NOT_FOUND);
+        }
+        let mut res = match *req.method() {
+            Method::OPTIONS => empty(StatusCode::NO_CONTENT),
+            Method::GET | Method::HEAD if movie => match self.video(req).await {
+                Ok(mut res) => {
+                    res.headers_mut()
+                        .insert(CONTENT_TYPE, HeaderValue::from_static(self.mime));
+                    res
+                }
+                Err(_) => empty(StatusCode::BAD_GATEWAY),
+            },
+            Method::GET | Method::HEAD => {
+                let vtt = self.vtt.as_ref().unwrap();
+                let mut res = Response::new(if req.method() == Method::HEAD {
+                    Body::empty()
+                } else {
+                    self.fetched.store(true, Ordering::Relaxed);
+                    Body::from(vtt.clone())
+                });
+                res.headers_mut().insert(CONTENT_LENGTH, vtt.len().into());
+                res.headers_mut().insert(
+                    CONTENT_TYPE,
+                    HeaderValue::from_static("text/vtt; charset=utf-8"),
+                );
+                res
+            }
+            _ => empty(StatusCode::METHOD_NOT_ALLOWED),
+        };
+        // The default receiver requires CORS on *both* resources with text tracks.
+        let headers = res.headers_mut();
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        headers.insert(
+            ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, HEAD, OPTIONS"),
+        );
+        headers.insert(
+            ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("Range, Content-Type, Accept, Origin, X-Requested-With"),
+        );
+        headers.insert(
+            ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges"),
+        );
+        headers.insert(
+            "access-control-allow-private-network",
+            HeaderValue::from_static("true"),
+        );
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        res
+    }
+
+    async fn video(&self, req: Request<hyper::body::Incoming>) -> Result<Response<Body>> {
+        let Some(client) = &self.client else {
+            return Ok(ServeFile::new(&self.source)
+                .try_call(req)
+                .await?
+                .map(Body::new));
+        };
+        // Forward only the range. A Cast request must never choose the upstream
+        // URL, inject cookies or receive the original server's Set-Cookie.
+        let mut upstream = client.request(req.method().clone(), &self.source);
+        if let Some(range) = req.headers().get(RANGE) {
+            upstream = upstream.header(RANGE, range);
+        }
+        let response = upstream.send().await?;
+        let mut res = Response::builder().status(response.status());
+        for key in [CONTENT_LENGTH, CONTENT_RANGE, ACCEPT_RANGES] {
+            if let Some(value) = response.headers().get(&key) {
+                res = res.header(key, value);
+            }
+        }
+        Ok(res.body(Body::from_stream(response.bytes_stream()))?)
+    }
+}

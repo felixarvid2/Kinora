@@ -91,6 +91,29 @@ fortsätter därifrån nästa gång. Det du inte har sett klart finns under
 *Fortsätt titta* på startsidan. När du har passerat gränsen för *sedd* (90 %
 om du inte ändrar den, Inställningar → Uppspelning) räknas objektet som sett.
 
+### Casta till Chromecast (experimentellt)
+
+1. Anslut telefonen eller datorn och Chromecast till samma lokala nätverk.
+2. Starta videon i Kinora. För en film från Internet Archive kan du välja
+   **BitTorrent** eller **HTTPS** i **Strömmar**. Välj helst MP4 med H.264 och AAC.
+3. Välj undertext under **Undertexter** och kontrollera att texten ligger rätt.
+   Du kan använda **Hitta undertexter…** eller öppna en SRT-fil.
+4. Välj **Casta till Chromecast** på **Spelas nu**, kontrollera vilket
+   undertextspår som visas och välj din tv. Om listan är tom kan du skriva
+   in Chromecastens lokala IPv4-adress.
+
+Kinora skickar videon och det valda textspåret (WebVTT) till tv:n via
+lokalnätet. Låt appen vara igång och tillåt inkommande trafik från tv:n
+i brandväggen. Använd ett nätverk du litar på. Videon och texten går över
+HTTP. Gästnät som isolerar enheter fungerar inte.
+
+Pausa, spola och ändra volymen i Kinora. **Sluta casta** lämnar filmen pausad
+vid tv:ns position. För att byta undertext, sluta casta, välj spår och casta
+igen. Videon måste ha ett format som mottagaren kan spela, som MP4 eller
+WebM. Kinora kodar inte om videon. Bildbaserade undertexter stöds inte.
+Om det tar för lång tid att läsa ut inbäddad text från en torrent, välj en
+separat undertextfil.
+
 ### Kortkommandon
 
 | Tangent | Vad den gör |

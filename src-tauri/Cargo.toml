@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 kinora-core.workspace = true
+kinora-cast.workspace = true
 kinora-db.workspace = true
 kinora-playback.workspace = true
 kinora-library.workspace = true

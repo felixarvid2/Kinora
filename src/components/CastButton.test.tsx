@@ -1,0 +1,53 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { backend } from "@/services/backend";
+import { mockCall } from "@/services/mock";
+import { renderApp, resetStores } from "@/test/app";
+
+const location = "http://127.0.0.1:39100/t/secret/1/0/Archive.mp4";
+
+beforeEach(async () => {
+  resetStores();
+  await mockCall("player_open", { location, resume: false });
+  await mockCall("player_command", { command: { type: "pause" } });
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+it("shows the selected track and sends the current movie and receiver to Kinora", async () => {
+  const tv = { name: "Living room", address: "192.168.10.2" };
+  const discover = vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  const button = await screen.findByRole("button", { name: "Cast to Chromecast" });
+  expect(discover).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(await screen.findByText(/Subtitles on TV · .*SUBRIP/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: /Living room/ }));
+  expect(start).toHaveBeenCalledWith(tv, location);
+  await waitFor(() => expect(screen.queryByText("Living room")).toBeNull());
+});
+
+it("allows a manual address when multicast is blocked and shows load failures", async () => {
+  vi.spyOn(backend, "castDevices").mockResolvedValue([]);
+  vi.spyOn(backend, "castStart").mockRejectedValue(new Error("Cannot convert subtitles"));
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  await screen.findByText(/No Chromecast found/);
+  fireEvent.change(screen.getByLabelText("Chromecast IP address"), { target: { value: "192.168.1.25" } });
+  fireEvent.click(screen.getByRole("button", { name: "Start casting" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Cannot convert subtitles");
+});
+
+it("shows the remote controls instead of local track settings while casting", async () => {
+  const snapshot = await backend.playerState();
+  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom" });
+  const control = vi.spyOn(backend, "player").mockResolvedValue();
+  renderApp("/player");
+  expect(await screen.findByText("Casting to Bedroom")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Play" }));
+  expect(control).toHaveBeenCalledWith({ type: "toggle_pause" });
+  fireEvent.click(screen.getByRole("button", { name: "Stop casting" }));
+  expect(control).toHaveBeenCalledWith({ type: "stop" });
+});

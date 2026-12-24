@@ -19,7 +19,7 @@ export function NowPlayingBar() {
   if (!isActive(s) || pathname === "/player") return null;
   const fromQueue = entry?.location === s.location ? entry : undefined;
   const title = fromQueue?.title || s.mediaTitle || displayName(s.location ?? "");
-  const status = s.buffering ? t("Buffering…") : s.paused ? t("Paused") : t("Playing");
+  const status = s.castDevice ? t("Casting to {device}", { device: s.castDevice }) : s.buffering ? t("Buffering…") : s.paused ? t("Paused") : t("Playing");
   if (phone) {
     return (
       <div className="relative flex h-16 shrink-0 items-center gap-1 border-t border-line bg-surface pr-2 pl-3">
@@ -59,9 +59,11 @@ export function NowPlayingBar() {
       </div>
       <div className="flex items-center justify-end gap-1">
         <QueueMenu />
-        <SpeedMenu s={s} />
-        <AudioMenu s={s} />
-        <SubtitleMenu s={s} />
+        {!s.castDevice && <>
+          <SpeedMenu s={s} />
+          <AudioMenu s={s} />
+          <SubtitleMenu s={s} />
+        </>}
         <VolumeControl s={s} />
       </div>
     </div>

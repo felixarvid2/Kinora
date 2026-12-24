@@ -1,0 +1,236 @@
+//! One Google Cast V2 sender per movie. The Default Media Receiver pulls
+//! bytes over LAN while Kinora continues to handle torrent pieces locally.
+
+mod protocol;
+mod relay;
+
+use std::{
+    collections::BTreeMap,
+    net::Ipv4Addr,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, ensure};
+use mdns_sd::{ServiceDaemon, ServiceEvent};
+use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+
+pub use protocol::{Command as Control, Session, Status};
+
+#[derive(serde::Serialize)]
+pub struct Device {
+    pub name: String,
+    pub address: Ipv4Addr,
+}
+
+fn local(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_link_local()
+}
+
+/// Blocking mDNS browse. Run off the UI and async runtime threads.
+pub fn discover() -> Result<Vec<Device>> {
+    let daemon = ServiceDaemon::new()?;
+    let events = daemon.browse("_googlecast._tcp.local.")?;
+    let until = Instant::now() + Duration::from_secs(3);
+    let mut found = BTreeMap::new();
+    while let Ok(event) = events.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        if let ServiceEvent::ServiceResolved(info) = event
+            && info.get_port() == 8009
+        {
+            for address in info.get_addresses_v4().into_iter().filter(|ip| local(*ip)) {
+                let name = info
+                    .get_property_val_str("fn")
+                    .unwrap_or(info.get_hostname());
+                found.insert(
+                    address,
+                    Device {
+                        name: name.to_string(),
+                        address,
+                    },
+                );
+            }
+        }
+        if Instant::now() >= until {
+            break;
+        }
+    }
+    let _ = daemon.shutdown();
+    Ok(found.into_values().collect())
+}
+
+pub struct Movie {
+    pub source: String,
+    pub title: String,
+    pub position: f64,
+    pub paused: bool,
+    pub subtitles: Option<Subtitles>,
+}
+
+pub struct Subtitles {
+    /// mpv's external-filename, or the movie itself for embedded text.
+    pub source: String,
+    /// FFmpeg stream index in the input, if known.
+    pub index: Option<u32>,
+    pub language: String,
+    pub delay: f64,
+}
+
+impl Subtitles {
+    async fn webvtt(&self) -> Result<Vec<u8>> {
+        // Stream only the selected text track into memory. In particular,
+        // never read the torrent to extract a sidecar from Open Streams.
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let mut cmd = Command::new(kinora_media::tool_path("ffmpeg"));
+        cmd.args(["-nostdin", "-v", "error", "-copyts", "-itsoffset"])
+            .arg(self.delay.to_string())
+            .args(["-protocol_whitelist", "file,http,https,tcp,tls", "-i"])
+            .arg(&self.source)
+            // Drop cues shifted before zero so FFmpeg will not move all
+            // subsequent lines forward to compensate for a negative start.
+            .args(["-ss", "0", "-map"])
+            .arg(
+                self.index
+                    .map_or_else(|| "0:s:0".into(), |i| format!("0:{i}")),
+            )
+            .args(["-c:s", "webvtt", "-f", "webvtt", "pipe:1"])
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = kinora_media::spawn(&mut cmd)?;
+        let mut bytes = vec![];
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .await?;
+        ensure!(bytes.len() as u64 <= LIMIT, "Subtitle track is too large");
+        ensure!(
+            child.wait().await?.success()
+                && bytes.starts_with(b"WEBVTT")
+                && bytes.windows(3).any(|w| w == b"-->"),
+            "Cannot convert the selected subtitles. Choose an SRT or WebVTT file."
+        );
+        Ok(bytes)
+    }
+}
+
+impl Movie {
+    fn mime(&self) -> Result<&'static str> {
+        let path = self.source.split(['?', '#']).next().unwrap_or_default();
+        match path
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "webm" => Ok("video/webm"),
+            "mp4" | "m4v" | "mov" => Ok("video/mp4"),
+            "mkv" | "avi" | "ts" | "ogv" | "mpg" | "mpeg" | "m3u8" | "mpd" => {
+                anyhow::bail!("Choose an MP4 or WebM version for Chromecast")
+            }
+            // Add-on URLs often contain a file index instead of a filename.
+            _ => Ok("video/mp4"),
+        }
+    }
+
+    pub async fn cast(&self, address: Ipv4Addr) -> Result<Session> {
+        ensure!(local(address), "Enter the Chromecast's local IPv4 address");
+        let mime = self.mime()?;
+        let vtt = match &self.subtitles {
+            Some(s) => Some(
+                timeout(Duration::from_secs(30), s.webvtt())
+                    .await
+                    .context("Subtitle conversion timed out. Try an external SRT file.")??,
+            ),
+            None => None,
+        };
+        timeout(
+            Duration::from_secs(45),
+            Session::start(address, self, mime, vtt),
+        )
+        .await
+        .context("Chromecast did not load the movie. Check the network and video format.")?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_local_receiver_can_be_selected() {
+        assert!(local(Ipv4Addr::new(192, 168, 0, 100)));
+        assert!(!local(Ipv4Addr::LOCALHOST));
+        assert!(!local(Ipv4Addr::new(8, 8, 8, 8)));
+    }
+
+    #[tokio::test]
+    async fn extracts_only_the_selected_embedded_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let mp4 = dir.path().join("two.mp4");
+        for (file, text) in [("en.srt", "Hello"), ("sv.srt", "Hej")] {
+            std::fs::write(
+                dir.path().join(file),
+                format!("1\n00:00:02,100 --> 00:00:04,300\n{text}\n"),
+            )
+            .unwrap();
+        }
+        let status = Command::new(kinora_media::tool_path("ffmpeg"))
+            .current_dir(dir.path())
+            .args([
+                "-v", "error", "-i", "en.srt", "-i", "sv.srt", "-map", "0:s", "-map", "1:s",
+                "-c:s", "mov_text",
+            ])
+            .arg(&mp4)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        let track = Subtitles {
+            source: mp4.display().to_string(),
+            index: Some(1),
+            language: "sv".into(),
+            delay: 0.,
+        };
+        let vtt = String::from_utf8(track.webvtt().await.unwrap()).unwrap();
+        assert!(vtt.contains("Hej"));
+        assert!(!vtt.contains("Hello"));
+    }
+
+    #[tokio::test]
+    async fn external_srt_keeps_timing_delay_and_swedish_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Film.sv.srt");
+        std::fs::write(
+            &file,
+            "1\r\n00:00:02,100 --> 00:00:04,300\r\nHallå världen!\r\n",
+        )
+        .unwrap();
+        let track = Subtitles {
+            source: file.display().to_string(),
+            index: None,
+            language: "sv".into(),
+            delay: 0.4,
+        };
+        let vtt = String::from_utf8(track.webvtt().await.unwrap()).unwrap();
+        assert!(vtt.starts_with("WEBVTT"));
+        assert!(vtt.contains("00:02.500 --> 00:04.700"));
+        assert!(vtt.contains("Hallå världen!"));
+        std::fs::write(
+            &file,
+            "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n00:00:04,000 --> 00:00:05,000\nSecond\n",
+        )
+        .unwrap();
+        let track = Subtitles {
+            delay: -2.,
+            ..track
+        };
+        let vtt = String::from_utf8(track.webvtt().await.unwrap()).unwrap();
+        assert!(vtt.contains("00:02.000 --> 00:03.000"));
+        std::fs::write(file, b"invalid subtitles").unwrap();
+        assert!(track.webvtt().await.is_err());
+    }
+}

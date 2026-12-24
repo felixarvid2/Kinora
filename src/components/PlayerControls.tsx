@@ -44,7 +44,7 @@ export function TransportButtons({ s, size = "md" }: { s: PlaybackSnapshot; size
   const send = usePlayer((p) => p.send);
   const queue = usePlayer((p) => p.queue);
   const big = size === "lg";
-  const inQueue = (queue?.entries.length ?? 0) > 1;
+  const inQueue = !s.castDevice && (queue?.entries.length ?? 0) > 1;
   return (
     <div className="flex items-center gap-1.5">
       {inQueue && <IconButton icon={SkipBack} label={t("Previous (P)")} onClick={() => void usePlayer.getState().previous()} />}
@@ -60,7 +60,7 @@ export function TransportButtons({ s, size = "md" }: { s: PlaybackSnapshot; size
       </button>
       <IconButton icon={RotateCw} label={t("Forward 10 seconds")} onClick={() => send({ type: "seek_by", seconds: 10 })} />
       {inQueue && <IconButton icon={SkipForward} label={t("Next (N)")} disabled={!queue?.hasNext} onClick={() => void usePlayer.getState().queueCommand({ type: "next" })} />}
-      <IconButton icon={Square} label={t("Stop")} size={15} onClick={() => send({ type: "stop" })} />
+      {!s.castDevice && <IconButton icon={Square} label={t("Stop")} size={15} onClick={() => send({ type: "stop" })} />}
     </div>
   );
 }
@@ -75,7 +75,7 @@ export function VolumeControl({ s }: { s: PlaybackSnapshot }) {
         type="range"
         aria-label={t("Volume")}
         min={0}
-        max={150}
+        max={s.castDevice ? 100 : 150}
         step={1}
         value={s.muted ? 0 : s.volume}
         onChange={(e) => send({ type: "set_volume", volume: Number(e.target.value) })}
