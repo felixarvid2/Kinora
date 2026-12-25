@@ -235,7 +235,7 @@ pub(crate) fn parse_range(header: Option<&str>, size: u64) -> Result<Option<(u64
     Ok(Some(range))
 }
 
-fn content_type(path: &str) -> &'static str {
+pub(crate) fn content_type(path: &str) -> &'static str {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "mkv" | "mk3d" => "video/x-matroska",

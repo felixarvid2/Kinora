@@ -1,3 +1,4 @@
+import { debridError } from "@/services/debrid";
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
@@ -67,7 +68,8 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
         const title = parseStreamLocation(e.location) && get().queue?.entries.find((entry) => entry.location === e.location)?.title;
         const name = title ?? e.location.split(/[\\/]/).pop() ?? e.location;
-        toast.error(t("Could not play {name}: {message}", { name, message: e.message }));
+        const message = e.message.startsWith("rd_") ? debridError(new Error(e.message)) : e.message;
+        toast.error(t("Could not play {name}: {message}", { name, message }));
       }),
       on<{ reason: string; location: string }>(PLAYER_ENDED_EVENT, ({ reason, location }) => {
         const { episode, queue } = get();

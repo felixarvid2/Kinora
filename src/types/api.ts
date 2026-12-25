@@ -8,11 +8,21 @@ export type PosterSize = "small" | "medium" | "large";
 export type HwDecode = "no" | "auto-safe" | "auto";
 export type VideoSurfaceMode = "window" | "embedded";
 
-export interface SavedStream {
+export interface StreamTitle {
   location: string;
   title: string;
   year: number | null;
   poster: string | null;
+}
+
+export interface StreamProgress {
+  location: string;
+  watched: boolean;
+  positionMs: number;
+  durationMs: number | null;
+}
+
+export interface SavedStream extends StreamTitle {
   kind: "torrent" | "direct";
   quality: string;
   filename: string;
@@ -729,6 +739,8 @@ export interface StreamPluginPage {
   contentType: string | null;
   body: string;
 }
+
+export type DebridProvider = "off" | "stremthru" | "dmm";
 
 export interface DebridTorrent {
   id: string;

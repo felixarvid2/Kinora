@@ -3,14 +3,19 @@
 // quality, and play over BitTorrent or HTTPS. Open Streams comes with Kinora
 // and runs inside it once installed here; an add-on on the network works too.
 
-import { RealDebrid } from "@/components/RealDebrid";
+import { SaveStreamTitle } from "@/components/StreamTitles";
+import { StreamWatch, useStreamProgress } from "@/components/StreamWatch";
+import { useRDPlus } from "@/components/RDPlus";
+import { providerName } from "@/services/rdPlus";
+import { RealDebrid, type DebridConnection } from "@/components/RealDebrid";
 import { useBack } from "@/lib/back";
 import { formatTime } from "@/lib/format";
-import { streamLocation, type StreamResume } from "@/services/streamResume";
+import { parseStreamTitle, streamLocation, type StreamResume } from "@/services/streamResume";
 import { StreamPoster } from "@/components/StreamPoster";
 import { useDownloads } from "@/hooks/useDownloads";
 import { useLoad } from "@/hooks/useLoad";
-import { playCatalogueStream } from "@/stores/player";
+import { isAndroid } from "@/lib/device";
+import { isActive, playCatalogueStream, usePlayer } from "@/stores/player";
 import { canDownload, permanentSource, sameSource } from "@/services/savedStreams";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -76,7 +81,7 @@ import {
   type SeriesVideo,
 } from "@/services/openStreams";
 import { formatBytes } from "@/lib/items";
-import type { BundledPlugin, StreamPluginInfo } from "@/types/api";
+import type { BundledPlugin, StreamPluginInfo, StreamTitle } from "@/types/api";
 import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { toast } from "@/stores/toasts";
 import { t, tn } from "@/i18n";
@@ -743,10 +748,13 @@ function QualityChip({ active, available, onClick, children }: { active: boolean
 
 export function StreamsPage() {
   const route = useLocation();
+  const navigate = useNavigate();
+  const linked = route.state?.streamTitle as StreamTitle | undefined;
+  const link = linked && parseStreamTitle(linked.location);
   const [resume, setResume] = useState<StreamResume | null>(() => route.state?.resume ?? null);
   const initialSearch = resume?.previous ? resume.title : "";
   const origin = useRef<{ main: HTMLElement; top: number; button: HTMLButtonElement } | null>(null);
-  const [debrid, setDebrid] = useState(false);
+  const [debrid, setDebrid] = useState<DebridConnection>(null);
   const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [plugin, setPlugin] = useState<LoadedStreamPlugin | null>(null);
@@ -760,7 +768,7 @@ export function StreamsPage() {
   const [manifestError, setManifestError] = useState<Error | null>(null);
   const [connecting, setConnecting] = useState(true);
   const [manifestRun, setManifestRun] = useState(0);
-  const [kind, setKind] = useState<BrowseKind>(resume?.episode ? "series" : "movie");
+  const [kind, setKind] = useState<BrowseKind>(resume?.episode || link?.type === "series" ? "series" : "movie");
   const [genre, setGenre] = useState("");
   const [sort, setSort] = useState<BrowseSort>("popular");
   const [customCatalogId, setCustomCatalogId] = useState<string | null>(null);
@@ -780,6 +788,7 @@ export function StreamsPage() {
   const activeGenre = !activeCustomCatalog && genres.includes(genre) ? genre : "";
 
   const closeDetail = () => {
+    if (linked) { navigate(-1); return; }
     setSelected(null);
     setResume(null);
   };
@@ -799,10 +808,16 @@ export function StreamsPage() {
   }, [selected]);
 
   useEffect(() => {
-    if (manifest && resume?.itemId && resume.provider === manifest.id) {
+    if (linked && manifest) {
+      const key = parseStreamTitle(linked.location);
+      if (key && key.provider === manifest.id) {
+        setSelected({ id: key.itemId, type: key.type, name: linked.title, poster: linked.poster ?? undefined,
+          releaseInfo: linked.year?.toString() });
+      }
+    } else if (manifest && resume?.itemId && resume.provider === manifest.id) {
       setSelected({ id: resume.itemId, type: resume.episode ? "series" : "movie", name: resume.title });
     }
-  }, [manifest, resume]);
+  }, [manifest, resume, linked]);
 
   // An installed stream plugin replaces the HTTP add-on automatically.
   useEffect(() => {
@@ -912,9 +927,10 @@ export function StreamsPage() {
 
   // Refresh the catalog when the add-on, tab, sort order or search changes.
   useEffect(() => {
-    if (manifest && catalog) void loadCatalog(debounced, 0, false);
+    // A library link opens the detail directly and returns to the library.
+    if (manifest && catalog && link?.provider !== manifest.id) void loadCatalog(debounced, 0, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manifest, catalog, debounced, activeGenre]);
+  }, [manifest, catalog, debounced, activeGenre, link?.provider]);
 
   const resetBrowse = () => {
     catalogRun.current++;
@@ -1020,12 +1036,16 @@ export function StreamsPage() {
           provider={manifest.id}
           debrid={debrid}
           resume={resume}
+          fromLibrary={!!linked}
           onBack={closeDetail}
         />
       )}
       {/* Keep the loaded grid and custom pages mounted so Back doesn't
           refetch them or shift the scroll position as they load. */}
       <div hidden={!!selected}>
+          {link && manifest && link.provider !== manifest.id && (
+            <p role="status" className="mb-5 text-sm text-muted">{t("Reconnect the original add-on to open this title.")}</p>
+          )}
           {resume && manifest && !selected && (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface p-4 text-sm" role="status">
               {resume.previous
@@ -1265,6 +1285,7 @@ function StreamDetail({
   pluginId,
   provider,
   debrid,
+  fromLibrary,
   resume,
   onBack,
 }: {
@@ -1272,7 +1293,8 @@ function StreamDetail({
   item: CatalogMeta;
   pluginId?: string | null;
   provider: string;
-  debrid: boolean;
+  debrid: DebridConnection;
+  fromLibrary: boolean;
   resume: StreamResume | null;
   onBack: () => void;
 }) {
@@ -1289,6 +1311,8 @@ function StreamDetail({
   const [starting, setStarting] = useState<{ url: string; viaDebrid: boolean } | null>(null);
   const [run, setRun] = useState(0);
 
+  const titleLocation = streamLocation(provider, item, null);
+  const progress = useStreamProgress(titleLocation);
   const wanted = resume?.episode;
   const sources = useRef<HTMLElement>(null);
   const scrolled = useRef(false);
@@ -1309,9 +1333,11 @@ function StreamDetail({
         const list = [...(details.videos ?? [])].sort(episodeOrder);
         setVideos(list);
         if (item.type === "series") {
+          const { snapshot } = usePlayer.getState();
+          const playing = isActive(snapshot) ? snapshot.location : null;
           const preferred = wanted
             ? list.find((v) => v.season === wanted.season && v.episode === wanted.episode)
-            : list[0];
+            : (playing && list.find((v) => playing === streamLocation(provider, item, v))) || list[0];
           setVideoId((previous) => previous && list.some((v) => v.id === previous) ? previous : preferred?.id ?? null);
         }
       })
@@ -1327,7 +1353,7 @@ function StreamDetail({
         if (!controller.signal.aborted) setMetaLoading(false);
       });
     return () => controller.abort();
-  }, [baseUrl, item.id, item.type, run, wanted]);
+  }, [baseUrl, item, provider, run, wanted]);
 
   const streamItemId = item.type === "series" ? videoId : item.id;
 
@@ -1382,7 +1408,11 @@ function StreamDetail({
     if (support === "likely") castSources.push(stream);
     if (support === "unknown" && pluginId && stream.kind === "torrent") checkable.push(stream);
   }
-  const filteredStreams = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
+  const rd = useRDPlus(streams, debrid);
+  const [onlyCached, setOnlyCached] = useState(false);
+  const rdFilter = rd.enabled && onlyCached;
+  const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
+  const filteredStreams = rdFilter ? byQuality.filter(rd.cached) : byQuality;
 
   const title = meta?.name ?? item.name;
   const description = meta?.description ?? item.description;
@@ -1441,6 +1471,7 @@ function StreamDetail({
   };
 
   const play = async (stream: AddonStream, viaDebrid = false) => {
+    const previous = usePlayer.getState().snapshot;
     const request = new AbortController();
     opening.current = request;
     setStarting({ url: stream.url, viaDebrid });
@@ -1450,7 +1481,13 @@ function StreamDetail({
         kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
         viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: !!pluginId && stream.kind === "torrent",
       }, request.signal, resuming ? resume?.previous : undefined);
-      if (result && !request.signal.aborted) navigate("/player");
+      if (!result || request.signal.aborted) return;
+      // AppLayout already opens new videos on Android. Pushing twice makes
+      // Back land on another player instead of the saved episode list.
+      const current = usePlayer.getState().snapshot;
+      const alreadyPlaying = isActive(previous) && previous.hasVideo && previous.location === location;
+      if (isAndroid() && !alreadyPlaying && isActive(current) && current.hasVideo && current.location === location) return;
+      navigate("/player");
     } catch (e) {
       if (!request.signal.aborted) toast.error(errorText(e));
     } finally {
@@ -1471,7 +1508,7 @@ function StreamDetail({
         className="mb-6 inline-flex items-center gap-2 rounded-lg text-sm font-medium text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
         <ArrowLeft size={16} aria-hidden />
-        {t("Back to films")}
+        {fromLibrary ? t("Back") : t("Back to films")}
       </button>
 
       <div className="mb-8 grid gap-6 md:grid-cols-[210px_minmax(0,1fr)]">
@@ -1490,6 +1527,10 @@ function StreamDetail({
                 <span className="rounded-full border border-line px-2 py-0.5 text-xs">{licenseLabel(licenseUrl)}</span>
               </>
             )}
+          </div>
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
+            <SaveStreamTitle item={{ location: titleLocation, title, year, poster: poster ?? null }} />
+            {item.type === "movie" && <StreamWatch location={titleLocation} saved={progress.get(titleLocation)} />}
           </div>
           {description && <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted">{description}</p>}
           {meta?.credits && (
@@ -1563,23 +1604,26 @@ function StreamDetail({
           <div className="grid max-h-80 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
             {seasonVideos.map((v) => {
               const active = v.id === videoId;
+              const episodeLocation = streamLocation(provider, item, v);
+              const label = `episode-${v.season}-${v.episode}`;
               return (
                 <button
                   key={v.id}
                   type="button"
                   aria-pressed={active}
-                  aria-label={`${episodeCode(v.season, v.episode)} ${v.title}`}
+                  aria-labelledby={`${label}-code ${label}-title ${label}-progress`}
                   onClick={() => setVideoId(v.id)}
                   className={clsx(
                     "flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                     active ? "border-accent/60 bg-accent-soft" : "border-line bg-surface hover:border-fg/20",
                   )}
                 >
-                  <span className={clsx("shrink-0 font-mono text-xs font-semibold", active ? "text-accent" : "text-faint")}>
+                  <span id={label + "-code"} className={clsx("shrink-0 font-mono text-xs font-semibold", active ? "text-accent" : "text-faint")}>
                     {episodeCode(v.season, v.episode)}
                   </span>
-                  <span className="truncate" title={v.title}>
-                    {v.title}
+                  <span id={label + "-title"} className="min-w-0 flex-1 truncate" title={v.title}>{v.title}</span>
+                  <span id={label + "-progress"} className="shrink-0 empty:hidden">
+                    <StreamWatch location={episodeLocation} saved={progress.get(episodeLocation)} />
                   </span>
                 </button>
               );
@@ -1617,9 +1661,14 @@ function StreamDetail({
         {!streamsLoading && streams && streams.length > 0 && (
           <div role="group" aria-label={t("Quality")} className="mb-5 flex flex-wrap items-center gap-2">
             <span className="mr-1 text-xs font-semibold tracking-wide text-faint uppercase">{t("Quality")}</span>
-            <QualityChip active={quality === null} available onClick={() => setQuality(null)}>
+            <QualityChip active={quality === null && !rdFilter} available onClick={() => { setQuality(null); setOnlyCached(false); }}>
               {t("All")}
             </QualityChip>
+            {rd.enabled && (
+              <QualityChip active={rdFilter} available onClick={() => setOnlyCached(!rdFilter)}>
+                {rd.loading && <LoaderCircle size={13} className="mr-1 animate-spin" aria-hidden />}RD+
+              </QualityChip>
+            )}
             <QualityChip active={castFilter} available={castSources.length > 0 || checkable.length > 0} onClick={() => setQuality(CHROMECAST)}>
               <Cast size={14} className="mr-1.5" aria-hidden />{CHROMECAST}
             </QualityChip>
@@ -1631,6 +1680,21 @@ function StreamDetail({
               ))}
             </div>
           </div>
+        )}
+
+        {!sourcesBusy && debrid && rd.enabled && (
+          <div className="mb-4 text-xs leading-relaxed text-muted" role="status">
+            {rd.error ? (
+              <>{rd.error} <button type="button" className="ml-1 text-accent" onClick={rd.retry}>{t("Try again")}</button></>
+            ) : rd.loading ? t("Checking RD+ with {name}…", { name: providerName(debrid.provider) })
+              : tn(streams?.filter(rd.cached).length ?? 0,
+                "RD+ · {name} reports {n} cached source. Availability can change.",
+                "RD+ · {name} reports {n} cached sources. Availability can change.",
+                { name: providerName(debrid.provider) })}
+          </div>
+        )}
+        {!sourcesBusy && debrid?.provider === "off" && streams?.some((s) => s.kind === "torrent" && s.url.startsWith("magnet:?")) && (
+          <p className="mb-4 text-xs text-muted">{t("Enable RD+ in Real-Debrid to see reported cache hits.")}</p>
         )}
 
         {castFilter && !sourcesBusy && !!streams?.length && (
@@ -1671,17 +1735,17 @@ function StreamDetail({
           </EmptyState>
         )}
 
-        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && (
+        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && !(rdFilter && (rd.loading || rd.error)) && (
           <EmptyState
             icon={TriangleAlert}
-            title={castFilter ? t("No likely Chromecast matches") : t("No {quality} source for this title", { quality: quality ?? "" })}
+            title={rdFilter ? t("No RD+ matches for this filter") : castFilter ? t("No likely Chromecast matches") : t("No {quality} source for this title", { quality: quality ?? "" })}
             action={
-              <Button icon={RefreshCw} onClick={() => setQuality(null)}>
+              <Button icon={RefreshCw} onClick={() => { setQuality(null); setOnlyCached(false); }}>
                 {t("Show all qualities")}
               </Button>
             }
           >
-            {castFilter
+            {rdFilter ? t("A missing report does not mean the torrent is unavailable.") : castFilter
               ? t("Look for an MP4 file with H.264 video and AAC audio, or a WebM file.")
               : t("Pick another quality, or show every source that exists for this title.")}
           </EmptyState>
@@ -1690,6 +1754,7 @@ function StreamDetail({
         {!sourcesBusy && !streamsError && filteredStreams.length > 0 && (
           <ul className="space-y-3">
             {filteredStreams.map((stream, index) => {
+              const cached = rd.cached(stream);
               const busy = starting?.url === stream.url && !starting.viaDebrid;
               const cloudBusy = starting?.url === stream.url && starting.viaDebrid;
               const selected = !!bookmark && sameSource(bookmark, stream);
@@ -1713,6 +1778,7 @@ function StreamDetail({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold">{stream.kind === "torrent" ? t("BitTorrent") : stream.sourceLabel}</span>
+                        {cached && <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-xs font-semibold text-emerald-400">RD+</span>}
                         {stream.quality && (
                           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">{stream.quality}</span>
                         )}
@@ -1728,7 +1794,7 @@ function StreamDetail({
                         {stream.kind === "torrent" ? (
                           <>
                             <Clock size={12} aria-hidden />
-                            {t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
+                            {rdFilter ? t("Reported cached on Real-Debrid") : t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
                           </>
                         ) : (
                           <>
@@ -1754,23 +1820,25 @@ function StreamDetail({
                       >
                         {selected ? t("Saved") : t("Save")}
                       </Button>
-                      {!copy && canDownload(stream.kind, stream.url) && (
+                      {!rdFilter && !copy && canDownload(stream.kind, stream.url) && (
                         <IconButton icon={Download} label={t("Download {name}", { name: stream.filename })}
                           disabled={saving} className="size-10 border border-line text-fg" onClick={() => void download(stream)} />
                       )}
-                      <Button
-                        variant={stream.kind === "torrent" && index === 0 ? "primary" : "secondary"}
-                        icon={busy ? LoaderCircle : Play}
-                        disabled={starting !== null}
-                        onClick={() => void play(stream)}
-                        aria-label={t("Play {name}", { name: stream.filename })}
-                        className="h-10 flex-1"
-                      >
-                        {busy ? t("Starting…") : t("Play")}
-                      </Button>
+                      {!rdFilter && (
+                        <Button
+                          variant={stream.kind === "torrent" && index === 0 && !cached ? "primary" : "secondary"}
+                          icon={busy ? LoaderCircle : Play}
+                          disabled={starting !== null}
+                          onClick={() => void play(stream)}
+                          aria-label={t("Play {name}", { name: stream.filename })}
+                          className="h-10 flex-1"
+                        >
+                          {busy ? t("Starting…") : t("Play")}
+                        </Button>
+                      )}
                     </div>
                     {debrid && stream.kind === "torrent" && stream.url.startsWith("magnet:?") && (
-                      <Button icon={cloudBusy ? LoaderCircle : Play} className="w-full text-accent!" disabled={starting !== null}
+                      <Button icon={cloudBusy ? LoaderCircle : Play} variant={cached ? "primary" : "secondary"} className={cached ? "w-full" : "w-full text-accent!"} disabled={starting !== null}
                         aria-label={t("Play {name} via Real-Debrid", { name: stream.filename })}
                         onClick={() => void play(stream, true)}>
                         {cloudBusy ? t("Preparing…") : t("Play via Real-Debrid")}

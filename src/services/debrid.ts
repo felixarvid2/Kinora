@@ -24,6 +24,13 @@ export async function playCloudFile(id: string, fileId: number, name?: string | 
 
 export function debridError(error: unknown) {
   switch ((error as Error)?.message) {
+    case "rd_access": return t("Real-Debrid denied access. Check your account and whether your VPN or IP address is allowed.");
+    case "rd_expired": return t("The Real-Debrid link has expired. Open the file again in My torrents.");
+    case "rd_network": return t("Could not read the video from Real-Debrid. Check your connection and try again.");
+    case "rd_content": return t("Real-Debrid returned an empty file, an archive or an error page. Choose another video.");
+    case "rd_local": return t("Kinora could not start the local video stream. Restart the app and try again.");
+    case "rd_range": return t("Real-Debrid could not read this position in the video. Choose another file.");
+    case "rd_player": return t("The player could not open this Real-Debrid video. Try another file or format.");
     case "rd_auth": return t("Check your Real-Debrid API token or reconnect your account.");
     case "rd_store": return t("Could not access the device keychain.");
     case "rd_browser": return t("Open real-debrid.com/apitoken in your browser.");

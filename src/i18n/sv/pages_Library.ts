@@ -1,4 +1,10 @@
 export default {
+  "Save series to TV Shows": "Spara serien i TV-serier",
+  "Save to Movies": "Spara i Filmer",
+  "Remove from TV Shows": "Ta bort från TV-serier",
+  "Remove from Movies": "Ta bort från Filmer",
+  "From Streams": "Från Strömmar",
+  "Reconnect the original add-on to open this title.": "Anslut det ursprungliga tillägget igen för att öppna titeln.",
   Saved: "Sparad",
   "Saved streams": "Sparade strömmar",
   "Remove {name} from library": "Ta bort {name} från biblioteket",

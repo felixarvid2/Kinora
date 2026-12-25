@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
+import { StreamTitles } from "@/components/StreamTitles";
 import { SavedStreams } from "@/components/SavedStreams";
 import { useLoad } from "@/hooks/useLoad";
-import { parseStreamLocation } from "@/services/streamResume";
+import { parseStreamLocation, parseStreamTitle } from "@/services/streamResume";
 import { VirtualMediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import type { ItemKind, ItemQuery, ItemSort, ItemSummary, LibraryKind } from "@/types/api";
@@ -192,20 +193,35 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   }, [query, items, loadingMore, total]);
 
   const saved = useLoad(() => section === "music" ? Promise.resolve([]) : backend.savedStreams(), [section]);
+  const titles = useLoad(() => section === "music" ? Promise.resolve([]) : backend.streamTitles(), [section]);
+  const linked = (titles.data ?? []).filter((item) => parseStreamTitle(item.location)?.type === (section === "tv" ? "series" : "movie"));
+  const showStreams = libraryId === "all" && !genre && !favorites;
+  const matches = (item: { title: string }) => item.title.toLocaleLowerCase().includes(debounced.toLocaleLowerCase());
+  const visibleTitles = showStreams && !uhd ? linked.filter(matches) : [];
   const bookmarks = (saved.data ?? []).filter((stream) => {
     const key = parseStreamLocation(stream.location);
     return key && section === (key.episode ? "tv" : "movies");
   });
-  const visible = libraryId === "all" && !genre && !favorites ? bookmarks.filter((stream) =>
-    (!uhd || stream.quality === "4K") && stream.title.toLocaleLowerCase().includes(debounced.toLocaleLowerCase()),
+  const visible = showStreams ? bookmarks.filter((stream) =>
+    (!uhd || stream.quality === "4K") && matches(stream),
   ) : [];
   if (sort === "title" || sort === "year") {
-    visible.sort((a, b) => (sort === "title" ? a.title.localeCompare(b.title) : (a.year ?? 0) - (b.year ?? 0)) * (descending ? -1 : 1));
+    const compare = (a: { title: string; year: number | null }, b: typeof a) =>
+      (sort === "title" ? a.title.localeCompare(b.title) : (a.year ?? 0) - (b.year ?? 0)) * (descending ? -1 : 1);
+    visible.sort(compare);
+    visibleTitles.sort(compare);
   } else if (sort === "added" && !descending) {
     visible.reverse();
+    visibleTitles.reverse();
   }
-  const savedSection = saved.error ? <ErrorState error={saved.error} onRetry={saved.reload} />
-    : <SavedStreams items={visible} reload={saved.reload} row={!!libraries.length && !!items?.length} />;
+  const visibleCount = visible.length + visibleTitles.length;
+  const savedSection = (
+    <>
+      {titles.error ? <ErrorState error={titles.error} onRetry={titles.reload} /> : <StreamTitles items={visibleTitles} />}
+      {saved.error ? <ErrorState error={saved.error} onRetry={saved.reload} />
+        : <SavedStreams items={visible} reload={saved.reload} row={!!libraries.length && !!items?.length} />}
+    </>
+  );
 
   if (!loaded && librariesError) {
     return (
@@ -220,7 +236,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     return (
       <>
         <PageHeader title={t(meta.title)} />
-        {saved.error || bookmarks.length ? savedSection : saved.data === null ? <SkeletonGrid /> : (
+        {saved.error || titles.error || bookmarks.length || linked.length ? savedSection : saved.data === null || titles.data === null ? <SkeletonGrid /> : (
           <EmptyState
             icon={meta.icon}
             title={t(meta.emptyTitle)}
@@ -240,7 +256,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     <>
       <PageHeader
         title={t(meta.title)}
-        subtitle={items ? tn(total + visible.length, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
+        subtitle={items ? tn(total + visibleCount, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
         actions={
           <>
             {libraries.length > 1 && (
@@ -314,7 +330,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
       ) : items === null ? (
         <SkeletonGrid />
       ) : items.length === 0 ? (
-        visible.length ? null : filtered ? (
+        visibleCount ? null : filtered ? (
           <EmptyState icon={Search} title={t("Nothing matches")}>{t("Try a different search or turn off some filters.")}</EmptyState>
         ) : scanning ? (
           <EmptyState icon={LoaderCircle} title={t("Scanning your folders")}>{t("Items appear here as soon as the scan finishes.")}</EmptyState>

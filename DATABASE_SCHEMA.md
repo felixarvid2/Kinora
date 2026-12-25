@@ -129,8 +129,9 @@ A deep page does not skip the rows before it. `ItemQuery.after_id` is the id of 
 - `0015_keyset_order_indexes.sql` recreates the title, year, rating and number order indexes over the `COALESCE` expressions a page after a key compares ([TD-19](TECHNICAL_DECISIONS.md#td-19-large-libraries)); it adds no column and rewrites no row.
 - `0016_saved_streams.sql` adds per-user library bookmarks. Each film or episode has one preferred source. Removing the bookmark leaves playback history and resume points intact.
 - `0017_stream_downloads.sql` keeps existing downloads and adds a per-user offline copy keyed by catalogue location. Stream downloads have no server ID.
+- `0018_stream_titles.sql` stores per-user links to film and series detail pages in `saved_stream_titles`. Episode progress comes from `playback_positions` and completed sessions in `watch_history`.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
-- New schema changes go into new files (`0018_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- New schema changes go into new files (`0019_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

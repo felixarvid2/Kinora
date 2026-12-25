@@ -97,3 +97,50 @@ it("cancels a slow cloud link when the viewer closes the dialog", async () => {
   expect(play.mock.calls[0]?.[5]?.aborted).toBe(true);
   expect(screen.queryByText("Resume")).toBeNull();
 });
+
+it("keeps the file picker open and reports access denial before opening the player", async () => {
+  vi.spyOn(backend, "debridInfo").mockResolvedValue({ files, status: "downloaded", progress: 100 });
+  vi.spyOn(backend, "debridPlay").mockRejectedValue(new Error("rd_access"));
+  const user = await setup(true);
+  await user.click(await screen.findByText("Example"));
+  await user.click(await screen.findByText("Film.mp4"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Real-Debrid denied access");
+  expect(screen.getByRole("button", { name: /Film\.mp4/ })).toBeEnabled();
+  expect(screen.queryByText("Resume")).toBeNull();
+});
+
+it("enables StremThru without a DMM key, switches with a key and clears the field", async () => {
+  const configure = vi.spyOn(backend, "debridConfigure").mockResolvedValue(undefined);
+  const user = await setup(true);
+  await user.click(await screen.findByRole("button", { name: "Enable RD+" }));
+  expect(configure).toHaveBeenLastCalledWith(true, undefined);
+  await user.click(await screen.findByText("RD+ · StremThru"));
+  const field = screen.getByLabelText("Debrid Media Manager API key (optional)");
+  expect(field).toHaveAttribute("type", "password");
+  await user.type(field, "fake-dmm-key");
+  await user.click(screen.getByRole("button", { name: "Save RD+" }));
+  expect(configure).toHaveBeenLastCalledWith(true, "fake-dmm-key");
+  await screen.findByText("RD+ · Debrid Media Manager");
+  expect(field).toHaveValue("");
+  expect(JSON.stringify(localStorage)).not.toContain("fake-dmm-key");
+  await user.click(screen.getByRole("button", { name: "Save RD+" }));
+  expect(configure).toHaveBeenLastCalledWith(true, undefined);
+  await screen.findByText("RD+ · StremThru");
+  await user.click(screen.getByRole("button", { name: "Disable RD+" }));
+  expect(configure).toHaveBeenLastCalledWith(false, undefined);
+  await screen.findByText("RD+ · Off");
+});
+
+it("keeps an invalid DMM key out of the form without changing the configured provider", async () => {
+  vi.spyOn(backend, "debridProvider").mockResolvedValue("dmm");
+  const save = vi.spyOn(backend, "debridConfigure").mockRejectedValue(new Error("rd_plus_auth"));
+  const user = await setup(true);
+  await user.click(await screen.findByText("RD+ · Debrid Media Manager"));
+  const field = screen.getByLabelText("Debrid Media Manager API key (optional)");
+  await user.type(field, "invalid");
+  await user.click(screen.getByRole("button", { name: "Save RD+" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Check your DMM API key");
+  expect(save).toHaveBeenCalledOnce();
+  expect(field).toHaveValue("");
+  expect(screen.getByText("RD+ · Debrid Media Manager")).toBeVisible();
+});

@@ -87,6 +87,13 @@ continues from there next time; unfinished items are listed under *Continue
 watching* on the home page. Once you pass the *watched* threshold (90 % by
 default, Settings → Playback) the item counts as watched.
 
+Open a title in **Streams** and choose **Save series to TV Shows** or
+**Save to Movies**. Tap its poster under **From Streams** in your library
+to open the description, episodes and sources. A green check marks watched
+episodes. A progress bar and elapsed time show where you stopped, even if
+you switch sources for the same episode. Removing the link keeps your
+history and downloads.
+
 Stream cards can show an episode still, backdrop or poster from the catalogue.
 If artwork is missing or online metadata is off, Kinora can take a frame from
 a local video or a cached torrent file. You can turn this off with
@@ -365,6 +372,19 @@ a computer or a terminal. It sends requests to the Internet Archive, torrent
 sites and the pages you add, and with BitTorrent others who share the same file
 can see your IP address. When a torrent holds several films, only the one you
 choose is downloaded.
+
+**RD+ for Real-Debrid**. Connect your account in **Streams → Real-Debrid**
+and choose **Enable RD+**. Enter a Debrid Media Manager sponsor API key to
+send torrent hashes and that key to DMM. Leaving the field empty sends the
+hashes and your personal Real-Debrid token to **stremthru.13377001.xyz**.
+Save an empty field to switch from DMM to StremThru. Keys are stored in the
+device keychain. **Disable RD+** removes the setting and any DMM key.
+
+Choose **RD+** under **Sources → Quality**. You can combine it with a resolution.
+The badge applies to a whole torrent. A report can be stale or omit your
+episode. Unmarked sources may still work. Checking leaves your account unchanged.
+**Play via Real-Debrid** adds the magnet to your account. Real-Debrid autoplay
+prioritizes reported hits for the next episode.
 
 To install another plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants

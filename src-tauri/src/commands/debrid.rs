@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use kinora_network::{
     CredentialStore, KeyringStore,
-    debrid::{Debrid, Info, Torrent},
+    debrid::{Availability, Debrid, Info, Torrent},
 };
 use kinora_torrent::TorrentRequest;
 use serde::Serialize;
@@ -12,7 +12,7 @@ use tauri::{AppHandle, Listener, State};
 
 use crate::{
     AppState, CommandError, CommandResult,
-    playback::{OpenResult, PlaybackService},
+    playback::{OpenResult, PlaybackService, StreamSource},
 };
 
 fn invalid(code: &str) -> CommandError {
@@ -31,6 +31,84 @@ async fn stored(state: &AppState) -> CommandResult<Option<String>> {
 async fn client(state: &AppState) -> CommandResult<Debrid> {
     let token = stored(state).await?.ok_or_else(|| invalid("rd_auth"))?;
     Debrid::new(&token).map_err(invalid)
+}
+
+fn plus_reference(state: &AppState) -> String {
+    format!("rd-plus-{}", state.db.user_id())
+}
+
+// One keychain entry represents either explicit StremThru consent or the DMM
+// key. Missing entries (including upgrades) must never share the RD token.
+async fn plus_setting(state: &AppState) -> CommandResult<Option<String>> {
+    let name = plus_reference(state);
+    tokio::task::spawn_blocking(move || KeyringStore.get(&name))
+        .await
+        .map_err(|_| invalid("rd_store"))?
+        .map_err(|_| invalid("rd_store"))
+}
+
+#[tauri::command]
+pub async fn debrid_provider(state: State<'_, AppState>) -> CommandResult<&'static str> {
+    match plus_setting(&state).await?.as_deref() {
+        Some("stremthru") => Ok("stremthru"),
+        Some(value) if value.starts_with("dmm:") => Ok("dmm"),
+        _ => Ok("off"),
+    }
+}
+
+#[tauri::command]
+pub async fn debrid_configure(
+    state: State<'_, AppState>,
+    enabled: bool,
+    dmm_key: Option<String>,
+) -> CommandResult<()> {
+    let name = plus_reference(&state);
+    let setting = if enabled {
+        let token = stored(&state).await?.ok_or_else(|| invalid("rd_auth"))?;
+        match dmm_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(key) => {
+                if key == token || key.len() > 1024 || key.contains(char::is_whitespace) {
+                    return Err(invalid("rd_plus_auth"));
+                }
+                // Validate before replacing an existing configuration.
+                Availability::Dmm(key)
+                    .check(vec!["0".repeat(40)])
+                    .await
+                    .map_err(invalid)?;
+                Some(format!("dmm:{key}"))
+            }
+            None => Some("stremthru".to_owned()),
+        }
+    } else {
+        None
+    };
+    tokio::task::spawn_blocking(move || match setting {
+        Some(value) => KeyringStore.set(&name, &value),
+        None => KeyringStore.delete(&name),
+    })
+    .await
+    .map_err(|_| invalid("rd_store"))?
+    .map_err(|_| invalid("rd_store"))
+}
+
+#[tauri::command]
+pub async fn debrid_cached(
+    state: State<'_, AppState>,
+    provider: String,
+    hashes: Vec<String>,
+) -> CommandResult<Vec<String>> {
+    let setting = plus_setting(&state).await?;
+    let token = stored(&state).await?.ok_or_else(|| invalid("rd_auth"))?;
+    let lookup = match (provider.as_str(), setting.as_deref()) {
+        ("dmm", Some(value)) => Availability::Dmm(
+            value
+                .strip_prefix("dmm:")
+                .ok_or_else(|| invalid("rd_plus_auth"))?,
+        ),
+        ("stremthru", Some("stremthru")) => Availability::StremThru(&token),
+        _ => return Err(invalid("rd_plus_auth")),
+    };
+    lookup.check(hashes).await.map_err(invalid)
 }
 
 #[tauri::command]
@@ -61,10 +139,14 @@ pub async fn debrid_connect(state: State<'_, AppState>, token: String) -> Comman
 #[tauri::command]
 pub async fn debrid_disconnect(state: State<'_, AppState>) -> CommandResult<()> {
     let name = reference(&state);
-    tokio::task::spawn_blocking(move || KeyringStore.delete(&name))
-        .await
-        .map_err(|_| invalid("rd_store"))?
-        .map_err(|_| invalid("rd_store"))
+    let plus = plus_reference(&state);
+    tokio::task::spawn_blocking(move || {
+        KeyringStore.delete(&plus)?;
+        KeyringStore.delete(&name)
+    })
+    .await
+    .map_err(|_| invalid("rd_store"))?
+    .map_err(|_| invalid("rd_store"))
 }
 
 #[tauri::command]
@@ -166,7 +248,7 @@ pub async fn debrid_play(
     state: State<'_, AppState>,
     request: PlayRequest,
 ) -> CommandResult<OpenResult> {
-    // Resolving a link takes two network trips. Back must be able to
+    // Resolving and checking the media link can take time. Back must be able to
     // cancel them before a late result replaces the current queue.
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let event = format!("debrid-cancel-{}", request.request_id);
@@ -176,23 +258,23 @@ pub async fn debrid_play(
     let resolve = async {
         client(&state)
             .await?
-            .playback_url(&request.id, request.file_id)
+            .stream(&request.id, request.file_id)
             .await
             .map_err(invalid)
     };
     let result = tokio::select! {
         biased;
         _ = cancelled => Err(invalid("rd_cancelled")),
-        url = resolve => url,
+        stream = resolve => stream,
     };
     app.unlisten(listener);
-    let url = result?;
-    super::queue::play_stream(
-        app,
-        playback,
-        state,
+    let stream = result?;
+    super::queue::play_catalogue(
+        &app,
+        &playback,
+        &state,
         request.location,
-        url,
+        StreamSource::Debrid(stream.into()),
         request.title,
         request.previous,
     )

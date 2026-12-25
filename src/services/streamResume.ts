@@ -18,18 +18,25 @@ export function streamLocation(provider: string, item: CatalogMeta, video: Episo
   return video ? key + "/" + video.season + "/" + video.episode : key;
 }
 
-export function parseStreamLocation(location: string) {
-  const match = /^kinora-stream:\/\/v1\/([^/]+)\/(movie|series)\/([^/]+)(?:\/(\d+)\/(\d+))?$/.exec(location);
-  if (!match || (match[2] === "series") !== !!match[4]) return null;
+// A title link has no episode suffix, including for a whole series.
+export function parseStreamTitle(location: string) {
+  const match = /^kinora-stream:\/\/v1\/([^/]+)\/(movie|series)\/([^/]+)$/.exec(location);
+  if (!match) return null;
   try {
-    return {
-      provider: decodeURIComponent(match[1]!),
-      itemId: decodeURIComponent(match[3]!),
-      episode: match[4] ? { season: Number(match[4]), episode: Number(match[5]) } : undefined,
-    };
+    return { provider: decodeURIComponent(match[1]!), type: match[2]!, itemId: decodeURIComponent(match[3]!) };
   } catch {
     return null;
   }
+}
+
+export function parseStreamLocation(location: string) {
+  const match = /^(.*)\/(\d+)\/(\d+)$/.exec(location);
+  const title = parseStreamTitle(match?.[1] ?? location);
+  if (!title || (title.type === "series") !== !!match) return null;
+  return {
+    provider: title.provider, itemId: title.itemId,
+    episode: match ? { season: Number(match[2]), episode: Number(match[3]) } : undefined,
+  };
 }
 
 export async function streamResume(location: string, positionMs: number, title?: string | null): Promise<StreamResume | null> {

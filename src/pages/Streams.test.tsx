@@ -9,6 +9,7 @@ import { renderApp, resetStores } from "@/test/app";
 import { goBack } from "@/lib/back";
 import { StreamsPage } from "./Streams";
 import { usePlayer } from "@/stores/player";
+import { useToasts } from "@/stores/toasts";
 import { streamCard } from "@/services/resumeArtwork";
 import { backend } from "@/services/backend";
 import { emit } from "@/services/mock";
@@ -177,6 +178,7 @@ function renderPage(resume?: Awaited<ReturnType<typeof streamResume>>) {
 
 beforeEach(() => {
   localStorage.clear();
+  useToasts.setState({ toasts: [] });
   usePlayer.setState({ snapshot: null, queue: null, error: null });
 });
 
@@ -343,6 +345,116 @@ describe("streams page", () => {
     expect(await streamCard("kinora-stream://v1/org.kinora.open-streams/movie/ia%3Asample")).toEqual({
       title: "A Sample Film", images: ["https://archive.org/services/img/sample"],
     });
+  });
+
+  it("links a whole series to TV Shows and restores its episode list and progress", async () => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    const first = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 });
+    const second = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    await backend.playStream(first, "https://archive.org/one.mp4", "One");
+    await backend.player({ type: "seek_to", seconds: 5600 });
+    await backend.player({ type: "stop" });
+    await backend.playStream(second, "https://archive.org/two.mp4", "Two");
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    await backend.player({ type: "stop" });
+    const play = vi.spyOn(backend, "playStream");
+    const page = renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: /S01E02 Stopover/ }));
+    await user.click(await screen.findByRole("button", { name: "Save series to TV Shows" }));
+    await screen.findByRole("button", { name: "Remove from TV Shows" });
+    expect(await backend.savedStreams()).toEqual([]);
+    expect(await backend.streamTitles()).toEqual([expect.objectContaining({
+      location: streamLocation(MANIFEST.id, SERIES_META.meta, null), title: "A Sample Series",
+      poster: SERIES_CATALOG.metas[0]!.poster,
+    })]);
+    page.unmount();
+    const movies = renderApp("/movies");
+    await screen.findByText("No movie library yet");
+    expect(screen.queryByText("From Streams")).toBeNull();
+    movies.unmount();
+    renderApp("/tv");
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await screen.findByRole("heading", { name: "Episodes" });
+    expect(await screen.findByRole("button", { name: /S01E01 Home Town Watched/ })).toBeVisible();
+    const episode = await screen.findByRole("button", { name: /S01E02 Stopover 29:00 of 1:37:12/ });
+    expect(episode).not.toHaveAccessibleName(/Watched/);
+    expect(screen.queryByText("Choose another source")).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+    act(() => { expect(goBack()).toBe(true); });
+    await screen.findByRole("heading", { name: "TV Shows" });
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: "Remove from TV Shows" }));
+    await screen.findByRole("button", { name: "Save series to TV Shows" });
+    expect(await backend.streamTitles()).toEqual([]);
+    expect((await backend.playbackPosition(second))?.positionMs).toBe(1740000);
+  });
+
+  it("returns from the Android player to the active episode in one step", async () => {
+    mockAddon();
+    resetStores();
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14)");
+    const user = userEvent.setup();
+    await backend.setStreamTitle({
+      location: streamLocation(MANIFEST.id, SERIES_META.meta, null),
+      title: SERIES_META.meta.name, year: 2010, poster: null,
+    }, true);
+    renderApp("/tv");
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: /S01E02 Stopover/ }));
+    await user.click(await screen.findByRole("button", { name: "Play series-s01e02-480p.mp4" }));
+    await screen.findByRole("slider", { name: "Seek" });
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("button", { name: /S01E02 Stopover/ })).toHaveAttribute("aria-pressed", "true");
+    act(() => { expect(goBack()).toBe(true); });
+    await screen.findByRole("heading", { name: "TV Shows" });
+  });
+
+  it("opens a linked film at the details, independent of the preferred source", async () => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    const play = vi.spyOn(backend, "playStream");
+    const page = renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await user.click(await screen.findByRole("button", { name: "Save to Movies" }));
+    await screen.findByRole("button", { name: "Remove from Movies" });
+    await user.click(await screen.findByRole("button", { name: "Save sample-https.mp4 to library" }));
+    page.unmount();
+    renderApp("/movies");
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await screen.findByRole("heading", { name: "A Sample Film" });
+    await screen.findByRole("heading", { name: "Sources" });
+    expect(screen.queryByText("Choose another source")).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Remove from Movies" }));
+    expect(await backend.streamTitles()).toHaveLength(0);
+    expect(await backend.savedStreams()).toHaveLength(1);
+  });
+
+  it("updates the episode row while playing and after completing playback on another screen", async () => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    renderApp("/streams");
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await screen.findByRole("button", { name: /S01E01 Home Town/ });
+    await act(async () => {
+      await backend.playStream(streamLocation(MANIFEST.id, SERIES_META.meta, {season:1, episode:1}), "https://archive.org/one.mp4", "One");
+      await backend.player({ type: "pause" });
+      await backend.player({ type: "seek_to", seconds: 715 });
+    });
+    await screen.findByText("11:55 of 1:37:12");
+    await act(async () => {
+      await backend.player({ type: "seek_to", seconds: 5600 });
+      await backend.player({ type: "stop" });
+    });
+    await screen.findByRole("button", { name: /S01E01 Home Town Watched/ });
+    expect(screen.queryByText("11:55 of 1:37:12")).toBeNull();
   });
 
   it("saves a film without playing it, replaces its source and plays from Movies with no local folders", async () => {
@@ -517,6 +629,45 @@ describe("streams page", () => {
       expect(usePlayer.getState().upcoming).toBeNull();
       expect(fetch).not.toHaveBeenCalled();
     } finally { off(); }
+  });
+
+  it("filters reported RD+ sources by quality and only offers cloud playback in RD+ mode", async () => {
+    resetStores();
+    const a = "a".repeat(40), b = "b".repeat(40);
+    const first = { streams: [
+      { url: "magnet:?xt=urn:btih:" + a + "&tr=private", title: "Show.S01E01.1080p.mkv" },
+      { url: "magnet:?xt=urn:btih:" + b, title: "Show.S01E01.720p.mkv" },
+      { url: "https://archive.org/other.mp4", title: "Other.mp4" },
+    ] };
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}), catalog: async () => (${JSON.stringify(SERIES_CATALOG)}),
+        meta: async () => (${JSON.stringify(SERIES_META)}),
+        streams: async () => (${JSON.stringify(first)}), listSources: () => ({sources: []})
+      }) };`);
+    vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
+    vi.spyOn(backend, "debridProvider").mockResolvedValue("dmm");
+    const lookup = vi.spyOn(backend, "debridCached").mockResolvedValue([b]);
+    const prepare = vi.spyOn(backend, "debridPrepare").mockRejectedValue(new Error("rd_pending"));
+    const user = userEvent.setup();
+    renderApp("/streams");
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await screen.findByText(/Debrid Media Manager reports 1/);
+    expect(lookup).toHaveBeenCalledWith("dmm", [a, b]);
+    expect(prepare).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "RD+" }));
+    expect(screen.queryByText("Other.mp4")).toBeNull();
+    expect(screen.queryByText("Show.S01E01.1080p.mkv")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Play Show.S01E01.720p.mkv" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "1080p" }));
+    await screen.findByText("No RD+ matches for this filter");
+    await user.click(screen.getByRole("button", { name: "720p" }));
+    await user.click(screen.getByRole("button", { name: "Play Show.S01E01.720p.mkv via Real-Debrid" }));
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ source: first.streams[1]!.url, episode: 1 }));
+    expect(lookup).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "All" }));
+    await screen.findByText("Other.mp4");
   });
 
   it("keeps magnet playback and autoplay on Real-Debrid even if preparation fails", async () => {

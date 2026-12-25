@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Search as SearchIcon } from "lucide-react";
 import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
+import { StreamTitles } from "@/components/StreamTitles";
 import { SavedStreams } from "@/components/SavedStreams";
 import { useLoad } from "@/hooks/useLoad";
 import { MediaGrid } from "@/components/Media";
@@ -89,11 +90,13 @@ export function SearchPage() {
   }
 
   const saved = useLoad(() => backend.savedStreams(), []);
+  const titles = useLoad(() => backend.streamTitles(), []);
+  const linked = q ? (titles.data ?? []).filter((s) => s.title.toLocaleLowerCase().includes(q.toLocaleLowerCase())) : [];
   const matches = q ? (saved.data ?? []).filter((s) => s.title.toLocaleLowerCase().includes(q.toLocaleLowerCase())) : [];
   const current = results?.q === q ? results : null;
   const items = current?.items ?? [];
   const counts = current?.counts ?? {};
-  const total = matches.length + Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
+  const total = linked.length + matches.length + Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
   // Groups in the order of their best result, so the closest match is on top.
   const groups = GROUPS.map((g) => ({
     ...g,
@@ -125,8 +128,10 @@ export function SearchPage() {
       )}
       {q && failed?.q === q && <ErrorState error={failed.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {q && saved.error && <ErrorState error={saved.error} onRetry={saved.reload} />}
+      {q && titles.error && <ErrorState error={titles.error} onRetry={titles.reload} />}
+      <StreamTitles items={linked} />
       <SavedStreams items={matches} reload={saved.reload} />
-      {q && current && saved.data && !matches.length && items.length === 0 && (
+      {q && current && titles.data && !linked.length && saved.data && !matches.length && items.length === 0 && (
         <EmptyState icon={SearchIcon} title={t("Nothing found")}>
           {t("No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.", { q })}
         </EmptyState>

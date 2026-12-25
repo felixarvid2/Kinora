@@ -91,6 +91,13 @@ fortsätter därifrån nästa gång. Det du inte har sett klart finns under
 *Fortsätt titta* på startsidan. När du har passerat gränsen för *sedd* (90 %
 om du inte ändrar den, Inställningar → Uppspelning) räknas objektet som sett.
 
+Öppna en titel i **Strömmar** och välj **Spara serien i TV-serier** eller
+**Spara i Filmer**. Tryck på affischen under **Från Strömmar** i biblioteket
+för att öppna beskrivningen, avsnitten och källorna. En grön bock visar
+sedda avsnitt. För påbörjade avsnitt ser du tittad tid och en förloppsindikator.
+Du kan byta källa för samma avsnitt och fortsätta där du slutade.
+Tar du bort länken behåller du historiken och eventuella nedladdningar.
+
 Kort för strömmar kan visa en avsnittsbild, bakgrund eller affisch från
 katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
 kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.
@@ -377,6 +384,20 @@ dator eller terminal. Det skickar förfrågningar till Internet Archive,
 torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
 delar samma fil se din IP-adress. Finns det flera filmer i en torrent laddas bara
 den du väljer ner.
+
+**RD+ för Real-Debrid**. Anslut ditt konto under **Strömmar → Real-Debrid**
+och välj **Aktivera RD+**. Fyll i en sponsornyckel för Debrid Media Manager
+om du har en. Då skickas torrenternas hashvärden och DMM-nyckeln till DMM.
+Med tomt fält skickas i stället hashvärden och din personliga API-kod för
+Real-Debrid till **stremthru.13377001.xyz**. Spara med tomt fält för att byta
+från DMM till StremThru. Nycklarna sparas i enhetens nyckelring.
+**Stäng av RD+** tar bort inställningen och en eventuell DMM-nyckel.
+
+Välj **RD+** under **Källor → Kvalitet**. Du kan också välja en upplösning.
+Märket gäller hela torrenten. En träff kan vara inaktuell eller sakna just ditt
+avsnitt. En källa utan träff kan fortfarande fungera. Kontrollen lägger inte
+till något på kontot. **Spela via Real-Debrid** lägger till magnetlänken.
+Vid automatisk uppspelning via Real-Debrid prioriteras träffar för nästa avsnitt.
 
 För att installera ett annat tillägg öppnar du **Tillägg → Installera tillägg…** och
 väljer dess mapp. Dialogrutan visar vad tillägget är och vilka webbadresser det

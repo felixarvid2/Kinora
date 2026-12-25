@@ -85,7 +85,7 @@ impl PlaybackService {
                 .source
                 .as_ref()
                 .filter(|(key, _)| *key == location && snapshot.location.as_ref() == Some(key))
-                .map(|(_, source)| source.clone())
+                .map(|(_, source)| source.url().to_owned())
                 .ok_or_else(|| invalid("The movie changed"))?;
             if !snapshot.has_video || snapshot.idle {
                 return Err(invalid("No video is playing"));
