@@ -408,6 +408,24 @@ For HTTPS and Real-Debrid, Kinora prepares only the source choice.
 Preloading is inactive while casting. Turn the setting off to wait until
 the episode ends.
 
+**Stremio add-ons**. In **Streams**, open **Stremio add-ons**. To use
+Torrentio, connect Real-Debrid and choose **Enable Torrentio with Real-Debrid**.
+This sends your personal Real-Debrid API token to torrentio.strem.fun in
+the request URL. Only enable it if you trust the service. No separate DMM
+key or StremThru setup is needed. Remove it with the trash button.
+
+For another stream provider, paste its configured HTTPS or Stremio manifest
+link and choose **Install add-on**. Kinora keeps the link in the device
+keychain. Opening a title or preparing the next episode sends the IMDb ID
+and episode numbers to compatible installed providers. These providers add
+sources to the current catalogue. Supported streams include HTTPS video files
+and BitTorrent info hashes. Custom request headers and playlists are unsupported.
+
+Torrentio results marked **RD+** appear first under **Sources**. Choose **RD+**
+to filter by cache reports and optionally select a resolution. The provider
+resolves the selected file on playback. Its report may be stale. Kinora
+will not start a local torrent when you play a Torrentio RD+ result.
+
 **RD+ for Real-Debrid**. Connect your account in **Streams → Real-Debrid**
 and choose **Enable RD+**. Enter a Debrid Media Manager sponsor API key to
 send torrent hashes and that key to DMM. Leaving the field empty sends the
@@ -416,7 +434,7 @@ Save an empty field to switch from DMM to StremThru. Keys are stored in the
 device keychain. **Disable RD+** removes the setting and any DMM key.
 
 Choose **RD+** under **Sources → Quality**. You can combine it with a resolution.
-The badge applies to a whole torrent. A report can be stale or omit your
+For DMM and StremThru the badge applies to a whole torrent. A report can be stale or omit your
 episode. Unmarked sources may still work. Checking leaves your account unchanged.
 **Play via Real-Debrid** checks the 50 most recent transfers and reuses a
 matching file with its own link. Otherwise Kinora adds the magnet to your

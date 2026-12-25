@@ -414,6 +414,9 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "remove_saved_stream":
       db.savedStreams = db.savedStreams.filter((s) => s.location !== args.location);
       return r(null);
+    case "stremio_list": return r([]);
+    case "stremio_install": throw new Error("addon_native");
+    case "stremio_play": return mockCall<T>("play_stream", args.request as Record<string, unknown>);
     case "debrid_connected": return r(false);
     case "debrid_provider": return r("off");
     case "stream_segments": return r(null);

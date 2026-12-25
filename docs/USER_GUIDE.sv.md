@@ -422,6 +422,25 @@ Med HTTPS och Real-Debrid förbereds bara källvalet. Förladdningen är
 avstängd under casting. Stäng av reglaget för att vänta med allt detta
 tills avsnittet är slut.
 
+**Stremio-tillägg**. Öppna **Stremio-tillägg** under **Strömmar**. För att
+använda Torrentio ansluter du Real-Debrid och väljer **Aktivera Torrentio med Real-Debrid**.
+Kinora skickar då din personliga API-nyckel för Real-Debrid till
+torrentio.strem.fun i webbadressen. Aktivera bara om du litar på tjänsten.
+Du behöver varken DMM-nyckel eller StremThru. Ta bort tillägget med papperskorgen.
+
+För en annan leverantör klistrar du in den konfigurerade HTTPS- eller
+Stremio-länken till manifestet och väljer **Installera tillägg**. Kinora sparar
+länken i enhetens nyckelring. När du öppnar en titel eller Kinora förbereder
+nästa avsnitt får kompatibla installerade tillägg IMDb-id och avsnittsnummer.
+Tilläggen lägger till källor i den befintliga katalogen. Kinora stöder
+videofiler via HTTPS och infohashar för BitTorrent. Anpassade HTTP-huvuden
+och spellistor stöds inte.
+
+Torrentios träffar med **RD+** visas först under **Källor**. Välj **RD+** för
+att filtrera på cacheträffar och välj vid behov en upplösning. Tillägget
+hämtar länken till filen vid uppspelning. En träff kan vara inaktuell.
+När du väljer en RD+-träff från Torrentio startar Kinora ingen lokal torrent.
+
 **RD+ för Real-Debrid**. Anslut ditt konto under **Strömmar → Real-Debrid**
 och välj **Aktivera RD+**. Fyll i en sponsornyckel för Debrid Media Manager
 om du har en. Då skickas torrenternas hashvärden och DMM-nyckeln till DMM.
@@ -431,7 +450,7 @@ från DMM till StremThru. Nycklarna sparas i enhetens nyckelring.
 **Stäng av RD+** tar bort inställningen och en eventuell DMM-nyckel.
 
 Välj **RD+** under **Källor → Kvalitet**. Du kan också välja en upplösning.
-Märket gäller hela torrenten. En träff kan vara inaktuell eller sakna just ditt
+För DMM och StremThru gäller märket hela torrenten. En träff kan vara inaktuell eller sakna just ditt
 avsnitt. En källa utan träff kan fortfarande fungera. Kontrollen lägger inte
 till något på kontot. **Spela via Real-Debrid** söker först bland de 50 senaste
 överföringarna. Finns rätt fil med en egen länk återanvänder Kinora den.

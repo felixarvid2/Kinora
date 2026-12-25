@@ -364,11 +364,23 @@ fn video_files(files: &[(usize, String, u64)]) -> Vec<(usize, String, u64)> {
         .collect()
 }
 
+/// Stremio specifies a zero-based fileIdx. Encode a single index as
+/// the magnet select-only parameter so bookmarks and preloads keep it.
+pub fn selected_index(source: &str) -> Option<usize> {
+    source
+        .strip_prefix("magnet:?")?
+        .split('&')
+        .find_map(|p| p.strip_prefix("so=")?.parse().ok())
+}
+
 pub fn pick_file(
     files: &[(usize, String, u64)],
     request: &TorrentRequest,
 ) -> Option<(usize, String, u64)> {
     let videos = video_files(files);
+    if let Some(index) = selected_index(&request.source) {
+        return videos.into_iter().find(|(i, _, _)| *i == index);
+    }
     // A replay carries the exact path originally returned by librqbit.
     let source = request.source.trim();
     if source.len() == 40
@@ -675,5 +687,9 @@ mod tests {
         request.filename = None;
         assert!(pick_file(&files[..2], &request).is_none());
         assert_eq!(pick_file(&files[..1], &request).unwrap().0, 0);
+        request.source = format!("magnet:?xt=urn:btih:{}&so=0", "a".repeat(40));
+        assert_eq!(pick_file(&files, &request).unwrap().0, 0);
+        request.source.push('9');
+        assert!(pick_file(&files, &request).is_none());
     }
 }

@@ -20,6 +20,13 @@ pub enum StreamReplay {
         file_id: usize,
         filename: String,
     },
+    Stremio {
+        addon: String,
+        video: String,
+        key: String,
+        filename: String,
+        cached: bool,
+    },
     Direct {
         url: String,
     },
@@ -35,6 +42,25 @@ impl StreamReplay {
             }
             Self::Debrid { id, .. } => {
                 !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric())
+            }
+            Self::Stremio {
+                addon,
+                video,
+                key,
+                filename,
+                ..
+            } => {
+                addon.len() == 32
+                    && key.len() == 64
+                    && addon
+                        .bytes()
+                        .chain(key.bytes())
+                        .all(|b| b.is_ascii_hexdigit())
+                    && video.starts_with("tt")
+                    && video.len() <= 24
+                    && video[2..].bytes().all(|b| b.is_ascii_digit() || b == b':')
+                    && filename.len() <= 2048
+                    && !filename.contains("://")
             }
             Self::Direct { url } => url.starts_with("https://") && !url.contains(['?', '#', '@']),
         }
@@ -328,6 +354,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(db.stream_replay(key).await.unwrap(), Some(rd));
+        let addon = StreamReplay::Stremio {
+            addon: "a".repeat(32),
+            video: "tt1234567:1:2".into(),
+            key: "b".repeat(64),
+            filename: "Show.mkv".into(),
+            cached: true,
+        };
+        db.save_position_with_source(&point, Some(&addon))
+            .await
+            .unwrap();
+        assert_eq!(db.stream_replay(key).await.unwrap(), Some(addon));
         db.clear_position(key).await.unwrap();
         assert_eq!(db.stream_replay(key).await.unwrap(), None);
         for url in [

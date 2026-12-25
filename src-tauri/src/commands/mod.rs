@@ -13,6 +13,7 @@ mod plugins;
 mod queue;
 mod remote;
 mod settings;
+pub(crate) mod stremio;
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
@@ -124,6 +125,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         plugins::stream_plugin_torrent,
         plugins::preload_stream_torrent,
         plugins::load_stream_subtitle,
+        stremio::stremio_list,
+        stremio::stremio_install,
+        stremio::stremio_remove,
+        stremio::stremio_streams,
+        stremio::stremio_play,
         debrid::debrid_token_page,
         debrid::debrid_connected,
         debrid::debrid_provider,

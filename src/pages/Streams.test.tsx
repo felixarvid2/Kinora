@@ -1219,3 +1219,88 @@ describe("streams page", () => {
     expect(await screen.findByText("A Sample Film")).toBeInTheDocument();
   });
 });
+
+describe("Stremio stream providers", () => {
+  const torrentio = { id: "addon", name: "Torrentio", host: "torrentio.strem.fun", torrentio: true, types: ["movie", "series"] };
+  const hit = { key: "chosen", hash: null, fileIdx: null, title: "", name: "[RD+] Torrentio\n1080p", filename: "Sample.S01E02.mkv", size: 123000000, cached: true };
+  function catalogue() {
+    const meta = { meta: { ...SERIES_META.meta, externalUrl: "https://www.imdb.com/title/tt1234567/" } };
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}), catalog: async () => (${JSON.stringify(SERIES_CATALOG)}),
+        meta: async () => (${JSON.stringify(meta)}),
+        streams: async () => (${JSON.stringify(SERIES_EPISODE_ONE)}), listSources: () => ({sources: []})
+      }) };`);
+    vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
+    vi.spyOn(backend, "debridProvider").mockResolvedValue("off");
+  }
+
+  it("installs Torrentio with explicit consent and plays an RD+ episode with no local torrent or DMM", async () => {
+    catalogue();
+    const install = vi.spyOn(backend, "stremioInstall").mockResolvedValue([torrentio]);
+    const streams = vi.spyOn(backend, "stremioStreams").mockResolvedValue([hit]);
+    const cloud = vi.spyOn(backend, "stremioPlay");
+    const local = vi.spyOn(backend, "streamPluginTorrent");
+    const availability = vi.spyOn(backend, "debridCached");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Stremio add-ons" }));
+    expect(await screen.findByText(/shares your Real-Debrid API token/)).toBeInTheDocument();
+    expect(install).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Enable Torrentio with Real-Debrid" }));
+    expect(install).toHaveBeenCalledWith(null);
+    await screen.findByText("Torrentio is enabled");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: /Stopover/ }));
+    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2"));
+    await user.click(await screen.findByRole("button", { name: "RD+" }));
+    await user.click(screen.getByRole("button", { name: "1080p" }));
+    expect(screen.queryByText("series-s01e01-480.mp4")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Play Sample.S01E02.mkv via Real-Debrid" }));
+    await screen.findByText("Player page");
+    expect(cloud).toHaveBeenCalledWith(expect.objectContaining({ addon: "addon", video: "tt1234567:1:2", key: "chosen", cached: true }),
+      expect.stringMatching(/\/1\/2$/), expect.stringContaining("Stopover"), undefined, expect.any(AbortSignal));
+    expect(local).not.toHaveBeenCalled();
+    expect(availability).not.toHaveBeenCalled();
+  });
+
+  it("discards late results after an episode switch and keeps the catalogue when a lookup fails", async () => {
+    catalogue();
+    vi.spyOn(backend, "stremioList").mockResolvedValue([torrentio]);
+    let finish!: (sources: typeof hit[]) => void;
+    const slow = new Promise<typeof hit[]>((resolve) => { finish = resolve; });
+    const streams = vi.spyOn(backend, "stremioStreams").mockReturnValueOnce(slow).mockRejectedValue(new Error("addon_limit"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await waitFor(() => expect(streams).toHaveBeenCalledWith("addon", "tt1234567:1:1"));
+    await user.click(await screen.findByRole("button", { name: /Stopover/ }));
+    await screen.findByText(/rate limiting requests/);
+    await act(async () => finish([hit]));
+    expect(screen.queryByText(hit.filename)).toBeNull();
+    expect(await screen.findByText("series-s01e01-480.mp4")).toBeInTheDocument();
+  });
+
+  it("clears a private manifest link and removes an installed add-on by id", async () => {
+    catalogue();
+    const custom = { ...torrentio, name: "Sample add-on", host: "provider.example", torrentio: false };
+    const install = vi.spyOn(backend, "stremioInstall").mockResolvedValue([custom]);
+    const remove = vi.spyOn(backend, "stremioRemove").mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Stremio add-ons" }));
+    const field = screen.getByLabelText("Stremio manifest link");
+    const url = "stremio://provider.example/secret/manifest.json";
+    await user.type(field, url);
+    await user.click(screen.getByRole("button", { name: "Install add-on" }));
+    expect(install).toHaveBeenCalledWith(url);
+    expect(field).toHaveValue("");
+    expect(JSON.stringify(localStorage)).not.toContain("secret");
+    await user.click(await screen.findByRole("button", { name: "Remove Sample add-on" }));
+    expect(remove).toHaveBeenCalledWith("addon");
+    expect(screen.queryByText("Sample add-on")).toBeNull();
+  });
+});

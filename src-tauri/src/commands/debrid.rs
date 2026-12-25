@@ -21,7 +21,7 @@ fn invalid(code: &str) -> CommandError {
 fn reference(state: &AppState) -> String {
     format!("real-debrid-{}", state.db.user_id())
 }
-async fn stored(state: &AppState) -> CommandResult<Option<String>> {
+pub(super) async fn stored(state: &AppState) -> CommandResult<Option<String>> {
     let name = reference(state);
     tokio::task::spawn_blocking(move || KeyringStore.get(&name))
         .await
@@ -137,7 +137,11 @@ pub async fn debrid_connect(state: State<'_, AppState>, token: String) -> Comman
 }
 
 #[tauri::command]
-pub async fn debrid_disconnect(state: State<'_, AppState>) -> CommandResult<()> {
+pub async fn debrid_disconnect(
+    state: State<'_, AppState>,
+    service: State<'_, super::stremio::Stremio>,
+) -> CommandResult<()> {
+    service.remove(&state, None).await?;
     let name = reference(&state);
     let plus = plus_reference(&state);
     tokio::task::spawn_blocking(move || {
@@ -184,12 +188,21 @@ pub struct Prepared {
 // Match against the entire pack before checking which files were selected.
 // Otherwise a single previously selected episode can look like a standalone film.
 fn picked(info: &Info, request: &TorrentRequest) -> Option<(usize, String, u64)> {
+    // RD file IDs are one-based, whereas Stremio fileIdx starts at zero.
+    let indexed = kinora_torrent::selected_index(&request.source).is_some();
     let files = info
         .files
         .iter()
-        .map(|f| (f.id, f.path.clone(), f.bytes))
+        .filter_map(|f| {
+            Some((
+                if indexed { f.id.checked_sub(1)? } else { f.id },
+                f.path.clone(),
+                f.bytes,
+            ))
+        })
         .collect::<Vec<_>>();
-    kinora_torrent::pick_file(&files, request)
+    let (id, name, size) = kinora_torrent::pick_file(&files, request)?;
+    Some((id + usize::from(indexed), name, size))
 }
 
 async fn existing(api: &Debrid, request: &TorrentRequest) -> Option<Prepared> {

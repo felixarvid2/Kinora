@@ -129,7 +129,7 @@ pub async fn play_stream(
     let replay = replay.filter(|r| match r {
         kinora_db::StreamReplay::Torrent { .. } => source.starts_with("http://127.0.0.1:"),
         kinora_db::StreamReplay::Direct { url } => source == *url,
-        kinora_db::StreamReplay::Debrid { .. } => false,
+        kinora_db::StreamReplay::Debrid { .. } | kinora_db::StreamReplay::Stremio { .. } => false,
     });
     play_catalogue(
         &app,

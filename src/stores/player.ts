@@ -254,11 +254,11 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   const result = await openCatalogueStream(selection, signal, previous);
   if (!result) return;
   await usePlayer.getState().refresh();
-  const { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid } = selection;
+  const { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId } = selection;
   if (current(usePlayer.getState().queue) === location) {
     usePlayer.setState({
       episode: parseStreamLocation(location)?.episode
-        ? { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, torrent: selection.torrent }
+        ? { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId, torrent: selection.torrent }
         : null,
       upcoming: null,
     });

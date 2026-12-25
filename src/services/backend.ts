@@ -67,6 +67,7 @@ import type {
   StreamTorrentRequest,
   StreamTorrentStream,
   StreamReplay,
+  StremioAddon, StremioSource, StremioReplay,
   StreamSegments,
 } from "@/types/api";
 import { isAndroid } from "@/lib/device";
@@ -275,6 +276,23 @@ export const backend = {
   bundledPlugin: () => call<BundledPlugin>("bundled_plugin"),
   installBundledPlugin: () => call<PluginView>("install_bundled_plugin"),
   debridTokenPage: () => call<void>("debrid_token_page"),
+  stremioList: () => call<StremioAddon[]>("stremio_list"),
+  stremioInstall: (manifest: string | null) =>
+    call<StremioAddon[]>("stremio_install", { manifest, torrentio: manifest === null }),
+  stremioRemove: (id: string) => call<StremioAddon[]>("stremio_remove", { id }),
+  stremioStreams: (id: string, video: string) => call<StremioSource[]>("stremio_streams", { id, video }),
+  stremioPlay: async (replay: StremioReplay, location: string, title: string, previous: string | undefined, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const requestId = ++debridRequest;
+    const cancel = () => { if (inTauri()) void emit(`stremio-cancel-${requestId}`).catch(() => {}); };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      return await call<OpenResult>("stremio_play", { request: { requestId, replay, location, title, previous } });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  },
+
   debridConnected: () => call<boolean>("debrid_connected"),
   debridProvider: () => call<DebridProvider>("debrid_provider"),
   debridConfigure: (enabled: boolean, dmmKey?: string) => call<void>("debrid_configure", { enabled, dmmKey }),

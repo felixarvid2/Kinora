@@ -7,6 +7,8 @@ import { formatBytes } from "@/lib/items";
 import { backend, inTauri } from "@/services/backend";
 import { debridError, debridStatus, playCloudFile } from "@/services/debrid";
 import { usePlayer } from "@/stores/player";
+import { StremioAddons } from "./StremioAddons";
+import type { StremioAddon } from "@/types/api";
 import { RDPlusSettings } from "./RDPlus";
 import type { DebridProvider, DebridTorrent } from "@/types/api";
 import { Dialog } from "./Dialog";
@@ -14,9 +16,11 @@ import { Button, IconButton, TextInput } from "./ui";
 
 export type DebridConnection = { provider: DebridProvider } | null;
 
-export function RealDebrid({ onConnection }: { onConnection: (connection: DebridConnection) => void }) {
+export function RealDebrid({ onConnection, onAddons }: { onAddons?: (addons: StremioAddon[]) => void; onConnection: (connection: DebridConnection) => void }) {
   const route = useLocation();
   const [open, setOpen] = useState(route.state?.debrid === true);
+  const [addonsOpen, setAddonsOpen] = useState(false);
+  const fromAddons = useRef(false);
   const [connection, setConnection] = useState<DebridConnection>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -50,6 +54,11 @@ export function RealDebrid({ onConnection }: { onConnection: (connection: Debrid
       if (form) await backend.debridConnect(key);
       else await backend.debridDisconnect();
       setConnection(form ? { provider: "off" } : null);
+      if (form && fromAddons.current) {
+        fromAddons.current = false;
+        setOpen(false);
+        setAddonsOpen(true);
+      }
     } catch (e) {
       setError(debridError(e));
     } finally { setBusy(false); }
@@ -58,7 +67,9 @@ export function RealDebrid({ onConnection }: { onConnection: (connection: Debrid
   return (
     <>
       <Button icon={Cloud} className={connection ? "text-accent!" : ""} onClick={() => setOpen(true)}>Real-Debrid</Button>
-      <Dialog open={open} title="Real-Debrid" onClose={() => setOpen(false)}>
+      {onAddons && <StremioAddons open={addonsOpen} setOpen={setAddonsOpen} connected={!!connection} onChange={onAddons}
+        connect={() => { fromAddons.current = true; setOpen(true); }} />}
+      <Dialog open={open} title="Real-Debrid" onClose={() => { fromAddons.current = false; setOpen(false); }}>
         {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
         {connection === undefined ? <p>{t("Loading…")}</p> : connection ? (
           <div className="space-y-4">

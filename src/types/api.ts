@@ -772,7 +772,31 @@ export interface StreamTorrentRequest {
   episode?: number;
 }
 
+export interface StremioAddon {
+  id: string;
+  name: string;
+  host: string;
+  types: string[];
+  torrentio: boolean;
+}
+
+export interface StremioSource {
+  key: string;
+  name: string;
+  title: string;
+  filename: string;
+  size: number | null;
+  hash: string | null;
+  fileIdx: number | null;
+  cached: boolean;
+}
+
+export type StremioReplay = {
+  kind: "stremio"; addon: string; video: string; key: string; filename: string; cached: boolean;
+};
+
 export type StreamReplay =
+  | StremioReplay
   | { kind: "torrent"; hash: string; filename: string }
   | { kind: "direct"; url: string }
   | { kind: "debrid"; id: string; fileId: number; filename: string };

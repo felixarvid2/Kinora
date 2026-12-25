@@ -2,6 +2,7 @@ import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { toast } from "@/stores/toasts";
 import type { SavedStream, StreamReplay } from "@/types/api";
+import { addonError } from "./stremio";
 import { debridError } from "./debrid";
 import { backend } from "./backend";
 import type { AddonMeta, AddonStream } from "./openStreams";
@@ -38,6 +39,8 @@ export function sameSource(saved: SavedStream, stream: AddonStream) {
 }
 
 export interface Selection {
+  stremio?: import("@/types/api").StremioReplay;
+  addonId?: string;
   kind: AddonStream["kind"];
   quality: string;
   container?: string;
@@ -65,7 +68,7 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   let size: number | undefined;
   let prepared = selection.debridFile;
   let replay: StreamReplay | undefined;
-  if (selection.viaDebrid && !prepared) {
+  if (!selection.stremio && selection.viaDebrid && !prepared) {
     try {
       const file = await backend.debridPrepare({ source, filename, ...key.episode });
       prepared = file;
@@ -86,7 +89,10 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
     replay = { kind: "direct", url: source };
   }
   if (signal.aborted) return;
-  const result = prepared
+  const result = selection.stremio
+    ? await backend.stremioPlay(selection.stremio, location, title, previous, signal)
+        .catch((e) => { throw new Error(addonError(e)); })
+    : prepared
     ? await backend.debridPlay(prepared.id, prepared.fileId, location, title, previous, signal, filename)
         .catch((e) => { throw new Error(debridError(e)); })
     : await backend.playStream(location, source, title, previous, replay);
@@ -115,10 +121,11 @@ export async function replaySelection(location: string, replay: StreamReplay | n
   const name = card?.title || title || filename || location;
   return {
     location, title: name, filename: filename || name, year: null, quality: "",
-    kind: replay.kind === "direct" ? "direct" : "torrent",
+    kind: replay.kind === "direct" || replay.kind === "stremio" ? "direct" : "torrent",
+    ...(replay.kind === "stremio" ? { stremio: replay, addonId: replay.addon } : {}),
     torrent: replay.kind === "torrent", viaDebrid: replay.kind === "debrid",
     debridFile: replay.kind === "debrid" ? { id: replay.id, fileId: replay.fileId } : undefined,
-    source: replay.kind === "direct" ? replay.url : replay.kind === "torrent" ? replay.hash : "",
+    source: replay.kind === "direct" ? replay.url : replay.kind === "torrent" ? replay.hash : replay.kind === "stremio" ? "stremio:" + replay.key : "",
     images: card?.images ?? [],
   };
 }
