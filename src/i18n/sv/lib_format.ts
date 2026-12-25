@@ -1,4 +1,5 @@
 export default {
+  "Default track": "Standardspår",
   Forced: "Tvingad",
   External: "Extern",
   Unknown: "Okänt",

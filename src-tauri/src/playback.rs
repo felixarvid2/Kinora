@@ -31,12 +31,19 @@ pub const QUEUE_EVENT: &str = "player://queue";
 /// How often the resume point is written while playing.
 const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 
+enum OpenMode {
+    Normal,
+    Seek(f64),
+    Stream(String),
+}
+
 /// What is being played, for history and resume points.
 #[derive(Debug, Clone)]
 struct Session {
     location: String,
     history_id: Option<i64>,
     last_saved: Instant,
+    paused: bool,
 }
 
 #[derive(Default)]
@@ -188,6 +195,21 @@ impl PlaybackService {
         result
     }
 
+    pub async fn play_stream(
+        &self,
+        app: &AppHandle,
+        entry: QueueEntry,
+        source: String,
+    ) -> CommandResult<OpenResult> {
+        let title = entry.given_title();
+        let location = entry.location.clone();
+        self.edit_queue(app, |q| {
+            q.replace(vec![entry], 0);
+        });
+        self.open_inner(app, location, title, true, true, OpenMode::Stream(source))
+            .await
+    }
+
     /// Replace the queue and play from `start`.
     pub async fn play_queue(
         &self,
@@ -200,7 +222,7 @@ impl PlaybackService {
             .edit_queue(app, |q| q.replace(entries, start).cloned())
             .ok_or_else(|| CommandError::Invalid("nothing to play".into()))?;
         let title = entry.given_title();
-        self.open_inner(app, entry.location, title, resume, true, None)
+        self.open_inner(app, entry.location, title, resume, true, OpenMode::Normal)
             .await
     }
 
@@ -218,7 +240,7 @@ impl PlaybackService {
             Some(e) => {
                 let title = e.given_title();
                 Ok(Some(
-                    self.open_inner(app, e.location, title, true, true, None)
+                    self.open_inner(app, e.location, title, true, true, OpenMode::Normal)
                         .await?,
                 ))
             }
@@ -234,7 +256,7 @@ impl PlaybackService {
         location: String,
         resume: bool,
     ) -> CommandResult<OpenResult> {
-        self.open_inner(app, location, None, resume, false, None)
+        self.open_inner(app, location, None, resume, false, OpenMode::Normal)
             .await
     }
 
@@ -272,7 +294,7 @@ impl PlaybackService {
                     loaded: false,
                 });
                 let result = self
-                    .open_inner(app, location, title, false, true, Some(target))
+                    .open_inner(app, location, title, false, true, OpenMode::Seek(target))
                     .await;
                 if result.is_err() {
                     self.lock().restarting = None;
@@ -283,7 +305,7 @@ impl PlaybackService {
         }
     }
 
-    /// Open `location`. `start_at` overrides the resume point and keeps the
+    /// Open `location`. `OpenMode::Seek` overrides the resume point and keeps the
     /// current file's track choices (a stream restarted at a seek target).
     async fn open_inner(
         &self,
@@ -292,7 +314,7 @@ impl PlaybackService {
         title: Option<String>,
         resume: bool,
         from_queue: bool,
-        start_at: Option<f64>,
+        mode: OpenMode,
     ) -> CommandResult<OpenResult> {
         let state = app.state::<AppState>();
         let settings = state.settings.read().await.clone();
@@ -306,6 +328,7 @@ impl PlaybackService {
         #[cfg(target_os = "android")]
         let stream_url = stream_url.or(document);
 
+        let catalog_stream = location.starts_with("kinora-stream://");
         let saved = state.db.get_position(&location).await?;
         let mut options = LoadOptions::default();
         if let Some(p) = saved.as_ref().filter(|_| resume) {
@@ -318,15 +341,30 @@ impl PlaybackService {
             let resumable = percent.is_none_or(|pc| {
                 pc >= pb.resume_threshold_percent && pc < pb.watched_threshold_percent
             });
-            if resumable && position > 0.0 {
+            if (catalog_stream || resumable) && position > 0.0 {
                 options.start = Some(position);
             }
-            options.audio_track = p.audio_track.map(Some);
-            options.subtitle_track = p.subtitle_track.map(|t| if t < 0 { None } else { Some(t) });
+            // Track IDs are local to the selected encode.
+            if !catalog_stream {
+                options.audio_track = p.audio_track.map(Some);
+                options.subtitle_track =
+                    p.subtitle_track.map(|t| if t < 0 { None } else { Some(t) });
+            } else if p.subtitle_track == Some(-1) {
+                options.subtitle_track = Some(None);
+            }
             options.subtitle_delay = p.subtitle_delay_ms as f64 / 1000.0;
             options.audio_delay = p.audio_delay_ms as f64 / 1000.0;
         }
-        if let Some(at) = start_at {
+        // A stalled stream can be replaced while still open. Its live
+        // position is more precise than the last ten-second checkpoint.
+        if matches!(mode, OpenMode::Stream(_))
+            && let Some(s) = self.snapshot()
+            && s.location.as_ref() == Some(&location)
+            && s.position > 0.0
+        {
+            options.start = Some(s.position);
+        }
+        if let OpenMode::Seek(at) = mode {
             options.start = Some(at);
             if let Some(s) = self.snapshot() {
                 options.paused = s.paused;
@@ -344,7 +382,19 @@ impl PlaybackService {
             .into_iter()
             .filter(|p| std::path::Path::new(p).is_file())
             .collect();
-        options.stream_url = stream_url;
+        options.stream_url = match mode {
+            OpenMode::Stream(url) => Some(url),
+            // Repeat within the current session can reuse the resolved URL.
+            _ if catalog_stream => Some(
+                self.lock()
+                    .source
+                    .as_ref()
+                    .filter(|(key, _)| key == &location)
+                    .map(|(_, url)| url.clone())
+                    .ok_or_else(|| CommandError::Playback("choose a stream source".into()))?,
+            ),
+            _ => stream_url,
+        };
         let given_title = title.clone();
         options.title = title;
         let start = options.start.unwrap_or(0.0);
@@ -472,9 +522,19 @@ fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapsho
     let due = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         match guard.session.as_mut() {
-            Some(s) if !snapshot.paused && s.last_saved.elapsed() >= SAVE_INTERVAL => {
-                s.last_saved = Instant::now();
-                true
+            Some(s)
+                if snapshot.location.as_ref() == Some(&s.location) && snapshot.position > 0.0 =>
+            {
+                let due = if snapshot.paused {
+                    !s.paused && s.location.starts_with("kinora-stream://")
+                } else {
+                    s.last_saved.elapsed() >= SAVE_INTERVAL
+                };
+                s.paused = snapshot.paused;
+                if due {
+                    s.last_saved = Instant::now();
+                }
+                due
             }
             _ => false,
         }
@@ -537,6 +597,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     location,
                     history_id,
                     last_saved: Instant::now(),
+                    paused: false,
                 });
             });
         }
@@ -615,7 +676,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                                 entry.given_title(),
                                 true,
                                 true,
-                                None,
+                                OpenMode::Normal,
                             )
                             .await
                     {
@@ -651,13 +712,16 @@ async fn finish(
         .await
         .playback
         .watched_threshold_percent;
+    let stream_error = reason == EndReason::Error && location.starts_with("kinora-stream://");
     let completed = reason == EndReason::Eof
-        || duration.is_some_and(|d| d > 0.0 && position * 100.0 / d >= watched_pct);
+        || (!stream_error
+            && duration.is_some_and(|d| d > 0.0 && position * 100.0 / d >= watched_pct));
     let db: &Database = &state.db;
     let snapshot_title = snapshot.as_ref().and_then(|s| s.media_title.clone());
     let result = if completed {
         db.clear_position(location).await
-    } else if reason != EndReason::Error && position > 0.0 {
+    } else if position > 0.0 && (reason != EndReason::Error || (session.is_some() && stream_error))
+    {
         let mut snap = snapshot.unwrap_or_default();
         snap.position = position;
         snap.duration = duration;

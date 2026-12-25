@@ -79,6 +79,39 @@ impl Database {
         .await?)
     }
 
+    /// Upgrade an older stream URL after the viewer identifies the title.
+    /// Track numbers belong to the old file. An existing catalogue bookmark wins.
+    pub async fn adopt_stream_position(&self, old: &str, location: &str) -> DbResult<()> {
+        let mut tx = self.write_tx().await?;
+        sqlx::query(
+            "UPDATE OR IGNORE playback_positions SET location = ?, audio_track = NULL, subtitle_track = NULL
+             WHERE user_id = ? AND location = ? AND file_id IS NULL",
+        )
+        .bind(location)
+        .bind(self.user_id)
+        .bind(old)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE watch_history SET location = ? WHERE user_id = ? AND location = ? AND file_id IS NULL",
+        )
+        .bind(location)
+        .bind(self.user_id)
+        .bind(old)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO downloaded_subtitles (location, path, added_at)
+            SELECT ?, path, added_at FROM downloaded_subtitles WHERE location = ?",
+        )
+        .bind(location)
+        .bind(old)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Forget the resume point (after the file was watched to the end).
     pub async fn clear_position(&self, location: &str) -> DbResult<()> {
         sqlx::query("DELETE FROM playback_positions WHERE user_id = ? AND location = ?")
@@ -197,6 +230,45 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stream_bookmark_survives_a_source_change() {
+        let db = Database::open_in_memory().await.unwrap();
+        let old = "http://127.0.0.1:1234/t/token/1/0/movie.mkv";
+        let key = "kinora-stream://v1/provider/series/title/2/1";
+        db.save_position(&PositionUpdate {
+            location: old,
+            position_ms: 1_740_000,
+            subtitle_track: Some(4),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        db.start_history(old, Some("Show")).await.unwrap();
+        db.remember_subtitle(old, "movie.sv.srt").await.unwrap();
+        db.adopt_stream_position(old, key).await.unwrap();
+        let saved = db.get_position(key).await.unwrap().unwrap();
+        assert_eq!(saved.position_ms, 1_740_000);
+        assert!(saved.subtitle_track.is_none());
+        assert!(db.get_position(old).await.unwrap().is_none());
+        assert_eq!(db.recent_history(1).await.unwrap()[0].location, key);
+        assert_eq!(
+            db.downloaded_subtitles(key).await.unwrap(),
+            ["movie.sv.srt"]
+        );
+        db.save_position(&PositionUpdate {
+            location: old,
+            position_ms: 10_000,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        db.adopt_stream_position(old, key).await.unwrap();
+        assert_eq!(
+            db.get_position(key).await.unwrap().unwrap().position_ms,
+            1_740_000
+        );
+    }
 
     #[tokio::test]
     async fn positions_upsert_and_clear() {

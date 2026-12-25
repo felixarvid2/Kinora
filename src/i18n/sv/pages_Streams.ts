@@ -1,4 +1,10 @@
 export default {
+  "Choose the matching title for {title} to resume at {time}.": "Välj rätt titel för {title} för att fortsätta från {time}.",
+  "Reconnect the original add-on to resume this stream.": "Anslut det ursprungliga tillägget igen för att fortsätta titta.",
+  "Choose a source to resume at {time}": "Välj en källa för att fortsätta från {time}",
+  "Choose another source": "Välj en annan källa",
+  "Your saved position follows you when you change sources.": "Du fortsätter där du slutade när du byter källa.",
+  "{episode} is unavailable. Your position is saved.": "{episode} är inte tillgängligt. Din tittposition är sparad.",
   "Public Domain Mark": "Public Domain Mark",
   CC0: "CC0",
   "Open licence": "Öppen licens",

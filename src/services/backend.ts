@@ -169,6 +169,8 @@ export const backend = {
   setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
   /** Play addresses in order; `titles` (same order) are shown instead of the file names. */
+  playStream: (location: string, source: string, title: string, previous?: string) =>
+    call<OpenResult>("play_stream", { location, source, title, previous }),
   playLocations: (locations: string[], start = 0, titles?: string[]) => call<OpenResult>("play_locations", { locations, start, titles }),
   queueState: () => call<QueueView>("queue_state"),
   queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),
@@ -279,7 +281,8 @@ export const backend = {
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
-  resumeThumbnail: (location: string) => call<string | null>("resume_thumbnail", { location }),
+  resumeThumbnail: (location: string, cachedFilename?: string) => call<string | null>("resume_thumbnail", { location, cachedFilename }),
+  playbackPosition: (location: string) => call<PlaybackPosition | null>("playback_position", { location }),
   continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
   playableExtensions: () => call<string[]>("playable_extensions"),
   storageAccess: () => call<boolean>("storage_access"),

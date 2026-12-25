@@ -183,6 +183,14 @@ pub async fn continue_watching(
         .await?)
 }
 
+#[tauri::command]
+pub async fn playback_position(
+    state: State<'_, AppState>,
+    location: String,
+) -> CommandResult<Option<PlaybackPosition>> {
+    Ok(state.db.get_position(&location).await?)
+}
+
 /// Only read files belonging to saved resume points. Never open a network
 /// stream or start a torrent just because the user visited Home.
 #[tauri::command]
@@ -190,6 +198,7 @@ pub async fn resume_thumbnail(
     state: State<'_, AppState>,
     torrents: State<'_, kinora_torrent::TorrentService>,
     location: String,
+    cached_filename: Option<String>,
 ) -> CommandResult<Option<String>> {
     if !state.settings.read().await.library.generate_thumbnails {
         return Ok(None);
@@ -202,6 +211,14 @@ pub async fn resume_thumbnail(
     }
     let video = if std::path::Path::new(&location).is_absolute() {
         std::path::PathBuf::from(location)
+    } else if location.starts_with("kinora-stream://") {
+        let Some(name) = cached_filename else {
+            return Ok(None);
+        };
+        let Some(video) = torrents.cached_video_named(name.into()).await else {
+            return Ok(None);
+        };
+        video
     } else if let Some(video) = torrents.cached_video(&location).await {
         video
     } else {

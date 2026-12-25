@@ -296,6 +296,9 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       }
       const saved = db.positions.find((p) => p.location === location);
       db.snapshot = openMock(location);
+      if (location.startsWith("kinora-stream://") && queue.current != null) {
+        db.snapshot.mediaTitle = queue.entries[queue.current]?.title ?? db.snapshot.mediaTitle;
+      }
       const start = args.resume !== false && saved ? saved.positionMs / 1000 : 0;
       db.snapshot.position = start;
       db.history.unshift({ id: db.nextId++, location, title: db.snapshot.mediaTitle, fileId: null, itemId: null, startedAt: now(), endedAt: null, positionMs: null, durationMs: db.snapshot.duration ? db.snapshot.duration * 1000 : null, completed: false });
@@ -352,6 +355,11 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       queue = { entries, current: start, repeat: "off", hasNext: start + 1 < entries.length, hasPrevious: start > 0 };
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
+    }
+    case "play_stream": {
+      const old = db.positions.find((p) => p.location === args.previous && p.fileId == null);
+      if (old && !db.positions.some((p) => p.location === args.location)) old.location = String(args.location);
+      return mockCall<T>("play_locations", { locations: [args.location], titles: [args.title], start: 0 });
     }
     case "play_locations": {
       const locations = (args.locations as string[]).filter(Boolean);
@@ -474,6 +482,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(db.history.slice(0, Number(args.limit ?? 50)));
     case "resume_thumbnail":
       return r(null);
+    case "playback_position":
+      return r(db.positions.find((p) => p.location === args.location) ?? null);
     case "continue_watching":
       return r(db.positions.slice(0, Number(args.limit ?? 20)));
     case "set_video_area":

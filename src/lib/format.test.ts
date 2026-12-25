@@ -57,6 +57,15 @@ describe("displayName", () => {
 });
 
 describe("trackLabel", () => {
+  it("distinguishes subtitle tracks, even when only the codec is tagged", () => {
+    const track = { kind: "subtitle", id: 3, title: null, language: "und", codec: "subrip", channels: null, external: false, forced: false };
+    expect(trackLabel(track)).toBe("Unknown language · #3 · SUBRIP");
+    expect(trackLabel({ ...track, language: "pt-BR" })).toContain("Portuguese");
+    expect(trackLabel({ ...track, title: "English" })).toBe("English · #3 · SUBRIP");
+    setLanguage("sv");
+    expect(trackLabel({ ...track, title: "SDH", language: "swe", default: true })).toBe("svenska · #3 · SDH · SUBRIP · Standardspår");
+  });
+
   it("combines language, title and technical details", () => {
     expect(
       trackLabel({ title: "Commentary", language: "eng", codec: "aac", channels: 2, external: false, forced: false }),

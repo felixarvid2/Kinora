@@ -1,6 +1,8 @@
 import { useNavigate } from "react-router";
 import { Clock, FolderPlus, FolderOpen, Globe, History, Sparkles } from "lucide-react";
 import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
+import { useOpenHistory } from "@/hooks/useOpenHistory";
+import { parseStreamLocation } from "@/services/streamResume";
 import { backend } from "@/services/backend";
 import { displayName, formatTime, relativeTime } from "@/lib/format";
 import { ResumeCard } from "@/components/ResumeCard";
@@ -39,9 +41,7 @@ export function HomePage() {
   const looseResume = (inProgress.data ?? []).filter((p) => p.fileId == null);
   const hasLibraryResume = !!rows?.continueWatching.length;
 
-  const open = async (loc: string, resumeIt = true) => {
-    if (await usePlayer.getState().open(loc, resumeIt)) navigate("/player");
-  };
+  const open = useOpenHistory();
 
   return (
     <>
@@ -77,7 +77,7 @@ export function HomePage() {
         {looseResume.length ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
             {looseResume.map((p) => (
-              <ResumeCard key={p.location} position={p} onPlay={() => void open(p.location)} />
+              <ResumeCard key={p.location} position={p} onPlay={() => void open(p.location, history?.find((h) => h.location === p.location)?.title, p.positionMs)} />
             ))}
           </div>
         ) : (
@@ -123,13 +123,13 @@ export function HomePage() {
               <li key={h.id}>
                 <button
                   type="button"
-                  onClick={() => void open(h.location)}
+                  onClick={() => void open(h.location, h.title)}
                   className="flex w-full items-center gap-4 px-5 py-3 text-left transition-colors hover:bg-surface-2"
                 >
                   <History size={16} className="shrink-0 text-faint" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{h.title || displayName(h.location)}</span>
-                    <span className="block truncate text-xs text-faint">{h.location}</span>
+                    <span className="block truncate text-xs text-faint">{parseStreamLocation(h.location) ? t("Streams") : h.location}</span>
                   </span>
                   <span className="shrink-0 text-xs text-muted">
                     {h.completed ? t("Finished") : h.positionMs ? t("Stopped at {time}", { time: formatTime(h.positionMs / 1000) }) : t("Played")} · {relativeTime(h.startedAt)}

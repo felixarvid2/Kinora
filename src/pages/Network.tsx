@@ -5,6 +5,7 @@ import { Button, Card, EmptyState, ErrorState, IconButton, PageHeader, Section, 
 import { Dialog } from "@/components/Dialog";
 import { backend } from "@/services/backend";
 import { usePlayer } from "@/stores/player";
+import { useOpenHistory } from "@/hooks/useOpenHistory";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { formatTime, relativeTime } from "@/lib/format";
@@ -55,6 +56,7 @@ export function NetworkPage() {
   const [serversError, setServersError] = useState<Error | null>(null);
   const [searching, setSearching] = useState(false);
   const open = usePlayer((p) => p.open);
+  const openHistory = useOpenHistory();
   const navigate = useNavigate();
 
   const findServers = useCallback((refresh: boolean) => {
@@ -231,7 +233,7 @@ export function NetworkPage() {
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
             {recent.map((r) => (
               <li key={r.id}>
-                <button type="button" onClick={() => void play(r.location)} className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-surface-2">
+                <button type="button" onClick={() => void openHistory(r.location, r.title)} className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-surface-2">
                   <Globe size={16} className="shrink-0 text-faint" />
                   <span className="min-w-0 flex-1 truncate text-sm">{r.title || r.location}</span>
                   <span className="shrink-0 text-xs text-muted">{relativeTime(r.startedAt)}</span>

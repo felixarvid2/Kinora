@@ -3,10 +3,13 @@
 // quality, and play over BitTorrent or HTTPS. Open Streams comes with Kinora
 // and runs inside it once installed here; an add-on on the network works too.
 
+import { useBack } from "@/lib/back";
+import { formatTime } from "@/lib/format";
+import { streamLocation, type StreamResume } from "@/services/streamResume";
 import { rememberArtwork } from "@/services/resumeArtwork";
 import { rememberStream } from "@/services/subtitleMatch";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router";
 import clsx from "clsx";
 import {
   ArrowLeft,
@@ -775,6 +778,10 @@ function QualityChip({ active, available, onClick, children }: { active: boolean
 }
 
 export function StreamsPage() {
+  const route = useLocation();
+  const [resume, setResume] = useState<StreamResume | null>(() => route.state?.resume ?? null);
+  const initialSearch = resume?.previous ? resume.title : "";
+  const origin = useRef<{ main: HTMLElement; top: number; button: HTMLButtonElement } | null>(null);
   const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [plugin, setPlugin] = useState<LoadedStreamPlugin | null>(null);
@@ -788,14 +795,14 @@ export function StreamsPage() {
   const [manifestError, setManifestError] = useState<Error | null>(null);
   const [connecting, setConnecting] = useState(true);
   const [manifestRun, setManifestRun] = useState(0);
-  const [kind, setKind] = useState<BrowseKind>("movie");
+  const [kind, setKind] = useState<BrowseKind>(resume?.episode ? "series" : "movie");
   const [genre, setGenre] = useState("");
   const [sort, setSort] = useState<BrowseSort>("popular");
   const [customCatalogId, setCustomCatalogId] = useState<string | null>(null);
   const [selected, setSelected] = useState<CatalogMeta | null>(null);
   const [metas, setMetas] = useState<CatalogMeta[]>([]);
-  const [query, setQuery] = useState("");
-  const [debounced, setDebounced] = useState("");
+  const [query, setQuery] = useState(initialSearch);
+  const [debounced, setDebounced] = useState(initialSearch);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<Error | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -806,6 +813,31 @@ export function StreamsPage() {
   const catalog = manifest ? (activeCustomCatalog ?? pickCatalog(manifest, kind, sort)) : null;
   const genres = catalog?.extra?.find(e => e.name === "genre")?.options ?? [];
   const activeGenre = !activeCustomCatalog && genres.includes(genre) ? genre : "";
+
+  const closeDetail = () => {
+    setSelected(null);
+    setResume(null);
+  };
+  useBack(!!selected, closeDetail);
+
+  // The detail replaces the grid inside the same scrolling <main>.
+  useLayoutEffect(() => {
+    const saved = origin.current;
+    if (!saved) return;
+    if (selected) {
+      saved.main.scrollTop = 0;
+    } else {
+      saved.main.scrollTop = saved.top;
+      saved.button.focus({ preventScroll: true });
+      origin.current = null;
+    }
+  }, [selected]);
+
+  useEffect(() => {
+    if (manifest && resume?.itemId && resume.provider === manifest.id) {
+      setSelected({ id: resume.itemId, type: resume.episode ? "series" : "movie", name: resume.title });
+    }
+  }, [manifest, resume]);
 
   // An installed stream plugin replaces the HTTP add-on automatically.
   useEffect(() => {
@@ -929,6 +961,7 @@ export function StreamsPage() {
 
   const chooseKind = (next: BrowseKind) => {
     if (next === kind) return;
+    setResume(null);
     resetBrowse();
     setKind(next);
     setSort("popular");
@@ -947,6 +980,7 @@ export function StreamsPage() {
 
   const chooseCustomCatalog = (id: string | null) => {
     if (id === customCatalogId) return;
+    setResume(null);
     resetBrowse();
     setSelected(null);
     setQuery("");
@@ -1011,16 +1045,31 @@ export function StreamsPage() {
         subtitle={t("Public-domain and openly licensed films and series from the Internet Archive, streamed over BitTorrent or HTTPS.")}
       />
 
-      {selected ? (
+      {selected && manifest && (
         <StreamDetail
           key={selected.id}
           baseUrl={baseUrl}
           item={selected}
           pluginId={plugin?.info.id ?? null}
-          onBack={() => setSelected(null)}
+          provider={manifest.id}
+          resume={resume}
+          onBack={closeDetail}
         />
-      ) : (
-        <>
+      )}
+      {/* Keep the loaded grid and custom pages mounted so Back doesn't
+          refetch them or shift the scroll position as they load. */}
+      <div hidden={!!selected}>
+          {resume && manifest && !selected && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface p-4 text-sm" role="status">
+              {resume.previous
+                ? t("Choose the matching title for {title} to resume at {time}.", {
+                  title: resume.episode ? resume.title + " · " + episodeCode(resume.episode.season, resume.episode.episode) : resume.title,
+                  time: formatTime(resume.positionMs / 1000),
+                })
+                : t("Reconnect the original add-on to resume this stream.")}
+              <Button variant="ghost" onClick={() => setResume(null)}>{t("Cancel")}</Button>
+            </div>
+          )}
           <AddonConnection
             manifest={manifest}
             error={manifestError}
@@ -1196,7 +1245,12 @@ export function StreamsPage() {
                       <li key={m.id} className="min-w-0">
                         <button
                           type="button"
-                          onClick={() => setSelected(m)}
+                          onClick={(event) => {
+                            const main = event.currentTarget.closest("main");
+                            if (main) origin.current = { main, top: main.scrollTop, button: event.currentTarget };
+                            if (!resume?.previous || m.type !== (resume.episode ? "series" : "movie")) setResume(null);
+                            setSelected(m);
+                          }}
                           aria-label={t("Open {title}", { title: m.name })}
                           className="group block w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                         >
@@ -1233,8 +1287,7 @@ export function StreamsPage() {
               )}
             </>
           )}
-        </>
-      )}
+      </div>
     </>
   );
 }
@@ -1243,11 +1296,15 @@ function StreamDetail({
   baseUrl,
   item,
   pluginId,
+  provider,
+  resume,
   onBack,
 }: {
   baseUrl: string;
   item: CatalogMeta;
   pluginId?: string | null;
+  provider: string;
+  resume: StreamResume | null;
   onBack: () => void;
 }) {
   const navigate = useNavigate();
@@ -1263,6 +1320,13 @@ function StreamDetail({
   const [starting, setStarting] = useState<string | null>(null);
   const [run, setRun] = useState(0);
 
+  const wanted = resume?.episode;
+  const sources = useRef<HTMLElement>(null);
+  const scrolled = useRef(false);
+  const opening = useRef<AbortController | null>(null);
+  // A slow torrent can finish resolving after Back or a change of episode.
+  useEffect(() => () => opening.current?.abort(), [videoId]);
+
   // Metadata and the episode list come first for a series; a film can play
   // even when its detail request fails, so that error is not fatal there.
   useEffect(() => {
@@ -1276,7 +1340,10 @@ function StreamDetail({
         const list = [...(details.videos ?? [])].sort((a, b) => Number(a.season === 0) - Number(b.season === 0) || a.season - b.season || a.episode - b.episode);
         setVideos(list);
         if (item.type === "series") {
-          setVideoId((previous) => (previous && list.some((v) => v.id === previous) ? previous : (list[0]?.id ?? null)));
+          const preferred = wanted
+            ? list.find((v) => v.season === wanted.season && v.episode === wanted.episode)
+            : list[0];
+          setVideoId((previous) => previous && list.some((v) => v.id === previous) ? previous : preferred?.id ?? null);
         }
       })
       .catch((e) => {
@@ -1291,7 +1358,7 @@ function StreamDetail({
         if (!controller.signal.aborted) setMetaLoading(false);
       });
     return () => controller.abort();
-  }, [baseUrl, item.id, item.type, run]);
+  }, [baseUrl, item.id, item.type, run, wanted]);
 
   const streamItemId = item.type === "series" ? videoId : item.id;
 
@@ -1323,6 +1390,14 @@ function StreamDetail({
   }, [baseUrl, item.type, streamItemId, run]);
 
   const selectedVideo = videos.find((v) => v.id === videoId) ?? null;
+  const resuming = resume && (!wanted || (selectedVideo?.season === wanted.season && selectedVideo.episode === wanted.episode));
+  useEffect(() => {
+    if (resuming && !metaLoading && !streamsLoading && !scrolled.current) {
+      scrolled.current = true;
+      sources.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [resuming, metaLoading, streamsLoading]);
+
   const seasons = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
   const activeSeason = selectedVideo?.season ?? seasons[0] ?? 0;
   const seasonVideos = videos.filter((v) => v.season === activeSeason);
@@ -1341,23 +1416,27 @@ function StreamDetail({
   const filteredStreams = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
 
   const play = async (stream: AddonStream) => {
+    const request = new AbortController();
+    opening.current = request;
     setStarting(stream.url);
     try {
       const baseTitle = meta?.name ?? item.name;
       const title = item.type === "series" && selectedVideo ? `${baseTitle} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : baseTitle;
-      let location = stream.url;
+      const location = streamLocation(provider, item, selectedVideo);
+      let source = stream.url;
       let filename = stream.filename;
       let size: number | undefined;
       if (pluginId && stream.kind === "torrent") {
         const opened = await backend.streamPluginTorrent(torrentRequest(stream, selectedVideo));
-        location = opened.url;
+        if (request.signal.aborted) return;
+        source = opened.url;
         filename = opened.filename;
         size = opened.size;
       }
-      const result = await backend.playLocations([location], 0, [title]);
+      const result = await backend.playStream(location, source, title, resuming ? resume?.previous : undefined);
       await rememberArtwork(location, title, [
         selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster,
-      ]);
+      ], pluginId && stream.kind === "torrent" ? filename : undefined);
       const year = (meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0];
       rememberStream({
         location, filename, size, title: baseTitle, year: year ? Number(year) : undefined,
@@ -1365,12 +1444,13 @@ function StreamDetail({
         season: selectedVideo?.season, episode: selectedVideo?.episode,
       });
       await usePlayer.getState().refresh();
+      if (request.signal.aborted) return;
       if (result.start > 1) {
         toast.info(t("Resuming at {time}", { time: `${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}` }));
       }
       navigate("/player");
     } catch (e) {
-      toast.error(errorText(e));
+      if (!request.signal.aborted) toast.error(errorText(e));
     } finally {
       setStarting(null);
     }
@@ -1444,6 +1524,12 @@ function StreamDetail({
         </EmptyState>
       )}
 
+      {wanted && !videoId && !metaLoading && !metaError && videos.length > 0 && (
+        <p role="alert" className="mb-4 text-sm text-accent">
+          {t("{episode} is unavailable. Your position is saved.", { episode: episodeCode(wanted.season, wanted.episode) })}
+        </p>
+      )}
+
       {videos.length > 0 && (
         <section aria-label={t("Episodes")} className="mb-8">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -1503,7 +1589,16 @@ function StreamDetail({
         </section>
       )}
 
-      <section aria-label={t("Sources")}>
+      <section ref={sources} aria-label={t("Sources")} className="scroll-mt-4">
+        {resuming && (
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-accent-soft p-4 text-sm font-medium text-accent" role="status">
+            <span className="w-full truncate text-fg">{title}{selectedVideo && " · " + episodeCode(selectedVideo.season, selectedVideo.episode)}</span>
+            <Clock size={16} aria-hidden />
+            {resume.positionMs > 0
+              ? t("Choose a source to resume at {time}", { time: formatTime(resume.positionMs / 1000) })
+              : t("Choose another source")}
+          </div>
+        )}
         <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-lg font-semibold tracking-tight">{t("Sources")}</h2>
           {selectedVideo && (
@@ -1562,7 +1657,8 @@ function StreamDetail({
         )}
 
         {!sourcesBusy && !streamsError && streams && streams.length === 0 && (
-          <EmptyState icon={TriangleAlert} title={t("No playable sources")}>
+          <EmptyState icon={TriangleAlert} title={t("No playable sources")}
+            action={<Button icon={RefreshCw} onClick={() => setRun((n) => n + 1)}>{t("Try again")}</Button>}>
             {item.type === "series" && selectedVideo
               ? t("The add-on found no BitTorrent or HTTPS source for this episode.")
               : t("The add-on found no BitTorrent or HTTPS source for this film.")}

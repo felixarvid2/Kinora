@@ -172,6 +172,12 @@ fn plays_seeks_and_reports_tracks() {
         .collect();
     assert_eq!(audio.len(), 2);
     assert_eq!(audio[1].language.as_deref(), Some("swe"));
+    let embedded = s
+        .tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Subtitle)
+        .unwrap();
+    assert_eq!(embedded.language.as_deref(), Some("eng"));
     assert_eq!(s.chapters.len(), 2);
     assert_eq!(s.chapters[1].title.as_deref(), Some("Ending"));
     assert!(s.paused);
@@ -311,6 +317,29 @@ fn resumes_from_start_position_and_restores_tracks() {
     });
     let s = wait_state(&rx, "start at 0", |s| s.duration.is_some());
     assert!(s.position < 0.2, "position {}", s.position);
+}
+
+#[test]
+fn a_replacement_stream_seeks_under_the_same_episode_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    let key = "kinora-stream://v1/test/series/show/2/1";
+    p.load(
+        key,
+        LoadOptions {
+            paused: true,
+            start: Some(3.0),
+            stream_url: Some(clip.display().to_string()),
+            title: Some("Show · S02E01".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let s = wait_state(&rx, "resumed stream", |s| {
+        s.paused && (s.position - 3.0).abs() < 0.2 && !s.tracks.is_empty()
+    });
+    assert_eq!(s.location.as_deref(), Some(key));
 }
 
 #[test]

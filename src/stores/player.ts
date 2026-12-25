@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
+import { parseStreamLocation } from "@/services/streamResume";
 import { toast } from "./toasts";
 import { t, tn } from "@/i18n";
 
@@ -50,9 +51,11 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     await get().refresh();
     const offs = await Promise.all([
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => set({ snapshot, error: null })),
-      on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) =>
-        toast.error(t("Could not play {name}: {message}", { name: e.location.split(/[\\/]/).pop() ?? e.location, message: e.message })),
-      ),
+      on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
+        const title = parseStreamLocation(e.location) && get().queue?.entries.find((entry) => entry.location === e.location)?.title;
+        const name = title ?? e.location.split(/[\\/]/).pop() ?? e.location;
+        toast.error(t("Could not play {name}: {message}", { name, message: e.message }));
+      }),
       on(PLAYER_ENDED_EVENT, () => undefined),
       on<QueueView>(QUEUE_EVENT, (queue) => set({ queue })),
     ]);

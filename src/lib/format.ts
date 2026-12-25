@@ -1,4 +1,4 @@
-import { msg, t, tn } from "@/i18n";
+import { locale, msg, t, tn } from "@/i18n";
 
 /** `3725.4` → `1:02:05`; `65` → `1:05`. Negative and invalid input give `0:00`. */
 export function formatTime(seconds: number | null | undefined): string {
@@ -26,6 +26,9 @@ export function displayName(location: string): string {
 
 /** Track label such as `English · Surround 5.1 · EAC3 5.1`. */
 export function trackLabel(track: {
+  kind?: string;
+  id?: number;
+  default?: boolean;
   title: string | null;
   language: string | null;
   codec: string | null;
@@ -34,10 +37,19 @@ export function trackLabel(track: {
   forced: boolean;
 }): string {
   const parts: string[] = [];
-  if (track.language) parts.push(languageName(track.language));
-  if (track.title && track.title !== track.language) parts.push(track.title);
+  const subtitle = track.kind === "subtitle";
+  const title = track.title?.trim();
+  const tag = track.language?.trim();
+  const language = tag && !/^(?:und|unknown|unk)$/i.test(tag) ? languageName(tag) : null;
+  const titleLanguage = subtitle && !language && title ? languageFromTitle(title) : null;
+  const label = language ?? titleLanguage;
+  if (label) parts.push(label);
+  else if (subtitle) parts.push(t("Unknown language"));
+  if (subtitle && track.id != null) parts.push("#" + track.id);
+  if (title && ![tag, language, titleLanguage, track.codec].some((value) => value?.toLowerCase() === title.toLowerCase())) parts.push(title);
   const tech = [track.codec?.toUpperCase(), channelLabel(track.channels)].filter(Boolean).join(" ");
   if (tech) parts.push(tech);
+  if (subtitle && track.default) parts.push(t("Default track"));
   if (track.forced) parts.push(t("Forced"));
   if (track.external) parts.push(t("External"));
   return parts.join(" · ") || t("Unknown");
@@ -75,9 +87,23 @@ const LANGUAGES: Record<string, string> = Object.fromEntries(
   LANGUAGE_CODES.flatMap(([name, codes]) => codes.map((code) => [code, name])),
 );
 
+function languageFromTitle(title: string): string | null {
+  const token = /^[a-z]+/i.exec(title)?.[0].toLowerCase();
+  if (!token) return null;
+  const match = LANGUAGE_CODES.find(([name, codes]) =>
+    name.toLowerCase() === token || t(name).toLowerCase() === token || codes.includes(token));
+  return match ? t(match[0]) : null;
+}
+
 export function languageName(code: string): string {
   const name = LANGUAGES[code.toLowerCase()];
-  return name ? t(name) : code.toUpperCase();
+  if (name) return t(name);
+  try {
+    const names = new Intl.DisplayNames(locale(), { type: "language", fallback: "none" });
+    return names.of(code.replaceAll("_", "-")) || code.toUpperCase();
+  } catch {
+    return code.toUpperCase();
+  }
 }
 
 /** `1700000000` → a short relative description such as `3 days ago`. */
