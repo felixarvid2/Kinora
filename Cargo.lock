@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "kinora"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "jni 0.21.1",
  "kinora-cast",
@@ -3333,7 +3333,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-cast"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3355,7 +3355,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "directories",
  "serde",
@@ -3369,7 +3369,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-db"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "kinora-core",
  "serde",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-library"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "kinora-core",
  "kinora-db",
@@ -3401,7 +3401,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-media"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "hunch",
  "kinora-core",
@@ -3417,7 +3417,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-metadata"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "kinora-core",
  "kinora-db",
@@ -3435,7 +3435,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-network"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "getrandom 0.3.4",
  "httpdate",
@@ -3459,7 +3459,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-playback"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "kinora-core",
  "libmpv2",
@@ -3474,7 +3474,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-plugins"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -3491,7 +3491,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-server"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3523,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-torrent"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
