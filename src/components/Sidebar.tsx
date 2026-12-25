@@ -27,24 +27,32 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-export const MAIN: NavItem[] = [
+const MUSIC: NavItem = { to: "/music", label: msg("Music"), icon: Music };
+const STREAMS: NavItem = { to: "/streams", label: msg("Streams"), icon: Popcorn };
+
+const MAIN: NavItem[] = [
   { to: "/", label: msg("Home"), icon: House },
   { to: "/movies", label: msg("Movies"), icon: Clapperboard },
   { to: "/tv", label: msg("TV Shows"), icon: Tv },
-  { to: "/music", label: msg("Music"), icon: Music },
 ];
-export const ORGANISE: NavItem[] = [
+const ORGANISE: NavItem[] = [
   { to: "/collections", label: msg("Collections"), icon: FolderHeart },
   { to: "/playlists", label: msg("Playlists"), icon: ListMusic },
 ];
-export const SOURCES: NavItem[] = [
-  { to: "/streams", label: msg("Streams"), icon: Popcorn },
+const SOURCES: NavItem[] = [
   { to: "/network", label: msg("Network"), icon: Globe },
   { to: "/downloads", label: msg("Downloads"), icon: Download },
   { to: "/plugins", label: msg("Plugins"), icon: Puzzle },
 ];
 
-export const SETTINGS: NavItem = { to: "/settings", label: msg("Settings"), icon: Settings };
+const SETTINGS: NavItem = { to: "/settings", label: msg("Settings"), icon: Settings };
+
+export const PHONE_MAIN = [...MAIN, STREAMS];
+export const MORE_GROUPS = [
+  { title: msg("Organise"), items: ORGANISE },
+  { title: msg("Sources"), items: [MUSIC, ...SOURCES] },
+  { title: null, items: [SETTINGS] },
+];
 
 function Item({ item }: { item: NavItem }) {
   return (
@@ -132,9 +140,9 @@ export function Sidebar() {
         <span className="font-display text-xl font-semibold tracking-tight">Kinora</span>
       </div>
       <SearchBox />
-      <Group items={MAIN} />
+      <Group items={[...MAIN, MUSIC]} />
       <Group title={t("Organise")} items={ORGANISE} />
-      <Group title={t("Sources")} items={SOURCES} />
+      <Group title={t("Sources")} items={[STREAMS, ...SOURCES]} />
       <div className="mt-auto flex flex-col gap-0.5">
         {playing && <Item item={{ to: "/player", label: msg("Now Playing"), icon: CirclePlay }} />}
         <Item item={SETTINGS} />

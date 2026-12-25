@@ -138,8 +138,8 @@ The full list is under **Settings → Shortcuts**.
 
 The app is Kinora itself, not a remote control: it plays files on the phone,
 builds libraries from them, and reaches network shares and Kinora servers. The
-pages are the same as on a computer. The bar at the bottom leads to the most
-used ones, and **More** to the others.
+pages are the same as on a computer. You’ll find **Streams** in the bottom
+bar and **Music** under **More**.
 
 - **Your files:** the first time you choose a file or a folder, Kinora asks for
   access to all files. A library needs it, to find the subtitles and artwork
@@ -350,8 +350,8 @@ actions to the **Plugin actions** menu on a title's page. An action can show
 you a message or suggest a web page: Kinora shows the address first and
 opens it in your browser only if you choose **Open link**.
 
-**Open Streams** comes with Kinora: open **Streams** (on a phone or TV: **More
-→ Streams**) and choose **Install**. It runs inside the app, without a server,
+**Open Streams** comes with Kinora. Open **Streams** and choose **Install**.
+It runs inside the app, without a server,
 a computer or a terminal. It sends requests to the Internet Archive, torrent
 sites and the pages you add, and with BitTorrent others who share the same file
 can see your IP address. When a torrent holds several films, only the one you

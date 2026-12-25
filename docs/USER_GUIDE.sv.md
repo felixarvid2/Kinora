@@ -144,8 +144,8 @@ Hela listan finns under **Inställningar → Kortkommandon**.
 
 Appen är hela Kinora och ingen fjärrkontroll: den spelar filer på telefonen,
 bygger bibliotek av dem och når nätverksresurser och Kinoraservrar. Sidorna är
-desamma som på datorn. Raden längst ner leder till de vanligaste och **Mer**
-till de övriga.
+desamma som på datorn. Du hittar **Strömmar** i raden längst ner och
+**Musik** under **Mer**.
 
 - **Dina filer:** första gången du väljer en fil eller mapp ber Kinora om
   åtkomst till alla filer. Ett bibliotek behöver det för att hitta undertexter
@@ -362,8 +362,8 @@ igen nästa gång filen spelas. *Åtgärdstillägg* lägger till åtgärder i me
 föreslå en webbsida. Kinora visar adressen först och öppnar den i webbläsaren
 bara om du väljer **Öppna länk**.
 
-**Open Streams** följer med Kinora: öppna **Strömmar** (på en telefon eller tv:
-**Mer → Strömmar**) och välj **Installera**. Det körs inuti appen, utan server,
+**Open Streams** följer med Kinora. Öppna **Strömmar** och välj
+**Installera**. Det körs inuti appen, utan server,
 dator eller terminal. Det skickar förfrågningar till Internet Archive,
 torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
 delar samma fil se din IP-adress. Finns det flera filmer i en torrent laddas bara

@@ -1,21 +1,15 @@
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
-import { ORGANISE, SETTINGS, SOURCES } from "@/components/Sidebar";
+import { MORE_GROUPS } from "@/components/Sidebar";
 import { PageHeader } from "@/components/ui";
-import { msg, t } from "@/i18n";
-
-const GROUPS = [
-  { title: msg("Organise"), items: ORGANISE },
-  { title: msg("Sources"), items: SOURCES },
-  { title: null, items: [SETTINGS] },
-];
+import { t } from "@/i18n";
 
 /** The pages that have no place in a phone's bottom bar. */
 export function MorePage() {
   return (
     <>
       <PageHeader title={t("More")} />
-      {GROUPS.map((g) => (
+      {MORE_GROUPS.map((g) => (
         <section key={g.title ?? ""} className="mb-6">
           {g.title && <h2 className="mb-2 px-1 text-[11px] font-semibold tracking-[0.08em] text-faint uppercase">{t(g.title)}</h2>}
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
