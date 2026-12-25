@@ -120,7 +120,7 @@ const CASES: Case[] = [
     title: "Nothing found",
     text: "No title on this server matches. Try another word.",
   },
-  { path: "/downloads", title: "No downloads yet", text: "Open a film or episode on one of your Kinora servers (Network → Kinora servers) and choose Download to keep a copy on this computer. Copies play without the server; where you stop is sent to the server when it can be reached." },
+  { path: "/downloads", title: "No downloads yet", text: "Choose Download next to a source in Streams or on a Kinora server to watch a film or episode offline." },
   {
     path: "/streams",
     given: async () => {

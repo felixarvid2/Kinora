@@ -2,7 +2,7 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
+import type { SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
@@ -47,6 +47,7 @@ export const defaultSettings = (): AppSettings => ({
     video_surface: "window",
     default_volume: 100,
     default_speed: 1,
+    autoplay_stream_episodes: true,
     resume_threshold_percent: 2,
     watched_threshold_percent: 90,
     audio_languages: [],
@@ -100,6 +101,7 @@ const db = {
   nextId: 1,
   history: [] as HistoryEntry[],
   positions: [] as PlaybackPosition[],
+  savedStreams: [] as SavedStream[],
   snapshot: null as PlaybackSnapshot | null,
 };
 
@@ -296,6 +298,9 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       }
       const saved = db.positions.find((p) => p.location === location);
       db.snapshot = openMock(location);
+      if (location.startsWith("kinora-stream://") && queue.current != null) {
+        db.snapshot.mediaTitle = queue.entries[queue.current]?.title ?? db.snapshot.mediaTitle;
+      }
       const start = args.resume !== false && saved ? saved.positionMs / 1000 : 0;
       db.snapshot.position = start;
       db.history.unshift({ id: db.nextId++, location, title: db.snapshot.mediaTitle, fileId: null, itemId: null, startedAt: now(), endedAt: null, positionMs: null, durationMs: db.snapshot.duration ? db.snapshot.duration * 1000 : null, completed: false });
@@ -352,6 +357,23 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       queue = { entries, current: start, repeat: "off", hasNext: start + 1 < entries.length, hasPrevious: start > 0 };
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
+    }
+    case "saved_streams":
+      return r(db.savedStreams.filter((s) => !args.location || s.location === args.location));
+    case "download_stream":
+    case "save_stream": {
+      const copy = command_ === "download_stream" ? downloadCommand(command_, args) : null;
+      const stream = args.stream as SavedStream;
+      db.savedStreams = [stream, ...db.savedStreams.filter((s) => s.location !== stream.location)];
+      return r(copy);
+    }
+    case "remove_saved_stream":
+      db.savedStreams = db.savedStreams.filter((s) => s.location !== args.location);
+      return r(null);
+    case "play_stream": {
+      const old = db.positions.find((p) => p.location === args.previous && p.fileId == null);
+      if (old && !db.positions.some((p) => p.location === args.location)) old.location = String(args.location);
+      return mockCall<T>("play_locations", { locations: [args.location], titles: [args.title], start: 0 });
     }
     case "play_locations": {
       const locations = (args.locations as string[]).filter(Boolean);
@@ -474,6 +496,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(db.history.slice(0, Number(args.limit ?? 50)));
     case "resume_thumbnail":
       return r(null);
+    case "playback_position":
+      return r(db.positions.find((p) => p.location === args.location) ?? null);
     case "continue_watching":
       return r(db.positions.slice(0, Number(args.limit ?? 20)));
     case "set_video_area":
@@ -502,6 +526,7 @@ export function resetMock() {
   db.libraries = [];
   db.history = [];
   db.positions = [];
+  db.savedStreams = [];
   db.snapshot = null;
   db.nextId = 1;
   lib.reset();

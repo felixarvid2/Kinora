@@ -1,10 +1,31 @@
 use kinora_db::{
-    ItemDetail, ItemEdit, ItemQuery, ItemSort, ItemSummary, SearchQuery, SearchResults,
+    ItemDetail, ItemEdit, ItemQuery, ItemSort, ItemSummary, SavedStream, SearchQuery, SearchResults,
 };
 use tauri::{AppHandle, Emitter, State};
 
 use crate::library::LibraryService;
 use crate::{AppState, CommandResult};
+
+#[tauri::command]
+pub async fn saved_streams(
+    state: State<'_, AppState>,
+    location: Option<String>,
+) -> CommandResult<Vec<SavedStream>> {
+    Ok(state.db.saved_streams(location.as_deref()).await?)
+}
+
+#[tauri::command]
+pub async fn save_stream(state: State<'_, AppState>, stream: SavedStream) -> CommandResult<()> {
+    Ok(state.db.save_stream(&stream).await?)
+}
+
+#[tauri::command]
+pub async fn remove_saved_stream(
+    state: State<'_, AppState>,
+    location: String,
+) -> CommandResult<()> {
+    Ok(state.db.remove_saved_stream(&location).await?)
+}
 
 #[tauri::command]
 pub async fn list_items(

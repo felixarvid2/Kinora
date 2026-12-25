@@ -8,6 +8,17 @@ export type PosterSize = "small" | "medium" | "large";
 export type HwDecode = "no" | "auto-safe" | "auto";
 export type VideoSurfaceMode = "window" | "embedded";
 
+export interface SavedStream {
+  location: string;
+  title: string;
+  year: number | null;
+  poster: string | null;
+  kind: "torrent" | "direct";
+  quality: string;
+  filename: string;
+  source: string | null;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -30,6 +41,7 @@ export interface AppSettings {
     video_surface: VideoSurfaceMode;
     default_volume: number;
     default_speed: number;
+    autoplay_stream_episodes: boolean;
     resume_threshold_percent: number;
     watched_threshold_percent: number;
     audio_languages: string[];
@@ -285,8 +297,11 @@ export interface RemoteLibrary {
   folders?: string[] | null;
 }
 
-/** An offline copy of an item on a Kinora server. */
+/** An offline copy of a catalogue stream or Kinora server item. */
 export interface Download {
+  streamLocation?: string | null;
+  streamKind?: "torrent" | "direct" | null;
+  streamFilename?: string | null;
   id: number;
   serverId: number;
   itemId: number;

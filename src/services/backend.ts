@@ -40,6 +40,7 @@ import type {
   QueueCommand,
   QueueView,
   Download,
+  SavedStream,
   DeviceFolder,
   RemoteLibrary,
   RemoteListing,
@@ -150,6 +151,9 @@ export const backend = {
     call<LibraryFolder>("add_library_folder", { libraryId, path }),
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
+  savedStreams: (location?: string) => call<SavedStream[]>("saved_streams", { location }),
+  saveStream: (stream: SavedStream) => call<void>("save_stream", { stream }),
+  removeSavedStream: (location: string) => call<void>("remove_saved_stream", { location }),
   listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
   subtitleQuery: () => call<SubtitleQuery>("subtitle_query"),
   searchPluginSubtitles: (query: SubtitleQuery) => call<PluginSubtitle[]>("search_plugin_subtitles", { query }),
@@ -169,6 +173,8 @@ export const backend = {
   setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
   /** Play addresses in order; `titles` (same order) are shown instead of the file names. */
+  playStream: (location: string, source: string, title: string, previous?: string) =>
+    call<OpenResult>("play_stream", { location, source, title, previous }),
   playLocations: (locations: string[], start = 0, titles?: string[]) => call<OpenResult>("play_locations", { locations, start, titles }),
   queueState: () => call<QueueView>("queue_state"),
   queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),
@@ -266,6 +272,7 @@ export const backend = {
   /** Offline copies of server items. */
   downloads: () => call<Download[]>("downloads"),
   /** `maxHeight` asks the server for a smaller copy; `null` keeps the original file. */
+  downloadStream: (stream: SavedStream, url: string) => call<Download>("download_stream", { stream, url }),
   downloadItem: (id: number, item: number, maxHeight: number | null = null) => call<Download>("download_item", { id, item, maxHeight }),
   pauseDownload: (id: number) => call<Download>("pause_download", { id }),
   resumeDownload: (id: number) => call<Download>("resume_download", { id }),
@@ -279,7 +286,8 @@ export const backend = {
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
-  resumeThumbnail: (location: string) => call<string | null>("resume_thumbnail", { location }),
+  resumeThumbnail: (location: string, cachedFilename?: string) => call<string | null>("resume_thumbnail", { location, cachedFilename }),
+  playbackPosition: (location: string) => call<PlaybackPosition | null>("playback_position", { location }),
   continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
   playableExtensions: () => call<string[]>("playable_extensions"),
   storageAccess: () => call<boolean>("storage_access"),

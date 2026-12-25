@@ -6,7 +6,16 @@ use super::TorrentService;
 
 impl TorrentService {
     pub async fn cached_video(&self, location: &str) -> Option<PathBuf> {
-        let name = cached_name(location)?;
+        self.cached_video_named(cached_name(location)?).await
+    }
+
+    /// The relative torrent filename saved with newer catalogue cards.
+    pub async fn cached_video_named(&self, name: PathBuf) -> Option<PathBuf> {
+        if name.as_os_str().is_empty()
+            || !name.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return None;
+        }
         let cache = self.cache_dir.clone();
         tokio::task::spawn_blocking(move || resolve(&cache, &name))
             .await
@@ -33,10 +42,7 @@ fn cached_name(location: &str) -> Option<PathBuf> {
     let decoded = percent_encoding::percent_decode_str(raw)
         .decode_utf8()
         .ok()?;
-    let name = PathBuf::from(decoded.as_ref());
-    name.components()
-        .all(|c| matches!(c, Component::Normal(_)))
-        .then_some(name)
+    Some(PathBuf::from(decoded.as_ref()))
 }
 
 fn resolve(cache: &Path, name: &Path) -> Option<PathBuf> {
@@ -92,6 +98,11 @@ mod tests {
                 .await
                 .is_none()
         );
+        assert_eq!(
+            service.cached_video_named("S1/Episode 1.mkv".into()).await,
+            Some(file.canonicalize().unwrap())
+        );
+        assert!(service.cached_video_named(file).await.is_none());
         std::fs::create_dir_all(tmp.path().join("Other/S1")).unwrap();
         std::fs::write(tmp.path().join("Other/S1/Episode 1.mkv"), []).unwrap();
         assert!(service.cached_video(&location).await.is_none());

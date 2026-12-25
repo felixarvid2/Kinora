@@ -1,4 +1,8 @@
 export default {
+  "Next episode": "Nästa avsnitt",
+  "Loading the next episode…": "Laddar nästa avsnitt…",
+  "Could not load the next episode.": "Kunde inte hämta nästa avsnitt.",
+  "Could not start the next episode.": "Kunde inte starta nästa avsnitt.",
   Original: "Original",
   "Nothing is playing": "Inget spelas",
   "Open a file or a stream URL. Kinora plays anything mpv and FFmpeg understand.":

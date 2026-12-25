@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import {
   Camera,
@@ -17,14 +17,17 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { Button, Card, EmptyState, ErrorState, IconButton } from "@/components/ui";
+import { useBack } from "@/lib/back";
 import { SeekBar } from "@/components/SeekBar";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
 import { CastButton } from "@/components/CastButton";
 import { WatchScreen } from "@/components/WatchScreen";
+import { parseStreamLocation, streamResume } from "@/services/streamResume";
+import { backend } from "@/services/backend";
 import { isAndroid } from "@/lib/device";
-import { isActive, usePlayer } from "@/stores/player";
+import { cancelAutoplay, isActive, usePlayer } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
 import { openFileDialog, takeScreenshot } from "@/hooks/usePlayerShortcuts";
 import type { PlaybackSnapshot, TrackKind, VideoAdjustments } from "@/types/api";
@@ -40,12 +43,49 @@ const ASPECTS = [
   { value: "1:1", label: "1:1" },
 ];
 
+function ChangeStreamSource({ location, title }: { location: string; title: string }) {
+  const navigate = useNavigate();
+  const choose = async () => {
+    const { snapshot, send } = usePlayer.getState();
+    const active = isActive(snapshot) && snapshot.location === location;
+    if (active && !snapshot.paused) await send({ type: "pause" });
+    const positionMs = active && snapshot.position > 0
+      ? Math.round(snapshot.position * 1000)
+      : (await backend.playbackPosition(location).catch(() => null))?.positionMs ?? 0;
+    const resume = await streamResume(location, positionMs, title);
+    navigate("/streams", { state: { resume }, replace: !active });
+  };
+  return <Button variant="primary" onClick={() => void choose()}>{t("Choose another source")}</Button>;
+}
+
 export function PlayerPage() {
   const s = usePlayer((p) => p.snapshot);
   const error = usePlayer((p) => p.error);
+  const upcoming = usePlayer((p) => p.upcoming);
+  useBack(!!upcoming, cancelAutoplay);
+  useEffect(() => () => cancelAutoplay(), []);
   const navigate = useNavigate();
+  const current = usePlayer((p) => p.queue?.current != null ? p.queue.entries[p.queue.current] : undefined);
   if (error && !isActive(s)) return <ErrorState page error={error} onRetry={() => usePlayer.getState().refresh()} />;
   if (!isActive(s)) {
+    if (upcoming) {
+      return (
+        <EmptyState page icon={Film} title={upcoming.title ?? t("Next episode")}
+          action={upcoming.failed && upcoming.location
+            ? <ChangeStreamSource location={upcoming.location} title={upcoming.title ?? ""} />
+            : <Button onClick={cancelAutoplay}>{t("Cancel")}</Button>}>
+          {upcoming.failed ? t("Could not start the next episode.") : t("Loading the next episode…")}
+        </EmptyState>
+      );
+    }
+    if (current && parseStreamLocation(current.location)) {
+      return (
+        <EmptyState page icon={Film} title={current.title}
+          action={<ChangeStreamSource location={current.location} title={current.title} />}>
+          {t("Your saved position follows you when you change sources.")}
+        </EmptyState>
+      );
+    }
     return (
       <EmptyState
         page
@@ -79,6 +119,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
 
   const panels = (
     <>
+      {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}
       {s.chapters.length > 0 && <Chapters s={s} />}
       {s.hasVideo && <SyncPanel s={s} />}
       {s.hasVideo && <PicturePanel s={s} />}
@@ -125,7 +166,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             </div>
             <h1 className="truncate font-display text-3xl font-semibold tracking-tight phone:text-xl" title={title}>{title}</h1>
             {fromQueue?.subtitle && <p className="mt-1 truncate text-base text-muted">{fromQueue.subtitle}</p>}
-            <p className="mt-1 truncate text-sm text-faint" title={s.location!}>{s.location}</p>
+            {!parseStreamLocation(s.location!) && <p className="mt-1 truncate text-sm text-faint" title={s.location!}>{s.location}</p>}
             <div className="mt-4 flex flex-wrap gap-2 text-xs">
               {s.width && s.height && <Badge>{s.width}×{s.height}</Badge>}
               {video?.codec && <Badge>{video.codec.toUpperCase()}</Badge>}

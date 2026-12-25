@@ -32,6 +32,8 @@ other devices. No account, no subscription, no cloud.
 | 🖥️ **Media server** | `kinora-server` serves your library to other computers on your home network, with accounts, transcoding and offline downloads. Runs on a Raspberry Pi. |
 | 🧩 **Plugins** | Sandboxed WebAssembly plugins for metadata, subtitles and item actions, which get no file access, and network access only to the hosts you allow. Stream plugins are scripts that run inside Kinora, outside the sandbox: install only ones you trust. |
 | 🍿 **Streams** | Browse public-domain and openly licensed films and TV series from the Internet Archive with the [Open Streams plugin](https://github.com/felixarvid2/kinora-plugins/tree/main/plugins/open-streams): popular and newest catalogs, episode lists, quality choices from 4K to 480p, torrent and HTTPS sources, subtitles, custom pages, and streaming over BitTorrent or HTTPS. It comes with Kinora: press **Install** on the Streams page and it runs inside the app, on Android too; the Stremio-compatible HTTP add-on still works for other clients. |
+| ⏭️ **Next episode** | When a streamed episode finishes, Kinora looks for the same source type, the nearest resolution and similar codecs for the next episode. Turn this off in **Settings → Playback** or cancel while the next episode loads. |
+| ⬇️ **Offline viewing** | In **Streams**, choose the download arrow beside a torrent or HTTPS video to keep a local copy in **Movies** or **TV Shows**. The bookmark alone saves the source. Manage copies under **Downloads**. Playback resumes at the same point online and offline. Temporary links may need to be selected again after restarting Kinora. |
 | 📱 **Android and Android TV** | The whole app on phones, tablets and TVs: your files, shares and servers, a film screen for touch, music with the screen off, and everything with the remote control on a TV. |
 | 🇸🇪 **English and Swedish** | Choose the language under Settings → Interface. |
 
@@ -59,7 +61,7 @@ From the [latest release](https://github.com/felixarvid2/Kinora/releases):
 | Android 8+ | `…_android-arm64.apk` | Open it on the phone and allow the browser to install it. |
 | Android TV, 32-bit | `…_android-arm32.apk` | For TVs and boxes that refuse the file above: [how to install it](docs/USER_GUIDE.md#on-a-tv). |
 | Windows (64-bit) | `…_x64-setup.exe` | Run it. Everything it needs is inside. |
-| Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_0.5.0_amd64.deb` |
+| Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_0.6.0_amd64.deb` |
 | Raspberry Pi (64-bit) | `kinora-server_…_linux-arm64` | The media server: [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). |
 
 CI also builds them on every push (**Actions → the latest green `ci` run → Artifacts**; the Android

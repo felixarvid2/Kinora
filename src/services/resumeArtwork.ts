@@ -2,6 +2,7 @@ import { displayName } from "@/lib/format";
 
 interface StreamCard {
   title: string;
+  cachedFilename?: string;
   images: string[];
 }
 
@@ -33,8 +34,8 @@ function validImage(src: unknown): src is string {
   }
 }
 
-export async function rememberArtwork(location: string, title: string, sources: (string | undefined)[]) {
-  const card = { title, images: [...new Set(sources.filter(validImage))] };
+export async function rememberArtwork(location: string, title: string, sources: (string | undefined)[], cachedFilename?: string) {
+  const card = { title, cachedFilename, images: [...new Set(sources.filter(validImage))] };
   recent.delete(location);
   recent.set(location, card);
   if (recent.size > maxCards) recent.delete(recent.keys().next().value!);
@@ -54,7 +55,10 @@ export async function streamCard(location: string): Promise<StreamCard | null> {
     const key = await keyFor(location);
     const card = readCards()[key];
     if (typeof card?.title === "string" && Array.isArray(card.images)) {
-      return { title: card.title, images: card.images.filter(validImage) };
+      return {
+        title: card.title, images: card.images.filter(validImage),
+        cachedFilename: typeof card.cachedFilename === "string" ? card.cachedFilename : undefined,
+      };
     }
   } catch { /* No persistent storage. */ }
   return null;

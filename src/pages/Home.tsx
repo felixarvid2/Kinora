@@ -1,8 +1,11 @@
 import { useNavigate } from "react-router";
 import { Clock, FolderPlus, FolderOpen, Globe, History, Sparkles } from "lucide-react";
 import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
+import { useOpenHistory } from "@/hooks/useOpenHistory";
+import { parseStreamLocation } from "@/services/streamResume";
 import { backend } from "@/services/backend";
 import { displayName, formatTime, relativeTime } from "@/lib/format";
+import { SavedStreams } from "@/components/SavedStreams";
 import { ResumeCard } from "@/components/ResumeCard";
 import { MediaRow } from "@/components/Media";
 import { useScans } from "@/stores/scans";
@@ -28,20 +31,19 @@ export function HomePage() {
   // Reload whenever playback starts or stops.
   const inProgress = useLoad(() => backend.continueWatching(12), [location, revision]);
   const played = useLoad(() => backend.playbackHistory(12), [location, revision]);
+  const saved = useLoad(() => backend.savedStreams(), []);
   const home = useLoad(() => backend.homeRows(), [location, revision]);
   const rows = home.data;
   const history = played.data;
   // One message, however many of them failed; the rest of the page stays.
-  const error = home.error ?? inProgress.error ?? played.error ?? (libraries.loaded ? null : libraries.error);
-  const retry = () => Promise.all([home.reload(), inProgress.reload(), played.reload(), ...(libraries.loaded ? [] : [libraries.refresh()])]);
+  const error = saved.error ?? home.error ?? inProgress.error ?? played.error ?? (libraries.loaded ? null : libraries.error);
+  const retry = () => Promise.all([saved.reload(), home.reload(), inProgress.reload(), played.reload(), ...(libraries.loaded ? [] : [libraries.refresh()])]);
 
   // Library files show up in the library rows; this row is for loose files and streams.
   const looseResume = (inProgress.data ?? []).filter((p) => p.fileId == null);
   const hasLibraryResume = !!rows?.continueWatching.length;
 
-  const open = async (loc: string, resumeIt = true) => {
-    if (await usePlayer.getState().open(loc, resumeIt)) navigate("/player");
-  };
+  const open = useOpenHistory();
 
   return (
     <>
@@ -77,7 +79,7 @@ export function HomePage() {
         {looseResume.length ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
             {looseResume.map((p) => (
-              <ResumeCard key={p.location} position={p} onPlay={() => void open(p.location)} />
+              <ResumeCard key={p.location} position={p} onPlay={() => void open(p.location, history?.find((h) => h.location === p.location)?.title, p.positionMs)} />
             ))}
           </div>
         ) : (
@@ -88,6 +90,7 @@ export function HomePage() {
       </Section>
       )}
 
+      <SavedStreams items={saved.data ?? []} reload={saved.reload} row />
       {!!rows?.recentlyAddedMovies.length && (
         <Section title={t("Recently added movies")} action={<Button variant="ghost" onClick={() => navigate("/movies")}>{t("See all")}</Button>}>
           <MediaRow items={rows.recentlyAddedMovies} onPlay={(i) => void playItem(i)} />
@@ -104,7 +107,7 @@ export function HomePage() {
         </Section>
       )}
 
-      {libraries.loaded && !libraries.libraries.length && (
+      {libraries.loaded && !libraries.libraries.length && !saved.data?.length && (
         <Section title={t("Your library")}>
           <EmptyState
             icon={Sparkles}
@@ -123,13 +126,13 @@ export function HomePage() {
               <li key={h.id}>
                 <button
                   type="button"
-                  onClick={() => void open(h.location)}
+                  onClick={() => void open(h.location, h.title)}
                   className="flex w-full items-center gap-4 px-5 py-3 text-left transition-colors hover:bg-surface-2"
                 >
                   <History size={16} className="shrink-0 text-faint" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{h.title || displayName(h.location)}</span>
-                    <span className="block truncate text-xs text-faint">{h.location}</span>
+                    <span className="block truncate text-xs text-faint">{parseStreamLocation(h.location) ? t("Streams") : h.location}</span>
                   </span>
                   <span className="shrink-0 text-xs text-muted">
                     {h.completed ? t("Finished") : h.positionMs ? t("Stopped at {time}", { time: formatTime(h.positionMs / 1000) }) : t("Played")} · {relativeTime(h.startedAt)}

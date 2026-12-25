@@ -85,7 +85,7 @@ pub async fn load_stream_subtitle(
         .map_err(|e| crate::CommandError::Internal(e.to_string()))?;
     let lang: String = language
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         .take(12)
         .collect::<String>()
         .to_ascii_lowercase();

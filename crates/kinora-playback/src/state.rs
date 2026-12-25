@@ -167,6 +167,38 @@ struct RawTrack {
     height: Option<i64>,
 }
 
+// Downloaded subtitles keep their language in the filename, even when
+// mpv supplies neither a language nor a title for the added track.
+fn subtitle_language(path: &str) -> Option<String> {
+    let name = path.rsplit(['/', '\\']).next()?;
+    let mut parts = name.rsplit('.');
+    parts.next()?; // extension
+    let tag = parts.find(|part| {
+        !matches!(
+            part.to_ascii_lowercase().as_str(),
+            "forced" | "sdh" | "cc" | "default"
+        )
+    })?;
+    parts.next()?; // Require a stem before the tag.
+    let mut fields = tag.split(['-', '_']);
+    let code = fields.next()?;
+    if !(2..=3).contains(&code.len())
+        || !code.bytes().all(|c| c.is_ascii_alphabetic())
+        || matches!(
+            code.to_ascii_lowercase().as_str(),
+            "und" | "sub" | "srt" | "ass" | "web" | "hdr" | "vtt" | "mkv"
+        )
+    {
+        return None;
+    }
+    if !fields.all(|part| {
+        (2..=4).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_alphanumeric())
+    }) {
+        return None;
+    }
+    Some(tag.replace('_', "-"))
+}
+
 pub(crate) fn parse_tracks(json: &str) -> Vec<Track> {
     let raw: Vec<RawTrack> = serde_json::from_str(json).unwrap_or_default();
     raw.into_iter()
@@ -181,7 +213,16 @@ pub(crate) fn parse_tracks(json: &str) -> Vec<Track> {
                 id: t.id,
                 kind,
                 title: t.title,
-                language: t.lang,
+                language: t
+                    .lang
+                    .filter(|lang| !lang.trim().is_empty() && !lang.eq_ignore_ascii_case("und"))
+                    .or_else(|| {
+                        if kind == TrackKind::Subtitle && t.external {
+                            subtitle_language(t.external_filename.as_deref()?)
+                        } else {
+                            None
+                        }
+                    }),
                 codec: t.codec,
                 default: t.default,
                 forced: t.forced,
@@ -233,6 +274,22 @@ pub(crate) fn parse_audio_devices(json: &str) -> Vec<AudioDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitle_tags_survive_reload_without_overriding_embedded_metadata() {
+        let tracks = parse_tracks(
+            r#"[
+            {"id":1,"type":"sub","external":true,"external-filename":"/cache/provider-123.swe.srt"},
+            {"id":2,"type":"sub","lang":"und","external":true,"external-filename":"show.pt-BR.forced.vtt"},
+            {"id":3,"type":"sub","lang":"eng","external":true,"external-filename":"show.fr.srt"},
+            {"id":4,"type":"sub","external":true,"external-filename":"/cache.en/movie.srt"}
+        ]"#,
+        );
+        assert_eq!(tracks[0].language.as_deref(), Some("swe"));
+        assert_eq!(tracks[1].language.as_deref(), Some("pt-BR"));
+        assert_eq!(tracks[2].language.as_deref(), Some("eng"));
+        assert_eq!(tracks[3].language, None);
+    }
 
     #[test]
     fn parses_track_list() {

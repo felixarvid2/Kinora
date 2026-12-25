@@ -15,15 +15,15 @@ export function ResumeCard({ position: p, onPlay }: { position: PlaybackPosition
     const images = new Set(saved?.images);
     const archive = archiveArtwork(p.location);
     if (archive) images.add(archive);
-    return { title: saved?.title || resumeTitle(p.location), images: [...images] };
+    return { title: saved?.title || resumeTitle(p.location), images: [...images], cachedFilename: saved?.cachedFilename };
   }, [p.location]);
   const online = useSettings((s) => s.settings?.metadata.online_lookup);
   const image = online ? card.data?.images[index] : undefined;
   // Only decode a frame if all the catalogue pictures are missing or broken.
   const needFrame = !!card.data && online !== undefined && !image;
   const frame = useLoad(
-    async () => needFrame ? artUrl(await backend.resumeThumbnail(p.location)) : null,
-    [needFrame, p.location],
+    async () => needFrame ? artUrl(await backend.resumeThumbnail(p.location, card.data?.cachedFilename)) : null,
+    [needFrame, p.location, card.data?.cachedFilename],
   );
   const [frameFailed, setFrameFailed] = useState(false);
   const src = image ?? (frameFailed ? null : frame.data);

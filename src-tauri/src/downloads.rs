@@ -1,8 +1,6 @@
-//! Offline copies of items on Kinora servers. A download fetches the
-//! server's direct-play stream into `downloads/<server>/` below the data
-//! folder, writing to a `.part` file that a paused or interrupted download
-//! continues with an HTTP range. A finished copy plays like any local file;
-//! its progress is still sent to the server when it can be reached.
+//! Offline copies of catalogue streams and Kinora server items.
+//! HTTP downloads resume by byte range. Native torrents recheck the pieces
+//! in a private staging folder. Only complete files move into place.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -11,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use kinora_core::AppPaths;
 use kinora_db::{Database, Download, NewDownload, PositionUpdate};
-use kinora_network::ServerClient;
+use kinora_network::{ServerClient, Transfer};
+use kinora_torrent::{TorrentRequest, TorrentService};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
-use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 
 use crate::remote::RemoteService;
 use crate::{CommandError, CommandResult};
@@ -24,7 +23,9 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub struct DownloadService {
-    running: Arc<Mutex<HashMap<i64, AbortHandle>>>,
+    running: Arc<Mutex<HashMap<i64, JoinHandle<()>>>>,
+    // Session-bound links (e.g. signed URLs) must never be persisted.
+    temporary: Arc<Mutex<HashMap<i64, String>>>,
 }
 
 /// A file name for a title: letters, digits and a few safe characters.
@@ -85,7 +86,7 @@ fn part_of(file: &Path) -> PathBuf {
 }
 
 impl DownloadService {
-    fn running(&self) -> std::sync::MutexGuard<'_, HashMap<i64, AbortHandle>> {
+    fn running(&self) -> std::sync::MutexGuard<'_, HashMap<i64, JoinHandle<()>>> {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -182,20 +183,105 @@ impl DownloadService {
             id,
             max_height: d.max_height,
         };
+        self.launch(db, id, async move { job.run().await });
+        Ok(db.get_download(id).await?)
+    }
+
+    pub async fn resume_stream(
+        &self,
+        db: &Database,
+        paths: &AppPaths,
+        d: Download,
+        current: Option<String>,
+    ) -> CommandResult<Download> {
+        let id = d.id;
+        if d.status == "done" || self.is_running(id) {
+            return Ok(d);
+        }
+        let source = if let Some(source) = d.stream_source {
+            source
+        } else {
+            let mut temporary = self.temporary.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(url) = current {
+                temporary.insert(id, url);
+            }
+            temporary.get(&id).cloned().ok_or_else(|| CommandError::Invalid(
+                "This temporary link expired. Remove the partial download and select a fresh source.".into()
+            ))?
+        };
+        let torrent = d.stream_kind.as_deref() == Some("torrent");
+        let file = paths.root().join(&d.path);
+        let database = db.clone();
+        db.set_download_status(id, "downloading", None).await?;
+        self.launch(db, id, async move {
+            // The local add-on exposes a ready-to-read HTTP video, while
+            // native torrents are fetched directly into the staging folder.
+            if torrent && (source.starts_with("magnet:?") || source.starts_with("https://")) {
+                let mut parts = d.stream_location.as_deref().unwrap_or_default().rsplit('/');
+                let (episode, season) = if d.kind == "episode" {
+                    (
+                        parts.next().and_then(|n| n.parse().ok()),
+                        parts.next().and_then(|n| n.parse().ok()),
+                    )
+                } else {
+                    (None, None)
+                };
+                let request = TorrentRequest {
+                    source,
+                    filename: d.stream_filename,
+                    season,
+                    episode,
+                };
+                let part = part_of(&file);
+                let ready = TorrentService::download(&request, &part, |received, size| {
+                    database.set_download_progress(id, received as i64, Some(size as i64))
+                })
+                .await
+                .map_err(|_| "Could not download the torrent".to_owned())?;
+                tokio::fs::rename(ready, file)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let _ = tokio::fs::remove_dir_all(part).await;
+                return Ok(());
+            }
+            let have = partial_size(&file).await?;
+            let transfer = ServerClient::stream_transfer(&source, have, torrent)
+                .await
+                .map_err(|e| e.to_string())?;
+            write_transfer(&database, id, &file, have, transfer).await
+        });
+        Ok(db.get_download(id).await?)
+    }
+
+    fn launch(
+        &self,
+        db: &Database,
+        id: i64,
+        task: impl Future<Output = Result<(), String>> + Send + 'static,
+    ) {
+        let db = db.clone();
+        let temporary = self.temporary.clone();
         let running = self.running.clone();
         // Hold the lock while spawning, so the task cannot finish and
         // remove itself before it is recorded.
         {
             let mut guard = self.running();
+            if guard.contains_key(&id) {
+                return;
+            }
             let handle = tokio::spawn(async move {
-                let result = job.run().await;
+                let result = task.await;
                 match &result {
                     Ok(()) => {
-                        let _ = job.db.set_download_status(id, "done", None).await;
+                        temporary
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&id);
+                        let _ = db.set_download_status(id, "done", None).await;
                     }
                     Err(e) => {
                         tracing::warn!(download = id, error = %e, "download failed");
-                        let _ = job.db.set_download_status(id, "failed", Some(e)).await;
+                        let _ = db.set_download_status(id, "failed", Some(e)).await;
                     }
                 }
                 running
@@ -203,20 +289,39 @@ impl DownloadService {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id);
             });
-            guard.insert(id, handle.abort_handle());
+            guard.insert(id, handle);
         }
-        Ok(db.get_download(id).await?)
+    }
+
+    // Wait for the worker to release its files and cancel the peer session
+    // before inspecting or removing its staging area.
+    async fn stop(&self, id: i64) {
+        let handle = self.running().remove(&id);
+        if let Some(handle) = handle {
+            handle.abort();
+            let _ = handle.await;
+        }
     }
 
     /// Stop a running download; it continues from where it stopped.
     pub async fn pause(&self, db: &Database, paths: &AppPaths, id: i64) -> CommandResult<Download> {
-        if let Some(handle) = self.running().remove(&id) {
-            handle.abort();
-        }
         let d = db.get_download(id).await?;
+        self.stop(id).await;
         if d.status != "done" {
-            let have = std::fs::metadata(part_of(&paths.root().join(&d.path)))
-                .map(|m| m.len() as i64)
+            let file = paths.root().join(&d.path);
+            if file.is_file() {
+                // A pause may coincide with the final rename.
+                db.set_download_status(id, "done", None).await?;
+                return Ok(db.get_download(id).await?);
+            }
+            let have = std::fs::metadata(part_of(&file))
+                .map(|m| {
+                    if m.is_dir() {
+                        d.received_bytes
+                    } else {
+                        m.len() as i64
+                    }
+                })
                 .unwrap_or(0);
             db.set_download_progress(id, have, None).await?;
             db.set_download_status(id, "paused", None).await?;
@@ -226,11 +331,16 @@ impl DownloadService {
 
     /// Stop it if running and delete the copy.
     pub async fn remove(&self, db: &Database, paths: &AppPaths, id: i64) -> CommandResult<()> {
-        if let Some(handle) = self.running().remove(&id) {
-            handle.abort();
-        }
         let d = db.remove_download(id).await?;
+        self.stop(id).await;
+        self.temporary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
         let file = paths.root().join(&d.path);
+        if d.stream_kind.as_deref() == Some("torrent") && part_of(&file).is_dir() {
+            let _ = tokio::fs::remove_dir_all(part_of(&file)).await;
+        }
         for f in [part_of(&file), file] {
             let _ = std::fs::remove_file(f);
         }
@@ -274,6 +384,9 @@ impl DownloadService {
             CommandError::NotFound(format!("the downloaded copy of {} is missing", d.title))
         })?;
         let location = file.display().to_string();
+        if d.stream_location.is_some() {
+            return Ok((location, d.title));
+        }
         let server_position = tokio::time::timeout(
             Duration::from_secs(3),
             remote.item(db, paths, d.server_id, d.item_id),
@@ -343,22 +456,97 @@ fn parse_playlist(text: &str) -> (Vec<(String, f64)>, bool) {
     (out, complete)
 }
 
+async fn partial_size(file: &Path) -> Result<u64, String> {
+    let part = part_of(file);
+    if let Some(dir) = file.parent() {
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let have = tokio::fs::metadata(&part)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    Ok(have)
+}
+
+async fn write_transfer(
+    db: &Database,
+    id: i64,
+    file: &Path,
+    have: u64,
+    mut t: Transfer,
+) -> Result<(), String> {
+    let part = part_of(file);
+    let mut received = if t.resumed { have } else { 0 };
+    let mut out = tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(t.resumed)
+        .truncate(!t.resumed)
+        .open(&part)
+        .await
+        .map_err(|e| e.to_string())?;
+    let total = t.total.map(|n| n as i64);
+    let _ = db.set_download_progress(id, received as i64, total).await;
+    // The server must send exactly the body its `Content-Range` names,
+    // and stop at the size it announced. A broken answer never becomes
+    // a finished copy: the bytes that did arrive are kept to resume.
+    let expected_end = t.expected.map(|n| received.saturating_add(n));
+    let limit = expected_end.or(t.total);
+    let mut last = Instant::now();
+    while let Some(chunk) = t
+        .response
+        .chunk()
+        .await
+        .map_err(|e| e.without_url().to_string())?
+    {
+        if limit.is_some_and(|end| received.saturating_add(chunk.len() as u64) > end) {
+            return Err("the server sent more bytes than it announced".into());
+        }
+        out.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        received += chunk.len() as u64;
+        if last.elapsed() >= PROGRESS_EVERY {
+            last = Instant::now();
+            let _ = db.set_download_progress(id, received as i64, None).await;
+        }
+    }
+    out.flush().await.map_err(|e| e.to_string())?;
+    out.sync_all().await.map_err(|e| e.to_string())?;
+    drop(out);
+    let _ = db.set_download_progress(id, received as i64, None).await;
+    if let Some(end) = expected_end
+        && received != end
+    {
+        return Err(format!(
+            "the server sent {} of the {} bytes it announced; resume to fetch the rest",
+            received.saturating_sub(have),
+            end.saturating_sub(have)
+        ));
+    }
+    if let Some(total) = t.total
+        && received != total
+    {
+        return Err(format!(
+            "the server sent {received} of {total} bytes; resume to fetch the rest"
+        ));
+    }
+    if received == 0 {
+        return Err("empty file".into());
+    }
+    tokio::fs::rename(&part, file)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 impl Job {
     async fn run(&self) -> Result<(), String> {
         if let Some(h) = self.max_height {
             return self.run_transcoded(h).await;
         }
-        let part = part_of(&self.file);
-        if let Some(dir) = self.file.parent() {
-            tokio::fs::create_dir_all(dir)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        let have = tokio::fs::metadata(&part)
-            .await
-            .map(|m| m.len())
-            .unwrap_or(0);
-        let mut t = self
+        let have = partial_size(&self.file).await?;
+        let t = self
             .client
             .transfer(
                 &self.base,
@@ -368,73 +556,9 @@ impl Job {
             )
             .await
             .map_err(|e| e.to_string())?;
-        let mut received = if t.resumed { have } else { 0 };
-        let mut out = tokio::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(t.resumed)
-            .truncate(!t.resumed)
-            .open(&part)
-            .await
-            .map_err(|e| e.to_string())?;
-        let total = t.total.map(|n| n as i64);
-        let _ = self
-            .db
-            .set_download_progress(self.id, received as i64, total)
-            .await;
-        // The server must send exactly the body its `Content-Range` names,
-        // and stop at the size it announced. A broken answer never becomes
-        // a finished copy: the bytes that did arrive are kept to resume.
-        let expected_end = t.expected.map(|n| received.saturating_add(n));
-        let limit = expected_end.or(t.total);
-        let mut last = Instant::now();
-        while let Some(chunk) = t
-            .response
-            .chunk()
-            .await
-            .map_err(|e| e.without_url().to_string())?
-        {
-            if limit.is_some_and(|end| received.saturating_add(chunk.len() as u64) > end) {
-                return Err("the server sent more bytes than it announced".into());
-            }
-            out.write_all(&chunk).await.map_err(|e| e.to_string())?;
-            received += chunk.len() as u64;
-            if last.elapsed() >= PROGRESS_EVERY {
-                last = Instant::now();
-                let _ = self
-                    .db
-                    .set_download_progress(self.id, received as i64, None)
-                    .await;
-            }
-        }
-        out.flush().await.map_err(|e| e.to_string())?;
-        out.sync_all().await.map_err(|e| e.to_string())?;
-        drop(out);
-        let _ = self
-            .db
-            .set_download_progress(self.id, received as i64, None)
-            .await;
-        if let Some(end) = expected_end
-            && received != end
-        {
-            return Err(format!(
-                "the server sent {} of the {} bytes it announced; resume to fetch the rest",
-                received.saturating_sub(have),
-                end.saturating_sub(have)
-            ));
-        }
-        if let Some(total) = t.total
-            && received != total
-        {
-            return Err(format!(
-                "the server sent {received} of {total} bytes; resume to fetch the rest"
-            ));
-        }
-        tokio::fs::rename(&part, &self.file)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        write_transfer(&self.db, self.id, &self.file, have, t).await
     }
+
     /// A smaller copy: the server encodes an HLS stream; its playlist and
     /// segments are fetched here (the token stays in this process, never
     /// on a command line) and fed to a local ffmpeg that remuxes them into
@@ -734,6 +858,50 @@ mod tests {
             db.set_download_status(d.id, "paused", None).await.unwrap();
         }
         (db, paths, remote, d)
+    }
+
+    #[tokio::test]
+    async fn stream_copy_resumes_and_plays_after_proxy_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, ranges) = answers(vec![(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\n\r\n".into(),
+            b"def".to_vec(), 1
+        )]).await;
+        let (db, paths, remote, _) = download_of(dir.path(), &url, None).await;
+        let stream = kinora_db::SavedStream {
+            location: "kinora-stream://v1/demo/series/42/1/2".into(),
+            title: "Series · S01E02".into(),
+            year: None,
+            poster: None,
+            kind: "torrent".into(),
+            quality: "720p".into(),
+            filename: "film.mp4".into(),
+            source: None,
+        };
+        let d = db.add_stream_download(&stream).await.unwrap();
+        let id = d.id;
+        let file = paths.root().join(&d.path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(part_of(&file), b"abc").unwrap();
+        let service = DownloadService::default();
+        service
+            .resume_stream(&db, &paths, d, Some(format!("{url}/torrent/film/0")))
+            .await
+            .unwrap();
+        let done = finished(&db, id).await;
+        assert_eq!(done.status, "done", "{:?}", done.error);
+        assert_eq!((done.received_bytes, done.size_bytes), (6, Some(6)));
+        assert_eq!(
+            ranges.lock().unwrap().as_slice(),
+            &[Some("bytes=3-".into())]
+        );
+        let (path, title) = service.playable(&db, &paths, &remote, id).await.unwrap();
+        assert_eq!(title, stream.title);
+        assert_eq!(std::fs::read(path).unwrap(), b"abcdef");
+        assert!(!part_of(&file).exists());
+        service.remove(&db, &paths, id).await.unwrap();
+        assert!(!file.exists());
+        assert_eq!(db.saved_streams(None).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

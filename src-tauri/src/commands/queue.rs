@@ -115,6 +115,30 @@ pub async fn play_items(
         .await
 }
 
+/// Keep the catalogue identity in the queue, never a short-lived proxy URL.
+#[tauri::command]
+pub async fn play_stream(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    state: State<'_, AppState>,
+    location: String,
+    source: String,
+    title: String,
+    previous: Option<String>,
+) -> CommandResult<OpenResult> {
+    let http = |url: &str| url.starts_with("http://") || url.starts_with("https://");
+    if !location.starts_with("kinora-stream://v1/") || !http(&source) {
+        return Err(CommandError::Invalid("invalid stream".into()));
+    }
+    if let Some(old) = previous.filter(|s| http(s)) {
+        state.db.adopt_stream_position(&old, &location).await?;
+    }
+    let mut entry = QueueEntry::for_location(&location);
+    entry.title = title.chars().take(500).collect();
+    entry.named = true;
+    playback.play_stream(&app, entry, source).await
+}
+
 /// Play files or URLs in this order (a folder on a network share).
 #[tauri::command]
 pub async fn play_locations(

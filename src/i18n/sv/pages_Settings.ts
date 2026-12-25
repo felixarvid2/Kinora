@@ -1,4 +1,6 @@
 export default {
+  "Autoplay the next streamed episode": "Spela automatiskt nästa streamade avsnitt",
+  "Choose a similar source when an episode ends, including across seasons.": "Välj en liknande källa när ett avsnitt tar slut, även vid säsongsbyte.",
   Language: "Språk",
   "The language of menus, buttons and messages. Titles and descriptions come from your files and metadata providers.":
     "Språket i menyer, knappar och meddelanden. Titlar och beskrivningar kommer från dina filer och metadatakällor.",

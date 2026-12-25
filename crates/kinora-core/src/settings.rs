@@ -295,6 +295,8 @@ pub struct PlaybackSettings {
     /// 0-150, as mpv accepts.
     pub default_volume: u32,
     pub default_speed: f64,
+    /// Continue a streamed series after a natural end of playback.
+    pub autoplay_stream_episodes: bool,
     /// Resume from the stored position when it is past this share of the file.
     pub resume_threshold_percent: f64,
     /// Mark as watched once playback passes this share of the file.
@@ -314,6 +316,7 @@ impl Default for PlaybackSettings {
             video_surface: VideoSurfaceMode::Window,
             default_volume: 100,
             default_speed: 1.0,
+            autoplay_stream_episodes: true,
             resume_threshold_percent: 2.0,
             watched_threshold_percent: 90.0,
             audio_languages: vec![],
