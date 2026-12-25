@@ -148,9 +148,10 @@ pub async fn browse_device(path: Option<PathBuf>) -> CommandResult<DeviceFolder>
     }
 }
 
-/// A film of this size fills the screen (`on`), or no longer does.
+/// Full screen (`on`) and active playback (`keep_awake`) are independent.
+/// Dispatch in order with set_video_area when switching between the two views.
 #[tauri::command]
-pub async fn watching(on: bool, width: i32, height: i32, keep_awake: bool) -> CommandResult<()> {
+pub fn watching(on: bool, width: i32, height: i32, keep_awake: bool) -> CommandResult<()> {
     #[cfg(target_os = "android")]
     return crate::android::watching(on, width, height, keep_awake);
     #[cfg(not(target_os = "android"))]

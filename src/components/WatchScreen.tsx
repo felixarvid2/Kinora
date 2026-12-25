@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import clsx from "clsx";
 import { ArrowLeft, Camera, LoaderCircle, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, SlidersHorizontal } from "lucide-react";
-import { backend } from "@/services/backend";
 import { usePlayer } from "@/stores/player";
 import { takeScreenshot } from "@/hooks/usePlayerShortcuts";
 import type { PlaybackSnapshot } from "@/types/api";
@@ -22,17 +21,6 @@ const HIDE_AFTER = 3500;
 /** Two taps within this time are a double tap. */
 const DOUBLE_TAP = 280;
 
-let leaving: ReturnType<typeof setTimeout> | undefined;
-
-/** Full screen, turned as the film is. Leaving waits a moment, so that the
- *  screen does not turn between two episodes. */
-function watch(on: boolean, width = 0, height = 0, keepAwake = false) {
-  clearTimeout(leaving);
-  const tell = () => void backend.watching(on, width, height, keepAwake).catch(() => {});
-  if (on) tell();
-  else leaving = setTimeout(tell, 800);
-}
-
 /**
  * The film on a phone. The video is drawn under the page, which is
  * see-through here; a tap shows the controls, a double tap on a side skips
@@ -51,19 +39,14 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const tap = useRef<{ at: number; side: string; single?: ReturnType<typeof setTimeout> }>({ at: 0, side: "" });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.classList.add("watching");
-    return () => {
-      document.documentElement.classList.remove("watching");
-      watch(false);
-    };
+    return () => document.documentElement.classList.remove("watching");
   }, []);
-  const { width, height, paused, location } = s;
-  useEffect(() => {
-    // mpv can select a video track before its dimensions arrive. Buffering
-    // is separate from an explicit pause and must keep the display awake.
-    watch(true, width ?? 0, height ?? 0, !paused);
-  }, [width, height, paused, location]);
+
+  // Even when a film was the first page, Back can minimise it into Home.
+  const back = () => first ? navigate("/", { replace: true }) : navigate(-1);
+  useBack(first && !isTv(), back);
 
   // Away again after a while, but not under a finger that is choosing.
   const hideLater = useCallback(() => {
@@ -158,7 +141,7 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
       {shown && (
         <div className="pointer-events-none absolute inset-0 flex flex-col justify-between [&_button]:pointer-events-auto [&_[role=slider]]:pointer-events-auto" onPointerDown={hideLater}>
           <div className="flex items-center gap-2 bg-gradient-to-b from-black/75 to-transparent px-3 pt-2 pb-8">
-            <IconButton icon={ArrowLeft} size={24} className="size-12 text-white" label={t("Back")} onClick={() => (first ? navigate("/") : navigate(-1))} />
+            <IconButton icon={ArrowLeft} size={24} className="size-12 text-white" label={t("Back")} onClick={back} />
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-base font-semibold">{title}</h1>
               {subtitle && <p className="truncate text-xs text-white/75">{subtitle}</p>}

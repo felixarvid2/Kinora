@@ -200,7 +200,15 @@ desamma som på datorn. Du hittar **Strömmar** i raden längst ner och
   från andra appar fungerar utan.
 - **Titta:** en film fyller skärmen och vänder den på sidan. Tryck på filmen för
   att visa reglagen, och tryck två gånger till vänster eller höger för att hoppa
-  10 sekunder. Filmen pausas när du lämnar appen eller släcker skärmen.
+  10 sekunder.
+- **Minispelaren** visas när du går tillbaka från en film på telefonen eller
+  surfplattan. Dra rutan dit du vill, tryck på den för helskärm eller tryck
+  på krysset för att stoppa filmen. Pausa och fortsätt med knappen under rutan.
+- **Bild-i-bild** startar automatiskt när du går till hemskärmen eller byter
+  app medan en video spelas på enheten. Det fungerar även från minispelaren.
+  Om enheten saknar stöd eller om bild-i-bild är avstängt för Kinora i
+  Androids inställningar pausas videon när appen lämnar skärmen. Musik,
+  pausade filmer och uppspelning via Chromecast öppnar ingen ruta.
 - **Musik** fortsätter när du lämnar appen och med släckt skärm. Du styr den från
   aviseringen, låsskärmen och knapparna på ett headset. Den ger plats åt samtal.
 - **Från andra appar:** välj Kinora under *Öppna med* för en film eller låt i en

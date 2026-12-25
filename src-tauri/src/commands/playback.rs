@@ -269,8 +269,15 @@ mod tests {
     }
 }
 
-/// Where the player page's video area is (CSS pixels), or `None` to hide
-/// the embedded video. Only used for embedded video under X11.
+/// X11 embeds a child window in CSS coordinates. Android moves its existing
+/// surface in physical pixels relative to the WebView, or restores full size.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn set_video_area(area: Option<crate::video_area::Area>) -> CommandResult<()> {
+    crate::android::set_video_area(area)
+}
+
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub fn set_video_area(
     window: tauri::WebviewWindow,

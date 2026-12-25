@@ -669,19 +669,54 @@ await part("Buttons outside the app", async () => {
 });
 
 await part("Away from a film and back", async () => {
-  await invoke("player_command", { command: { type: "play" } });
-  shell("input keyevent KEYCODE_HOME");
-  await until("the film pauses when the app goes away", 15, () => mediaState() === PAUSED);
-  await sleep(1000);
-  launch();
-  await until("it is there again, paused", 15, async () => (await state()).paused);
+  const pip = shell("pm list features").includes("android.software.picture_in_picture");
+  const pinned = () => /(?:mode|windowingMode)=pinned\b/i.test(shell("dumpsys activity activities"));
+  if (pip) {
+    const before = (await state()).position;
+    shell("input keyevent KEYCODE_HOME");
+    await until("Home opens picture-in-picture", 15, pinned);
+    await until("the film continues in picture-in-picture", 12, async () =>
+      mediaState() === PLAYING && (await state()).position > before + 2,
+    );
+    screen("picture-in-picture");
+    launch();
+    await until("reopening restores the player", 15, () => !pinned());
+    await filmShows("film-after-pip");
+  }
+
+  // With PiP unavailable, a film that nobody can see must still pause.
+  if (pip) shell(`appops set ${APP} PICTURE_IN_PICTURE ignore`);
+  try {
+    await invoke("player_command", { command: { type: "play" } });
+    shell("input keyevent KEYCODE_HOME");
+    await until("the film pauses without PiP", 15, () => mediaState() === PAUSED);
+    await sleep(1000);
+    launch();
+    await until("it is there again, paused", 15, async () => (await state()).paused);
+  } finally {
+    if (pip) shell(`appops set ${APP} PICTURE_IN_PICTURE default`);
+  }
   await invoke("player_command", { command: { type: "play" } });
   await filmShows("film-again");
   shell("input keyevent KEYCODE_BACK");
   await until("back leaves the film", 15, async () => (await evaluate("location.hash")) !== "#/player");
   await until("the bottom bar is back", 10, () => evaluate(`!!document.querySelector("nav a")`));
-  await until("the film no longer covers the page", 20, () => filmShare(screen("mini-player")) < 0.4);
   if (!TABLET) await until("the phone is upright again", 15, () => isUpright(screen("mini-player")));
+  await until("the video shows inside the mini player", 20, async () => {
+    const crop = await evaluate(`(() => {
+      const r = document.querySelector("[data-mini-player]")?.getBoundingClientRect();
+      if (!r || r.bottom > document.querySelector("main").getBoundingClientRect().bottom) return null;
+      // Use the inner portion, away from controls and the system bar insets.
+      return [r.width * .6, r.height * .35, r.x + r.width * .2, r.y + r.height * .5]
+        .map(n => Math.round(n * devicePixelRatio)).join(":");
+    })()`);
+    if (!crop) return false;
+    const shot = screen("mini-player");
+    return filmShare(shot, crop) > 0.5 && filmShare(shot, "iw/2:ih/6:iw/4:ih/8") < 0.4;
+  });
+  await tap("the mini player", named("Open full screen"));
+  await until("it opens the same film", 15, async () => (await state()).location === DUNE && (await evaluate("location.hash")) === "#/player");
+  await filmShows("film-restored");
   await invoke("player_command", { command: { type: "stop" } });
   await until("where it stopped is remembered", 15, async () => (await invoke("home_rows")).continueWatching.some((i) => i.id === dune.id && i.positionMs > 50_000));
 });

@@ -193,7 +193,14 @@ bar and **Music** under **More**.
   it.
 - **Watching:** a film fills the screen and turns it to the side. Touch the film
   for the controls; touch twice on the left or right side to skip 10 seconds.
-  The film pauses when you leave the app or turn off the screen.
+- **Mini player** opens when you press **Back** on a phone or tablet.
+  Drag it to move it, tap it for full screen or tap the X to stop. Use the
+  playback bar to pause and resume.
+- **Picture-in-picture** starts automatically when you go Home or switch apps
+  while a video is playing on the device, including in the mini player.
+  If your device lacks support or picture-in-picture is disabled for Kinora
+  in Android settings, the video pauses when the app is hidden. Music, paused
+  films and Chromecast playback do not open a picture-in-picture window.
 - **Music** goes on with the app away and the screen off. The notification, the
   lock screen and the buttons of a headset control it. It gives way to calls.
 - **From other apps:** choose Kinora under *Open with* for a film or a song in a

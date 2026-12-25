@@ -91,8 +91,21 @@
   }
   /* The film shows under the page (Android, `WatchScreen`). */
   html.watching,
-  html.watching body {
+  html.watching body,
+  html.mini-video,
+  html.mini-video body {
     background: transparent;
+  }
+  html.mini-video [data-app-page] {
+    background: var(--k-bg);
+    clip-path: var(--mini-clip, none);
+  }
+  /* A popover can occupy the same space as the video, especially on phones. */
+  html.mini-video [data-app-page]:has([role="dialog"], [role="menu"], [role="listbox"], dialog[open]) {
+    clip-path: none;
+  }
+  html.mini-video [data-app-page]:has([role="dialog"], [role="menu"], [role="listbox"], dialog[open]) + [data-mini-player] {
+    display: none;
   }
   button,
   a {

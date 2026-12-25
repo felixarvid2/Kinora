@@ -346,6 +346,10 @@ pub fn storage_roots() -> CommandResult<Vec<Root>> {
         .map_err(|e| CommandError::Internal(e.to_string()))
 }
 
+pub fn set_video_area(area: Option<crate::video_area::Area>) -> CommandResult<()> {
+    call("video_area", json!({ "area": area })).map(|_| ())
+}
+
 pub fn watching(on: bool, width: i32, height: i32, keep_awake: bool) -> CommandResult<()> {
     call(
         "watching",

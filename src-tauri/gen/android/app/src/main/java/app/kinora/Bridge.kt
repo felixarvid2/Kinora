@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -120,10 +121,23 @@ object Bridge {
         "content_open" -> contentOpen(Uri.parse(args.getString("uri")))
         "save_picture" -> savePicture(File(args.getString("path")))
         "open_url" -> onMain { openUrl(args.getString("url")) }
+        "video_area" -> onMain {
+          val box = args.optJSONObject("area")
+          activity.get()?.placeVideo(box?.let {
+            val x = it.optInt("x")
+            val y = it.optInt("y")
+            Rect(x, y, x + it.optInt("width"), y + it.optInt("height"))
+          })
+        }
         "watching" -> onMain {
           watching(args.getBoolean("on"), args.optInt("width"), args.optInt("height"), args.getBoolean("keepAwake"))
         }
-        "session" -> onMain { PlaybackService.update(context, Playing.from(args)) }
+        "session" -> onMain {
+          val playing = Playing.from(args)
+          PlaybackService.update(context, playing)
+          // Rust waits for a new episode before marking the session inactive.
+          if (!playing.active) activity.get()?.takeIf { it.isInPictureInPictureMode }?.moveTaskToBack(true)
+        }
         "restart" -> onMain { restart() }
         else -> throw IllegalArgumentException("unknown call $name")
       }
@@ -243,10 +257,24 @@ object Bridge {
     }
   }
 
-  /** A paused film stays full screen but allows the display to sleep. */
+  private var leaveFullscreen: Runnable? = null
+
+  /** Keep orientation stable across the short gap between episodes. */
   private fun watching(on: Boolean, width: Int, height: Int, keepAwake: Boolean) {
     val activity = activity.get() ?: return
-    activity.keepVideoAwake(on && keepAwake)
+    activity.videoState(keepAwake, width, height)
+    leaveFullscreen?.let { main.removeCallbacks(it) }
+    leaveFullscreen = null
+    if (!on && !keepAwake && width == 0 && height == 0) {
+      val exit = Runnable { this.activity.get()?.let { screen(it, false, 0, 0) } }
+      leaveFullscreen = exit
+      main.postDelayed(exit, 800)
+    } else {
+      screen(activity, on, width, height)
+    }
+  }
+
+  private fun screen(activity: MainActivity, on: Boolean, width: Int, height: Int) {
     val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
     if (on) {
       bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
