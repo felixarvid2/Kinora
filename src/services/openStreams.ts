@@ -62,6 +62,7 @@ export interface SeriesVideo {
   season: number;
   episode: number;
   overview?: string;
+  thumbnail?: string;
 }
 
 export interface AddonMeta {
@@ -345,7 +346,11 @@ export async function fetchAddonMeta(baseInput: string, type: string, id: string
         const episode = Number(v.episode ?? v.number ?? 0);
         if (!Number.isFinite(season) || !Number.isFinite(episode)) return [];
         const title = typeof v.title === "string" ? v.title : typeof v.name === "string" ? v.name : `S${season}E${episode}`;
-        return [{ id: v.id, title, season, episode, overview: typeof v.overview === "string" ? v.overview : undefined }];
+        return [{
+          id: v.id, title, season, episode,
+          thumbnail: typeof v.thumbnail === "string" ? v.thumbnail : undefined,
+          overview: typeof v.overview === "string" ? v.overview : undefined,
+        }];
       })
     : [];
   return {

@@ -183,6 +183,33 @@ pub async fn continue_watching(
         .await?)
 }
 
+/// Only read files belonging to saved resume points. Never open a network
+/// stream or start a torrent just because the user visited Home.
+#[tauri::command]
+pub async fn resume_thumbnail(
+    state: State<'_, AppState>,
+    torrents: State<'_, kinora_torrent::TorrentService>,
+    location: String,
+) -> CommandResult<Option<String>> {
+    if !state.settings.read().await.library.generate_thumbnails {
+        return Ok(None);
+    }
+    let Some(point) = state.db.get_position(&location).await? else {
+        return Ok(None);
+    };
+    if point.file_id.is_some() || point.position_ms <= 0 {
+        return Ok(None);
+    }
+    let video = if std::path::Path::new(&location).is_absolute() {
+        std::path::PathBuf::from(location)
+    } else if let Some(video) = torrents.cached_video(&location).await {
+        video
+    } else {
+        return Ok(None);
+    };
+    Ok(kinora_media::thumbnail::resume_frame(&state.paths, &video, point.position_ms).await)
+}
+
 /// Extensions for the "Open file" dialog filter.
 #[tauri::command]
 pub fn playable_extensions() -> Vec<&'static str> {

@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StreamsPage } from "./Streams";
 import { usePlayer } from "@/stores/player";
+import { streamCard } from "@/services/resumeArtwork";
 import { backend } from "@/services/backend";
 import { setMockStreamPlugin } from "@/services/mockPlugins";
 import { ADDON_URL_KEY, DEFAULT_ADDON_URL } from "@/services/openStreams";
@@ -46,7 +47,7 @@ const SERIES_META = {
     description: "A classic series about sample episodes.",
     releaseInfo: "2010",
     videos: [
-      { id: "ia:series:1:1", title: "Home Town", season: 1, episode: 1 },
+      { id: "ia:series:1:1", title: "Home Town", season: 1, episode: 1, thumbnail: "https://example.test/episode.jpg" },
       { id: "ia:series:1:2", title: "Stopover", season: 1, episode: 2 },
     ],
     "x-kinora": { licenseUrl: "http://creativecommons.org/publicdomain/mark/1.0/", archiveUrl: "https://archive.org/details/series" },
@@ -255,6 +256,10 @@ describe("streams page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Player page" })).toBeInTheDocument();
     await waitFor(() => expect(usePlayer.getState().snapshot?.location).toBe("http://127.0.0.1:8787/torrent/series/0"));
     expect(usePlayer.getState().queue?.entries[0]?.title).toBe("A Sample Series · S01E01 · Home Town");
+    expect(await streamCard("http://127.0.0.1:8787/torrent/series/0")).toEqual({
+      title: "A Sample Series · S01E01 · Home Town",
+      images: ["https://example.test/episode.jpg", "https://archive.org/services/img/series"],
+    });
   });
 
   it("opens a film, lists torrent and HTTPS sources, and plays one", async () => {
@@ -278,6 +283,9 @@ describe("streams page", () => {
       expect(usePlayer.getState().snapshot?.location).toBe("http://127.0.0.1:8787/torrent/sample/0");
     });
     expect(usePlayer.getState().queue?.entries[0]?.title).toBe("A Sample Film");
+    expect(await streamCard("http://127.0.0.1:8787/torrent/sample/0")).toEqual({
+      title: "A Sample Film", images: ["https://archive.org/services/img/sample"],
+    });
   });
 
   it("goes back from a film to the catalog without losing it", async () => {

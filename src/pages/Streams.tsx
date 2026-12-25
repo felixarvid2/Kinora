@@ -3,6 +3,7 @@
 // quality, and play over BitTorrent or HTTPS. Open Streams comes with Kinora
 // and runs inside it once installed here; an add-on on the network works too.
 
+import { rememberArtwork } from "@/services/resumeArtwork";
 import { rememberStream } from "@/services/subtitleMatch";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
@@ -1344,6 +1345,9 @@ function StreamDetail({
         size = opened.size;
       }
       const result = await backend.playLocations([location], 0, [title]);
+      await rememberArtwork(location, title, [
+        selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster,
+      ]);
       const year = (meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0];
       rememberStream({
         location, filename, size, title: baseTitle, year: year ? Number(year) : undefined,

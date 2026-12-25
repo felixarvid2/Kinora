@@ -1,8 +1,9 @@
 import { useNavigate } from "react-router";
-import { Clock, FolderPlus, FolderOpen, Globe, History, Play, Sparkles } from "lucide-react";
+import { Clock, FolderPlus, FolderOpen, Globe, History, Sparkles } from "lucide-react";
 import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
 import { backend } from "@/services/backend";
 import { displayName, formatTime, relativeTime } from "@/lib/format";
+import { ResumeCard } from "@/components/ResumeCard";
 import { MediaRow } from "@/components/Media";
 import { useScans } from "@/stores/scans";
 import { useLoad } from "@/hooks/useLoad";
@@ -75,31 +76,9 @@ export function HomePage() {
       <Section title={hasLibraryResume ? t("Other files in progress") : t("Continue watching")}>
         {looseResume.length ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
-            {looseResume.map((p) => {
-              const pct = p.durationMs ? Math.min(100, (p.positionMs / p.durationMs) * 100) : 0;
-              return (
-                <button
-                  key={p.location}
-                  type="button"
-                  onClick={() => void open(p.location)}
-                  className="group relative flex h-36 flex-col justify-end overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-surface-2 to-surface p-4 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-accent/40"
-                >
-                  <div className="absolute top-4 right-4 flex size-10 items-center justify-center rounded-full bg-surface-3 text-fg opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100">
-                    <Play size={16} fill="currentColor" className="ml-0.5" />
-                  </div>
-                  <div className="truncate font-semibold">{displayName(p.location)}</div>
-                  <div className="mt-1 text-xs text-muted">
-                    {p.durationMs
-                      ? t("{position} of {duration}", { position: formatTime(p.positionMs / 1000), duration: formatTime(p.durationMs / 1000) })
-                      : formatTime(p.positionMs / 1000)}{" "}
-                    · {relativeTime(p.updatedAt)}
-                  </div>
-                  <div className="mt-3 h-1 overflow-hidden rounded-full bg-surface-3">
-                    <div className="accent-gradient h-full" style={{ width: `${pct}%` }} />
-                  </div>
-                </button>
-              );
-            })}
+            {looseResume.map((p) => (
+              <ResumeCard key={p.location} position={p} onPlay={() => void open(p.location)} />
+            ))}
           </div>
         ) : (
           <EmptyState icon={Clock} title={t("Nothing in progress")}>

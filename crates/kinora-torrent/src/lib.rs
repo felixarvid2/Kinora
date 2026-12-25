@@ -5,6 +5,8 @@
 //! small loopback HTTP server with range requests, so mpv can play it like any
 //! other URL. Nothing runs outside Kinora.
 
+mod cached;
+
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;

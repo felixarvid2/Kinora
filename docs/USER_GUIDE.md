@@ -87,6 +87,11 @@ continues from there next time; unfinished items are listed under *Continue
 watching* on the home page. Once you pass the *watched* threshold (90 % by
 default, Settings → Playback) the item counts as watched.
 
+Stream cards can show an episode still, backdrop or poster from the catalogue.
+If artwork is missing or online metadata is off, Kinora can take a frame from
+a local video or a cached torrent file. You can turn this off with
+**Generate thumbnails** under **Settings → Libraries**.
+
 ### Cast to Chromecast (experimental)
 
 1. Connect your phone or computer and Chromecast to the same local network.

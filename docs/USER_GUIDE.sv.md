@@ -91,6 +91,11 @@ fortsätter därifrån nästa gång. Det du inte har sett klart finns under
 *Fortsätt titta* på startsidan. När du har passerat gränsen för *sedd* (90 %
 om du inte ändrar den, Inställningar → Uppspelning) räknas objektet som sett.
 
+Kort för strömmar kan visa en avsnittsbild, bakgrund eller affisch från
+katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
+kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.
+Du styr det med **Skapa miniatyrbilder** under **Inställningar → Bibliotek**.
+
 ### Casta till Chromecast (experimentellt)
 
 1. Anslut telefonen eller datorn och Chromecast till samma lokala nätverk.
