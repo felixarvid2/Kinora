@@ -88,9 +88,21 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
       }
     },
   };
+  // The quick and combined catalogues use the same Cinemeta GET.
+  // Share the in-flight response within this plugin instance only.
+  const pending = new Map<string, Promise<HostResponse>>();
   const host = {
-    fetch: async (url: string, init?: { headers?: Record<string, string> }): Promise<HostResponse> =>
-      backend.streamPluginFetch(info.id, { url, headers: init?.headers ?? {} }),
+    fetch: async (url: string, init?: { headers?: Record<string, string> }): Promise<HostResponse> => {
+      const headers = init?.headers ?? {};
+      if (!url.startsWith("https://v3-cinemeta.strem.io/catalog/") || Object.keys(headers).length) {
+        return backend.streamPluginFetch(info.id, { url, headers });
+      }
+      const running = pending.get(url);
+      if (running) return running;
+      const request = backend.streamPluginFetch(info.id, { url, headers }).finally(() => pending.delete(url));
+      pending.set(url, request);
+      return request;
+    },
     storage,
   };
   let bundle: Bundle;

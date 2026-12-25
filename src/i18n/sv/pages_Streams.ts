@@ -65,7 +65,7 @@ export default {
   "No films in this add-on": "Inga filmer i det här tillägget",
   "Show films": "Visa filmer",
   "This add-on has no catalog for this tab.": "Tillägget har ingen katalog för den här fliken.",
-  "Search open films and series": "Sök bland öppna filmer och serier",
+  "Search movies and TV shows": "Sök filmer och tv-serier",
   "Search series": "Sök serier",
   "Search films": "Sök filmer",
   "No series in the catalog": "Inga serier i katalogen",

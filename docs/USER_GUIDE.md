@@ -140,11 +140,16 @@ over HTTP. Guest networks that isolate devices will prevent this.
 
 Pause, seek and adjust volume in Kinora. **Stop casting** leaves local playback
 paused at the TV's position. To change tracks, stop casting, select the track
-and cast again. Bitmap subtitles are unsupported. If extracting embedded
-text from a torrent times out, select an external subtitle file.
+and cast again. Bitmap subtitles are unsupported.
 
-**Cast quality** is saved on this device. **Automatic** sends compatible MP4
-or WebM directly. For other files Kinora can repackage H.264, convert audio
+Choose **Automatic** when streaming a video with embedded subtitles.
+Kinora sends the video and the selected text track in short segments
+starting at your playback position. The connection dialog shows the current
+step and lets you cancel. If the TV cannot load the video, check whether
+your VPN allows local network traffic.
+
+**Cast quality** is saved on this device. **Automatic** can send compatible
+MP4 or WebM directly without embedded subtitles. For other files Kinora can repackage H.264, convert audio
 to stereo AAC, or encode video as H.264. Choose **Original quality** to send
 the source unchanged. **Convert to 1080p** and **Convert to 720p** force video
 conversion up to the chosen resolution. To try HEVC, choose **All** in Sources.
@@ -299,6 +304,12 @@ accents, also for letters such as `ø`, `æ`, `ß`
 and `ł` that are letters of their own: `soren` finds *Søren*, `strasse` finds
 *Straße* and `lodz` finds *Łódź*.
 
+The top search box also searches **Streams** when an add-on is connected.
+The add-on receives your query. Open Streams searches Cinemeta and can add
+results from the Internet Archive. Movies and TV shows appear in separate
+groups. Select a poster to choose an episode or source. To search just one
+library, use the search box on its page.
+
 Item pages show the cast and crew; a name leads to everything that person is
 in. An item with several files (a 4K and a 1080p copy, for example) lists
 each version, and you can choose which one plays.
@@ -398,6 +409,11 @@ sites and the pages you add, and with BitTorrent others who share the same file
 can see your IP address. When a torrent holds several films, only the one you
 choose is downloaded.
 
+In **Streams**, use the search box above the tabs to search movies and TV
+shows together. Results appear in two groups. Select a tab to search just
+movies or just shows with its own search box. Clear the combined search
+with the cross to return to the last search in that tab.
+
 **Preload the next episode** is on by default under **Settings → Playback**
 when autoplay is enabled. During the last 90 seconds (at most the last fifth
 of an episode), Kinora looks for a similar source. During local BitTorrent
@@ -479,8 +495,9 @@ at once.
 
 ### Subtitles
 
-- **Preferred languages**, and whether Kinora selects subtitles by itself when
-  a file starts.
+- Under **Preferred languages**, select **Add language…** to pick one or more
+  languages. Use the arrow to move a language up or the cross to remove it.
+  Automatic selection tries the languages in order.
 - **Size**, **Font** and **Colours**. They apply from the next file you open.
 
 ### Libraries

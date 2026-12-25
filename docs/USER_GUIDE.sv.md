@@ -145,11 +145,16 @@ HTTP. Gästnät som isolerar enheter fungerar inte.
 
 Pausa, spola och ändra volymen i Kinora. **Sluta casta** lämnar filmen pausad
 vid tv:ns position. För att byta undertext, sluta casta, välj spår och casta
-igen. Bildbaserade undertexter stöds inte. Om det tar för lång tid att
-läsa ut inbäddad text från en torrent, välj en separat undertextfil.
+igen. Bildbaserade undertexter stöds inte.
 
-Kinora sparar **Cast-kvalitet** på enheten. **Automatisk** skickar kompatibla
-MP4- och WebM-filer direkt. För andra filer kan Kinora packa om H.264,
+Välj **Automatisk** när du strömmar en video med inbyggda undertexter.
+Kinora skickar då videon och det valda textspåret i korta delar från
+uppspelningspositionen. Du ser vilket steg som pågår i anslutningsrutan
+och kan avbryta. Kontrollera att en eventuell VPN tillåter lokal trafik
+om tv:n inte kan hämta videon.
+
+Kinora sparar **Cast-kvalitet** på enheten. **Automatisk** kan skicka
+kompatibla MP4- och WebM-filer direkt utan inbyggda undertexter. För andra filer kan Kinora packa om H.264,
 koda om ljudet till AAC i stereo eller koda om videon till H.264. Välj
 **Originalkvalitet** för att skicka filen oförändrad. Valen **Konvertera till 1080p** och
 **Konvertera till 720p** kodar alltid om videon upp till vald upplösning. Välj **Alla**
@@ -309,6 +314,12 @@ Sökningen skiljer inte på stora och små bokstäver eller accenter, inte helle
 för `ø`, `æ`, `ß` och `ł` som är egna bokstäver: `soren` hittar *Søren*,
 `strasse` hittar *Straße* och `lodz` hittar *Łódź*.
 
+Sökrutan högst upp söker även i **Strömmar** när ett tillägg är anslutet.
+Tillägget får söktexten. Open Streams söker hos Cinemeta och kan komplettera
+med träffar från Internet Archive. Filmer och tv-serier visas i var sin grupp.
+Tryck på en affisch för att välja avsnitt eller källa. För att söka enbart
+i ett bibliotek använder du sökrutan inne i biblioteket.
+
 Objektsidorna visar medverkande. Ett namn leder till allt personen är med i.
 Ett objekt med flera filer (till exempel en 4K- och en 1080p-kopia) visar varje
 version, och du väljer vilken som spelas.
@@ -411,6 +422,11 @@ torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
 delar samma fil se din IP-adress. Finns det flera filmer i en torrent laddas bara
 den du väljer ner.
 
+I **Strömmar** söker fältet ovanför flikarna bland både filmer och tv-serier.
+Resultaten visas i två grupper. Välj en flik för att söka enbart bland filmer
+eller serier i flikens eget fält. Rensa den gemensamma sökningen med krysset
+för att återgå till den senaste fliksökningen.
+
 **Förladda nästa avsnitt** är på som standard under **Inställningar →
 Uppspelning** när automatisk uppspelning är aktiverad. Under de sista
 90 sekunderna (högst sista femtedelen av avsnittet) letar Kinora efter
@@ -494,8 +510,9 @@ direkt.
 
 ### Undertexter
 
-- **Föredragna språk**, och om Kinora själv ska välja undertexter när en fil
-  startar.
+- Under **Föredragna språk** väljer du **Lägg till språk…** och väljer ett
+  eller flera språk. Flytta upp ett språk med pilen eller ta bort det med
+  krysset. Vid automatiskt val provar Kinora språken uppifrån och ner.
 - **Storlek**, **Typsnitt** och **Färger**. De gäller från nästa fil du öppnar.
 
 ### Bibliotek

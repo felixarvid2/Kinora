@@ -1,4 +1,8 @@
 export default {
+  "Streams · Movies": "Strömmar · Filmer",
+  "Streams · TV shows": "Strömmar · Tv-serier",
+  "Searching Streams…": "Söker i Strömmar…",
+  "Some Streams results are unavailable.": "Vissa sökresultat från Strömmar är inte tillgängliga.",
   Episodes: "Avsnitt",
   "Results for “{q}”": "Resultat för ”{q}”",
   "{n} match across your libraries": "{n} träff i dina bibliotek",
@@ -7,8 +11,8 @@ export default {
   "Type in the search box at the top of the sidebar.": "Skriv i sökrutan högst upp i sidofältet.",
   "Press {slash} or {ctrlK} to jump there from anywhere.": "Tryck på {slash} eller {ctrlK} för att hoppa dit var du än är.",
   "Nothing found": "Inga träffar",
-  "No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.":
-    "Inga titlar eller beskrivningar matchar ”{q}”. Sökningen går igenom alla bibliotek, men inte filer som inte ligger i något.",
+  "No results for “{q}”. Try a shorter title or check the spelling.":
+    "Inga träffar för ”{q}”. Prova en kortare titel eller kontrollera stavningen.",
 
   "Show more": "Visa fler",
 };
