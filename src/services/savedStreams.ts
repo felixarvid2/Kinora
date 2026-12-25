@@ -75,7 +75,7 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
       throw new Error(debridError(e));
     }
   } else if (torrent && !prepared) {
-    const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode });
+    const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode }, location);
     if (signal.aborted) return;
     source = opened.url;
     filename = opened.filename;
@@ -102,8 +102,7 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
 
 // Reopen the exact file, leaving other encodes for the viewer to choose.
 // A cloud file always goes through debridPlay (fresh link, no addMagnet).
-export async function replaySelection(location: string, title?: string | null): Promise<Selection | null> {
-  const replay = await backend.streamReplay(location);
+export async function replaySelection(location: string, replay: StreamReplay | null, title?: string | null): Promise<Selection | null> {
   const card = await streamCard(location);
   if (!replay) {
     // Older versions only recorded the source if the viewer explicitly saved

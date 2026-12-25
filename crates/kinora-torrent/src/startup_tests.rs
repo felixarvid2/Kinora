@@ -49,7 +49,7 @@ async fn fixture(count: usize) -> (TorrentRequest, Arc<AtomicUsize>) {
     )
 }
 
-async fn first_byte(url: &str) {
+async fn range_byte(url: &str, position: u64) {
     let (addr, path) = url
         .strip_prefix("http://")
         .unwrap()
@@ -58,7 +58,10 @@ async fn first_byte(url: &str) {
     let mut client = TcpStream::connect(addr).await.unwrap();
     client
         .write_all(
-            format!("GET /{path} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes=0-0\r\n\r\n").as_bytes(),
+            format!(
+                "GET /{path} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes={position}-{position}\r\n\r\n"
+            )
+            .as_bytes(),
         )
         .await
         .unwrap();
@@ -78,7 +81,7 @@ async fn inspect_then_play() {
     let (request, calls) = fixture(1).await;
     assert_eq!(service.inspect(&request).await.unwrap(), "test.mp4");
     let start = Instant::now();
-    first_byte(&service.open(&request).await.unwrap().url).await;
+    range_byte(&service.open(&request).await.unwrap().url, 0).await;
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     eprintln!(
         "Play to first byte: {:?}, {} metadata requests",
@@ -179,18 +182,30 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
         count * 65536
     );
     assert!((2097152..(count as u64 * 65536)).contains(&progress));
-    let opened = service.open(&request).await.unwrap();
+    let opened = service
+        .open_at(&request, Some((1_740_000, 3_600_000)))
+        .await
+        .unwrap();
     assert!(!handle.is_paused());
     assert_eq!(handle.only_files(), Some(vec![0]));
-    first_byte(&opened.url).await;
-    // Playback must still fetch pieces beyond the speculative buffer.
-    tokio::time::timeout(Duration::from_secs(8), async {
-        let mut reader = handle.clone().stream(0).await.unwrap();
-        reader
-            .seek(std::io::SeekFrom::Start(48 * 1024 * 1024))
-            .await
-            .unwrap();
-        assert_eq!(reader.read_u8().await.unwrap(), 0);
+    range_byte(&opened.url, 0).await;
+    // The true range may be well beyond the bitrate estimate. Use the
+    // loopback server just like mpv, and check that it drops the hint.
+    range_byte(&opened.url, 48 * 1024 * 1024 + 17).await;
+    let task = inner
+        .entries
+        .lock()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .resume_prime
+        .clone()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
     })
     .await
     .unwrap();
@@ -226,5 +241,73 @@ async fn foreground_takes_over_an_unfinished_read_and_cancellation_does_not_paus
         .with_torrents(|items| items.next().unwrap().1.clone());
     assert!(!handle.is_paused());
     assert_eq!(handle.only_files(), Some(vec![0]));
+    inner.session.stop().await;
+}
+
+#[test]
+fn resume_hint_aims_before_29_minutes_and_rejects_bad_times() {
+    let size = 3600 * 1024 * 1024;
+    assert_eq!(
+        resume::estimate(size, Some((1_740_000, 3_600_000))),
+        Some(1739 * 1024 * 1024)
+    );
+    for hint in [
+        None,
+        Some((1, 0)),
+        Some((-1, 60)),
+        Some((60, 60)),
+        Some((61, 60)),
+        Some((1, 3600)),
+    ] {
+        assert_eq!(resume::estimate(size, hint), None);
+    }
+    assert!(resume::estimate(u64::MAX, Some((i64::MAX - 1, i64::MAX))).is_some());
+}
+
+#[tokio::test]
+async fn cached_resume_checks_the_whole_piece_across_episode_boundaries() {
+    use librqbit_sha1_wrapper::{ISha1, Sha1};
+    let dir = tempfile::tempdir().unwrap();
+    let service = TorrentService::new(dir.path().into());
+    let inner = service.inner().await.unwrap();
+    let mut bytes = b"d4:infod5:filesld6:lengthi32768e4:pathl5:a.mp4eed6:lengthi32768e4:pathl5:b.mp4eee4:name4:show12:piece lengthi65536e6:pieces20:".to_vec();
+    let mut hash = Sha1::new();
+    hash.update(&vec![1; 32768]);
+    hash.update(&vec![2; 32768]);
+    bytes.extend(hash.finish());
+    bytes.extend(b"ee");
+    let AddTorrentResponse::Added(_, handle) = inner
+        .session
+        .add_torrent(
+            AddTorrent::from_bytes(bytes),
+            Some(AddTorrentOptions {
+                paused: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    handle.wait_until_initialized().await.unwrap();
+    let meta = handle.with_metadata(Arc::clone).unwrap();
+    // Use a separate fixture directory so the running service cannot repair it.
+    let cache = tempfile::tempdir().unwrap();
+    let first = cache.path().join(&meta.file_infos[0].relative_filename);
+    let second = cache.path().join(&meta.file_infos[1].relative_filename);
+    std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+    std::fs::write(&second, vec![2; 32768]).unwrap();
+    let read = || resume::read_piece(&meta, cache.path(), 1, 17);
+    assert!(read().is_none());
+    std::fs::write(&first, vec![1; 32768]).unwrap();
+    let (piece, skip) = read().unwrap();
+    assert_eq!(skip, 32768 + 17);
+    assert_eq!(&piece[skip..], vec![2; 32768 - 17]);
+    assert!(resume::read_piece(&meta, cache.path(), 1, 32768).is_none());
+    std::fs::write(&first, vec![3; 32768]).unwrap();
+    assert!(read().is_none());
+    std::fs::write(&first, vec![1; 32767]).unwrap();
+    assert!(read().is_none());
     inner.session.stop().await;
 }

@@ -7,6 +7,7 @@
 
 mod cached;
 mod offline;
+mod resume;
 mod startup;
 #[cfg(test)]
 mod startup_tests;
@@ -61,7 +62,9 @@ pub struct TorrentStream {
     pub size: u64,
 }
 
+#[derive(Clone)]
 struct Entry {
+    resume_prime: Option<tokio::task::AbortHandle>,
     torrent: Arc<librqbit::ManagedTorrent>,
     file_index: usize,
     filename: String,
@@ -267,6 +270,15 @@ impl TorrentService {
 
     /// Open one torrent and return a loopback URL mpv can play.
     pub async fn open(&self, request: &TorrentRequest) -> Result<TorrentStream, TorrentError> {
+        self.open_at(request, None).await
+    }
+
+    /// The saved position and duration (ms) are hints for peer scheduling only.
+    pub async fn open_at(
+        &self,
+        request: &TorrentRequest,
+        progress: Option<(i64, i64)>,
+    ) -> Result<TorrentStream, TorrentError> {
         let inner = self.inner().await?;
         let (listed, picked) = Self::list(&inner.session, request, Some(self)).await?;
         let info_hash = (!listed.info.info().private).then(|| listed.info_hash.as_string());
@@ -283,9 +295,10 @@ impl TorrentService {
         }
         let handle = torrent.clone();
         let index = picked.0;
-        tokio::spawn(async move {
-            let _ =
-                tokio::time::timeout(Duration::from_secs(8), startup::prime(handle, index)).await;
+        let offset = resume::estimate(picked.2, progress);
+        let prime = tokio::spawn(async move {
+            let timeout = Duration::from_secs(if offset.is_some() { 4 } else { 8 });
+            let _ = tokio::time::timeout(timeout, startup::prime(handle, index, offset)).await;
         });
         let entry_id = inner
             .next_id
@@ -299,6 +312,7 @@ impl TorrentService {
             .insert(
                 entry_id,
                 Entry {
+                    resume_prime: offset.map(|_| prime.abort_handle()),
                     torrent,
                     file_index: picked.0,
                     filename: filename.clone(),
@@ -528,8 +542,15 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&id)
-        .map(|e| (e.torrent.clone(), e.file_index, e.filename.clone(), e.size));
-    let Some((torrent, file_index, filename, size)) = entry else {
+        .cloned();
+    let Some(Entry {
+        torrent,
+        file_index,
+        filename,
+        size,
+        resume_prime,
+    }) = entry
+    else {
         return respond(&mut sock, "404 Not Found").await;
     };
     if file_index != index {
@@ -563,6 +584,18 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     if method == "HEAD" || length == 0 || name.is_empty() {
         return Ok(());
     }
+    // The demuxer has now located the real keyframe. Drop the estimate so
+    // it cannot compete for peers on a variable bitrate file.
+    if start >= 256 * 1024
+        && size - start > 128 * 1024
+        && let Some(task) = resume_prime
+    {
+        task.abort();
+    }
+    let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
+    if start > end {
+        return Ok(());
+    }
     let mut stream = torrent
         .stream(file_index)
         .await
@@ -570,10 +603,10 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     if start > 0 {
         stream.seek(std::io::SeekFrom::Start(start)).await?;
     }
-    let mut remaining = length;
+    let mut remaining = end - start + 1;
     let mut buf = vec![0u8; CHUNK];
     while remaining > 0 {
-        let want = (remaining as usize).min(buf.len());
+        let want = remaining.min(buf.len() as u64) as usize;
         let n = stream.read(&mut buf[..want]).await?;
         if n == 0 {
             break;

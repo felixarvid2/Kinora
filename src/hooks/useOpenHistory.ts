@@ -56,7 +56,10 @@ export function useOpenHistory({ chooseSource = false } = {}) {
       return;
     }
     if (!choose && parseStreamLocation(location)) {
-      const copies = await backend.downloads().catch(() => []);
+      // Resolve local history while checking for a completed download.
+      // Only start a stream if the offline copy cannot play.
+      const [downloads, history] = await Promise.allSettled([backend.downloads(), backend.streamReplay(location)]);
+      const copies = downloads.status === "fulfilled" ? downloads.value : [];
       if (signal.aborted) return;
       const copy = copies.find((d) => d.streamLocation === location && d.status === "done");
       if (copy && await playOffline(copy.id)) {
@@ -64,7 +67,8 @@ export function useOpenHistory({ chooseSource = false } = {}) {
         return;
       }
       try {
-        const selection = await replaySelection(location, title);
+        if (history.status === "rejected") throw history.reason;
+        const selection = await replaySelection(location, history.value, title);
         if (signal.aborted) return;
         if (selection) {
           if (await playCatalogueStream(selection, signal)) showPlayer();

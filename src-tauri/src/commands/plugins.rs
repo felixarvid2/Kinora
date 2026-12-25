@@ -148,11 +148,23 @@ pub async fn preload_stream_torrent(
 /// Open a magnet link or torrent URL in Kinora's built-in BitTorrent client.
 #[tauri::command]
 pub async fn stream_plugin_torrent(
+    state: State<'_, AppState>,
+    location: Option<String>,
     torrents: State<'_, kinora_torrent::TorrentService>,
     request: kinora_torrent::TorrentRequest,
 ) -> CommandResult<kinora_torrent::TorrentStream> {
+    let progress = match location.filter(|key| key.starts_with("kinora-stream://v1/")) {
+        Some(key) => state
+            .db
+            .get_position(&key)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|p| Some((p.position_ms, p.duration_ms?))),
+        None => None,
+    };
     torrents
-        .open(&request)
+        .open_at(&request, progress)
         .await
         .map_err(|e| crate::CommandError::Invalid(e.to_string()))
 }

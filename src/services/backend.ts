@@ -313,7 +313,7 @@ export const backend = {
       signal.removeEventListener("abort", cancel);
     }
   },
-  streamPluginTorrent: (request: StreamTorrentRequest) => call<StreamTorrentStream>("stream_plugin_torrent", { request }),
+  streamPluginTorrent: (request: StreamTorrentRequest, location: string) => call<StreamTorrentStream>("stream_plugin_torrent", { request, location }),
   loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string }) =>
     call<string>("load_stream_subtitle", request),
   setRemoteStreamQuality: (id: number, maxHeight: number | null) =>

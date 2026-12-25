@@ -317,7 +317,7 @@ describe("streams page", () => {
     expect(inspect).toHaveBeenCalledWith({ source, filename: "Movie 1080p x264" });
     expect(open).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: "Play Movie.x264.AAC.mp4" }));
-    expect(open).toHaveBeenCalledWith({ source, filename: "Movie.x264.AAC.mp4" });
+    expect(open).toHaveBeenCalledWith({ source, filename: "Movie.x264.AAC.mp4" }, expect.any(String));
     expect(await screen.findByRole("heading", { name: "Player page" })).toBeVisible();
   });
 
@@ -592,8 +592,8 @@ describe("streams page", () => {
       emit("player://ended", { reason: "eof", location: first });
     });
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second));
-    expect(open).toHaveBeenNthCalledWith(2, { source: magnet("b"), season: 1, episode: 2, filename: "Show.S01E02.1080p.mkv" });
-    expect(open).toHaveBeenNthCalledWith(3, { source: magnet("c"), season: 1, episode: 2, filename: "Show.S01E02.720p.mkv" });
+    expect(open).toHaveBeenNthCalledWith(2, { source: magnet("b"), season: 1, episode: 2, filename: "Show.S01E02.1080p.mkv" }, second);
+    expect(open).toHaveBeenNthCalledWith(3, { source: magnet("c"), season: 1, episode: 2, filename: "Show.S01E02.720p.mkv" }, second);
     expect(open).toHaveBeenCalledTimes(3);
   });
 
@@ -743,7 +743,7 @@ describe("streams page", () => {
     movies.unmount();
     renderApp("/tv");
     await user.click(await screen.findByRole("button", { name: /Play A Sample Series · S01E01/ }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith({ source, filename: "Show.S01E01.mkv", season: 1, episode: 1 }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith({ source, filename: "Show.S01E01.mkv", season: 1, episode: 1 }, expect.any(String)));
     expect((await backend.savedStreams())[0]?.source).toBe(source);
   });
 
@@ -840,7 +840,7 @@ describe("streams page", () => {
       expect(torrent).not.toHaveBeenCalled();
       expect(direct).not.toHaveBeenCalled();
     } else {
-      expect(torrent).toHaveBeenLastCalledWith({ source: hash, filename, season: 1, episode: 1 });
+      expect(torrent).toHaveBeenLastCalledWith({ source: hash, filename, season: 1, episode: 1 }, location);
       if (mode === "torrent") expect(direct.mock.calls.at(-1)?.[1]).toBe("http://127.0.0.1:9000/t/fresh");
     }
   });

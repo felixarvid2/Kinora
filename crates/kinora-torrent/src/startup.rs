@@ -33,11 +33,19 @@ impl Startup {
     }
 }
 
-// Active rqbit readers receive piece priority. Keep one at the beginning
-// and one near the end for indexes (e.g. MP4 moov). These are read targets,
-// not a strict traffic limit: peers transfer whole pieces and read ahead.
-pub(super) async fn prime(torrent: Arc<ManagedTorrent>, index: usize) -> anyhow::Result<()> {
-    let head = torrent.clone().stream(index).await?;
+// Active rqbit readers receive piece priority. On resume the player already
+// requests the header, so place a reader near the saved time instead.
+// Keep a second reader near the end for indexes (e.g. MP4 moov).
+// Peers transfer whole pieces and may read ahead of both targets.
+pub(super) async fn prime(
+    torrent: Arc<ManagedTorrent>,
+    index: usize,
+    offset: Option<u64>,
+) -> anyhow::Result<()> {
+    let mut head = torrent.clone().stream(index).await?;
+    if let Some(pos) = offset {
+        head.seek(std::io::SeekFrom::Start(pos)).await?;
+    }
     let size = head.len();
     let first = async {
         let mut head = head.take(2 * 1024 * 1024);
@@ -97,6 +105,14 @@ impl TorrentService {
         match response {
             AddTorrentResponse::Added(_, handle) => Ok(handle),
             AddTorrentResponse::AlreadyManaged(_, handle) => {
+                // Reopening the same file can also use verified early reads.
+                if let Some(index) = play
+                    && handle.only_files().as_deref() == Some(&[index][..])
+                    && handle
+                        .with_state(|s| matches!(s, librqbit::ManagedTorrentState::Initializing(_)))
+                {
+                    return Ok(handle);
+                }
                 handle.wait_until_initialized().await.map_err(error)?;
                 let _guard = self.startup.promotion.lock().await;
                 if let Some(index) = play {
@@ -154,7 +170,7 @@ impl TorrentService {
             biased;
             _ = &mut cancelled => {},
             _ = budget => {},
-            _ = tokio::time::timeout(Duration::from_secs(15), prime(handle.clone(), index)) => {},
+            _ = tokio::time::timeout(Duration::from_secs(15), prime(handle.clone(), index, None)) => {},
         }
         let _guard = self.startup.promotion.lock().await;
         if handle.only_files().is_some_and(|ids| ids.is_empty()) && !handle.is_paused() {
