@@ -179,7 +179,14 @@ impl PlaybackService {
                 // Leave the local player paused at the TV's position.
                 let _ = player.seek_to(cast.snapshot.position);
             }
-            player.snapshot()
+            // The seek is asynchronous. A paused checkpoint must already
+            // reflect the TV, even before mpv reports the updated playhead.
+            let mut snapshot = player.snapshot();
+            if !failed {
+                snapshot.position = cast.snapshot.position;
+                snapshot.paused = true;
+            }
+            snapshot
         };
         publish(app, &self.inner, snapshot);
         true

@@ -762,7 +762,22 @@ export interface StreamTorrentRequest {
   episode?: number;
 }
 
+export type StreamReplay =
+  | { kind: "torrent"; hash: string; filename: string }
+  | { kind: "direct"; url: string }
+  | { kind: "debrid"; id: string; fileId: number; filename: string };
+
+export interface SegmentTime { start_ms: number; end_ms: number }
+export interface StreamSegments {
+  intro: SegmentTime | null;
+  outro: SegmentTime | null;
+  post_credits: SegmentTime | null;
+  no_intro?: boolean;
+  no_outro?: boolean;
+}
+
 export interface StreamTorrentStream {
+  infoHash?: string | null;
   url: string;
   filename: string;
   size: number;

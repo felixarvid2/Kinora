@@ -26,7 +26,7 @@ impl TorrentService {
             .await
             .map_err(|_| failed())?;
         let _cancel = session.cancellation_token().clone().drop_guard();
-        let (listed, (index, filename, size)) = Self::list(&session, request).await?;
+        let (listed, (index, filename, size)) = Self::list(&session, request, None).await?;
         let path = Path::new(&filename);
         if !path.components().all(|c| matches!(c, Component::Normal(_))) {
             return Err(TorrentError::Invalid);

@@ -1,11 +1,12 @@
 import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { toast } from "@/stores/toasts";
-import type { SavedStream } from "@/types/api";
+import type { SavedStream, StreamReplay } from "@/types/api";
 import { debridError } from "./debrid";
 import { backend } from "./backend";
 import type { AddonMeta, AddonStream } from "./openStreams";
-import { rememberArtwork } from "./resumeArtwork";
+import { torrentHash } from "./rdPlus";
+import { rememberArtwork, streamCard } from "./resumeArtwork";
 import { parseStreamLocation } from "./streamResume";
 import { rememberStream } from "./subtitleMatch";
 
@@ -19,7 +20,7 @@ export function canDownload(kind: AddonStream["kind"], url: string) {
 
 // Proxy URLs, signed links and credentials shouldn't travel with a bookmark.
 // The catalogue ID still lets us request a fresh source for these entries.
-export function permanentSource(stream: AddonStream, plugin: boolean): string | null {
+export function permanentSource(stream: Pick<AddonStream, "kind" | "url">, plugin: boolean): string | null {
   if (stream.kind === "torrent" && !plugin) return null;
   if (stream.kind === "torrent" && stream.url.startsWith("magnet:?")) return stream.url;
   const url = new URL(stream.url);
@@ -50,6 +51,7 @@ export interface Selection {
   source: string;
   torrent: boolean;
   viaDebrid?: boolean;
+  debridFile?: { id: string; fileId: number };
   images: (string | undefined)[];
 }
 
@@ -61,27 +63,33 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   if (!key) throw new Error(t("Invalid stream"));
   let { source, filename } = selection;
   let size: number | undefined;
-  let prepared: Awaited<ReturnType<typeof backend.debridPrepare>> | undefined;
-  if (selection.viaDebrid) {
+  let prepared = selection.debridFile;
+  let replay: StreamReplay | undefined;
+  if (selection.viaDebrid && !prepared) {
     try {
-      prepared = await backend.debridPrepare({ source, filename, ...key.episode });
-      filename = prepared.filename;
-      size = prepared.size;
+      const file = await backend.debridPrepare({ source, filename, ...key.episode });
+      prepared = file;
+      filename = file.filename;
+      size = file.size;
     } catch (e) {
       throw new Error(debridError(e));
     }
-  } else if (torrent) {
+  } else if (torrent && !prepared) {
     const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode });
     if (signal.aborted) return;
     source = opened.url;
     filename = opened.filename;
     size = opened.size;
+    const hash = opened.infoHash === undefined ? torrentHash({ kind: selection.kind, url: selection.source }) : opened.infoHash;
+    if (hash) replay = { kind: "torrent", hash, filename };
+  } else if (!prepared && selection.kind === "direct" && permanentSource({kind: "direct", url: source}, false)) {
+    replay = { kind: "direct", url: source };
   }
   if (signal.aborted) return;
   const result = prepared
-    ? await backend.debridPlay(prepared.id, prepared.fileId, location, title, previous, signal)
+    ? await backend.debridPlay(prepared.id, prepared.fileId, location, title, previous, signal, filename)
         .catch((e) => { throw new Error(debridError(e)); })
-    : await backend.playStream(location, source, title, previous);
+    : await backend.playStream(location, source, title, previous, replay);
   await rememberArtwork(location, title, images, torrent && !prepared ? filename : undefined);
   rememberStream({
     location, filename, size, title: key.episode ? title.split(" · ")[0]! : title,
@@ -90,4 +98,28 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   });
   if (!signal.aborted && result.start > 1) toast.info(t("Resuming at {time}", { time: formatTime(result.start) }));
   return result;
+}
+
+// Reopen the exact file, leaving other encodes for the viewer to choose.
+// A cloud file always goes through debridPlay (fresh link, no addMagnet).
+export async function replaySelection(location: string, title?: string | null): Promise<Selection | null> {
+  const replay = await backend.streamReplay(location);
+  const card = await streamCard(location);
+  if (!replay) {
+    // Older versions only recorded the source if the viewer explicitly saved
+    // it. Don't silently start P2P for an unknown Real-Debrid history entry.
+    const [item] = await backend.savedStreams(location);
+    if (!item?.source || (item.kind === "torrent" && await backend.debridConnected())) return null;
+    return { ...item, source: item.source, torrent: item.kind === "torrent", images: card?.images ?? [item.poster ?? undefined] };
+  }
+  const filename = replay.kind === "direct" ? replay.url.split("/").pop() || "" : replay.filename;
+  const name = card?.title || title || filename || location;
+  return {
+    location, title: name, filename: filename || name, year: null, quality: "",
+    kind: replay.kind === "direct" ? "direct" : "torrent",
+    torrent: replay.kind === "torrent", viaDebrid: replay.kind === "debrid",
+    debridFile: replay.kind === "debrid" ? { id: replay.id, fileId: replay.fileId } : undefined,
+    source: replay.kind === "direct" ? replay.url : replay.kind === "torrent" ? replay.hash : "",
+    images: card?.images ?? [],
+  };
 }

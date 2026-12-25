@@ -98,6 +98,21 @@ sedda avsnitt. För påbörjade avsnitt ser du tittad tid och en förloppsindika
 Du kan byta källa för samma avsnitt och fortsätta där du slutade.
 Tar du bort länken behåller du historiken och eventuella nedladdningar.
 
+Tryck på ett kort under **Fortsätt titta** för att återuppta uppspelningen.
+Kinora använder en nedladdad kopia om den finns. Annars försöker appen öppna
+samma fil i en offentlig torrent, förnya länken till samma Real-Debrid-fil
+eller öppna en sparad HTTPS-adress. När en torrent öppnas kan andra
+fildelare se din IP-adress. Listknappen på kortet låter dig byta källa direkt.
+För äldre poster kan du behöva välja källa en gång till. Tiden följer med.
+
+**Hoppa över intro** och **Hoppa över eftertexter** finns i spelaren och
+i mobilens Cast-vy. Kinora använder namngivna kapitel i filen. Om uppslag
+på nätet är aktiverade kan Kinora också fråga IntroDB efter tider med
+titelns IMDb-id och eventuella säsongs- och avsnittsnummer. Tiderna kan
+skilja sig mellan utgåvor. Utan markeringar kan du visa kontrollerna och
+hoppa 90 sekunder framåt i början av ett avsnitt eller till den angivna
+tiden nära slutet. Hoppen sker bara när du trycker på knappen.
+
 Kort för strömmar kan visa en avsnittsbild, bakgrund eller affisch från
 katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
 kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.

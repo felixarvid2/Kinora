@@ -234,7 +234,16 @@ pub async fn play_download(
         let mut entry = kinora_playback::QueueEntry::for_location(&key);
         entry.title = title;
         entry.named = true;
-        return playback.play_stream(&app, entry, location).await;
+        // Keep the last online source if the viewer later deletes the copy.
+        let replay = app
+            .state::<AppState>()
+            .db
+            .stream_replay(&key)
+            .await
+            .ok()
+            .flatten();
+        let source = crate::playback::StreamSource::Direct(location, replay);
+        return playback.play_stream(&app, entry, source).await;
     }
     super::queue::play_locations(app, playback, vec![location], Some(0), Some(vec![title])).await
 }

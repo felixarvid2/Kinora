@@ -18,6 +18,7 @@ pub mod fs;
 pub mod kinora;
 pub mod location;
 pub mod proxy;
+pub mod segments;
 pub mod server_proxy;
 pub mod shares;
 pub mod smb;

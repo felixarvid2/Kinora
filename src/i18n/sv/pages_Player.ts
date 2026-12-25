@@ -1,4 +1,6 @@
 export default {
+  "Skip intro": "Hoppa över intro",
+  "Skip credits": "Hoppa över eftertexter",
   "Next episode": "Nästa avsnitt",
   "Loading the next episode…": "Laddar nästa avsnitt…",
   "Could not load the next episode.": "Kunde inte hämta nästa avsnitt.",

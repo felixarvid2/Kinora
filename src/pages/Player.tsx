@@ -20,6 +20,7 @@ import { Button, Card, EmptyState, ErrorState, IconButton } from "@/components/u
 import { cloudFile } from "@/services/debrid";
 import { useBack } from "@/lib/back";
 import { SeekBar } from "@/components/SeekBar";
+import { SkipSegment } from "@/components/SkipSegment";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
@@ -143,6 +144,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
           <div className="w-full">
             <SeekBar position={s.position} duration={s.duration} chapters={s.chapters} onSeek={(seconds) => send({ type: "seek_to", seconds })} />
           </div>
+          <SkipSegment s={s} />
           <TransportButtons s={s} size="lg" />
           <VolumeControl s={s} />
           <Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
@@ -192,6 +194,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             loopB={s.abLoopB}
             onSeek={(seconds) => send({ type: "seek_to", seconds })}
           />
+          {s.hasVideo && <SkipSegment s={s} className="mt-3" />}
           <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center phone:flex phone:flex-col phone:gap-3">
             <div className="flex items-center gap-1 phone:order-3">
               <IconButton icon={StepBack} label={t("Previous frame (,)")} onClick={() => send({ type: "frame_back_step" })} disabled={!s.hasVideo} />

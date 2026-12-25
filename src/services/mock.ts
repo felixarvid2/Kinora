@@ -2,7 +2,7 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { StreamTitle, SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
+import type { StreamReplay, StreamTitle, SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
@@ -102,6 +102,7 @@ const db = {
   history: [] as HistoryEntry[],
   positions: [] as PlaybackPosition[],
   savedStreams: [] as SavedStream[],
+  replays: new Map<string, StreamReplay>(),
   streamTitles: [] as StreamTitle[],
   snapshot: null as PlaybackSnapshot | null,
 };
@@ -393,11 +394,18 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(null);
     case "debrid_connected": return r(false);
     case "debrid_provider": return r("off");
+    case "stream_segments": return r(null);
+    case "stream_replay":
+      return r(db.positions.some((p) => p.location === args.location) ? db.replays.get(String(args.location)) ?? null : null);
     case "debrid_play": {
-      const request = args.request as { location: string; title: string };
-      return mockCall<T>("play_stream", { ...request });
+      const request = args.request as { location: string; title: string; id: string; fileId: number; filename?: string };
+      return mockCall<T>("play_stream", { ...request, replay: {
+        kind: "debrid", id: request.id, fileId: request.fileId, filename: request.filename ?? "",
+      } });
     }
     case "play_stream": {
+      if (args.replay) db.replays.set(String(args.location), args.replay as StreamReplay);
+      else db.replays.delete(String(args.location));
       const old = db.positions.find((p) => p.location === args.previous && p.fileId == null);
       if (old && !db.positions.some((p) => p.location === args.location)) old.location = String(args.location);
       return mockCall<T>("play_locations", { locations: [args.location], titles: [args.title], start: 0 });
@@ -554,6 +562,7 @@ export function resetMock() {
   db.history = [];
   db.positions = [];
   db.savedStreams = [];
+  db.replays.clear();
   db.streamTitles = [];
   db.snapshot = null;
   db.nextId = 1;

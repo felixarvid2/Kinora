@@ -11,6 +11,7 @@ import { AudioMenu, QueueMenu, SpeedMenu, SubtitleMenu } from "./PlayerControls"
 import { CastButton } from "./CastButton";
 import { Dialog } from "./Dialog";
 import { SeekBar } from "./SeekBar";
+import { SkipSegment } from "./SkipSegment";
 import { IconButton } from "./ui";
 import { useBack } from "@/lib/back";
 import { isTv } from "@/lib/device";
@@ -190,6 +191,7 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
           </div>
         </div>
       )}
+      <SkipSegment s={s} controls={shown} className={clsx("absolute right-4", shown ? "bottom-24" : "bottom-5")} />
       <Dialog open={panel} title={t("Picture, sound and chapters")} onClose={() => setPanel(false)}>
         <div className="flex flex-col gap-4">{children}</div>
       </Dialog>

@@ -64,6 +64,8 @@ import type {
   StreamPluginPage,
   StreamTorrentRequest,
   StreamTorrentStream,
+  StreamReplay,
+  StreamSegments,
 } from "@/types/api";
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
@@ -183,8 +185,11 @@ export const backend = {
   setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
   /** Play addresses in order; `titles` (same order) are shown instead of the file names. */
-  playStream: (location: string, source: string, title: string, previous?: string) =>
-    call<OpenResult>("play_stream", { location, source, title, previous }),
+  streamReplay: (location: string) => call<StreamReplay | null>("stream_replay", { location }),
+  streamSegments: (imdb: string, episode?: [number, number]) =>
+    call<StreamSegments | null>("stream_segments", { imdb, episode }),
+  playStream: (location: string, source: string, title: string, previous?: string, replay?: StreamReplay) =>
+    call<OpenResult>("play_stream", { location, source, title, previous, replay }),
   playLocations: (locations: string[], start = 0, titles?: string[]) => call<OpenResult>("play_locations", { locations, start, titles }),
   queueState: () => call<QueueView>("queue_state"),
   queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),
@@ -277,13 +282,13 @@ export const backend = {
   debridSelect: (id: string, fileId: number) => call<void>("debrid_select", { id, fileId }),
   debridPrepare: (request: StreamTorrentRequest) =>
     call<{ id: string; fileId: number; filename: string; size: number }>("debrid_prepare", { request }),
-  debridPlay: async (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal) => {
+  debridPlay: async (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal, filename?: string) => {
     signal?.throwIfAborted();
     const requestId = ++debridRequest;
     const cancel = () => { if (inTauri()) void emit(`debrid-cancel-${requestId}`).catch(() => {}); };
     signal?.addEventListener("abort", cancel, { once: true });
     try {
-      return await call<OpenResult>("debrid_play", { request: { requestId, id, fileId, location, title, previous } });
+      return await call<OpenResult>("debrid_play", { request: { requestId, id, fileId, location, title, previous, filename } });
     } finally {
       signal?.removeEventListener("abort", cancel);
     }

@@ -234,6 +234,7 @@ pub async fn debrid_prepare(
 #[serde(rename_all = "camelCase")]
 pub struct PlayRequest {
     request_id: u32,
+    filename: Option<String>,
     id: String,
     file_id: usize,
     location: String,
@@ -274,7 +275,14 @@ pub async fn debrid_play(
         &playback,
         &state,
         request.location,
-        StreamSource::Debrid(stream.into()),
+        StreamSource::Debrid(
+            stream.into(),
+            kinora_db::StreamReplay::Debrid {
+                id: request.id,
+                file_id: request.file_id,
+                filename: request.filename.unwrap_or_default(),
+            },
+        ),
         request.title,
         request.previous,
     )

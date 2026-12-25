@@ -94,6 +94,21 @@ episodes. A progress bar and elapsed time show where you stopped, even if
 you switch sources for the same episode. Removing the link keeps your
 history and downloads.
 
+Tap a **Continue watching** card to resume. Kinora prefers a downloaded copy,
+then tries the same file in a public torrent, a fresh link to the same
+Real-Debrid file or a saved HTTPS address. Opening a torrent can expose your
+IP address to peers. Use the list button on the card to choose a different
+source directly. Older entries may need one more source selection.
+Your position carries over.
+
+**Skip intro** and **Skip credits** appear in the player and on your phone
+while casting. Kinora uses named chapters in the file. With online metadata
+enabled it can also ask IntroDB for timestamps using the IMDb ID and, for
+episodes, the season and episode numbers. Timings can vary between cuts.
+Without markers, show the controls to jump ahead 90 seconds early in an
+episode or to the displayed time near the end. Kinora only jumps when you
+press the button.
+
 Stream cards can show an episode still, backdrop or poster from the catalogue.
 If artwork is missing or online metadata is off, Kinora can take a frame from
 a local video or a cached torrent file. You can turn this off with

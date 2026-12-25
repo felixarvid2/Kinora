@@ -52,6 +52,7 @@ pub struct TorrentRequest {
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentStream {
+    pub info_hash: Option<String>,
     pub url: String,
     pub filename: String,
     pub size: u64,
@@ -152,6 +153,7 @@ impl TorrentService {
     async fn list(
         session: &Arc<Session>,
         request: &TorrentRequest,
+        cache: Option<&Self>,
     ) -> Result<(librqbit::ListOnlyResponse, (usize, String, u64)), TorrentError> {
         let source = request.source.trim();
         let bare_hash = source.len() == 40 && source.bytes().all(|b| b.is_ascii_hexdigit());
@@ -162,6 +164,27 @@ impl TorrentService {
         if !valid {
             return Err(TorrentError::Invalid);
         }
+        // The user can reopen a torrent while its metadata is already in
+        // memory. Do not wait for peers to list the same files a second time.
+        let cached = if bare_hash {
+            session.with_torrents(|items| {
+                for (_, handle) in items {
+                    if !handle.info_hash().as_string().eq_ignore_ascii_case(source) {
+                        continue;
+                    }
+                    return handle.with_metadata(|m| m.torrent_bytes.clone()).ok();
+                }
+                None
+            })
+        } else {
+            None
+        };
+        let cached = match (cached, cache) {
+            (None, Some(service)) if bare_hash => {
+                service.load_metadata(source).await.map(Into::into)
+            }
+            (other, _) => other,
+        };
         let source = if bare_hash {
             format!("magnet:?xt=urn:btih:{source}")
         } else {
@@ -171,7 +194,9 @@ impl TorrentService {
         let listed = tokio::time::timeout(
             ADD_TIMEOUT,
             session.add_torrent(
-                AddTorrent::from_url(source),
+                cached
+                    .map(AddTorrent::from_bytes)
+                    .unwrap_or_else(|| AddTorrent::from_url(source)),
                 Some(AddTorrentOptions {
                     list_only: true,
                     ..Default::default()
@@ -201,7 +226,7 @@ impl TorrentService {
     pub async fn inspect(&self, request: &TorrentRequest) -> Result<String, TorrentError> {
         let (_, (_, filename, _)) = tokio::time::timeout(
             Duration::from_secs(12),
-            Self::list(&self.inner().await?.session, request),
+            Self::list(&self.inner().await?.session, request, Some(self)),
         )
         .await
         .map_err(|_| TorrentError::Add("timed out checking torrent format".into()))??;
@@ -211,7 +236,12 @@ impl TorrentService {
     /// Open one torrent and return a loopback URL mpv can play.
     pub async fn open(&self, request: &TorrentRequest) -> Result<TorrentStream, TorrentError> {
         let inner = self.inner().await?;
-        let (listed, picked) = Self::list(&inner.session, request).await?;
+        let (listed, picked) = Self::list(&inner.session, request, Some(self)).await?;
+        // Never rediscover a private torrent through public DHT.
+        let info_hash = (!listed.info.info().private).then(|| listed.info_hash.as_string());
+        if let Some(hash) = &info_hash {
+            self.cache_metadata(hash, &listed.torrent_bytes).await;
+        }
         let response = inner
             .session
             .add_torrent(
@@ -273,6 +303,7 @@ impl TorrentService {
             percent_encode(&filename)
         );
         Ok(TorrentStream {
+            info_hash,
             url,
             filename,
             size,
@@ -308,6 +339,14 @@ pub fn pick_file(
     request: &TorrentRequest,
 ) -> Option<(usize, String, u64)> {
     let videos = video_files(files);
+    // A replay carries the exact path originally returned by librqbit.
+    let source = request.source.trim();
+    if source.len() == 40
+        && source.bytes().all(|b| b.is_ascii_hexdigit())
+        && let Some(path) = request.filename.as_deref()
+    {
+        return videos.into_iter().find(|(_, name, _)| name == path);
+    }
     if videos.is_empty() {
         return None;
     }
@@ -544,6 +583,25 @@ async fn respond(sock: &mut TcpStream, status: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_requires_the_same_video_path() {
+        let files: [(usize, String, u64); 3] = [
+            (0, "A/S01E02.mkv".into(), 900_000),
+            (1, "B/S01E02.mkv".into(), 700_000),
+            (2, "B/notes.txt".into(), 600_000),
+        ];
+        let mut request = TorrentRequest {
+            source: "a".repeat(40),
+            filename: Some(files[1].1.clone()),
+            season: Some(1),
+            episode: Some(2),
+        };
+        assert_eq!(pick_file(&files, &request).unwrap().0, 1);
+        assert!(pick_file(&files[..1], &request).is_none());
+        request.filename = Some(files[2].1.clone());
+        assert!(pick_file(&files, &request).is_none());
+    }
 
     #[test]
     fn season_pack_matches_episode_before_generic_filename_or_size() {

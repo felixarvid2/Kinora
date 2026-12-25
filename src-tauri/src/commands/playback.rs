@@ -184,6 +184,14 @@ pub async fn continue_watching(
 }
 
 #[tauri::command]
+pub async fn stream_replay(
+    state: State<'_, AppState>,
+    location: String,
+) -> CommandResult<Option<kinora_db::StreamReplay>> {
+    Ok(state.db.stream_replay(&location).await?)
+}
+
+#[tauri::command]
 pub async fn playback_position(
     state: State<'_, AppState>,
     location: String,
@@ -278,4 +286,16 @@ pub fn set_video_area(
 #[tauri::command]
 pub fn video_area_available(window: tauri::WebviewWindow) -> bool {
     crate::playback::x11_parent(&window).is_some()
+}
+
+#[tauri::command]
+pub async fn stream_segments(
+    state: State<'_, AppState>,
+    imdb: String,
+    episode: Option<(u32, u32)>,
+) -> CommandResult<Option<kinora_network::segments::Segments>> {
+    if !state.settings.read().await.metadata.online_lookup {
+        return Ok(None);
+    }
+    Ok(kinora_network::segments::lookup(&imdb, episode).await)
 }

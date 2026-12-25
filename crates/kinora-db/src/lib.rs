@@ -55,7 +55,7 @@ pub use metadata::{
 pub use models::*;
 pub use network::NetworkSource;
 pub use people::{PersonCredit, PersonDetail};
-pub use playback::PositionUpdate;
+pub use playback::{PositionUpdate, StreamReplay};
 pub use plugins::InstalledPlugin;
 pub use queue::QueueRow;
 pub use remote::RemoteServer;

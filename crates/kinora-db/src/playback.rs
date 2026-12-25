@@ -3,6 +3,44 @@ use crate::{Database, DbResult, HistoryEntry, PlaybackPosition, now};
 const POSITION_COLUMNS: &str = "location, file_id, position_ms, duration_ms, audio_track, subtitle_track, \
                                 subtitle_delay_ms, audio_delay_ms, updated_at";
 
+/// Durable identities only. Session servers and unrestricted URLs expire.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StreamReplay {
+    Torrent {
+        hash: String,
+        filename: String,
+    },
+    Debrid {
+        id: String,
+        file_id: usize,
+        filename: String,
+    },
+    Direct {
+        url: String,
+    },
+}
+
+impl StreamReplay {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Torrent { hash, filename } => {
+                hash.len() == 40
+                    && hash.bytes().all(|c| c.is_ascii_hexdigit())
+                    && !filename.is_empty()
+            }
+            Self::Debrid { id, .. } => {
+                !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric())
+            }
+            Self::Direct { url } => url.starts_with("https://") && !url.contains(['?', '#', '@']),
+        }
+    }
+}
+
 /// Data written when playback stops or periodically during playback.
 #[derive(Debug, Clone, Default)]
 pub struct PositionUpdate<'a> {
@@ -43,16 +81,38 @@ impl Database {
         .await?)
     }
 
+    pub async fn stream_replay(&self, location: &str) -> DbResult<Option<StreamReplay>> {
+        let data: Option<String> = sqlx::query_scalar(
+            "SELECT stream_replay FROM playback_positions WHERE user_id = ? AND location = ? AND stream_replay IS NOT NULL",
+        ).bind(self.user_id).bind(location).fetch_optional(&self.pool).await?;
+        Ok(data
+            .map(|s| serde_json::from_str(&s))
+            .transpose()?
+            .filter(StreamReplay::valid))
+    }
+
     pub async fn save_position(&self, u: &PositionUpdate<'_>) -> DbResult<()> {
+        self.save_position_with_source(u, None).await
+    }
+
+    pub async fn save_position_with_source(
+        &self,
+        u: &PositionUpdate<'_>,
+        source: Option<&StreamReplay>,
+    ) -> DbResult<()> {
+        let replay = source
+            .filter(|s| u.location.starts_with("kinora-stream://v1/") && s.valid())
+            .map(serde_json::to_string)
+            .transpose()?;
         sqlx::query(
             "INSERT INTO playback_positions (user_id, location, file_id, position_ms, duration_ms, audio_track,
-                 subtitle_track, subtitle_delay_ms, audio_delay_ms, updated_at)
-             VALUES (?1, ?2, COALESCE(?3, (SELECT id FROM media_files WHERE path = ?2)), ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 subtitle_track, subtitle_delay_ms, audio_delay_ms, updated_at, stream_replay)
+             VALUES (?1, ?2, COALESCE(?3, (SELECT id FROM media_files WHERE path = ?2)), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(user_id, location) DO UPDATE SET
                  file_id = excluded.file_id, position_ms = excluded.position_ms, duration_ms = excluded.duration_ms,
                  audio_track = excluded.audio_track, subtitle_track = excluded.subtitle_track,
                  subtitle_delay_ms = excluded.subtitle_delay_ms, audio_delay_ms = excluded.audio_delay_ms,
-                 updated_at = excluded.updated_at",
+                 updated_at = excluded.updated_at, stream_replay = excluded.stream_replay",
         )
         .bind(self.user_id)
         .bind(u.location)
@@ -64,6 +124,7 @@ impl Database {
         .bind(u.subtitle_delay_ms)
         .bind(u.audio_delay_ms)
         .bind(now())
+        .bind(replay)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -230,6 +291,55 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stream_source_and_position_survive_restart_as_one_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let db = Database::open(&path).await.unwrap();
+        let key = "kinora-stream://v1/provider/series/title/2/1";
+        let point = PositionUpdate {
+            location: key,
+            position_ms: 1_740_000,
+            ..Default::default()
+        };
+        let torrent = StreamReplay::Torrent {
+            hash: "b".repeat(40),
+            filename: "folder/S02E01.mkv".into(),
+        };
+        db.save_position_with_source(&point, Some(&torrent))
+            .await
+            .unwrap();
+        drop(db);
+        let db = Database::open(&path).await.unwrap();
+        assert_eq!(
+            db.get_position(key).await.unwrap().unwrap().position_ms,
+            1_740_000
+        );
+        assert_eq!(db.stream_replay(key).await.unwrap(), Some(torrent));
+        let other = db.for_user(db.create_user("test", "hash", false).await.unwrap().id);
+        assert_eq!(other.stream_replay(key).await.unwrap(), None);
+        let rd = StreamReplay::Debrid {
+            id: "AB1".into(),
+            file_id: 42,
+            filename: "episode.mkv".into(),
+        };
+        db.save_position_with_source(&point, Some(&rd))
+            .await
+            .unwrap();
+        assert_eq!(db.stream_replay(key).await.unwrap(), Some(rd));
+        db.clear_position(key).await.unwrap();
+        assert_eq!(db.stream_replay(key).await.unwrap(), None);
+        for url in [
+            "http://127.0.0.1/t/secret",
+            "https://example.org/a?token=private",
+        ] {
+            db.save_position_with_source(&point, Some(&StreamReplay::Direct { url: url.into() }))
+                .await
+                .unwrap();
+            assert!(db.stream_replay(key).await.unwrap().is_none());
+        }
+    }
 
     #[tokio::test]
     async fn stream_bookmark_survives_a_source_change() {
