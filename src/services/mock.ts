@@ -392,6 +392,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       db.savedStreams = db.savedStreams.filter((s) => s.location !== args.location);
       return r(null);
     case "debrid_connected": return r(false);
+    case "debrid_provider": return r("off");
     case "debrid_play": {
       const request = args.request as { location: string; title: string };
       return mockCall<T>("play_stream", { ...request });

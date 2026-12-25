@@ -385,6 +385,20 @@ torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
 delar samma fil se din IP-adress. Finns det flera filmer i en torrent laddas bara
 den du väljer ner.
 
+**RD+ för Real-Debrid**. Anslut ditt konto under **Strömmar → Real-Debrid**
+och välj **Aktivera RD+**. Fyll i en sponsornyckel för Debrid Media Manager
+om du har en. Då skickas torrenternas hashvärden och DMM-nyckeln till DMM.
+Med tomt fält skickas i stället hashvärden och din personliga API-kod för
+Real-Debrid till **stremthru.13377001.xyz**. Spara med tomt fält för att byta
+från DMM till StremThru. Nycklarna sparas i enhetens nyckelring.
+**Stäng av RD+** tar bort inställningen och en eventuell DMM-nyckel.
+
+Välj **RD+** under **Källor → Kvalitet**. Du kan också välja en upplösning.
+Märket gäller hela torrenten. En träff kan vara inaktuell eller sakna just ditt
+avsnitt. En källa utan träff kan fortfarande fungera. Kontrollen lägger inte
+till något på kontot. **Spela via Real-Debrid** lägger till magnetlänken.
+Vid automatisk uppspelning via Real-Debrid prioriteras träffar för nästa avsnitt.
+
 För att installera ett annat tillägg öppnar du **Tillägg → Installera tillägg…** och
 väljer dess mapp. Dialogrutan visar vad tillägget är och vilka webbadresser det
 vill kontakta.

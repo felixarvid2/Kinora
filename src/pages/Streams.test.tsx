@@ -9,6 +9,7 @@ import { renderApp, resetStores } from "@/test/app";
 import { goBack } from "@/lib/back";
 import { StreamsPage } from "./Streams";
 import { usePlayer } from "@/stores/player";
+import { useToasts } from "@/stores/toasts";
 import { streamCard } from "@/services/resumeArtwork";
 import { backend } from "@/services/backend";
 import { emit } from "@/services/mock";
@@ -177,6 +178,7 @@ function renderPage(resume?: Awaited<ReturnType<typeof streamResume>>) {
 
 beforeEach(() => {
   localStorage.clear();
+  useToasts.setState({ toasts: [] });
   usePlayer.setState({ snapshot: null, queue: null, error: null });
 });
 
@@ -627,6 +629,45 @@ describe("streams page", () => {
       expect(usePlayer.getState().upcoming).toBeNull();
       expect(fetch).not.toHaveBeenCalled();
     } finally { off(); }
+  });
+
+  it("filters reported RD+ sources by quality and only offers cloud playback in RD+ mode", async () => {
+    resetStores();
+    const a = "a".repeat(40), b = "b".repeat(40);
+    const first = { streams: [
+      { url: "magnet:?xt=urn:btih:" + a + "&tr=private", title: "Show.S01E01.1080p.mkv" },
+      { url: "magnet:?xt=urn:btih:" + b, title: "Show.S01E01.720p.mkv" },
+      { url: "https://archive.org/other.mp4", title: "Other.mp4" },
+    ] };
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}), catalog: async () => (${JSON.stringify(SERIES_CATALOG)}),
+        meta: async () => (${JSON.stringify(SERIES_META)}),
+        streams: async () => (${JSON.stringify(first)}), listSources: () => ({sources: []})
+      }) };`);
+    vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
+    vi.spyOn(backend, "debridProvider").mockResolvedValue("dmm");
+    const lookup = vi.spyOn(backend, "debridCached").mockResolvedValue([b]);
+    const prepare = vi.spyOn(backend, "debridPrepare").mockRejectedValue(new Error("rd_pending"));
+    const user = userEvent.setup();
+    renderApp("/streams");
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await screen.findByText(/Debrid Media Manager reports 1/);
+    expect(lookup).toHaveBeenCalledWith("dmm", [a, b]);
+    expect(prepare).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "RD+" }));
+    expect(screen.queryByText("Other.mp4")).toBeNull();
+    expect(screen.queryByText("Show.S01E01.1080p.mkv")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Play Show.S01E01.720p.mkv" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "1080p" }));
+    await screen.findByText("No RD+ matches for this filter");
+    await user.click(screen.getByRole("button", { name: "720p" }));
+    await user.click(screen.getByRole("button", { name: "Play Show.S01E01.720p.mkv via Real-Debrid" }));
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ source: first.streams[1]!.url, episode: 1 }));
+    expect(lookup).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "All" }));
+    await screen.findByText("Other.mp4");
   });
 
   it("keeps magnet playback and autoplay on Real-Debrid even if preparation fails", async () => {

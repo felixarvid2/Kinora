@@ -7,27 +7,37 @@ import { formatBytes } from "@/lib/items";
 import { backend, inTauri } from "@/services/backend";
 import { debridError, debridStatus, playCloudFile } from "@/services/debrid";
 import { usePlayer } from "@/stores/player";
-import type { DebridTorrent } from "@/types/api";
+import { RDPlusSettings } from "./RDPlus";
+import type { DebridProvider, DebridTorrent } from "@/types/api";
 import { Dialog } from "./Dialog";
 import { Button, IconButton, TextInput } from "./ui";
 
-export function RealDebrid({ onConnection }: { onConnection: (connected: boolean) => void }) {
+export type DebridConnection = { provider: DebridProvider } | null;
+
+export function RealDebrid({ onConnection }: { onConnection: (connection: DebridConnection) => void }) {
   const route = useLocation();
   const [open, setOpen] = useState(route.state?.debrid === true);
-  const [connected, setConnected] = useState<boolean | null>(null);
+  const [connection, setConnection] = useState<DebridConnection>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
-    backend.debridConnected().then((stored) => {
-      if (active) setConnected(stored);
+    backend.debridConnected().then(async (stored) => {
+      if (!active) return;
+      if (stored) {
+        let provider: DebridProvider = "off";
+        try { provider = await backend.debridProvider(); }
+        catch (e) { if (active) setError(debridError(e)); }
+        if (!active) return;
+        setConnection({ provider });
+      } else setConnection(null);
     }).catch((e) => {
-      if (active) { setConnected(false); setError(debridError(e)); }
+      if (active) { setConnection(null); setError(debridError(e)); }
     });
     return () => { active = false; };
   }, []);
-  useEffect(() => { onConnection(!!connected); }, [connected, onConnection]);
+  useEffect(() => { onConnection(connection ?? null); }, [connection, onConnection]);
 
   const change = async (form?: HTMLFormElement) => {
     const field = form?.elements.namedItem("token");
@@ -39,7 +49,7 @@ export function RealDebrid({ onConnection }: { onConnection: (connected: boolean
     try {
       if (form) await backend.debridConnect(key);
       else await backend.debridDisconnect();
-      setConnected(!!form);
+      setConnection(form ? { provider: "off" } : null);
     } catch (e) {
       setError(debridError(e));
     } finally { setBusy(false); }
@@ -47,11 +57,15 @@ export function RealDebrid({ onConnection }: { onConnection: (connected: boolean
 
   return (
     <>
-      <Button icon={Cloud} className={connected ? "text-accent!" : ""} onClick={() => setOpen(true)}>Real-Debrid</Button>
+      <Button icon={Cloud} className={connection ? "text-accent!" : ""} onClick={() => setOpen(true)}>Real-Debrid</Button>
       <Dialog open={open} title="Real-Debrid" onClose={() => setOpen(false)}>
         {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
-        {connected === null ? <p>{t("Loading…")}</p> : connected ? (
-          <CloudLibrary busy={busy} disconnect={() => void change()} />
+        {connection === undefined ? <p>{t("Loading…")}</p> : connection ? (
+          <div className="space-y-4">
+            <RDPlusSettings provider={connection.provider} busy={busy} setBusy={setBusy}
+              onChange={(provider) => setConnection({ provider })} />
+            <CloudLibrary busy={busy} disconnect={() => void change()} />
+          </div>
         ) : !inTauri() ? (
           <p>{t("Open the Kinora app to connect Real-Debrid.")}</p>
         ) : (

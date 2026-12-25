@@ -373,6 +373,19 @@ sites and the pages you add, and with BitTorrent others who share the same file
 can see your IP address. When a torrent holds several films, only the one you
 choose is downloaded.
 
+**RD+ for Real-Debrid**. Connect your account in **Streams → Real-Debrid**
+and choose **Enable RD+**. Enter a Debrid Media Manager sponsor API key to
+send torrent hashes and that key to DMM. Leaving the field empty sends the
+hashes and your personal Real-Debrid token to **stremthru.13377001.xyz**.
+Save an empty field to switch from DMM to StremThru. Keys are stored in the
+device keychain. **Disable RD+** removes the setting and any DMM key.
+
+Choose **RD+** under **Sources → Quality**. You can combine it with a resolution.
+The badge applies to a whole torrent. A report can be stale or omit your
+episode. Unmarked sources may still work. Checking leaves your account unchanged.
+**Play via Real-Debrid** adds the magnet to your account. Real-Debrid autoplay
+prioritizes reported hits for the next episode.
+
 To install another plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants
 to contact.

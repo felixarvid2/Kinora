@@ -1,5 +1,7 @@
-//! Real-Debrid REST v1. The API key is used only at the API origin.
+//! Real-Debrid REST v1. Playback uses the Real-Debrid API directly.
 //! Neither original hoster links nor fresh playback URLs belong in history.
+mod availability;
+pub use availability::Availability;
 mod stream;
 use std::time::Duration;
 pub use stream::DebridStream;
@@ -176,7 +178,12 @@ impl Debrid {
         struct Added {
             id: String,
         }
-        if !magnet.starts_with("magnet:?") || magnet.len() > 32768 || !magnet.contains("urn:btih:")
+        if magnet.len() > 32768
+            || !magnet.strip_prefix("magnet:?").is_some_and(|query| {
+                url::form_urlencoded::parse(query.as_bytes()).any(|(key, value)| {
+                    key == "xt" && value.to_ascii_lowercase().starts_with("urn:btih:")
+                })
+            })
         {
             return Err("rd_magnet");
         }

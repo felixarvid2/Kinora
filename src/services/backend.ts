@@ -30,6 +30,7 @@ import type {
   NetworkListing,
   NetworkSource,
   OpenResult,
+  DebridProvider,
   DebridTorrent,
   DebridInfo,
   PlaybackPosition,
@@ -265,6 +266,10 @@ export const backend = {
   installBundledPlugin: () => call<PluginView>("install_bundled_plugin"),
   debridTokenPage: () => call<void>("debrid_token_page"),
   debridConnected: () => call<boolean>("debrid_connected"),
+  debridProvider: () => call<DebridProvider>("debrid_provider"),
+  debridConfigure: (enabled: boolean, dmmKey?: string) => call<void>("debrid_configure", { enabled, dmmKey }),
+  debridCached: (provider: Exclude<DebridProvider, "off">, hashes: string[]) =>
+    call<string[]>("debrid_cached", { provider, hashes }),
   debridConnect: (token: string) => call<void>("debrid_connect", { token }),
   debridDisconnect: () => call<void>("debrid_disconnect"),
   debridTorrents: (page: number) => call<DebridTorrent[]>("debrid_torrents", { page }),

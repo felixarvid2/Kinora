@@ -740,6 +740,8 @@ export interface StreamPluginPage {
   body: string;
 }
 
+export type DebridProvider = "off" | "stremthru" | "dmm";
+
 export interface DebridTorrent {
   id: string;
   filename: string;

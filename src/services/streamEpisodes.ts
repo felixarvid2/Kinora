@@ -3,6 +3,7 @@ import {
   parseAddonMeta, parseAddonStreams, PLUGIN_ADDON_URL, storedAddonUrl,
   type AddonStream, type SeriesVideo,
 } from "./openStreams";
+import { preferCached } from "./rdPlus";
 import type { Selection } from "./savedStreams";
 import { loadStreamPlugin } from "./streamPlugin";
 import { parseStreamLocation, streamLocation } from "./streamResume";
@@ -93,7 +94,10 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
   const candidates = current.viaDebrid
     ? streams.filter((s) => s.kind === "torrent" && s.url.startsWith("magnet:?"))
     : streams;
-  const choices: Selection[] = similarSources(current, candidates).map((s) => ({
+  const ordered = similarSources(current, candidates);
+  const preferred = current.viaDebrid ? await preferCached(ordered, signal) : ordered;
+  signal.throwIfAborted();
+  const choices: Selection[] = preferred.map((s) => ({
     viaDebrid: current.viaDebrid,
     title, location, year: current.year, images, meta, baseUrl: plugin ? PLUGIN_ADDON_URL : base,
     kind: s.kind, quality: s.quality, filename: s.filename, container: s.container, codecs: s.codecs,

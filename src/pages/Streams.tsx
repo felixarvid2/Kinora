@@ -5,7 +5,9 @@
 
 import { SaveStreamTitle } from "@/components/StreamTitles";
 import { StreamWatch, useStreamProgress } from "@/components/StreamWatch";
-import { RealDebrid } from "@/components/RealDebrid";
+import { useRDPlus } from "@/components/RDPlus";
+import { providerName } from "@/services/rdPlus";
+import { RealDebrid, type DebridConnection } from "@/components/RealDebrid";
 import { useBack } from "@/lib/back";
 import { formatTime } from "@/lib/format";
 import { parseStreamTitle, streamLocation, type StreamResume } from "@/services/streamResume";
@@ -752,7 +754,7 @@ export function StreamsPage() {
   const [resume, setResume] = useState<StreamResume | null>(() => route.state?.resume ?? null);
   const initialSearch = resume?.previous ? resume.title : "";
   const origin = useRef<{ main: HTMLElement; top: number; button: HTMLButtonElement } | null>(null);
-  const [debrid, setDebrid] = useState(false);
+  const [debrid, setDebrid] = useState<DebridConnection>(null);
   const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [plugin, setPlugin] = useState<LoadedStreamPlugin | null>(null);
@@ -1291,7 +1293,7 @@ function StreamDetail({
   item: CatalogMeta;
   pluginId?: string | null;
   provider: string;
-  debrid: boolean;
+  debrid: DebridConnection;
   fromLibrary: boolean;
   resume: StreamResume | null;
   onBack: () => void;
@@ -1406,7 +1408,11 @@ function StreamDetail({
     if (support === "likely") castSources.push(stream);
     if (support === "unknown" && pluginId && stream.kind === "torrent") checkable.push(stream);
   }
-  const filteredStreams = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
+  const rd = useRDPlus(streams, debrid);
+  const [onlyCached, setOnlyCached] = useState(false);
+  const rdFilter = rd.enabled && onlyCached;
+  const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
+  const filteredStreams = rdFilter ? byQuality.filter(rd.cached) : byQuality;
 
   const title = meta?.name ?? item.name;
   const description = meta?.description ?? item.description;
@@ -1655,9 +1661,14 @@ function StreamDetail({
         {!streamsLoading && streams && streams.length > 0 && (
           <div role="group" aria-label={t("Quality")} className="mb-5 flex flex-wrap items-center gap-2">
             <span className="mr-1 text-xs font-semibold tracking-wide text-faint uppercase">{t("Quality")}</span>
-            <QualityChip active={quality === null} available onClick={() => setQuality(null)}>
+            <QualityChip active={quality === null && !rdFilter} available onClick={() => { setQuality(null); setOnlyCached(false); }}>
               {t("All")}
             </QualityChip>
+            {rd.enabled && (
+              <QualityChip active={rdFilter} available onClick={() => setOnlyCached(!rdFilter)}>
+                {rd.loading && <LoaderCircle size={13} className="mr-1 animate-spin" aria-hidden />}RD+
+              </QualityChip>
+            )}
             <QualityChip active={castFilter} available={castSources.length > 0 || checkable.length > 0} onClick={() => setQuality(CHROMECAST)}>
               <Cast size={14} className="mr-1.5" aria-hidden />{CHROMECAST}
             </QualityChip>
@@ -1669,6 +1680,21 @@ function StreamDetail({
               ))}
             </div>
           </div>
+        )}
+
+        {!sourcesBusy && debrid && rd.enabled && (
+          <div className="mb-4 text-xs leading-relaxed text-muted" role="status">
+            {rd.error ? (
+              <>{rd.error} <button type="button" className="ml-1 text-accent" onClick={rd.retry}>{t("Try again")}</button></>
+            ) : rd.loading ? t("Checking RD+ with {name}…", { name: providerName(debrid.provider) })
+              : tn(streams?.filter(rd.cached).length ?? 0,
+                "RD+ · {name} reports {n} cached source. Availability can change.",
+                "RD+ · {name} reports {n} cached sources. Availability can change.",
+                { name: providerName(debrid.provider) })}
+          </div>
+        )}
+        {!sourcesBusy && debrid?.provider === "off" && streams?.some((s) => s.kind === "torrent" && s.url.startsWith("magnet:?")) && (
+          <p className="mb-4 text-xs text-muted">{t("Enable RD+ in Real-Debrid to see reported cache hits.")}</p>
         )}
 
         {castFilter && !sourcesBusy && !!streams?.length && (
@@ -1709,17 +1735,17 @@ function StreamDetail({
           </EmptyState>
         )}
 
-        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && (
+        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && !(rdFilter && (rd.loading || rd.error)) && (
           <EmptyState
             icon={TriangleAlert}
-            title={castFilter ? t("No likely Chromecast matches") : t("No {quality} source for this title", { quality: quality ?? "" })}
+            title={rdFilter ? t("No RD+ matches for this filter") : castFilter ? t("No likely Chromecast matches") : t("No {quality} source for this title", { quality: quality ?? "" })}
             action={
-              <Button icon={RefreshCw} onClick={() => setQuality(null)}>
+              <Button icon={RefreshCw} onClick={() => { setQuality(null); setOnlyCached(false); }}>
                 {t("Show all qualities")}
               </Button>
             }
           >
-            {castFilter
+            {rdFilter ? t("A missing report does not mean the torrent is unavailable.") : castFilter
               ? t("Look for an MP4 file with H.264 video and AAC audio, or a WebM file.")
               : t("Pick another quality, or show every source that exists for this title.")}
           </EmptyState>
@@ -1728,6 +1754,7 @@ function StreamDetail({
         {!sourcesBusy && !streamsError && filteredStreams.length > 0 && (
           <ul className="space-y-3">
             {filteredStreams.map((stream, index) => {
+              const cached = rd.cached(stream);
               const busy = starting?.url === stream.url && !starting.viaDebrid;
               const cloudBusy = starting?.url === stream.url && starting.viaDebrid;
               const selected = !!bookmark && sameSource(bookmark, stream);
@@ -1751,6 +1778,7 @@ function StreamDetail({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold">{stream.kind === "torrent" ? t("BitTorrent") : stream.sourceLabel}</span>
+                        {cached && <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-xs font-semibold text-emerald-400">RD+</span>}
                         {stream.quality && (
                           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">{stream.quality}</span>
                         )}
@@ -1766,7 +1794,7 @@ function StreamDetail({
                         {stream.kind === "torrent" ? (
                           <>
                             <Clock size={12} aria-hidden />
-                            {t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
+                            {rdFilter ? t("Reported cached on Real-Debrid") : t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
                           </>
                         ) : (
                           <>
@@ -1792,23 +1820,25 @@ function StreamDetail({
                       >
                         {selected ? t("Saved") : t("Save")}
                       </Button>
-                      {!copy && canDownload(stream.kind, stream.url) && (
+                      {!rdFilter && !copy && canDownload(stream.kind, stream.url) && (
                         <IconButton icon={Download} label={t("Download {name}", { name: stream.filename })}
                           disabled={saving} className="size-10 border border-line text-fg" onClick={() => void download(stream)} />
                       )}
-                      <Button
-                        variant={stream.kind === "torrent" && index === 0 ? "primary" : "secondary"}
-                        icon={busy ? LoaderCircle : Play}
-                        disabled={starting !== null}
-                        onClick={() => void play(stream)}
-                        aria-label={t("Play {name}", { name: stream.filename })}
-                        className="h-10 flex-1"
-                      >
-                        {busy ? t("Starting…") : t("Play")}
-                      </Button>
+                      {!rdFilter && (
+                        <Button
+                          variant={stream.kind === "torrent" && index === 0 && !cached ? "primary" : "secondary"}
+                          icon={busy ? LoaderCircle : Play}
+                          disabled={starting !== null}
+                          onClick={() => void play(stream)}
+                          aria-label={t("Play {name}", { name: stream.filename })}
+                          className="h-10 flex-1"
+                        >
+                          {busy ? t("Starting…") : t("Play")}
+                        </Button>
+                      )}
                     </div>
                     {debrid && stream.kind === "torrent" && stream.url.startsWith("magnet:?") && (
-                      <Button icon={cloudBusy ? LoaderCircle : Play} className="w-full text-accent!" disabled={starting !== null}
+                      <Button icon={cloudBusy ? LoaderCircle : Play} variant={cached ? "primary" : "secondary"} className={cached ? "w-full" : "w-full text-accent!"} disabled={starting !== null}
                         aria-label={t("Play {name} via Real-Debrid", { name: stream.filename })}
                         onClick={() => void play(stream, true)}>
                         {cloudBusy ? t("Preparing…") : t("Play via Real-Debrid")}
