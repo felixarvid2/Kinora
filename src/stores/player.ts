@@ -192,11 +192,11 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   const result = await openCatalogueStream(selection, signal, previous);
   if (!result) return;
   await usePlayer.getState().refresh();
-  const { location, baseUrl, meta, year, quality, kind, filename, container, codecs } = selection;
+  const { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid } = selection;
   if (current(usePlayer.getState().queue) === location) {
     usePlayer.setState({
       episode: parseStreamLocation(location)?.episode
-        ? { location, baseUrl, meta, year, quality, kind, filename, container, codecs }
+        ? { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid }
         : null,
       upcoming: null,
     });
@@ -216,7 +216,7 @@ async function advance(episode: EpisodeContext) {
     const { title, location, choices } = next;
     usePlayer.setState({ upcoming: { title, location } });
     // Limit automatic attempts: a dead magnet can take a long time to resolve.
-    for (const choice of choices.slice(0, 3)) {
+    for (const choice of choices.slice(0, episode.viaDebrid ? 1 : 3)) {
       if (signal.aborted || !canAdvance(usePlayer.getState().queue, episode.location)) return;
       try {
         if (await playCatalogueStream(choice, signal)) return;

@@ -3,6 +3,7 @@
 // quality, and play over BitTorrent or HTTPS. Open Streams comes with Kinora
 // and runs inside it once installed here; an add-on on the network works too.
 
+import { RealDebrid } from "@/components/RealDebrid";
 import { useBack } from "@/lib/back";
 import { formatTime } from "@/lib/format";
 import { streamLocation, type StreamResume } from "@/services/streamResume";
@@ -745,6 +746,7 @@ export function StreamsPage() {
   const [resume, setResume] = useState<StreamResume | null>(() => route.state?.resume ?? null);
   const initialSearch = resume?.previous ? resume.title : "";
   const origin = useRef<{ main: HTMLElement; top: number; button: HTMLButtonElement } | null>(null);
+  const [debrid, setDebrid] = useState(false);
   const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [plugin, setPlugin] = useState<LoadedStreamPlugin | null>(null);
@@ -1005,6 +1007,7 @@ export function StreamsPage() {
     <>
       <PageHeader
         title={t("Streams")}
+        actions={<RealDebrid onConnection={setDebrid} />}
         subtitle={t("Public-domain and openly licensed films and series from the Internet Archive, streamed over BitTorrent or HTTPS.")}
       />
 
@@ -1015,6 +1018,7 @@ export function StreamsPage() {
           item={selected}
           pluginId={plugin?.info.id ?? null}
           provider={manifest.id}
+          debrid={debrid}
           resume={resume}
           onBack={closeDetail}
         />
@@ -1260,6 +1264,7 @@ function StreamDetail({
   item,
   pluginId,
   provider,
+  debrid,
   resume,
   onBack,
 }: {
@@ -1267,6 +1272,7 @@ function StreamDetail({
   item: CatalogMeta;
   pluginId?: string | null;
   provider: string;
+  debrid: boolean;
   resume: StreamResume | null;
   onBack: () => void;
 }) {
@@ -1280,7 +1286,7 @@ function StreamDetail({
   const [streamsLoading, setStreamsLoading] = useState(item.type !== "series");
   const [streamsError, setStreamsError] = useState<Error | null>(null);
   const [quality, setQuality] = useState<string | null>(null);
-  const [starting, setStarting] = useState<string | null>(null);
+  const [starting, setStarting] = useState<{ url: string; viaDebrid: boolean } | null>(null);
   const [run, setRun] = useState(0);
 
   const wanted = resume?.episode;
@@ -1434,15 +1440,15 @@ function StreamDetail({
     }
   };
 
-  const play = async (stream: AddonStream) => {
+  const play = async (stream: AddonStream, viaDebrid = false) => {
     const request = new AbortController();
     opening.current = request;
-    setStarting(stream.url);
+    setStarting({ url: stream.url, viaDebrid });
     try {
       const result = await playCatalogueStream({
         location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
         kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
-        baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: !!pluginId && stream.kind === "torrent",
+        viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: !!pluginId && stream.kind === "torrent",
       }, request.signal, resuming ? resume?.previous : undefined);
       if (result && !request.signal.aborted) navigate("/player");
     } catch (e) {
@@ -1684,7 +1690,8 @@ function StreamDetail({
         {!sourcesBusy && !streamsError && filteredStreams.length > 0 && (
           <ul className="space-y-3">
             {filteredStreams.map((stream, index) => {
-              const busy = starting === stream.url;
+              const busy = starting?.url === stream.url && !starting.viaDebrid;
+              const cloudBusy = starting?.url === stream.url && starting.viaDebrid;
               const selected = !!bookmark && sameSource(bookmark, stream);
               const saveLabel = selected
                 ? t("Remove {name} from library", { name: stream.filename })
@@ -1734,32 +1741,41 @@ function StreamDetail({
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Button
-                      icon={selected ? BookmarkCheck : Bookmark}
-                      aria-label={saveLabel}
-                      title={saveLabel}
-                      aria-pressed={selected}
-                      disabled={saving}
-                      className={clsx("h-10 flex-1 border border-line", selected && "text-accent")}
-                      onClick={() => void toggleSave(stream, selected)}
-                    >
-                      {selected ? t("Saved") : t("Save")}
-                    </Button>
-                    {!copy && canDownload(stream.kind, stream.url) && (
-                      <IconButton icon={Download} label={t("Download {name}", { name: stream.filename })}
-                        disabled={saving} className="size-10 border border-line text-fg" onClick={() => void download(stream)} />
+                  <div className="flex shrink-0 flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                      <Button
+                        icon={selected ? BookmarkCheck : Bookmark}
+                        aria-label={saveLabel}
+                        title={saveLabel}
+                        aria-pressed={selected}
+                        disabled={saving}
+                        className={clsx("h-10 flex-1 border border-line", selected && "text-accent")}
+                        onClick={() => void toggleSave(stream, selected)}
+                      >
+                        {selected ? t("Saved") : t("Save")}
+                      </Button>
+                      {!copy && canDownload(stream.kind, stream.url) && (
+                        <IconButton icon={Download} label={t("Download {name}", { name: stream.filename })}
+                          disabled={saving} className="size-10 border border-line text-fg" onClick={() => void download(stream)} />
+                      )}
+                      <Button
+                        variant={stream.kind === "torrent" && index === 0 ? "primary" : "secondary"}
+                        icon={busy ? LoaderCircle : Play}
+                        disabled={starting !== null}
+                        onClick={() => void play(stream)}
+                        aria-label={t("Play {name}", { name: stream.filename })}
+                        className="h-10 flex-1"
+                      >
+                        {busy ? t("Starting…") : t("Play")}
+                      </Button>
+                    </div>
+                    {debrid && stream.kind === "torrent" && stream.url.startsWith("magnet:?") && (
+                      <Button icon={cloudBusy ? LoaderCircle : Play} className="w-full text-accent!" disabled={starting !== null}
+                        aria-label={t("Play {name} via Real-Debrid", { name: stream.filename })}
+                        onClick={() => void play(stream, true)}>
+                        {cloudBusy ? t("Preparing…") : t("Play via Real-Debrid")}
+                      </Button>
                     )}
-                    <Button
-                      variant={stream.kind === "torrent" && index === 0 ? "primary" : "secondary"}
-                      icon={busy ? LoaderCircle : Play}
-                      disabled={starting !== null}
-                      onClick={() => void play(stream)}
-                      aria-label={t("Play {name}", { name: stream.filename })}
-                      className="h-10 flex-1"
-                    >
-                      {busy ? t("Starting…") : t("Play")}
-                    </Button>
                   </div>
                 </li>
               );

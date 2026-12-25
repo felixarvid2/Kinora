@@ -303,7 +303,7 @@ fn video_files(files: &[(usize, String, u64)]) -> Vec<(usize, String, u64)> {
         .collect()
 }
 
-fn pick_file(
+pub fn pick_file(
     files: &[(usize, String, u64)],
     request: &TorrentRequest,
 ) -> Option<(usize, String, u64)> {

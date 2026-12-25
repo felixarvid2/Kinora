@@ -3,7 +3,7 @@
 // development and tests) without code changes elsewhere.
 
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   BundledPlugin,
   ArtworkChoices,
@@ -30,6 +30,8 @@ import type {
   NetworkListing,
   NetworkSource,
   OpenResult,
+  DebridTorrent,
+  DebridInfo,
   PlaybackPosition,
   PlaybackSnapshot,
   PlayerCommand,
@@ -130,6 +132,8 @@ export const METADATA_EVENT = "library://metadata";
 export const QUEUE_EVENT = "player://queue";
 /** Another app gave Kinora something to play, and it does. */
 export const OPENED_EVENT = "device://opened";
+
+let debridRequest = 0;
 
 export const backend = {
   appInfo: () => call<AppInfo>("app_info"),
@@ -254,6 +258,27 @@ export const backend = {
   removePlugin: (id: string) => call<void>("remove_plugin", { id }),
   bundledPlugin: () => call<BundledPlugin>("bundled_plugin"),
   installBundledPlugin: () => call<PluginView>("install_bundled_plugin"),
+  debridTokenPage: () => call<void>("debrid_token_page"),
+  debridConnected: () => call<boolean>("debrid_connected"),
+  debridConnect: (token: string) => call<void>("debrid_connect", { token }),
+  debridDisconnect: () => call<void>("debrid_disconnect"),
+  debridTorrents: (page: number) => call<DebridTorrent[]>("debrid_torrents", { page }),
+  debridInfo: (id: string) => call<DebridInfo>("debrid_info", { id }),
+  debridSelect: (id: string, fileId: number) => call<void>("debrid_select", { id, fileId }),
+  debridPrepare: (request: StreamTorrentRequest) =>
+    call<{ id: string; fileId: number; filename: string; size: number }>("debrid_prepare", { request }),
+  debridPlay: async (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    const requestId = ++debridRequest;
+    const cancel = () => { if (inTauri()) void emit(`debrid-cancel-${requestId}`).catch(() => {}); };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await call<OpenResult>("debrid_play", { request: { requestId, id, fileId, location, title, previous } });
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
+  },
+
   streamPlugins: () => call<StreamPluginInfo[]>("stream_plugins"),
   streamPluginFactory: async (id: string, version: string): Promise<StreamPluginFactory> =>
     inTauri() ? loadPluginScript(id, version) : mockPluginFactory(await mockCall<string>("stream_plugin_script", { id })),

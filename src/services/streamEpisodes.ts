@@ -10,7 +10,7 @@ import { parseStreamLocation, streamLocation } from "./streamResume";
 // Only keep matching hints and series metadata while the episode plays.
 // An expiring link or a torrent's loopback address cannot play the next file.
 export type EpisodeContext = Pick<Selection,
-  "location" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs"
+  "location" | "viaDebrid" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs"
 >;
 
 export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "season" | "episode">) {
@@ -89,7 +89,12 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
     : await fetchAddonStreams(base, "series", video.id, signal);
   signal.throwIfAborted();
   const images = [video.thumbnail, meta.background, meta.poster];
-  const choices: Selection[] = similarSources(current, streams).map((s) => ({
+  // Real-Debrid playback must never silently open a local BitTorrent session.
+  const candidates = current.viaDebrid
+    ? streams.filter((s) => s.kind === "torrent" && s.url.startsWith("magnet:?"))
+    : streams;
+  const choices: Selection[] = similarSources(current, candidates).map((s) => ({
+    viaDebrid: current.viaDebrid,
     title, location, year: current.year, images, meta, baseUrl: plugin ? PLUGIN_ADDON_URL : base,
     kind: s.kind, quality: s.quality, filename: s.filename, container: s.container, codecs: s.codecs,
     source: s.url, torrent: s.kind === "torrent" && !!plugin,

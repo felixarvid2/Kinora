@@ -370,6 +370,11 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "remove_saved_stream":
       db.savedStreams = db.savedStreams.filter((s) => s.location !== args.location);
       return r(null);
+    case "debrid_connected": return r(false);
+    case "debrid_play": {
+      const request = args.request as { location: string; title: string };
+      return mockCall<T>("play_stream", { ...request });
+    }
     case "play_stream": {
       const old = db.positions.find((p) => p.location === args.previous && p.fileId == null);
       if (old && !db.positions.some((p) => p.location === args.location)) old.location = String(args.location);

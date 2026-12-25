@@ -1,0 +1,311 @@
+//! Real-Debrid REST v1. The API key is used only at the API origin.
+//! Neither original hoster links nor fresh playback URLs belong in history.
+use std::time::Duration;
+
+use reqwest::{Client, Method, StatusCode, header};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use url::Url;
+
+const API: &str = "https://api.real-debrid.com/rest/1.0/";
+const MAX_RESPONSE: usize = 8 * 1024 * 1024;
+pub type Result<T> = std::result::Result<T, &'static str>;
+
+pub struct Debrid {
+    client: Client,
+    token: header::HeaderValue,
+    origin: &'static str,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Torrent {
+    pub id: String,
+    pub filename: String,
+    pub status: String,
+    pub progress: f64,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct File {
+    pub id: usize,
+    pub path: String,
+    pub bytes: u64,
+    pub selected: u8,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Info {
+    pub status: String,
+    pub progress: f64,
+    #[serde(default)]
+    pub files: Vec<File>,
+    #[serde(default, skip_serializing)]
+    links: Vec<String>,
+}
+
+impl Info {
+    fn link(&self, file: usize) -> Result<&str> {
+        if self.status != "downloaded" {
+            return Err("rd_pending");
+        }
+        // Links are indexed by selected files, including non-video files.
+        // Never guess if the service returned a combined archive.
+        let mut selected = self.files.iter().filter(|f| f.selected == 1);
+        if selected.clone().count() != self.links.len() {
+            return Err("rd_file");
+        }
+        let index = selected.position(|f| f.id == file).ok_or("rd_file")?;
+        self.links.get(index).map(String::as_str).ok_or("rd_file")
+    }
+}
+
+fn id(value: &str) -> Result<&str> {
+    if value.is_empty() || value.len() > 128 || !value.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("rd_file");
+    }
+    Ok(value)
+}
+
+fn error(status: StatusCode, body: &[u8]) -> &'static str {
+    let code = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["error_code"].as_u64());
+    match (status, code) {
+        (StatusCode::UNAUTHORIZED, _) | (_, Some(8..=11)) => "rd_auth",
+        (StatusCode::TOO_MANY_REQUESTS, _) | (_, Some(5)) => "rd_limit",
+        (_, Some(19 | 23 | 24 | 28)) => "rd_premium",
+        (StatusCode::NOT_FOUND, _) | (_, Some(16 | 17 | 34 | 35)) => "rd_file",
+        _ => "rd_request",
+    }
+}
+
+impl Debrid {
+    pub fn new(key: &str) -> Result<Self> {
+        let key = key.trim();
+        if key.is_empty() || key.len() > 1024 || key.contains(char::is_whitespace) {
+            return Err("rd_auth");
+        }
+        let mut token =
+            header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| "rd_auth")?;
+        token.set_sensitive(true);
+        let client = Client::builder()
+            .user_agent(concat!("Kinora/", env!("CARGO_PKG_VERSION")))
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(25))
+            .build()
+            .map_err(|_| "rd_request")?;
+        Ok(Self {
+            client,
+            token,
+            origin: API,
+        })
+    }
+
+    async fn request<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        field: Option<(&str, &str)>,
+    ) -> Result<T> {
+        let method = if field.is_some() {
+            Method::POST
+        } else {
+            Method::GET
+        };
+        let mut req = self
+            .client
+            .request(method, format!("{}{path}", self.origin))
+            .header(header::AUTHORIZATION, self.token.clone());
+        if let Some((name, value)) = field {
+            let body = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair(name, value)
+                .finish();
+            req = req
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(body);
+        }
+        let mut response = req.send().await.map_err(|_| "rd_request")?;
+        let status = response.status();
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "rd_request")? {
+            if body.len() + chunk.len() > MAX_RESPONSE {
+                return Err("rd_request");
+            }
+            body.extend_from_slice(&chunk);
+        }
+        if !status.is_success() {
+            return Err(error(status, &body));
+        }
+        let data = if status == StatusCode::NO_CONTENT {
+            b"null".as_slice()
+        } else {
+            &body
+        };
+        serde_json::from_slice(data).map_err(|_| "rd_request")
+    }
+
+    pub async fn verify(&self) -> Result<()> {
+        #[derive(Deserialize)]
+        struct User {
+            username: String,
+        }
+        let user: User = self.request("user", None).await?;
+        if user.username.is_empty() {
+            return Err("rd_auth");
+        }
+        Ok(())
+    }
+
+    pub async fn torrents(&self, page: u32) -> Result<Vec<Torrent>> {
+        let items: Option<Vec<Torrent>> = self
+            .request(&format!("torrents?page={}&limit=50", page.max(1)), None)
+            .await?;
+        Ok(items.unwrap_or_default())
+    }
+
+    pub async fn info(&self, torrent: &str) -> Result<Info> {
+        self.request(&format!("torrents/info/{}", id(torrent)?), None)
+            .await
+    }
+
+    pub async fn add(&self, magnet: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Added {
+            id: String,
+        }
+        if !magnet.starts_with("magnet:?") || magnet.len() > 32768 || !magnet.contains("urn:btih:")
+        {
+            return Err("rd_magnet");
+        }
+        let result: Added = self
+            .request("torrents/addMagnet", Some(("magnet", magnet)))
+            .await?;
+        Ok(id(&result.id)?.to_owned())
+    }
+
+    pub async fn select(&self, torrent: &str, file: usize) -> Result<()> {
+        self.request(
+            &format!("torrents/selectFiles/{}", id(torrent)?),
+            Some(("files", &file.to_string())),
+        )
+        .await
+    }
+
+    pub async fn playback_url(&self, torrent: &str, file: usize) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Unrestricted {
+            download: String,
+        }
+        let info = self.info(torrent).await?;
+        let result: Unrestricted = self
+            .request("unrestrict/link", Some(("link", info.link(file)?)))
+            .await?;
+        let url = Url::parse(&result.download).map_err(|_| "rd_file")?;
+        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+            return Err("rd_file");
+        }
+        Ok(result.download)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_selected_files_map_to_links_and_secrets_stay_private() {
+        let mut info: Info = serde_json::from_value(serde_json::json!({
+            "status":"downloaded","progress":100,
+            "files":[{"id":1,"path":"a.txt","bytes":3,"selected":1},
+                     {"id":2,"path":"b.mkv","bytes":50,"selected":0},
+                     {"id":7,"path":"c.mkv","bytes":80,"selected":1}],
+            "links":["hidden1","hidden2"]
+        }))
+        .unwrap();
+        assert_eq!(info.link(7), Ok("hidden2"));
+        assert_eq!(info.link(2), Err("rd_file"));
+        assert!(!serde_json::to_string(&info).unwrap().contains("hidden"));
+        info.links.pop();
+        assert_eq!(info.link(7), Err("rd_file"));
+        assert!(id("../user").is_err());
+        assert!(Debrid::new("token\nother").is_err());
+        assert_eq!(error(StatusCode::UNAUTHORIZED, b"secret"), "rd_auth");
+    }
+
+    #[tokio::test]
+    async fn api_contract_and_redirect_protection() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = Debrid::new("test-token").unwrap();
+        api.origin =
+            Box::leak(format!("http://{}/", listener.local_addr().unwrap()).into_boxed_str());
+        api.client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let task = tokio::spawn(async move {
+            for (method, body, status, response) in [
+                ("GET /user ", "", "200 OK", r#"{"username":"Tester"}"#),
+                ("GET /torrents?page=1&limit=50 ", "", "204 No Content", ""),
+                (
+                    "POST /torrents/addMagnet ",
+                    "magnet=magnet%3A%3Fxt%3Durn%3Abtih%3Atest%26dn%3Ddemo",
+                    "201 Created",
+                    r#"{"id":"ab1"}"#,
+                ),
+                (
+                    "POST /torrents/selectFiles/ab1 ",
+                    "files=3",
+                    "204 No Content",
+                    "",
+                ),
+                (
+                    "GET /torrents/info/ab1 ",
+                    "",
+                    "200 OK",
+                    r#"{"status":"downloaded","progress":100,"files":[{"id":3,"path":"film.mp4","bytes":150000,"selected":1}],"links":["https://example.org/a"]}"#,
+                ),
+                (
+                    "POST /unrestrict/link ",
+                    "link=https%3A%2F%2Fexample.org%2Fa",
+                    "200 OK",
+                    r#"{"download":"https://example.org/film.mp4"}"#,
+                ),
+                (
+                    "GET /user ",
+                    "",
+                    "302 Found\r\nLocation: https://example.invalid",
+                    "",
+                ),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![];
+                loop {
+                    let mut data = [0; 4096];
+                    let n = socket.read(&mut data).await.unwrap();
+                    assert!(n > 0);
+                    buf.extend(&data[..n]);
+                    if buf.ends_with(format!("\r\n\r\n{body}").as_bytes()) {
+                        break;
+                    }
+                }
+                let req = String::from_utf8(buf).unwrap();
+                assert!(req.starts_with(method));
+                assert!(
+                    req.to_ascii_lowercase()
+                        .contains("authorization: bearer test-token")
+                );
+                socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).as_bytes()).await.unwrap();
+            }
+        });
+        api.verify().await.unwrap();
+        assert!(api.torrents(1).await.unwrap().is_empty());
+        let torrent = api.add("magnet:?xt=urn:btih:test&dn=demo").await.unwrap();
+        api.select(&torrent, 3).await.unwrap();
+        assert_eq!(
+            api.playback_url(&torrent, 3).await.unwrap(),
+            "https://example.org/film.mp4"
+        );
+        assert_eq!(api.verify().await, Err("rd_request"));
+        task.await.unwrap();
+    }
+}
