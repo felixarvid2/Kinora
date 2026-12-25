@@ -139,6 +139,7 @@ export const QUEUE_EVENT = "player://queue";
 export const OPENED_EVENT = "device://opened";
 
 let debridRequest = 0;
+let preloadRequest = 0;
 
 export const backend = {
   appInfo: () => call<AppInfo>("app_info"),
@@ -300,6 +301,18 @@ export const backend = {
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
     call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
   inspectStreamTorrent: (request: StreamTorrentRequest) => call<string>("inspect_stream_torrent", { request }),
+  preloadStreamTorrent: async (request: StreamTorrentRequest, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    if (!inTauri()) return;
+    const requestId = ++preloadRequest;
+    const cancel = () => void emit(`preload-cancel-${requestId}`).catch(() => {});
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      await call<void>("preload_stream_torrent", { request, requestId });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  },
   streamPluginTorrent: (request: StreamTorrentRequest) => call<StreamTorrentStream>("stream_plugin_torrent", { request }),
   loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string }) =>
     call<string>("load_stream_subtitle", request),

@@ -400,6 +400,17 @@ torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
 delar samma fil se din IP-adress. Finns det flera filmer i en torrent laddas bara
 den du väljer ner.
 
+**Förladda nästa avsnitt** är på som standard under **Inställningar →
+Uppspelning** när automatisk uppspelning är aktiverad. Under de sista
+90 sekunderna (högst sista femtedelen av avsnittet) letar Kinora efter
+en liknande källa. Vid lokal BitTorrent-uppspelning kan appen också
+börja hämta början av nästa video och indexdata nära slutet. Det använder
+extra surf och andra fildelare kan se din IP-adress. Paus, buffring eller
+ett hopp tillbaka utanför tidsintervallet avbryter förladdningen.
+Med HTTPS och Real-Debrid förbereds bara källvalet. Förladdningen är
+avstängd under casting. Stäng av reglaget för att vänta med allt detta
+tills avsnittet är slut.
+
 **RD+ för Real-Debrid**. Anslut ditt konto under **Strömmar → Real-Debrid**
 och välj **Aktivera RD+**. Fyll i en sponsornyckel för Debrid Media Manager
 om du har en. Då skickas torrenternas hashvärden och DMM-nyckeln till DMM.

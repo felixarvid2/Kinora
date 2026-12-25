@@ -120,6 +120,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         plugins::stream_plugin_fetch,
         plugins::inspect_stream_torrent,
         plugins::stream_plugin_torrent,
+        plugins::preload_stream_torrent,
         plugins::load_stream_subtitle,
         debrid::debrid_token_page,
         debrid::debrid_connected,

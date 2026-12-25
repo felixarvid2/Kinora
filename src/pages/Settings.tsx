@@ -224,6 +224,12 @@ function PlaybackTab({ s }: { s: AppSettings }) {
           checked={p.autoplay_stream_episodes}
           onChange={(v) => update((d) => void (d.playback.autoplay_stream_episodes = v))}
         />
+        {p.autoplay_stream_episodes && <Toggle
+          label={t("Preload the next episode")}
+          description={t("Look for the next episode in the last 90 seconds. Torrent playback can use extra data to buffer the next file.")}
+          checked={p.preload_stream_episodes}
+          onChange={(v) => update((d) => void (d.playback.preload_stream_episodes = v))}
+        />}
         <Field label={t("Volume")} description={t("Starting volume for new players (0–150).")}>
           <LazyInput label={t("Default volume")} type="number" min={0} max={150} className="w-24" value={String(p.default_volume)} onCommit={(v) => update((d) => void (d.playback.default_volume = Math.round(Number(v))))} />
         </Field>

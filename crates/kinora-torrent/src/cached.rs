@@ -75,7 +75,7 @@ fn resolve(cache: &Path, name: &Path) -> Option<PathBuf> {
 const MAX_INFO: usize = 8 * 1024 * 1024;
 
 impl TorrentService {
-    pub(super) async fn cache_metadata(&self, hash: &str, torrent: &[u8]) {
+    pub(super) async fn cache_metadata(cache: &Path, hash: &str, torrent: &[u8]) {
         let Ok(parsed) = librqbit::torrent_from_bytes(torrent) else {
             return;
         };
@@ -83,7 +83,7 @@ impl TorrentService {
         if parsed.info.data.private || info.len() > MAX_INFO {
             return;
         }
-        let dir = self.cache_dir.join(".metadata");
+        let dir = cache.join(".metadata");
         if tokio::fs::create_dir_all(&dir).await.is_ok() {
             let _ = tokio::fs::write(dir.join(hash), info).await;
         }
@@ -166,7 +166,7 @@ mod tests {
             .unwrap()
             .info_hash
             .as_string();
-        service.cache_metadata(&hash, bytes).await;
+        TorrentService::cache_metadata(&service.cache_dir, &hash, bytes).await;
         drop(service);
         let reopened = TorrentService::new(dir.path().into());
         let clean = reopened.load_metadata(&hash).await.unwrap();
@@ -197,6 +197,15 @@ mod tests {
             .unwrap();
         assert_eq!(listed.info_hash.as_string(), hash);
         assert_eq!((name.as_str(), length), ("a.mkv", 60000));
+        // An ordinary magnet (not only a resume hash) should hit the same cache.
+        let magnet = crate::TorrentRequest {
+            source: format!("magnet:?xt=urn:btih:{hash}&dn=test"),
+            ..request
+        };
+        let (listed, _) = TorrentService::list(&session, &magnet, Some(&reopened))
+            .await
+            .unwrap();
+        assert_eq!(listed.info_hash.as_string(), hash);
         session.cancellation_token().cancel();
 
         let path = dir.path().join(".metadata").join(&hash);

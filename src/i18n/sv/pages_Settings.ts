@@ -1,4 +1,6 @@
 export default {
+  "Preload the next episode": "Förladda nästa avsnitt",
+  "Look for the next episode in the last 90 seconds. Torrent playback can use extra data to buffer the next file.": "Leta efter nästa avsnitt under de sista 90 sekunderna. Vid torrentuppspelning kan det gå åt extra surf för att buffra nästa fil.",
   "Autoplay the next streamed episode": "Spela automatiskt nästa streamade avsnitt",
   "Choose a similar source when an episode ends, including across seasons.": "Välj en liknande källa när ett avsnitt tar slut, även vid säsongsbyte.",
   Language: "Språk",

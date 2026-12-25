@@ -52,6 +52,7 @@ export interface AppSettings {
     default_volume: number;
     default_speed: number;
     autoplay_stream_episodes: boolean;
+    preload_stream_episodes: boolean;
     resume_threshold_percent: number;
     watched_threshold_percent: number;
     audio_languages: string[];

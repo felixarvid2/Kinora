@@ -48,6 +48,7 @@ export const defaultSettings = (): AppSettings => ({
     default_volume: 100,
     default_speed: 1,
     autoplay_stream_episodes: true,
+    preload_stream_episodes: true,
     resume_threshold_percent: 2,
     watched_threshold_percent: 90,
     audio_languages: [],

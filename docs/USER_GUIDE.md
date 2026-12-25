@@ -388,6 +388,16 @@ sites and the pages you add, and with BitTorrent others who share the same file
 can see your IP address. When a torrent holds several films, only the one you
 choose is downloaded.
 
+**Preload the next episode** is on by default under **Settings → Playback**
+when autoplay is enabled. During the last 90 seconds (at most the last fifth
+of an episode), Kinora looks for a similar source. During local BitTorrent
+playback it can also fetch the beginning of the next video and index data
+near the end. This uses extra data and peers can see your IP address.
+Pausing, buffering or seeking back outside that window cancels preloading.
+For HTTPS and Real-Debrid, Kinora prepares only the source choice.
+Preloading is inactive while casting. Turn the setting off to wait until
+the episode ends.
+
 **RD+ for Real-Debrid**. Connect your account in **Streams → Real-Debrid**
 and choose **Enable RD+**. Enter a Debrid Media Manager sponsor API key to
 send torrent hashes and that key to DMM. Leaving the field empty sends the

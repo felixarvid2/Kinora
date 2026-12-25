@@ -126,6 +126,25 @@ pub async fn inspect_stream_torrent(
         .map_err(|e| crate::CommandError::Invalid(e.to_string()))
 }
 
+/// Optional background work. The foreground Play command shares the listing
+/// and takes ownership of the file even if the read is still in progress.
+#[tauri::command]
+pub async fn preload_stream_torrent(
+    app: tauri::AppHandle,
+    torrents: State<'_, kinora_torrent::TorrentService>,
+    request: kinora_torrent::TorrentRequest,
+    request_id: u32,
+) -> CommandResult<()> {
+    use tauri::Listener;
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let listener = app.once(format!("preload-cancel-{request_id}"), move |_| {
+        let _ = cancel.send(());
+    });
+    let result = torrents.preload(&request, cancelled).await;
+    app.unlisten(listener);
+    result.map_err(|e| crate::CommandError::Invalid(e.to_string()))
+}
+
 /// Open a magnet link or torrent URL in Kinora's built-in BitTorrent client.
 #[tauri::command]
 pub async fn stream_plugin_torrent(

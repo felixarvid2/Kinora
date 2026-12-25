@@ -581,6 +581,11 @@ describe("streams page", () => {
     renderApp("/tv");
     await user.click(await screen.findByRole("button", { name: /Play A Sample Series · S01E01/ }));
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(first));
+    const preload = vi.spyOn(backend, "preloadStreamTorrent");
+    await act(async () => { await backend.player({ type: "seek_to", seconds: 5770 }); });
+    await waitFor(() => expect(preload).toHaveBeenCalledWith(
+      { source: magnet("b"), season: 1, episode: 2, filename: "Show.S01E02.1080p.mkv" }, expect.any(AbortSignal)));
+    expect(open).toHaveBeenCalledOnce();
     open.mockRejectedValueOnce(new Error("Unavailable"));
     act(() => {
       emit("player://ended", { reason: "eof", location: first });
@@ -623,7 +628,7 @@ describe("streams page", () => {
     try {
       if (reason === "disabled") await useSettings.getState().update((s) => { s.playback.autoplay_stream_episodes = false; });
       const queue = usePlayer.getState().queue!;
-      usePlayer.setState({ episode: { location, year: null, kind: "direct", quality: "480p", filename: "first.mp4" },
+      usePlayer.setState({ episode: { location, year: null, kind: "direct", torrent: false, quality: "480p", filename: "first.mp4" },
         queue: { ...queue, hasNext: reason === "queue", repeat: reason === "repeat" ? "one" : "off" } });
       emit("player://ended", { location, reason: ["stopped", "error"].includes(reason) ? reason : "eof" });
       expect(usePlayer.getState().upcoming).toBeNull();

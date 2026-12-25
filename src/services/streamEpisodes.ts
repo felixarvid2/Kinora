@@ -11,7 +11,7 @@ import { parseStreamLocation, streamLocation } from "./streamResume";
 // Only keep matching hints and series metadata while the episode plays.
 // An expiring link or a torrent's loopback address cannot play the next file.
 export type EpisodeContext = Pick<Selection,
-  "location" | "viaDebrid" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs"
+  "location" | "viaDebrid" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs" | "torrent"
 >;
 
 export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "season" | "episode">) {
