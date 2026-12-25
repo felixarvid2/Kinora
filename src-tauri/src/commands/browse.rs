@@ -1,10 +1,36 @@
 use kinora_db::{
-    ItemDetail, ItemEdit, ItemQuery, ItemSort, ItemSummary, SavedStream, SearchQuery, SearchResults,
+    ItemDetail, ItemEdit, ItemQuery, ItemSort, ItemSummary, SavedStream, SearchQuery,
+    SearchResults, StreamProgress, StreamTitle,
 };
 use tauri::{AppHandle, Emitter, State};
 
 use crate::library::LibraryService;
 use crate::{AppState, CommandResult};
+
+#[tauri::command]
+pub async fn stream_titles(
+    state: State<'_, AppState>,
+    location: Option<String>,
+) -> CommandResult<Vec<StreamTitle>> {
+    Ok(state.db.stream_titles(location.as_deref()).await?)
+}
+
+#[tauri::command]
+pub async fn set_stream_title(
+    state: State<'_, AppState>,
+    item: StreamTitle,
+    saved: bool,
+) -> CommandResult<()> {
+    Ok(state.db.set_stream_title(&item, saved).await?)
+}
+
+#[tauri::command]
+pub async fn stream_progress(
+    state: State<'_, AppState>,
+    location: String,
+) -> CommandResult<Vec<StreamProgress>> {
+    Ok(state.db.stream_progress(&location).await?)
+}
 
 #[tauri::command]
 pub async fn saved_streams(

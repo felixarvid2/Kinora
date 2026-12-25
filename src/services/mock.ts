@@ -2,7 +2,7 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
+import type { StreamTitle, SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
@@ -102,6 +102,7 @@ const db = {
   history: [] as HistoryEntry[],
   positions: [] as PlaybackPosition[],
   savedStreams: [] as SavedStream[],
+  streamTitles: [] as StreamTitle[],
   snapshot: null as PlaybackSnapshot | null,
 };
 
@@ -196,14 +197,16 @@ function command(c: PlayerCommand) {
 function stopMock(reason: "stopped" | "eof") {
   const s = db.snapshot;
   if (!s?.location) return;
+  const completed = reason === "eof" || (s.location.startsWith("kinora-stream://") && !!s.duration &&
+    s.position * 100 / s.duration >= db.settings.playback.watched_threshold_percent);
   const entry = db.history[0];
   if (entry && entry.endedAt === null) {
     entry.endedAt = now();
     entry.positionMs = Math.round(s.position * 1000);
-    entry.completed = reason === "eof";
+    entry.completed = completed;
   }
   db.positions = db.positions.filter((p) => p.location !== s.location);
-  if (reason === "stopped" && s.position > 0) {
+  if (!completed && s.position > 0) {
     db.positions.unshift({
       location: s.location, fileId: null, positionMs: Math.round(s.position * 1000),
       durationMs: s.duration ? Math.round(s.duration * 1000) : null, audioTrack: s.audioTrack,
@@ -211,6 +214,7 @@ function stopMock(reason: "stopped" | "eof") {
     });
   }
   emit("player://ended", { location: s.location, reason, position: s.position });
+  emit("player://stream-progress", s.location);
   db.snapshot = idleSnapshot();
   publish();
 }
@@ -357,6 +361,23 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       queue = { entries, current: start, repeat: "off", hasNext: start + 1 < entries.length, hasPrevious: start > 0 };
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
+    }
+    case "stream_titles":
+      return r(db.streamTitles.filter((s) => !args.location || s.location === args.location));
+    case "set_stream_title": {
+      const item = args.item as StreamTitle;
+      db.streamTitles = db.streamTitles.filter((s) => s.location !== item.location);
+      if (args.saved) db.streamTitles.unshift(item);
+      return r(null);
+    }
+    case "stream_progress": {
+      const matches = (location: string) => location === args.location || location.startsWith(args.location + "/");
+      const watched = new Set(db.history.filter((h) => h.completed && matches(h.location)).map((h) => h.location));
+      const positions = new Map(db.positions.filter((p) => matches(p.location)).map((p) => [p.location, p]));
+      return r([...new Set([...watched, ...positions.keys()])].map((location) => ({
+        location, watched: watched.has(location), positionMs: positions.get(location)?.positionMs ?? 0,
+        durationMs: positions.get(location)?.durationMs ?? null,
+      })));
     }
     case "saved_streams":
       return r(db.savedStreams.filter((s) => !args.location || s.location === args.location));
@@ -532,6 +553,7 @@ export function resetMock() {
   db.history = [];
   db.positions = [];
   db.savedStreams = [];
+  db.streamTitles = [];
   db.snapshot = null;
   db.nextId = 1;
   lib.reset();

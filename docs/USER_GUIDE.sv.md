@@ -91,6 +91,13 @@ fortsätter därifrån nästa gång. Det du inte har sett klart finns under
 *Fortsätt titta* på startsidan. När du har passerat gränsen för *sedd* (90 %
 om du inte ändrar den, Inställningar → Uppspelning) räknas objektet som sett.
 
+Öppna en titel i **Strömmar** och välj **Spara serien i TV-serier** eller
+**Spara i Filmer**. Tryck på affischen under **Från Strömmar** i biblioteket
+för att öppna beskrivningen, avsnitten och källorna. En grön bock visar
+sedda avsnitt. För påbörjade avsnitt ser du tittad tid och en förloppsindikator.
+Du kan byta källa för samma avsnitt och fortsätta där du slutade.
+Tar du bort länken behåller du historiken och eventuella nedladdningar.
+
 Kort för strömmar kan visa en avsnittsbild, bakgrund eller affisch från
 katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
 kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.

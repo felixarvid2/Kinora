@@ -43,6 +43,8 @@ import type {
   QueueView,
   Download,
   SavedStream,
+  StreamTitle,
+  StreamProgress,
   DeviceFolder,
   RemoteLibrary,
   RemoteListing,
@@ -155,6 +157,9 @@ export const backend = {
     call<LibraryFolder>("add_library_folder", { libraryId, path }),
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
+  streamTitles: (location?: string) => call<StreamTitle[]>("stream_titles", { location }),
+  setStreamTitle: (item: StreamTitle, saved: boolean) => call<void>("set_stream_title", { item, saved }),
+  streamProgress: (location: string) => call<StreamProgress[]>("stream_progress", { location }),
   savedStreams: (location?: string) => call<SavedStream[]>("saved_streams", { location }),
   saveStream: (stream: SavedStream) => call<void>("save_stream", { stream }),
   removeSavedStream: (location: string) => call<void>("remove_saved_stream", { location }),

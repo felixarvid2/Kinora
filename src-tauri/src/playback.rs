@@ -704,6 +704,9 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     &app, &location, reason, position, duration, session, snapshot,
                 )
                 .await;
+                if location.starts_with("kinora-stream://v1/") {
+                    let _ = app.emit("player://stream-progress", &location);
+                }
                 // Only a file that played to its end moves the queue on; a
                 // stop, an error or a replaced file does not.
                 if reason == EndReason::Eof {

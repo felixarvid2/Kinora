@@ -25,6 +25,7 @@ mod remote;
 mod saved_streams;
 mod search;
 mod settings;
+mod stream_titles;
 mod users;
 
 use std::path::Path;
@@ -60,6 +61,7 @@ pub use queue::QueueRow;
 pub use remote::RemoteServer;
 pub use saved_streams::SavedStream;
 pub use search::{SearchCount, SearchQuery, SearchResults};
+pub use stream_titles::{StreamProgress, StreamTitle};
 pub use users::{SESSION_IDLE_SECS, User};
 
 /// The local user that exists in every database.

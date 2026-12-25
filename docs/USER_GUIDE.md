@@ -87,6 +87,13 @@ continues from there next time; unfinished items are listed under *Continue
 watching* on the home page. Once you pass the *watched* threshold (90 % by
 default, Settings → Playback) the item counts as watched.
 
+Open a title in **Streams** and choose **Save series to TV Shows** or
+**Save to Movies**. Tap its poster under **From Streams** in your library
+to open the description, episodes and sources. A green check marks watched
+episodes. A progress bar and elapsed time show where you stopped, even if
+you switch sources for the same episode. Removing the link keeps your
+history and downloads.
+
 Stream cards can show an episode still, backdrop or poster from the catalogue.
 If artwork is missing or online metadata is off, Kinora can take a frame from
 a local video or a cached torrent file. You can turn this off with
