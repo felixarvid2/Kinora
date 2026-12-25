@@ -730,6 +730,19 @@ export interface StreamPluginPage {
   body: string;
 }
 
+export interface DebridTorrent {
+  id: string;
+  filename: string;
+  status: string;
+  progress: number;
+}
+
+export interface DebridInfo {
+  status: string;
+  progress: number;
+  files: { id: number; path: string; bytes: number; selected: number }[];
+}
+
 export interface StreamTorrentRequest {
   source: string;
   filename?: string;

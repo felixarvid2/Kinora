@@ -3,6 +3,7 @@
 
 mod app;
 mod browse;
+mod debrid;
 mod library;
 mod lists;
 mod metadata;
@@ -117,6 +118,15 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         plugins::inspect_stream_torrent,
         plugins::stream_plugin_torrent,
         plugins::load_stream_subtitle,
+        debrid::debrid_token_page,
+        debrid::debrid_connected,
+        debrid::debrid_connect,
+        debrid::debrid_disconnect,
+        debrid::debrid_torrents,
+        debrid::debrid_info,
+        debrid::debrid_select,
+        debrid::debrid_prepare,
+        debrid::debrid_play,
         remote::remote_libraries,
         remote::remote_items,
         remote::remote_item,

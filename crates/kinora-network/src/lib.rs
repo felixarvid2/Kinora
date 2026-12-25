@@ -12,6 +12,7 @@
 
 pub mod creds;
 pub mod dav;
+pub mod debrid;
 pub mod dlna;
 pub mod fs;
 pub mod kinora;

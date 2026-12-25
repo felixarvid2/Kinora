@@ -2,6 +2,7 @@ import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { toast } from "@/stores/toasts";
 import type { SavedStream } from "@/types/api";
+import { debridError } from "./debrid";
 import { backend } from "./backend";
 import type { AddonMeta, AddonStream } from "./openStreams";
 import { rememberArtwork } from "./resumeArtwork";
@@ -48,6 +49,7 @@ export interface Selection {
   filename: string;
   source: string;
   torrent: boolean;
+  viaDebrid?: boolean;
   images: (string | undefined)[];
 }
 
@@ -59,7 +61,16 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   if (!key) throw new Error(t("Invalid stream"));
   let { source, filename } = selection;
   let size: number | undefined;
-  if (torrent) {
+  let prepared: Awaited<ReturnType<typeof backend.debridPrepare>> | undefined;
+  if (selection.viaDebrid) {
+    try {
+      prepared = await backend.debridPrepare({ source, filename, ...key.episode });
+      filename = prepared.filename;
+      size = prepared.size;
+    } catch (e) {
+      throw new Error(debridError(e));
+    }
+  } else if (torrent) {
     const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode });
     if (signal.aborted) return;
     source = opened.url;
@@ -67,8 +78,11 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
     size = opened.size;
   }
   if (signal.aborted) return;
-  const result = await backend.playStream(location, source, title, previous);
-  await rememberArtwork(location, title, images, torrent ? filename : undefined);
+  const result = prepared
+    ? await backend.debridPlay(prepared.id, prepared.fileId, location, title, previous, signal)
+        .catch((e) => { throw new Error(debridError(e)); })
+    : await backend.playStream(location, source, title, previous);
+  await rememberArtwork(location, title, images, torrent && !prepared ? filename : undefined);
   rememberStream({
     location, filename, size, title: key.episode ? title.split(" · ")[0]! : title,
     year: year ?? undefined, imdbId: /^tt\d{5,10}$/.test(key.itemId) ? key.itemId : undefined,

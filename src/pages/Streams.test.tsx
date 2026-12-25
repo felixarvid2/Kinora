@@ -519,6 +519,49 @@ describe("streams page", () => {
     } finally { off(); }
   });
 
+  it("keeps magnet playback and autoplay on Real-Debrid even if preparation fails", async () => {
+    resetStores();
+    const source = "magnet:?xt=urn:btih:" + "a".repeat(40);
+    const first = { streams: [{ url: source, title: "Show.S01E01.mkv" }] };
+    const next = { streams: [
+      { url: "https://archive.org/other.mp4", title: "Other.mp4" },
+      { url: "magnet:?xt=urn:btih:" + "b".repeat(40), title: "Show.S01E02.mkv" },
+    ] };
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}), catalog: async () => (${JSON.stringify(SERIES_CATALOG)}),
+        meta: async () => (${JSON.stringify(SERIES_META)}),
+        streams: async (type, id) => id === "ia:series:1:2" ? (${JSON.stringify(next)}) : (${JSON.stringify(first)}),
+        listSources: () => ({sources: []})
+      }) };`);
+    vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
+    const prepare = vi.spyOn(backend, "debridPrepare")
+      .mockRejectedValueOnce(new Error("rd_pending"))
+      .mockResolvedValueOnce({ id: "T1", fileId: 7, filename: "Show.S01E01.mkv", size: 800 })
+      .mockResolvedValueOnce({ id: "T2", fileId: 9, filename: "Show.S01E02.mkv", size: 900 });
+    const torrent = vi.spyOn(backend, "streamPluginTorrent");
+    const direct = vi.spyOn(backend, "playStream");
+    const play = vi.spyOn(backend, "debridPlay");
+    const user = userEvent.setup();
+    renderApp("/streams");
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    const button = await screen.findByRole("button", { name: "Play Show.S01E01.mkv via Real-Debrid" });
+    await user.click(button);
+    await screen.findByText(/Real-Debrid is preparing this torrent/);
+    expect(play).not.toHaveBeenCalled();
+    await user.click(button);
+    const location = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 });
+    await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(location));
+    expect(prepare).toHaveBeenLastCalledWith({ source, filename: "Show.S01E01.mkv", season: 1, episode: 1 });
+    act(() => emit("player://ended", { reason: "eof", location }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+    expect(play).toHaveBeenLastCalledWith("T2", 9, streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 }),
+      "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal));
+    expect(torrent).not.toHaveBeenCalled();
+    expect(direct).not.toHaveBeenCalled();
+  });
+
   it("saves an episode magnet and resolves it only on playback from TV Shows", async () => {
     resetStores();
     const source = "magnet:?xt=urn:btih:" + "b".repeat(40);

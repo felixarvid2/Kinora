@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { Button, Card, EmptyState, ErrorState, IconButton } from "@/components/ui";
+import { cloudFile } from "@/services/debrid";
 import { useBack } from "@/lib/back";
 import { SeekBar } from "@/components/SeekBar";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
@@ -45,6 +46,9 @@ const ASPECTS = [
 
 function ChangeStreamSource({ location, title }: { location: string; title: string }) {
   const navigate = useNavigate();
+  if (cloudFile(location)) {
+    return <Button onClick={() => navigate("/streams", { state: { debrid: true } })}>Real-Debrid</Button>;
+  }
   const choose = async () => {
     const { snapshot, send } = usePlayer.getState();
     const active = isActive(snapshot) && snapshot.location === location;

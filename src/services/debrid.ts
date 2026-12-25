@@ -1,0 +1,47 @@
+import { t } from "@/i18n";
+import { backend } from "./backend";
+import { rememberArtwork, streamCard } from "./resumeArtwork";
+import { rememberStream } from "./subtitleMatch";
+
+// Re-resolve the file on every open. Never store a temporary unrestricted URL.
+function cloudLocation(id: string, fileId: number) {
+  return `kinora-stream://v1/real-debrid/movie/${id}.${fileId}`;
+}
+
+export function cloudFile(location: string) {
+  const match = /^kinora-stream:\/\/v1\/real-debrid\/movie\/([A-Za-z0-9]+)\.(\d+)$/.exec(location);
+  return match ? { id: match[1]!, fileId: Number(match[2]) } : null;
+}
+
+export async function playCloudFile(id: string, fileId: number, name?: string | null, signal?: AbortSignal) {
+  const location = cloudLocation(id, fileId);
+  const title = name || (await streamCard(location))?.title || "Real-Debrid";
+  await backend.debridPlay(id, fileId, location, title, undefined, signal);
+  signal?.throwIfAborted();
+  rememberStream({ location, filename: title, title });
+  await rememberArtwork(location, title, []);
+}
+
+export function debridError(error: unknown) {
+  switch ((error as Error)?.message) {
+    case "rd_auth": return t("Check your Real-Debrid API token or reconnect your account.");
+    case "rd_store": return t("Could not access the device keychain.");
+    case "rd_browser": return t("Open real-debrid.com/apitoken in your browser.");
+    case "rd_file": return t("No matching video is available. Check the files in Real-Debrid.");
+    case "rd_limit": return t("Real-Debrid is busy. Please try again later.");
+    case "rd_premium": return t("Check your Real-Debrid subscription and traffic allowance.");
+    case "rd_pending": return t("Real-Debrid is preparing this torrent. Check its progress in Streams → Real-Debrid.");
+    case "rd_magnet": return t("Real-Debrid needs a supported magnet link.");
+    default: return t("Real-Debrid could not complete the request. Please try again.");
+  }
+}
+
+export function debridStatus(status: string, progress: number) {
+  switch (status) {
+    case "downloaded": return t("Ready to play");
+    case "waiting_files_selection": return t("Select a file");
+    case "dead": case "error": case "magnet_error": case "virus": return t("Unavailable");
+    case "downloading": return t("Downloading") + " · " + Math.floor(progress) + "%";
+    default: return t("Preparing…");
+  }
+}
