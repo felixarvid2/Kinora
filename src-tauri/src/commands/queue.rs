@@ -4,7 +4,7 @@
 use kinora_db::{Database, QueueRow};
 use kinora_playback::{QueueEntry, RepeatMode};
 use serde::Deserialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::playback::{OpenResult, PlaybackService, QueueView, Step, StreamSource};
 use crate::{AppState, CommandError, CommandResult};
@@ -120,18 +120,23 @@ pub async fn play_items(
 pub async fn play_stream(
     app: AppHandle,
     playback: State<'_, PlaybackService>,
-    state: State<'_, AppState>,
     location: String,
     source: String,
     title: String,
     previous: Option<String>,
+    replay: Option<kinora_db::StreamReplay>,
 ) -> CommandResult<OpenResult> {
+    let replay = replay.filter(|r| match r {
+        kinora_db::StreamReplay::Torrent { .. } => source.starts_with("http://127.0.0.1:"),
+        kinora_db::StreamReplay::Direct { url } => source == *url,
+        kinora_db::StreamReplay::Debrid { .. } | kinora_db::StreamReplay::Stremio { .. } => false,
+    });
     play_catalogue(
         &app,
         &playback,
-        &state,
+        &app.state::<AppState>(),
         location,
-        source.into(),
+        StreamSource::Direct(source, replay),
         title,
         previous,
     )

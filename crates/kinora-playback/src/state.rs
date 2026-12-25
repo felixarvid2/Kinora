@@ -32,6 +32,8 @@ pub struct PlaybackSnapshot {
     /// Hardware decoder in use, `None` for software decoding.
     pub hwdec: Option<String>,
     pub video_codec: Option<String>,
+    #[serde(skip)]
+    pub pixel_format: Option<String>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub aspect_override: String,

@@ -7,8 +7,12 @@
 
 mod cached;
 mod offline;
+mod resume;
+mod startup;
+#[cfg(test)]
+mod startup_tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -49,15 +53,26 @@ pub struct TorrentRequest {
     pub episode: Option<u32>,
 }
 
+/// Canonical v1 identity shared by local torrents and cloud cache lookups.
+pub fn magnet_hash(source: &str) -> Option<String> {
+    librqbit::Magnet::parse(source.trim())
+        .ok()?
+        .as_id20()
+        .map(|id| id.as_string())
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentStream {
+    pub info_hash: Option<String>,
     pub url: String,
     pub filename: String,
     pub size: u64,
 }
 
+#[derive(Clone)]
 struct Entry {
+    resume_prime: Option<tokio::task::AbortHandle>,
     torrent: Arc<librqbit::ManagedTorrent>,
     file_index: usize,
     filename: String,
@@ -77,6 +92,7 @@ struct Inner {
 pub struct TorrentService {
     cache_dir: PathBuf,
     inner: tokio::sync::Mutex<Option<Arc<Inner>>>,
+    startup: startup::Startup,
 }
 
 impl TorrentService {
@@ -84,10 +100,19 @@ impl TorrentService {
         Self {
             cache_dir,
             inner: tokio::sync::Mutex::new(None),
+            startup: Default::default(),
         }
     }
 
     fn session_options() -> SessionOptions {
+        if cfg!(test) {
+            return SessionOptions {
+                dht: None,
+                disable_trackers: true,
+                disable_local_service_discovery: true,
+                ..Default::default()
+            };
+        }
         SessionOptions {
             dht: Some(DhtSessionConfig {
                 persistence: None,
@@ -148,12 +173,11 @@ impl TorrentService {
         Ok(inner)
     }
 
-    // Inspect and play must pick the same file, including for multi-episode torrents.
-    async fn list(
+    async fn resolve(
         session: &Arc<Session>,
-        request: &TorrentRequest,
-    ) -> Result<(librqbit::ListOnlyResponse, (usize, String, u64)), TorrentError> {
-        let source = request.source.trim();
+        source: &str,
+        cache: Option<&Self>,
+    ) -> Result<Arc<librqbit::ListOnlyResponse>, TorrentError> {
         let bare_hash = source.len() == 40 && source.bytes().all(|b| b.is_ascii_hexdigit());
         let valid = source.starts_with("magnet:")
             || source.starts_with("http://")
@@ -162,6 +186,26 @@ impl TorrentService {
         if !valid {
             return Err(TorrentError::Invalid);
         }
+        // The user can reopen a torrent while its metadata is already in
+        // memory. Do not wait for peers to list the same files a second time.
+        let hash = magnet_hash(source);
+        let cached = if let Some(hash) = &hash {
+            session.with_torrents(|items| {
+                for (_, handle) in items {
+                    if !handle.info_hash().as_string().eq_ignore_ascii_case(hash) {
+                        continue;
+                    }
+                    return handle.with_metadata(|m| m.torrent_bytes.clone()).ok();
+                }
+                None
+            })
+        } else {
+            None
+        };
+        let cached = match (cached, cache, hash) {
+            (None, Some(service), Some(hash)) => service.load_metadata(&hash).await.map(Into::into),
+            (other, _, _) => other,
+        };
         let source = if bare_hash {
             format!("magnet:?xt=urn:btih:{source}")
         } else {
@@ -171,7 +215,9 @@ impl TorrentService {
         let listed = tokio::time::timeout(
             ADD_TIMEOUT,
             session.add_torrent(
-                AddTorrent::from_url(source),
+                cached
+                    .map(AddTorrent::from_bytes)
+                    .unwrap_or_else(|| AddTorrent::from_url(source)),
                 Some(AddTorrentOptions {
                     list_only: true,
                     ..Default::default()
@@ -183,6 +229,25 @@ impl TorrentService {
         .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
         let AddTorrentResponse::ListOnly(listed) = listed else {
             return Err(TorrentError::Add("the torrent did not list files".into()));
+        };
+        Ok(Arc::new(listed))
+    }
+
+    // Only the metadata is shared. Re-run selection for every episode in a pack.
+    async fn list(
+        session: &Arc<Session>,
+        request: &TorrentRequest,
+        cache: Option<&Self>,
+    ) -> Result<(Arc<librqbit::ListOnlyResponse>, (usize, String, u64)), TorrentError> {
+        let source = request.source.trim();
+        let listed = match cache {
+            Some(service) => service
+                .startup
+                .listing(source)
+                .get_or_try_init(|| Self::resolve(session, source, cache))
+                .await?
+                .clone(),
+            None => Self::resolve(session, source, None).await?,
         };
         let files: Vec<(usize, String, u64)> = listed
             .info
@@ -201,7 +266,7 @@ impl TorrentService {
     pub async fn inspect(&self, request: &TorrentRequest) -> Result<String, TorrentError> {
         let (_, (_, filename, _)) = tokio::time::timeout(
             Duration::from_secs(12),
-            Self::list(&self.inner().await?.session, request),
+            Self::list(&self.inner().await?.session, request, Some(self)),
         )
         .await
         .map_err(|_| TorrentError::Add("timed out checking torrent format".into()))??;
@@ -210,42 +275,36 @@ impl TorrentService {
 
     /// Open one torrent and return a loopback URL mpv can play.
     pub async fn open(&self, request: &TorrentRequest) -> Result<TorrentStream, TorrentError> {
+        self.open_at(request, None).await
+    }
+
+    /// The saved position and duration (ms) are hints for peer scheduling only.
+    pub async fn open_at(
+        &self,
+        request: &TorrentRequest,
+        progress: Option<(i64, i64)>,
+    ) -> Result<TorrentStream, TorrentError> {
         let inner = self.inner().await?;
-        let (listed, picked) = Self::list(&inner.session, request).await?;
-        let response = inner
-            .session
-            .add_torrent(
-                AddTorrent::from_bytes(listed.torrent_bytes),
-                Some(AddTorrentOptions {
-                    only_files: Some(vec![picked.0]),
-                    initial_peers: Some(listed.seen_peers),
-                    // What an earlier run of the app downloaded is checked
-                    // and used; without this its files are an error.
-                    overwrite: true,
-                    ..Default::default()
-                }),
-            )
-            .await
-            .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
-        let torrent = match response {
-            // Opened before, maybe for another of its files.
-            AddTorrentResponse::AlreadyManaged(_, torrent) => {
-                torrent
-                    .wait_until_initialized()
-                    .await
-                    .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
-                inner
-                    .session
-                    .update_only_files(&torrent, &HashSet::from([picked.0]))
-                    .await
-                    .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
-                torrent
-            }
-            AddTorrentResponse::Added(_, torrent) => torrent,
-            AddTorrentResponse::ListOnly(_) => {
-                return Err(TorrentError::Add("the torrent returned no handle".into()));
-            }
-        };
+        let (listed, picked) = Self::list(&inner.session, request, Some(self)).await?;
+        let info_hash = (!listed.info.info().private).then(|| listed.info_hash.as_string());
+        let torrent = self
+            .start(&inner.session, request, &listed, Some(picked.0))
+            .await?;
+        // Never block the playback URL on a disk write or a peer.
+        if let Some(hash) = info_hash.clone() {
+            let path = self.cache_dir.clone();
+            let bytes = listed.torrent_bytes.clone();
+            tokio::spawn(async move {
+                Self::cache_metadata(&path, &hash, &bytes).await;
+            });
+        }
+        let handle = torrent.clone();
+        let index = picked.0;
+        let offset = resume::estimate(picked.2, progress);
+        let prime = tokio::spawn(async move {
+            let timeout = Duration::from_secs(if offset.is_some() { 4 } else { 8 });
+            let _ = tokio::time::timeout(timeout, startup::prime(handle, index, offset)).await;
+        });
         let entry_id = inner
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -258,6 +317,7 @@ impl TorrentService {
             .insert(
                 entry_id,
                 Entry {
+                    resume_prime: offset.map(|_| prime.abort_handle()),
                     torrent,
                     file_index: picked.0,
                     filename: filename.clone(),
@@ -273,6 +333,7 @@ impl TorrentService {
             percent_encode(&filename)
         );
         Ok(TorrentStream {
+            info_hash,
             url,
             filename,
             size,
@@ -303,11 +364,31 @@ fn video_files(files: &[(usize, String, u64)]) -> Vec<(usize, String, u64)> {
         .collect()
 }
 
+/// Stremio specifies a zero-based fileIdx. Encode a single index as
+/// the magnet select-only parameter so bookmarks and preloads keep it.
+pub fn selected_index(source: &str) -> Option<usize> {
+    source
+        .strip_prefix("magnet:?")?
+        .split('&')
+        .find_map(|p| p.strip_prefix("so=")?.parse().ok())
+}
+
 pub fn pick_file(
     files: &[(usize, String, u64)],
     request: &TorrentRequest,
 ) -> Option<(usize, String, u64)> {
     let videos = video_files(files);
+    if let Some(index) = selected_index(&request.source) {
+        return videos.into_iter().find(|(i, _, _)| *i == index);
+    }
+    // A replay carries the exact path originally returned by librqbit.
+    let source = request.source.trim();
+    if source.len() == 40
+        && source.bytes().all(|b| b.is_ascii_hexdigit())
+        && let Some(path) = request.filename.as_deref()
+    {
+        return videos.into_iter().find(|(_, name, _)| name == path);
+    }
     if videos.is_empty() {
         return None;
     }
@@ -478,8 +559,15 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&id)
-        .map(|e| (e.torrent.clone(), e.file_index, e.filename.clone(), e.size));
-    let Some((torrent, file_index, filename, size)) = entry else {
+        .cloned();
+    let Some(Entry {
+        torrent,
+        file_index,
+        filename,
+        size,
+        resume_prime,
+    }) = entry
+    else {
         return respond(&mut sock, "404 Not Found").await;
     };
     if file_index != index {
@@ -513,6 +601,18 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     if method == "HEAD" || length == 0 || name.is_empty() {
         return Ok(());
     }
+    // The demuxer has now located the real keyframe. Drop the estimate so
+    // it cannot compete for peers on a variable bitrate file.
+    if start >= 256 * 1024
+        && size - start > 128 * 1024
+        && let Some(task) = resume_prime
+    {
+        task.abort();
+    }
+    let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
+    if start > end {
+        return Ok(());
+    }
     let mut stream = torrent
         .stream(file_index)
         .await
@@ -520,10 +620,10 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     if start > 0 {
         stream.seek(std::io::SeekFrom::Start(start)).await?;
     }
-    let mut remaining = length;
+    let mut remaining = end - start + 1;
     let mut buf = vec![0u8; CHUNK];
     while remaining > 0 {
-        let want = (remaining as usize).min(buf.len());
+        let want = remaining.min(buf.len() as u64) as usize;
         let n = stream.read(&mut buf[..want]).await?;
         if n == 0 {
             break;
@@ -546,6 +646,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn magnet_cache_key_ignores_display_name_and_trackers() {
+        assert_eq!(magnet_hash("magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567&dn=test&tr=udp://test.invalid").as_deref(), Some("0123456789abcdef0123456789abcdef01234567"));
+        assert_eq!(magnet_hash("https://example.org/a.torrent"), None);
+    }
+
+    #[test]
+    fn replay_requires_the_same_video_path() {
+        let files: [(usize, String, u64); 3] = [
+            (0, "A/S01E02.mkv".into(), 900_000),
+            (1, "B/S01E02.mkv".into(), 700_000),
+            (2, "B/notes.txt".into(), 600_000),
+        ];
+        let mut request = TorrentRequest {
+            source: "a".repeat(40),
+            filename: Some(files[1].1.clone()),
+            season: Some(1),
+            episode: Some(2),
+        };
+        assert_eq!(pick_file(&files, &request).unwrap().0, 1);
+        assert!(pick_file(&files[..1], &request).is_none());
+        request.filename = Some(files[2].1.clone());
+        assert!(pick_file(&files, &request).is_none());
+    }
+
+    #[test]
     fn season_pack_matches_episode_before_generic_filename_or_size() {
         let files: [(usize, String, u64); 3] = [
             (0, "Movie.S01E01.2160p.mkv".into(), 900_000),
@@ -562,5 +687,9 @@ mod tests {
         request.filename = None;
         assert!(pick_file(&files[..2], &request).is_none());
         assert_eq!(pick_file(&files[..1], &request).unwrap().0, 0);
+        request.source = format!("magnet:?xt=urn:btih:{}&so=0", "a".repeat(40));
+        assert_eq!(pick_file(&files, &request).unwrap().0, 0);
+        request.source.push('9');
+        assert!(pick_file(&files, &request).is_none());
     }
 }

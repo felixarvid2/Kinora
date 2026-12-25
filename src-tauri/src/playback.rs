@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use kinora_core::AppSettings;
 #[cfg(not(target_os = "android"))]
 use kinora_core::settings::VideoSurfaceMode;
-use kinora_db::{Database, PositionUpdate};
+use kinora_db::{Database, PositionUpdate, StreamReplay};
 use kinora_playback::{
     EndReason, LoadOptions, PlaybackSnapshot, Player, PlayerConfig, PlayerEvent, Queue, QueueEntry,
     RepeatMode, VideoSurface,
@@ -41,32 +41,34 @@ enum OpenMode {
 /// including seeks, repeats and handoff to Cast.
 #[derive(Clone)]
 pub enum StreamSource {
-    Direct(String),
-    Debrid(Arc<kinora_network::debrid::DebridStream>),
+    Direct(String, Option<StreamReplay>),
+    Debrid(Arc<kinora_network::debrid::DebridStream>, StreamReplay),
 }
 
 impl StreamSource {
+    fn replay(&self) -> Option<StreamReplay> {
+        match self {
+            Self::Direct(_, replay) => replay.clone(),
+            Self::Debrid(_, replay) => Some(replay.clone()),
+        }
+    }
+
     pub fn url(&self) -> &str {
         match self {
-            Self::Direct(url) => url,
-            Self::Debrid(stream) => stream.url(),
+            Self::Direct(url, _) => url,
+            Self::Debrid(stream, _) => stream.url(),
         }
     }
 }
 
-impl From<String> for StreamSource {
-    fn from(url: String) -> Self {
-        Self::Direct(url)
-    }
-}
-
 /// What is being played, for history and resume points.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Session {
+    replay: Option<StreamReplay>,
     location: String,
-    history_id: Option<i64>,
+    history_id: tokio::sync::oneshot::Receiver<i64>,
     last_saved: Instant,
-    paused: bool,
+    paused_at: Option<f64>,
 }
 
 #[derive(Default)]
@@ -222,22 +224,15 @@ impl PlaybackService {
         &self,
         app: &AppHandle,
         entry: QueueEntry,
-        source: impl Into<StreamSource>,
+        source: StreamSource,
     ) -> CommandResult<OpenResult> {
         let title = entry.given_title();
         let location = entry.location.clone();
         self.edit_queue(app, |q| {
             q.replace(vec![entry], 0);
         });
-        self.open_inner(
-            app,
-            location,
-            title,
-            true,
-            true,
-            OpenMode::Stream(source.into()),
-        )
-        .await
+        self.open_inner(app, location, title, true, true, OpenMode::Stream(source))
+            .await
     }
 
     /// Replace the queue and play from `start`.
@@ -463,6 +458,7 @@ impl PlaybackService {
                         .stream_url
                         .clone()
                         .unwrap_or_else(|| location.clone()),
+                    None,
                 )
             });
             player
@@ -554,30 +550,37 @@ fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapsho
     let _ = app.emit(STATE_EVENT, &snapshot);
     #[cfg(target_os = "android")]
     crate::android::show_playing(app, &snapshot);
-    let due = {
+    let checkpoint = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         match guard.session.as_mut() {
             Some(s)
                 if snapshot.location.as_ref() == Some(&s.location) && snapshot.position > 0.0 =>
             {
                 let due = if snapshot.paused {
-                    !s.paused && s.location.starts_with("kinora-stream://")
+                    // A seek while paused (including on Cast) is also a checkpoint.
+                    s.location.starts_with("kinora-stream://")
+                        && s.paused_at
+                            .is_none_or(|p| (p - snapshot.position).abs() >= 1.0)
                 } else {
                     s.last_saved.elapsed() >= SAVE_INTERVAL
                 };
-                s.paused = snapshot.paused;
+                if !snapshot.paused || due {
+                    s.paused_at = snapshot.paused.then_some(snapshot.position);
+                }
                 if due {
                     s.last_saved = Instant::now();
                 }
-                due
+                due.then(|| s.replay.clone())
             }
-            _ => false,
+            _ => None,
         }
     };
-    if due && let Some(location) = snapshot.location.clone() {
+    if let Some(replay) = checkpoint
+        && let Some(location) = snapshot.location.clone()
+    {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            save_position(&app, &location, &snapshot).await;
+            save_position(&app, &location, &snapshot, replay.as_ref()).await;
         });
     }
 }
@@ -600,7 +603,10 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             publish(app, inner, snapshot);
         }
         PlayerEvent::FileLoaded { location } => {
-            let (title, restarted) = {
+            // Install the session before dispatching the DB write. A pause or
+            // stop can arrive while the history row is still being inserted.
+            let (tx, history_id) = tokio::sync::oneshot::channel();
+            let title = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 let restarted = guard
                     .restarting
@@ -611,29 +617,32 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                         .as_ref()
                         .is_some_and(|s| s.location == location);
                 let title = guard.player.as_ref().and_then(|p| p.snapshot().media_title);
-                (title, restarted)
-            };
-            if restarted {
-                // The same play goes on from another point.
-                return;
-            }
-            let app = app.clone();
-            let inner = Arc::clone(inner);
-            tauri::async_runtime::spawn(async move {
-                let db = app.state::<AppState>().db.clone();
-                let history_id = match db.start_history(&location, title.as_deref()).await {
-                    Ok(id) => Some(id),
-                    Err(e) => {
-                        tracing::warn!(error = %e, "could not record history");
-                        None
-                    }
-                };
-                inner.lock().unwrap_or_else(|e| e.into_inner()).session = Some(Session {
-                    location,
+                let replay = guard
+                    .source
+                    .as_ref()
+                    .filter(|(key, _)| key == &location)
+                    .and_then(|(_, source)| source.replay());
+                if restarted {
+                    return;
+                }
+                guard.session = Some(Session {
+                    replay,
+                    location: location.clone(),
                     history_id,
                     last_saved: Instant::now(),
-                    paused: false,
+                    paused_at: None,
                 });
+                title
+            };
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let db = app.state::<AppState>().db.clone();
+                match db.start_history(&location, title.as_deref()).await {
+                    Ok(id) => {
+                        let _ = tx.send(id);
+                    }
+                    Err(e) => tracing::warn!(error = %e, "could not record history"),
+                }
             });
         }
         PlayerEvent::Ended {
@@ -668,7 +677,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     .take_if(|c| c.snapshot.location.as_ref() == Some(&location))
                     .map(|c| c.snapshot)
                     .or_else(|| guard.player.as_ref().map(Player::snapshot));
-                let session = guard.session.take().filter(|s| s.location == location);
+                let session = guard.session.take_if(|s| s.location == location);
                 (session, snapshot)
             };
             let (session, snapshot) = session;
@@ -683,7 +692,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     .source
                     .as_ref()
                     .and_then(|(key, source)| match source {
-                        StreamSource::Debrid(stream) if key == &location => {
+                        StreamSource::Debrid(stream, _) if key == &location => {
                             Some(stream.failure().unwrap_or("rd_player"))
                         }
                         _ => None,
@@ -762,6 +771,10 @@ async fn finish(
         .await
         .playback
         .watched_threshold_percent;
+    // A replacement that failed before FileLoaded has no progress of its own.
+    if session.is_none() && location.starts_with("kinora-stream://") {
+        return;
+    }
     let stream_error = reason == EndReason::Error && location.starts_with("kinora-stream://");
     let completed = reason == EndReason::Eof
         || (!stream_error
@@ -775,7 +788,13 @@ async fn finish(
         let mut snap = snapshot.unwrap_or_default();
         snap.position = position;
         snap.duration = duration;
-        save_position_with(db, location, &snap).await
+        save_position_with(
+            db,
+            location,
+            &snap,
+            session.as_ref().and_then(|s| s.replay.as_ref()),
+        )
+        .await
     } else {
         Ok(())
     };
@@ -788,7 +807,9 @@ async fn finish(
             .report(db, &state.paths, location, position, duration, completed)
             .await;
     }
-    if let Some(id) = session.and_then(|s| s.history_id) {
+    if let Some(session) = session
+        && let Ok(id) = session.history_id.await
+    {
         let ms = (position * 1000.0) as i64;
         let title = snapshot_title.as_deref();
         if let Err(e) = db
@@ -806,9 +827,14 @@ async fn finish(
     }
 }
 
-async fn save_position(app: &AppHandle, location: &str, snapshot: &PlaybackSnapshot) {
+async fn save_position(
+    app: &AppHandle,
+    location: &str,
+    snapshot: &PlaybackSnapshot,
+    replay: Option<&StreamReplay>,
+) {
     let state = app.state::<AppState>();
-    if let Err(e) = save_position_with(&state.db, location, snapshot).await {
+    if let Err(e) = save_position_with(&state.db, location, snapshot, replay).await {
         tracing::warn!(error = %e, "could not save resume point");
     }
     app.state::<crate::remote::RemoteService>()
@@ -827,18 +853,22 @@ async fn save_position_with(
     db: &Database,
     location: &str,
     s: &PlaybackSnapshot,
+    replay: Option<&StreamReplay>,
 ) -> kinora_db::DbResult<()> {
-    db.save_position(&PositionUpdate {
-        location,
-        file_id: None,
-        position_ms: (s.position * 1000.0) as i64,
-        duration_ms: s.duration.map(|d| (d * 1000.0) as i64),
-        audio_track: s.audio_track,
-        // -1 records "subtitles off" so it is restored as off.
-        subtitle_track: Some(s.subtitle_track.unwrap_or(-1)),
-        subtitle_delay_ms: (s.subtitle_delay * 1000.0) as i64,
-        audio_delay_ms: (s.audio_delay * 1000.0) as i64,
-    })
+    db.save_position_with_source(
+        &PositionUpdate {
+            location,
+            file_id: None,
+            position_ms: (s.position * 1000.0) as i64,
+            duration_ms: s.duration.map(|d| (d * 1000.0) as i64),
+            audio_track: s.audio_track,
+            // -1 records "subtitles off" so it is restored as off.
+            subtitle_track: Some(s.subtitle_track.unwrap_or(-1)),
+            subtitle_delay_ms: (s.subtitle_delay * 1000.0) as i64,
+            audio_delay_ms: (s.audio_delay * 1000.0) as i64,
+        },
+        replay,
+    )
     .await
 }
 

@@ -3,6 +3,9 @@ import { useNavigate } from "react-router";
 import { Bookmark, BookmarkCheck, LoaderCircle, Popcorn } from "lucide-react";
 import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
+import { formatTime } from "@/lib/format";
+import { episodeCode } from "@/services/openStreams";
+import type { LibraryStream } from "@/services/streamLibrary";
 import { backend } from "@/services/backend";
 import { parseStreamTitle } from "@/services/streamResume";
 import { useSettings } from "@/stores/settings";
@@ -40,29 +43,72 @@ export function SaveStreamTitle({ item }: { item: StreamTitle }) {
   );
 }
 
-export function StreamTitles({ items }: { items: StreamTitle[] }) {
-  const navigate = useNavigate();
-  const online = useSettings((s) => s.settings?.metadata.online_lookup);
+export function StreamTitles({ items, reload }: { items: LibraryStream[]; reload?: () => Promise<void> }) {
   if (!items.length) return null;
   return (
     <Section title={t("From Streams")}>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(145px,1fr))] gap-x-4 gap-y-6 phone:grid-cols-2">
-        {items.map((item) => (
-          <button type="button" key={item.location} aria-label={t("Open {title}", { title: item.title })}
-            className="group min-w-0 self-start rounded-xl text-left focus-visible:outline-2 focus-visible:outline-accent"
-            onClick={() => navigate("/streams", { state: { streamTitle: item } })}>
-            <div className="relative rounded-xl ring-1 ring-line group-hover:ring-accent">
-              <StreamPoster captioned src={online ? item.poster ?? undefined : undefined} title={item.title} />
-              <span className="absolute top-2 right-2 rounded-full bg-black/75 p-2 text-accent"><BookmarkCheck size={16} aria-hidden /></span>
-            </div>
-            <span className="mt-2 line-clamp-2 text-sm font-semibold">{item.title}</span>
-            <span className="mt-1 flex items-center gap-1.5 text-xs text-muted">
-              <Popcorn size={13} aria-hidden />
-              {[item.year, parseStreamTitle(item.location)?.type === "series" ? t("TV series") : t("Film")].filter(Boolean).join(" · ")}
-            </span>
-          </button>
-        ))}
+        {items.map((item) => <TitleCard key={item.location} item={item} reload={reload} />)}
       </div>
     </Section>
+  );
+}
+
+function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promise<void> }) {
+  const navigate = useNavigate();
+  const online = useSettings((s) => s.settings?.metadata.online_lookup);
+  const [busy, setBusy] = useState(false);
+  const { location, title, year, poster, episode, resume, total, completed } = item;
+  const series = parseStreamTitle(location)?.type === "series";
+  const progress = resume?.durationMs ? resume.positionMs / resume.durationMs : total ? (completed ?? 0) / total : 0;
+  const time = resume && formatTime(resume.positionMs / 1000);
+  const status = [
+    episode && episodeCode(episode.season, episode.episode),
+    time && resume?.durationMs ? t("{position} of {duration}", { position: time, duration: formatTime(resume.durationMs / 1000) }) : time,
+  ].filter(Boolean).join(" · ");
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await backend.setStreamTitle({ location, title, year, poster }, true);
+      await reload?.();
+      toast.info(series ? t("Saved to TV Shows") : t("Saved to Movies"));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="relative min-w-0 self-start">
+      <button type="button" aria-label={t("Open {title}", { title })}
+        className="group w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-accent"
+        onClick={() => navigate("/streams", { state: { streamTitle: item } })}>
+        <div className="relative overflow-hidden rounded-xl ring-1 ring-line group-hover:ring-accent">
+          <StreamPoster captioned src={online ? poster ?? undefined : undefined} title={title} />
+          {!item.automatic && <span className="absolute top-2 right-2 rounded-full bg-black/75 p-2 text-accent"><BookmarkCheck size={16} aria-hidden /></span>}
+          {progress > 0 && (
+            <span className="absolute inset-x-0 bottom-0 h-1.5 bg-black/65">
+              <span className="accent-gradient block h-full" style={{ width: Math.min(100, progress * 100) + "%" }} />
+            </span>
+          )}
+        </div>
+        <span className="mt-2 line-clamp-2 text-sm font-semibold">{title}</span>
+        {status && <span className="mt-1 block text-xs text-accent tabular-nums">{status}</span>}
+        <span className="mt-1 flex items-center gap-1.5 text-xs text-muted">
+          <Popcorn size={13} aria-hidden />
+          {total ? t("{seen} of {total} episodes watched", { seen: completed ?? 0, total })
+            : item.automatic && !status ? t("Continue watching")
+            : [year, series ? t("TV series") : t("Film")].filter(Boolean).join(" · ")}
+        </span>
+      </button>
+      {item.automatic && (
+        <button type="button" disabled={busy} onClick={() => void save()}
+          className="absolute top-2 right-2 grid size-11 place-items-center rounded-full bg-black/80 text-white hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
+          aria-label={series ? t("Save entire series {title} to TV Shows", { title }) : t("Save {title} to Movies", { title })}
+          title={series ? t("Save series to TV Shows") : t("Save to Movies")}>
+          {busy ? <LoaderCircle size={19} className="animate-spin" aria-hidden /> : <Bookmark size={19} aria-hidden />}
+        </button>
+      )}
+    </div>
   );
 }

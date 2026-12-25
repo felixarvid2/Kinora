@@ -13,6 +13,7 @@ mod plugins;
 mod queue;
 mod remote;
 mod settings;
+pub(crate) mod stremio;
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
@@ -35,6 +36,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         library::delete_library,
         library::add_library_folder,
         library::remove_library_folder,
+        browse::stream_activity,
+        browse::remember_stream_catalogue,
         browse::stream_titles,
         browse::set_stream_title,
         browse::stream_progress,
@@ -120,7 +123,13 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         plugins::stream_plugin_fetch,
         plugins::inspect_stream_torrent,
         plugins::stream_plugin_torrent,
+        plugins::preload_stream_torrent,
         plugins::load_stream_subtitle,
+        stremio::stremio_list,
+        stremio::stremio_install,
+        stremio::stremio_remove,
+        stremio::stremio_streams,
+        stremio::stremio_play,
         debrid::debrid_token_page,
         debrid::debrid_connected,
         debrid::debrid_provider,
@@ -160,6 +169,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         playback::player_screenshot,
         playback::playback_history,
         playback::continue_watching,
+        playback::stream_replay,
+        playback::stream_segments,
         playback::playback_position,
         playback::resume_thumbnail,
         playback::playable_extensions,

@@ -18,9 +18,11 @@ pub mod fs;
 pub mod kinora;
 pub mod location;
 pub mod proxy;
+pub mod segments;
 pub mod server_proxy;
 pub mod shares;
 pub mod smb;
+pub mod stremio;
 
 #[cfg(target_os = "android")]
 pub use creds::provide_store;

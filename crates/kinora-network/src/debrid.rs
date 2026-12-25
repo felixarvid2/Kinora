@@ -23,6 +23,8 @@ pub struct Debrid {
 
 #[derive(Deserialize, Serialize)]
 pub struct Torrent {
+    #[serde(default, skip_serializing)]
+    pub hash: String,
     pub id: String,
     pub filename: String,
     pub status: String,
@@ -48,6 +50,10 @@ pub struct Info {
 }
 
 impl Info {
+    pub fn can_play(&self, file: usize) -> bool {
+        self.link(file).is_ok_and(|link| !link.is_empty())
+    }
+
     fn link(&self, file: usize) -> Result<&str> {
         if self.status != "downloaded" {
             return Err("rd_pending");
@@ -173,6 +179,36 @@ impl Debrid {
             .await
     }
 
+    /// A cloud availability report is only a hint. Reuse an existing
+    /// transfer only when it has a distinct link for the requested file.
+    pub async fn ready_transfer(
+        &self,
+        hash: &str,
+        pick: impl Fn(&Info) -> Option<usize>,
+    ) -> Option<(String, File)> {
+        if hash.len() != 40 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        // Bound both the listing and any duplicate transfers we inspect.
+        for torrent in self
+            .torrents(1)
+            .await
+            .ok()?
+            .into_iter()
+            .filter(|t| t.status == "downloaded" && t.hash.eq_ignore_ascii_case(hash))
+            .take(3)
+        {
+            if let Ok(info) = self.info(&torrent.id).await
+                && let Some(id) = pick(&info)
+                && info.can_play(id)
+                && let Some(file) = info.files.into_iter().find(|f| f.id == id)
+            {
+                return Some((torrent.id, file));
+            }
+        }
+        None
+    }
+
     pub async fn add(&self, magnet: &str) -> Result<String> {
         #[derive(Deserialize)]
         struct Added {
@@ -239,10 +275,13 @@ mod tests {
             "links":["hidden1","hidden2"]
         }))
         .unwrap();
+        assert!(info.can_play(7));
+        assert!(!info.can_play(2));
         assert_eq!(info.link(7), Ok("hidden2"));
         assert_eq!(info.link(2), Err("rd_file"));
         assert!(!serde_json::to_string(&info).unwrap().contains("hidden"));
         info.links.pop();
+        assert!(!info.can_play(7));
         assert_eq!(info.link(7), Err("rd_file"));
         assert!(id("../user").is_err());
         assert!(Debrid::new("token\nother").is_err());
@@ -265,6 +304,33 @@ mod tests {
             for (method, body, status, response) in [
                 ("GET /user ", "", "200 OK", r#"{"username":"Tester"}"#),
                 ("GET /torrents?page=1&limit=50 ", "", "204 No Content", ""),
+                (
+                    "GET /torrents?page=1&limit=50 ",
+                    "",
+                    "200 OK",
+                    r#"[
+                    {"id":"p","hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","filename":"pack","status":"downloading","progress":5},
+                    {"id":"q","hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","filename":"pack","status":"downloaded","progress":100},
+                    {"id":"a","hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","filename":"pack","status":"downloaded","progress":100},
+                    {"id":"b","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","filename":"pack","status":"downloaded","progress":100}
+                ]"#,
+                ),
+                (
+                    "GET /torrents/info/a ",
+                    "",
+                    "200 OK",
+                    r#"{"status":"downloaded","progress":100,
+                    "files":[{"id":2,"path":"s01e01.mkv","bytes":100000,"selected":1},{"id":6,"path":"s01e02.mkv","bytes":250000,"selected":0}],
+                    "links":["hidden1"]}"#,
+                ),
+                (
+                    "GET /torrents/info/b ",
+                    "",
+                    "200 OK",
+                    r#"{"status":"downloaded","progress":100,
+                    "files":[{"id":2,"path":"s01e01.mkv","bytes":100000,"selected":0},{"id":6,"path":"s01e02.mkv","bytes":250000,"selected":1}],
+                    "links":["hidden2"]}"#,
+                ),
                 (
                     "POST /torrents/addMagnet ",
                     "magnet=magnet%3A%3Fxt%3Durn%3Abtih%3Atest%26dn%3Ddemo",
@@ -318,6 +384,16 @@ mod tests {
         });
         api.verify().await.unwrap();
         assert!(api.torrents(1).await.unwrap().is_empty());
+        let (ready, file) = api
+            .ready_transfer(&"a".repeat(40), |info| {
+                info.files
+                    .iter()
+                    .find(|f| f.path.contains("s01e02"))
+                    .map(|f| f.id)
+            })
+            .await
+            .unwrap();
+        assert_eq!((ready.as_str(), file.id, file.bytes), ("b", 6, 250000));
         let torrent = api.add("magnet:?xt=urn:btih:test&dn=demo").await.unwrap();
         api.select(&torrent, 3).await.unwrap();
         assert_eq!(

@@ -43,6 +43,7 @@ export interface AddonManifest {
 }
 
 export interface CatalogMeta {
+  imdbId?: string;
   id: string;
   type: string;
   name: string;
@@ -66,6 +67,7 @@ export interface SeriesVideo {
 }
 
 export interface AddonMeta {
+  imdbId?: string;
   id: string;
   type: string;
   name: string;
@@ -88,6 +90,8 @@ export interface AddonMeta {
 export type StreamKind = "torrent" | "direct";
 
 export interface AddonStream {
+  stremio?: import("@/types/api").StremioReplay;
+  addonId?: string;
   /** The playback URL, torrent URL or magnet link. */
   url: string;
   kind: StreamKind;
@@ -336,6 +340,7 @@ export async function fetchAddonCatalog(
     if (!isRecord(m) || typeof m.id !== "string" || typeof m.name !== "string") continue;
     metas.push({
       id: m.id,
+      imdbId: imdbField(m),
       type: typeof m.type === "string" ? m.type : catalog.type,
       name: m.name,
       poster: typeof m.poster === "string" ? m.poster : undefined,
@@ -345,6 +350,11 @@ export async function fetchAddonCatalog(
     });
   }
   return { metas };
+}
+
+function imdbField(m: Record<string, unknown>) {
+  const value = m.imdb_id ?? m.imdbId;
+  return typeof value === "string" && /^tt\d{5,10}$/.test(value) ? value : undefined;
 }
 
 /** Fetch full metadata for one item. */
@@ -376,6 +386,7 @@ export function parseAddonMeta(raw: unknown, type: string): AddonMeta {
     : [];
   return {
     id: m.id,
+    imdbId: imdbField(m),
     type: typeof m.type === "string" ? m.type : type,
     name: m.name,
     poster: typeof m.poster === "string" ? m.poster : undefined,
@@ -397,14 +408,14 @@ export function parseAddonMeta(raw: unknown, type: string): AddonMeta {
   };
 }
 
-function qualityFromText(text: string): string {
+export function qualityFromText(text: string): string {
   const match = text.match(/(?:^|[^0-9])(2160p|4K|1080p|720p|576p|480p|360p|240p)(?![0-9])/i);
   if (!match) return "";
   const q = match[1]!.toLowerCase();
-  return q === "2160p" ? "4K" : q;
+  return q === "2160p" || q === "4k" ? "4K" : q;
 }
 
-function containerFromName(name: string): string {
+export function containerFromName(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot >= 0 ? name.slice(dot + 1).toLowerCase().slice(0, 8) : "";
 }
@@ -620,6 +631,7 @@ function parseCatalogMetas(rawMetas: unknown[], fallbackType: string): CatalogMe
     if (!isRecord(m) || typeof m.id !== "string" || typeof m.name !== "string") continue;
     metas.push({
       id: m.id,
+      imdbId: imdbField(m),
       type: typeof m.type === "string" ? m.type : fallbackType,
       name: m.name,
       poster: typeof m.poster === "string" ? m.poster : undefined,

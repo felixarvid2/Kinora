@@ -1,0 +1,498 @@
+//! Remote Stremio stream resources. Configured URLs can contain credentials.
+//! Only public labels and opaque selection keys cross the webview boundary.
+use crate::{
+    debrid::{DebridStream, Result},
+    proxy::random_hex,
+};
+use reqwest::{
+    Client, Url,
+    dns::{Addrs, Name, Resolve, Resolving},
+    redirect::Policy,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{net::IpAddr, sync::Arc, time::Duration};
+
+const TORRENTIO: &str = "https://torrentio.strem.fun/manifest.json";
+const LIMIT: usize = 4 * 1024 * 1024;
+
+fn public(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v) => {
+            !(v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_multicast()
+                || v.octets()[0] == 0
+                || v.octets()[0] >= 240
+                || (v.octets()[0] == 100 && (64..128).contains(&v.octets()[1])))
+        }
+        IpAddr::V6(v) => v.segments()[0] & 0xe000 == 0x2000,
+    }
+}
+
+// Filter the actual connection addresses, including after media redirects.
+struct PublicDns;
+impl Resolve for PublicDns {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let addresses = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|a| public(a.ip()))
+                .collect::<Vec<_>>();
+            Ok(Box::new(addresses.into_iter()) as Addrs)
+        })
+    }
+}
+
+fn allowed(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && match url.host() {
+            Some(url::Host::Domain(d)) => !d.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(v)) => public(v.into()),
+            Some(url::Host::Ipv6(v)) => public(v.into()),
+            None => false,
+        }
+}
+
+fn client(media: bool) -> Result<Client> {
+    let redirects = if media {
+        Policy::custom(|r| {
+            if r.previous().len() < 6 && allowed(r.url()) {
+                r.follow()
+            } else {
+                r.stop()
+            }
+        })
+    } else {
+        Policy::none()
+    };
+    Client::builder()
+        .no_proxy()
+        .dns_resolver(Arc::new(PublicDns))
+        .https_only(true)
+        .redirect(redirects)
+        .referer(false)
+        .user_agent(concat!("Kinora/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(8))
+        .read_timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|_| "addon_network")
+}
+
+async fn json(url: Url) -> Result<Value> {
+    if !allowed(&url) {
+        return Err("addon_url");
+    }
+    let mut res = client(false)?
+        .get(url)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|_| "addon_network")?;
+    if !res.status().is_success() {
+        return Err(match res.status().as_u16() {
+            401 | 403 => "addon_auth",
+            429 => "addon_limit",
+            _ => "addon_network",
+        });
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|_| "addon_network")? {
+        if data.len() + chunk.len() > LIMIT {
+            return Err("addon_response");
+        }
+        data.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&data).map_err(|_| "addon_response")
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Installed {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub torrentio: bool,
+    pub types: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Addon {
+    pub info: Installed,
+    // Persist only in the system keychain. Built-in Torrentio stores no token.
+    manifest: String,
+    account: Option<String>,
+}
+
+fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text))
+}
+
+fn manifest_url(input: &str) -> Result<Url> {
+    let input = input.trim();
+    if input.len() > 4096 {
+        return Err("addon_url");
+    }
+    let normalized = input
+        .strip_prefix("stremio://")
+        .map(|s| format!("https://{s}"));
+    let url = Url::parse(normalized.as_deref().unwrap_or(input)).map_err(|_| "addon_url")?;
+    if !allowed(&url) || !url.path().ends_with("/manifest.json") {
+        return Err("addon_url");
+    }
+    Ok(url)
+}
+
+fn video_type(id: &str) -> Result<&'static str> {
+    let mut parts = id.split(':');
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if !parts
+        .next()
+        .and_then(|s| s.strip_prefix("tt"))
+        .is_some_and(|s| (5..=10).contains(&s.len()) && digits(s))
+    {
+        return Err("addon_video");
+    }
+    match (parts.next(), parts.next(), parts.next()) {
+        (None, None, None) => Ok("movie"),
+        (Some(s), Some(e), None) if digits(s) && digits(e) && s.len() <= 5 && e.len() <= 5 => {
+            Ok("series")
+        }
+        _ => Err("addon_video"),
+    }
+}
+
+fn supports(manifest: &Value, kind: &str) -> bool {
+    let contains = |list: &Value| list.as_array().is_some_and(|a| a.iter().any(|i| i == kind));
+    manifest["resources"].as_array().is_some_and(|resources| {
+        resources.iter().any(|resource| {
+            if resource != "stream" && resource["name"] != "stream" {
+                return false;
+            }
+            let field = |key: &str| resource.get(key).unwrap_or(&manifest[key]);
+            let prefixes = field("idPrefixes").as_array();
+            contains(field("types"))
+                && prefixes.is_none_or(|a| a.is_empty() || a.iter().any(|v| v == "tt"))
+        })
+    })
+}
+
+impl Addon {
+    pub async fn install(input: Option<&str>, token: Option<&str>) -> Result<Self> {
+        let torrentio = input.is_none();
+        let url = manifest_url(input.unwrap_or(TORRENTIO))?;
+        let mut addon = Self {
+            info: Installed {
+                id: random_hex(16),
+                name: String::new(),
+                host: url.host_str().unwrap_or_default().into(),
+                torrentio,
+                types: Vec::new(),
+            },
+            manifest: url.to_string(),
+            account: None,
+        };
+        if torrentio {
+            addon.account = Some(digest(token.ok_or("rd_auth")?));
+        }
+        let data = json(addon.endpoint(token, None)?).await?;
+        if data["behaviorHints"]["configurationRequired"] == true {
+            return Err("addon_config");
+        }
+        addon.info.types = ["movie", "series"]
+            .into_iter()
+            .filter(|kind| supports(&data, kind))
+            .map(String::from)
+            .collect();
+        if addon.info.types.is_empty() || data["id"].as_str().is_none_or(str::is_empty) {
+            return Err("addon_manifest");
+        }
+        addon.info.name = if torrentio {
+            "Torrentio".into()
+        } else {
+            addon
+                .label(&data["name"], None)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| addon.info.host.clone())
+                .chars()
+                .take(64)
+                .collect()
+        };
+        Ok(addon)
+    }
+
+    pub fn replaces(&self, old: &Self) -> bool {
+        self.info.torrentio && old.info.torrentio
+            || self.manifest == old.manifest && self.info.torrentio == old.info.torrentio
+    }
+
+    pub fn authorized(&self, token: Option<&str>) -> bool {
+        !self.info.torrentio
+            || token.is_some_and(|s| {
+                !s.is_empty()
+                    && s.len() <= 1024
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                    && self.account.as_deref() == Some(&digest(s))
+            })
+    }
+
+    fn endpoint(&self, token: Option<&str>, video: Option<&str>) -> Result<Url> {
+        let mut url = if self.info.torrentio {
+            let key = token.filter(|_| self.authorized(token)).ok_or("rd_auth")?;
+            // Never use a host provided by a manifest for this credential.
+            Url::parse(&format!("https://torrentio.strem.fun/realdebrid={key}|debridoptions=nodownloadlinks,nocatalog/manifest.json")).map_err(|_|"addon_url")?
+        } else {
+            manifest_url(&self.manifest)?
+        };
+        if let Some(video) = video {
+            let kind = video_type(video)?;
+            if !self.info.types.iter().any(|v| v == kind) {
+                return Err("addon_video");
+            }
+            url.path_segments_mut()
+                .map_err(|_| "addon_url")?
+                .pop()
+                .push("stream")
+                .push(kind)
+                .push(&format!("{video}.json"));
+        }
+        Ok(url)
+    }
+
+    fn label(&self, raw: &Value, token: Option<&str>) -> Option<String> {
+        let s = raw.as_str()?.trim();
+        if s.contains("://")
+            || token.is_some_and(|key| !key.is_empty() && s.contains(key))
+            || self
+                .manifest
+                .split(['/', '?', '&', '=', '|'])
+                .any(|part| part.len() >= 12 && part != "manifest.json" && s.contains(part))
+        {
+            return None;
+        }
+        Some(s.chars().take(512).collect())
+    }
+
+    pub async fn streams(&self, token: Option<&str>, video: &str) -> Result<Vec<Source>> {
+        let data = json(self.endpoint(token, Some(video))?).await?;
+        self.parse(&data, token)
+    }
+
+    fn parse(&self, data: &Value, token: Option<&str>) -> Result<Vec<Source>> {
+        let mut seen = std::collections::HashSet::new();
+        let mut found = Vec::new();
+        for row in data["streams"]
+            .as_array()
+            .ok_or("addon_response")?
+            .iter()
+            .take(500)
+        {
+            let hints = &row["behaviorHints"];
+            if !hints["proxyHeaders"].is_null() {
+                continue;
+            }
+            let name = self.label(&row["name"], token).unwrap_or_default();
+            if name.to_ascii_lowercase().contains("[rd download]") {
+                continue;
+            }
+            let title = self
+                .label(&row["title"], token)
+                .or_else(|| self.label(&row["description"], token))
+                .unwrap_or_default();
+            let filename = self
+                .label(&hints["filename"], token)
+                .filter(|s| !s.is_empty())
+                .or_else(|| title.lines().next().map(str::to_owned))
+                .unwrap_or_else(|| name.lines().next().unwrap_or("Stream").to_owned());
+            let size = hints["videoSize"].as_u64();
+            let file_idx = row["fileIdx"]
+                .as_u64()
+                .and_then(|v| usize::try_from(v).ok());
+            let (url, hash) = if let Some(raw) = row["url"].as_str() {
+                let Ok(url) = Url::parse(raw) else { continue };
+                if !allowed(&url) || raw.len() > 16384 {
+                    continue;
+                }
+                (Some(url), None)
+            } else if let Some(hash) = row["infoHash"]
+                .as_str()
+                .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                (None, Some(hash.to_ascii_lowercase()))
+            } else {
+                continue;
+            };
+            let cached = url.is_some() && name.to_ascii_uppercase().contains("[RD+]");
+            // A built-in Real-Debrid lookup must never fall back to P2P.
+            if self.info.torrentio && !cached {
+                continue;
+            }
+            // Stable across regenerated signed links. The URL itself stays in Rust.
+            let identity = hash.as_deref().or_else(|| {
+                url.as_ref()?
+                    .path_segments()?
+                    .find(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            });
+            let key = digest(&format!(
+                "{identity:?}|{file_idx:?}|{filename}|{size:?}|{name}|{cached}"
+            ));
+            if seen.insert(key.clone()) {
+                found.push(Source {
+                    key,
+                    name,
+                    title,
+                    filename,
+                    size,
+                    hash,
+                    file_idx,
+                    cached,
+                    url,
+                });
+            }
+        }
+        found.sort_by_key(|s| !s.cached);
+        Ok(found)
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub key: String,
+    pub name: String,
+    pub title: String,
+    pub filename: String,
+    pub size: Option<u64>,
+    pub hash: Option<String>,
+    pub file_idx: Option<usize>,
+    pub cached: bool,
+    #[serde(skip)]
+    url: Option<Url>,
+}
+
+impl Source {
+    pub async fn open(&self) -> Result<DebridStream> {
+        let url = self.url.clone().ok_or("addon_source")?;
+        DebridStream::from_addon(client(true)?, url, &self.filename).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn fixture(torrentio: bool) -> Addon {
+        Addon {
+            info: Installed {
+                id: "0".repeat(32),
+                name: "Test".into(),
+                host: "provider.example".into(),
+                torrentio,
+                types: vec!["movie".into(), "series".into()],
+            },
+            manifest: "https://provider.example/private-configuration/manifest.json".into(),
+            account: torrentio.then(|| digest("privateRDtoken")),
+        }
+    }
+
+    #[test]
+    fn manifest_support_and_endpoint_scope() {
+        let manifest = json!({"resources":[{"name":"stream","types":["movie","series","anime"],"idPrefixes":["tt","kitsu"]}]});
+        assert!(supports(&manifest, "movie") && supports(&manifest, "series"));
+        assert!(!supports(
+            &json!({"resources":["catalog"],"types":["movie"]}),
+            "movie"
+        ));
+        assert!(!supports(
+            &json!({"resources":["stream"],"types":["movie"],"idPrefixes":["foo"]}),
+            "movie"
+        ));
+        assert!(supports(
+            &json!({"resources":["stream"],"types":["movie"]}),
+            "movie"
+        ));
+        let custom = fixture(false);
+        let token = Some("privateRDtoken");
+        assert_eq!(
+            custom.endpoint(token, Some("tt1234567")).unwrap().as_str(),
+            "https://provider.example/private-configuration/stream/movie/tt1234567.json"
+        );
+        let rd = fixture(true);
+        assert!(!rd.authorized(Some("other")));
+        assert!(rd.authorized(token));
+        assert!(rd.endpoint(Some("other"), None).is_err());
+        assert!(rd.endpoint(None, None).is_err());
+        let url = rd.endpoint(token, Some("tt1234567:1:3")).unwrap();
+        assert_eq!(url.host_str(), Some("torrentio.strem.fun"));
+        assert!(url.path().contains("realdebrid=privateRDtoken"));
+        assert!(url.path().ends_with("/stream/series/tt1234567:1:3.json"));
+        for bad in [
+            "tt1234567:1",
+            "tt1234567:1:3/other",
+            "ia:sample",
+            "../manifest.json",
+            "tt1234567?token",
+        ] {
+            assert!(rd.endpoint(token, Some(bad)).is_err());
+        }
+    }
+
+    #[test]
+    fn block_nonpublic_links_and_unsafe_manifests() {
+        assert_eq!(
+            manifest_url("stremio://provider.example/manifest.json")
+                .unwrap()
+                .scheme(),
+            "https"
+        );
+        for bad in [
+            "file:///etc/manifest.json",
+            "http://provider.example/manifest.json",
+            "https://user:pass@provider.example/manifest.json",
+            "https://127.0.0.1/manifest.json",
+            "https://[::ffff:192.168.1.1]/manifest.json",
+            "https://provider.example/configure",
+        ] {
+            assert!(manifest_url(bad).is_err());
+        }
+        for ip in [
+            "::1",
+            "fc00::1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "100.64.0.1",
+        ] {
+            assert!(!public(ip.parse().unwrap()));
+        }
+    }
+
+    #[test]
+    fn rd_plus_is_file_specific_and_never_exposes_tokens_or_falls_back_to_peers() {
+        let rd = fixture(true);
+        let data = json!({"streams":[
+            {"name":"[RD+] Torrentio\n1080p","title":"Show.S01E03.mkv\n1 GB","url":"https://torrentio.strem.fun/resolve/privateRDtoken/signed","behaviorHints":{"filename":"Show.S01E03.mkv","videoSize":700000}},
+            {"name":"[RD download] Torrentio","url":"https://provider.example/file"},
+            {"name":"Torrentio","infoHash":"a".repeat(40),"fileIdx":0},
+            {"name":"[RD+] Torrentio","url":"https://127.0.0.1/file"},
+            {"name":"[RD+] Torrentio","infoHash":"b".repeat(40)}
+        ]});
+        let found = rd.parse(&data, Some("privateRDtoken")).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].cached && found[0].hash.is_none());
+        let safe = serde_json::to_string(&found).unwrap();
+        assert!(!safe.contains("privateRDtoken") && !safe.contains("signed"));
+        let mut refreshed = data.clone();
+        refreshed["streams"][0]["url"] = json!("https://provider.example/renewed");
+        assert_eq!(rd.parse(&refreshed, None).unwrap()[0].key, found[0].key);
+        let other = fixture(false).parse(&data, None).unwrap();
+        assert_eq!(other.len(), 3);
+        assert_eq!(other[1].file_idx, Some(0));
+        assert!(!other[2].cached);
+    }
+}

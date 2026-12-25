@@ -596,6 +596,7 @@ const OBSERVED: &[(&str, Format)] = &[
     ("ontop", Format::Flag),
     ("hwdec-current", Format::String),
     ("video-codec", Format::String),
+    ("video-params/pixelformat", Format::String),
     ("video-params/w", Format::Int64),
     ("video-params/h", Format::Int64),
     ("video-aspect-override", Format::String),
@@ -889,6 +890,7 @@ fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: Value<'_>) -> bo
                 .map(String::from)
         }
         "video-codec" => s.video_codec = text().map(String::from),
+        "video-params/pixelformat" => s.pixel_format = text().map(String::from),
         "video-params/w" => s.width = int(),
         "video-params/h" => s.height = int(),
         "video-aspect-override" => s.aspect_override = aspect_label(text().unwrap_or("no")),

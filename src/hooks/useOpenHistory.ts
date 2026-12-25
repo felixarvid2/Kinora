@@ -3,8 +3,11 @@ import { useNavigate } from "react-router";
 import { cloudFile, debridError, playCloudFile } from "@/services/debrid";
 import { toast } from "@/stores/toasts";
 import { backend } from "@/services/backend";
-import { streamResume } from "@/services/streamResume";
-import { usePlayer } from "@/stores/player";
+import { parseStreamLocation, streamResume } from "@/services/streamResume";
+import { replaySelection } from "@/services/savedStreams";
+import { isActive, playCatalogueStream, usePlayer } from "@/stores/player";
+import { isAndroid } from "@/lib/device";
+import { t } from "@/i18n";
 
 export async function playOffline(id: number) {
   try {
@@ -17,45 +20,76 @@ export async function playOffline(id: number) {
   }
 }
 
-/** Saved catalogue streams need a fresh source, ordinary files open directly. */
 export function useOpenHistory({ chooseSource = false } = {}) {
   const navigate = useNavigate();
   const opening = useRef<AbortController | null>(null);
   useEffect(() => () => opening.current?.abort(), []);
-  return async (location: string, title?: string | null, positionMs?: number) => {
+  return async (location: string, title?: string | null, positionMs?: number, choose = chooseSource) => {
     opening.current?.abort();
+    const request = new AbortController();
+    opening.current = request;
+    const { signal } = request;
+    const { snapshot, send } = usePlayer.getState();
+    const playing = isActive(snapshot) && snapshot.location === location;
     const cloud = cloudFile(location);
+    if (!cloud && !choose && playing && !snapshot.buffering) {
+      if (snapshot.paused) await send({ type: "play" });
+      if (!signal.aborted) navigate("/player");
+      return;
+    }
+    const showPlayer = () => {
+      const current = usePlayer.getState().snapshot;
+      // AppLayout already navigates for newly started Android videos.
+      if (signal.aborted || (isAndroid() && !playing && isActive(current) && current.hasVideo && current.location === location)) return;
+      navigate("/player");
+    };
     if (cloud) {
-      const request = new AbortController();
-      opening.current = request;
       try {
-        await playCloudFile(cloud.id, cloud.fileId, title, request.signal);
+        await playCloudFile(cloud.id, cloud.fileId, title, signal);
         await usePlayer.getState().refresh();
-        if (!request.signal.aborted) navigate("/player");
+        showPlayer();
       } catch (e) {
-        if (request.signal.aborted) return;
+        if (signal.aborted) return;
         toast.error(debridError(e));
         navigate("/streams", { state: { debrid: true } });
       }
       return;
     }
-    if (!chooseSource && location.startsWith("kinora-stream://")) {
-      const copies = await backend.downloads().catch(() => []);
+    if (!choose && parseStreamLocation(location)) {
+      // Resolve local history while checking for a completed download.
+      // Only start a stream if the offline copy cannot play.
+      const [downloads, history] = await Promise.allSettled([backend.downloads(), backend.streamReplay(location)]);
+      const copies = downloads.status === "fulfilled" ? downloads.value : [];
+      if (signal.aborted) return;
       const copy = copies.find((d) => d.streamLocation === location && d.status === "done");
       if (copy && await playOffline(copy.id)) {
-        navigate("/player");
+        showPlayer();
         return;
       }
+      try {
+        if (history.status === "rejected") throw history.reason;
+        const selection = await replaySelection(location, history.value, title);
+        if (signal.aborted) return;
+        if (selection) {
+          if (await playCatalogueStream(selection, signal)) showPlayer();
+          return;
+        }
+      } catch (e) {
+        if (signal.aborted) return;
+        toast.info(e instanceof Error && e.message ? e.message : t("The saved source could not be opened. Choose another source."));
+      }
     }
+    if (signal.aborted) return;
     const resume = await streamResume(location, positionMs ?? 0, title);
+    if (signal.aborted) return;
     if (resume) {
       if (positionMs == null) {
         const point = await backend.playbackPosition(location).catch(() => null);
         resume.positionMs = point?.positionMs ?? 0;
       }
-      navigate("/streams", { state: { resume } });
+      if (!signal.aborted) navigate("/streams", { state: { resume } });
     } else if (await usePlayer.getState().open(location)) {
-      navigate("/player");
+      showPlayer();
     }
   };
 }

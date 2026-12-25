@@ -102,6 +102,91 @@ impl Database {
     }
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamActivityRow {
+    pub location: String,
+    pub title: Option<String>,
+    pub watched: bool,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, sqlx::FromRow)]
+pub struct StreamCatalogueEntry {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub item: StreamTitle,
+    #[sqlx(json)]
+    pub episodes: Vec<(u32, u32)>,
+}
+
+#[derive(Serialize)]
+pub struct StreamActivity {
+    pub playback: Vec<StreamActivityRow>,
+    pub catalogue: Vec<StreamCatalogueEntry>,
+}
+
+impl Database {
+    /// Update the known episode list independently of the user's bookmarks.
+    pub async fn remember_stream_catalogue(&self, entry: &StreamCatalogueEntry) -> DbResult<()> {
+        let item = &entry.item;
+        validate(&item.location)?;
+        if item.title.trim().is_empty() {
+            return Err(DbError::Invalid("missing stream title".into()));
+        }
+        sqlx::query(
+            "INSERT INTO stream_catalogue (user_id, location, title, year, poster, episodes)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, location) DO UPDATE SET title=excluded.title,
+            year=COALESCE(excluded.year, year), poster=COALESCE(excluded.poster, poster),
+            episodes=CASE WHEN excluded.episodes = '[]' THEN episodes ELSE excluded.episodes END",
+        )
+        .bind(self.user_id)
+        .bind(&item.location)
+        .bind(&item.title)
+        .bind(item.year)
+        .bind(&item.poster)
+        .bind(serde_json::to_string(&entry.episodes)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Include completed episodes beyond the Recent list. A saved position
+    /// also covers rewatching a previously completed film or episode.
+    pub async fn stream_activity(&self) -> DbResult<StreamActivity> {
+        let playback = sqlx::query_as(
+            "WITH activity AS (
+                SELECT location, 0 AS watched, position_ms, duration_ms, updated_at AS stamp
+                FROM playback_positions WHERE user_id = ?1 AND position_ms > 0
+                    AND location GLOB 'kinora-stream://v1/*'
+                UNION ALL
+                SELECT location, 1, 0, NULL, started_at FROM watch_history
+                WHERE user_id = ?1 AND completed = 1 AND location GLOB 'kinora-stream://v1/*/series/*'
+            )
+            SELECT a.location, MAX(a.watched) AS watched, MAX(a.position_ms) AS position_ms,
+                MAX(a.duration_ms) AS duration_ms,
+                (SELECT h.title FROM watch_history h WHERE h.user_id = ?1
+                 AND h.location = a.location AND h.title IS NOT NULL ORDER BY h.id DESC LIMIT 1) AS title
+            FROM activity a GROUP BY a.location ORDER BY MAX(a.stamp) DESC, a.location",
+        )
+        .bind(self.user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let catalogue = sqlx::query_as(
+            "SELECT location, title, year, poster, episodes FROM stream_catalogue WHERE user_id = ?",
+        )
+        .bind(self.user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(StreamActivity {
+            playback,
+            catalogue,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +247,59 @@ mod tests {
             && p.position_ms == 12345
             && p.duration_ms == Some(54321)));
         assert!(db.stream_progress(&first).await.is_err());
+    }
+    #[tokio::test]
+    async fn activity_keeps_progress_and_catalogue_separate_from_bookmarks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let db = Database::open(&path).await.unwrap();
+        let series = "kinora-stream://v1/demo/series/42";
+        let movie = "kinora-stream://v1/demo/movie/42";
+        let episode = format!("{series}/1/1");
+        for key in [&episode[..], movie, "/tmp/local.mp4"] {
+            let id = db.start_history(key, Some("Legacy title")).await.unwrap();
+            db.finish_history(id, 5000, Some(5000), true, None)
+                .await
+                .unwrap();
+        }
+        let mut entry = StreamCatalogueEntry {
+            item: StreamTitle {
+                location: series.into(),
+                title: "Series".into(),
+                year: Some(2024),
+                poster: None,
+            },
+            episodes: vec![(1, 1), (2, 1)],
+        };
+        db.remember_stream_catalogue(&entry).await.unwrap();
+        entry.episodes.clear();
+        db.remember_stream_catalogue(&entry).await.unwrap();
+        let other = db.for_user(db.create_user("test", "hash", false).await.unwrap().id);
+        let empty = other.stream_activity().await.unwrap();
+        assert!(empty.catalogue.is_empty() && empty.playback.is_empty());
+        drop(other);
+        drop(db);
+        let db = Database::open(&path).await.unwrap();
+        let activity = db.stream_activity().await.unwrap();
+        assert_eq!(activity.playback.len(), 1);
+        assert!(activity.playback[0].watched);
+        assert_eq!(activity.playback[0].title.as_deref(), Some("Legacy title"));
+        assert_eq!(activity.catalogue[0].episodes, [(1, 1), (2, 1)]);
+        assert!(db.stream_titles(None).await.unwrap().is_empty());
+        db.save_position(&PositionUpdate {
+            location: movie,
+            position_ms: 1740000,
+            duration_ms: Some(3200000),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let rows = db.stream_activity().await.unwrap().playback;
+        assert!(
+            rows.iter()
+                .any(|r| r.location == movie && r.position_ms == 1740000)
+        );
+        db.clear_position(movie).await.unwrap();
+        assert_eq!(db.stream_activity().await.unwrap().playback.len(), 1);
     }
 }

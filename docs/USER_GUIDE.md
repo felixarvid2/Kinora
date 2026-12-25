@@ -94,6 +94,21 @@ episodes. A progress bar and elapsed time show where you stopped, even if
 you switch sources for the same episode. Removing the link keeps your
 history and downloads.
 
+Tap a **Continue watching** card to resume. Kinora prefers a downloaded copy,
+then tries the same file in a public torrent, a fresh link to the same
+Real-Debrid file or a saved HTTPS address. Opening a torrent can expose your
+IP address to peers. Use the list button on the card to choose a different
+source directly. Older entries may need one more source selection.
+Your position carries over.
+
+**Skip intro** and **Skip credits** appear in the player and on your phone
+while casting. Kinora uses named chapters in the file. With online metadata
+enabled it can also ask IntroDB for timestamps using the IMDb ID and, for
+episodes, the season and episode numbers. Timings can vary between cuts.
+Without markers, show the controls to jump ahead 90 seconds early in an
+episode or to the displayed time near the end. Kinora only jumps when you
+press the button.
+
 Stream cards can show an episode still, backdrop or poster from the catalogue.
 If artwork is missing or online metadata is off, Kinora can take a frame from
 a local video or a cached torrent file. You can turn this off with
@@ -125,9 +140,19 @@ over HTTP. Guest networks that isolate devices will prevent this.
 
 Pause, seek and adjust volume in Kinora. **Stop casting** leaves local playback
 paused at the TV's position. To change tracks, stop casting, select the track
-and cast again. Use receiver-compatible media such as MP4 or WebM. Kinora
-does not transcode video or convert bitmap subtitles. If extracting embedded
+and cast again. Bitmap subtitles are unsupported. If extracting embedded
 text from a torrent times out, select an external subtitle file.
+
+**Cast quality** is saved on this device. **Automatic** sends compatible MP4
+or WebM directly. For other files Kinora can repackage H.264, convert audio
+to stereo AAC, or encode video as H.264. Choose **Original quality** to send
+the source unchanged. **Convert to 1080p** and **Convert to 720p** force video
+conversion up to the chosen resolution. To try HEVC, choose **All** in Sources.
+
+Kinora converts on the phone or computer using FFmpeg. Android needs a
+working MediaCodec H.264 encoder, and desktop builds need libx264 for video
+conversion. Keep the device powered during long sessions. Seeking restarts
+conversion at the new position. Allow a few seconds for the TV to reload.
 
 ### Keyboard shortcuts
 
@@ -373,6 +398,34 @@ sites and the pages you add, and with BitTorrent others who share the same file
 can see your IP address. When a torrent holds several films, only the one you
 choose is downloaded.
 
+**Preload the next episode** is on by default under **Settings → Playback**
+when autoplay is enabled. During the last 90 seconds (at most the last fifth
+of an episode), Kinora looks for a similar source. During local BitTorrent
+playback it can also fetch the beginning of the next video and index data
+near the end. This uses extra data and peers can see your IP address.
+Pausing, buffering or seeking back outside that window cancels preloading.
+For HTTPS and Real-Debrid, Kinora prepares only the source choice.
+Preloading is inactive while casting. Turn the setting off to wait until
+the episode ends.
+
+**Stremio add-ons**. In **Streams**, open **Stremio add-ons**. To use
+Torrentio, connect Real-Debrid and choose **Enable Torrentio with Real-Debrid**.
+This sends your personal Real-Debrid API token to torrentio.strem.fun in
+the request URL. Only enable it if you trust the service. No separate DMM
+key or StremThru setup is needed. Remove it with the trash button.
+
+For another stream provider, paste its configured HTTPS or Stremio manifest
+link and choose **Install add-on**. Kinora keeps the link in the device
+keychain. Opening a title or preparing the next episode sends the IMDb ID
+and episode numbers to compatible installed providers. These providers add
+sources to the current catalogue. Supported streams include HTTPS video files
+and BitTorrent info hashes. Custom request headers and playlists are unsupported.
+
+Torrentio results marked **RD+** appear first under **Sources**. Choose **RD+**
+to filter by cache reports and optionally select a resolution. The provider
+resolves the selected file on playback. Its report may be stale. Kinora
+will not start a local torrent when you play a Torrentio RD+ result.
+
 **RD+ for Real-Debrid**. Connect your account in **Streams → Real-Debrid**
 and choose **Enable RD+**. Enter a Debrid Media Manager sponsor API key to
 send torrent hashes and that key to DMM. Leaving the field empty sends the
@@ -381,9 +434,11 @@ Save an empty field to switch from DMM to StremThru. Keys are stored in the
 device keychain. **Disable RD+** removes the setting and any DMM key.
 
 Choose **RD+** under **Sources → Quality**. You can combine it with a resolution.
-The badge applies to a whole torrent. A report can be stale or omit your
+For DMM and StremThru the badge applies to a whole torrent. A report can be stale or omit your
 episode. Unmarked sources may still work. Checking leaves your account unchanged.
-**Play via Real-Debrid** adds the magnet to your account. Real-Debrid autoplay
+**Play via Real-Debrid** checks the 50 most recent transfers and reuses a
+matching file with its own link. Otherwise Kinora adds the magnet to your
+account and selects the file for playback. Real-Debrid autoplay
 prioritizes reported hits for the next episode.
 
 To install another plugin, open **Plugins → Install plugin…** and choose its

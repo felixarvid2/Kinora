@@ -6,11 +6,22 @@ import { trackLabel } from "@/lib/format";
 import { t } from "@/i18n";
 import type { PlaybackSnapshot } from "@/types/api";
 import { Dialog } from "./Dialog";
-import { Button, IconButton, TextInput } from "./ui";
+import { Button, IconButton, Select, TextInput } from "./ui";
+
+type Quality = Parameters<typeof backend.castStart>[2];
+const preference = "kinora.cast.quality";
+function savedQuality(): Quality {
+  try {
+    const value = localStorage.getItem(preference);
+    if (value === "original" || value === "1080p" || value === "720p") return value;
+  } catch { /* Storage is optional. */ }
+  return "auto";
+}
 
 type Device = { name: string; address: string };
 
 export function CastButton({ s }: { s: PlaybackSnapshot }) {
+  const [quality, setQuality] = useState<Quality>(savedQuality);
   const [open, setOpen] = useState(false);
   const [devices, setDevices] = useState<Device[]>([]);
   const [address, setAddress] = useState("");
@@ -36,7 +47,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
     setConnecting(true);
     setError("");
     try {
-      await backend.castStart(device, s.location);
+      await backend.castStart(device, s.location, quality);
       setOpen(false);
     } catch (e) {
       setError((e as Error).message);
@@ -62,6 +73,21 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
           : t("No subtitles selected. Choose a track in the player before casting.")}</p>
         {connecting ? <p role="status">{t("Connecting to Chromecast…")}</p> : (
           <>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium">{t("Cast quality")}</span>
+              <Select<Quality> label={t("Cast quality")} value={quality} onChange={(value) => {
+                setQuality(value);
+                try { localStorage.setItem(preference, value); } catch { /* Use for this session. */ }
+              }} options={[
+                { value: "auto", label: t("Automatic") },
+                { value: "original", label: t("Original quality") },
+                { value: "1080p", label: t("Convert to 1080p") },
+                { value: "720p", label: t("Convert to 720p") },
+              ]} />
+            </div>
+            <p className="mb-3 text-xs text-muted">{quality === "original"
+              ? t("Your Chromecast must support the original file.")
+              : t("Converting video uses more battery. Try 720p if playback stutters.")}</p>
             <div className="flex items-center justify-between gap-2">
               <p role="status" className="text-sm text-muted">
                 {searching ? t("Looking for devices…") : devices.length ? t("Choose a device") : t("No Chromecast found. Try its IP address.")}

@@ -22,6 +22,44 @@ pub struct DebridStream {
 }
 
 impl DebridStream {
+    /// Resolve a provider's HTTPS link without exporting it to mpv or the UI.
+    /// The actual size comes from the media server, never from a display hint.
+    pub(crate) async fn from_addon(client: Client, url: Url, filename: &str) -> Result<Self> {
+        let response = client
+            .get(url)
+            .header(header::RANGE, "bytes=0-4095")
+            .header(header::ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+            .map_err(|_| "addon_network")?;
+        let size = match response.status() {
+            StatusCode::PARTIAL_CONTENT => response
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.rsplit_once('/'))
+                .and_then(|(_, n)| n.parse().ok()),
+            StatusCode::OK => response.content_length(),
+            status => return Err(media_error(status)),
+        }
+        .filter(|n| *n > 0)
+        .ok_or("addon_source")?;
+        let ext = filename
+            .rsplit_once('.')
+            .map(|(_, e)| e)
+            .filter(|e| e.len() <= 8 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .unwrap_or("bin");
+        let mut media = Media {
+            url: response.url().clone(),
+            client,
+            path: format!("/{}/video.{ext}", random_hex(16)),
+            size,
+            failure: Arc::default(),
+        };
+        media.validate(response).await?;
+        media.listen().await
+    }
+
     pub fn failure(&self) -> Option<&'static str> {
         *self.failure.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -152,7 +190,25 @@ impl Media {
         if self.size == 0 {
             return Err("rd_file");
         }
-        let mut response = self.fetch(Some((0, (self.size - 1).min(4095)))).await?;
+        let response = self.fetch(Some((0, (self.size - 1).min(4095)))).await?;
+        self.validate(response).await
+    }
+
+    async fn validate(&mut self, mut response: Response) -> Result<()> {
+        if let Some(mime) = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+        {
+            let mime = mime.to_ascii_lowercase();
+            if mime.starts_with("text/")
+                || ["json", "zip", "rar", "mpegurl", "dash+xml", "bittorrent"]
+                    .iter()
+                    .any(|t| mime.contains(t))
+            {
+                return Err("rd_content");
+            }
+        }
         let mut prefix = Vec::new();
         while prefix.len() < 32 {
             let Some(chunk) = response.chunk().await.map_err(|_| "rd_network")? else {
@@ -162,6 +218,7 @@ impl Media {
         }
         let data = prefix.trim_ascii_start();
         if prefix.is_empty()
+            || data.starts_with(b"#EXTM3U")
             || data.starts_with(b"<")
             || data.starts_with(b"{")
             || data.starts_with(b"PK\x03\x04")
@@ -300,6 +357,28 @@ mod tests {
             },
             task,
         )
+    }
+
+    #[tokio::test]
+    async fn addon_playback_discovers_size_and_keeps_signed_urls_private() {
+        let (source,task)=media(vec![
+            ("range: bytes=0-4095","206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\n\r\n0123456789"),
+            ("range: bytes=3-5","206 Partial Content\r\nContent-Range: bytes 3-5/10\r\nContent-Length: 3\r\n\r\n345")
+        ]).await;
+        let proxy = DebridStream::from_addon(source.client.clone(), source.url, "episode.mkv")
+            .await
+            .unwrap();
+        assert!(!proxy.url().contains("signed") && !proxy.url().contains("private"));
+        let body = source
+            .client
+            .get(proxy.url())
+            .header(header::RANGE, "bytes=3-5")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(body.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(body.text().await.unwrap(), "345");
+        task.await.unwrap();
     }
 
     #[tokio::test]

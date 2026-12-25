@@ -5,6 +5,9 @@
 
 import { SaveStreamTitle } from "@/components/StreamTitles";
 import { StreamWatch, useStreamProgress } from "@/components/StreamWatch";
+import { videoIdFor } from "@/services/stremio";
+import { useStremioSources } from "@/hooks/useStremioSources";
+import type { StremioAddon } from "@/types/api";
 import { useRDPlus } from "@/components/RDPlus";
 import { providerName } from "@/services/rdPlus";
 import { RealDebrid, type DebridConnection } from "@/components/RealDebrid";
@@ -17,7 +20,7 @@ import { useLoad } from "@/hooks/useLoad";
 import { isAndroid } from "@/lib/device";
 import { isActive, playCatalogueStream, usePlayer } from "@/stores/player";
 import { canDownload, permanentSource, sameSource } from "@/services/savedStreams";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import clsx from "clsx";
 import {
@@ -81,7 +84,8 @@ import {
   type SeriesVideo,
 } from "@/services/openStreams";
 import { formatBytes } from "@/lib/items";
-import type { BundledPlugin, StreamPluginInfo, StreamTitle } from "@/types/api";
+import { rememberCatalogue, type LibraryStream } from "@/services/streamLibrary";
+import type { BundledPlugin, StreamPluginInfo } from "@/types/api";
 import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { toast } from "@/stores/toasts";
 import { t, tn } from "@/i18n";
@@ -749,11 +753,12 @@ function QualityChip({ active, available, onClick, children }: { active: boolean
 export function StreamsPage() {
   const route = useLocation();
   const navigate = useNavigate();
-  const linked = route.state?.streamTitle as StreamTitle | undefined;
+  const linked = route.state?.streamTitle as LibraryStream | undefined;
   const link = linked && parseStreamTitle(linked.location);
   const [resume, setResume] = useState<StreamResume | null>(() => route.state?.resume ?? null);
   const initialSearch = resume?.previous ? resume.title : "";
   const origin = useRef<{ main: HTMLElement; top: number; button: HTMLButtonElement } | null>(null);
+  const [addons, setAddons] = useState<StremioAddon[]>([]);
   const [debrid, setDebrid] = useState<DebridConnection>(null);
   const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
@@ -1023,7 +1028,7 @@ export function StreamsPage() {
     <>
       <PageHeader
         title={t("Streams")}
-        actions={<RealDebrid onConnection={setDebrid} />}
+        actions={<RealDebrid onConnection={setDebrid} onAddons={setAddons} />}
         subtitle={t("Public-domain and openly licensed films and series from the Internet Archive, streamed over BitTorrent or HTTPS.")}
       />
 
@@ -1035,8 +1040,9 @@ export function StreamsPage() {
           pluginId={plugin?.info.id ?? null}
           provider={manifest.id}
           debrid={debrid}
+          addons={addons}
           resume={resume}
-          fromLibrary={!!linked}
+          fromLibrary={linked}
           onBack={closeDetail}
         />
       )}
@@ -1285,6 +1291,7 @@ function StreamDetail({
   pluginId,
   provider,
   debrid,
+  addons,
   fromLibrary,
   resume,
   onBack,
@@ -1294,7 +1301,8 @@ function StreamDetail({
   pluginId?: string | null;
   provider: string;
   debrid: DebridConnection;
-  fromLibrary: boolean;
+  addons: StremioAddon[];
+  fromLibrary?: LibraryStream;
   resume: StreamResume | null;
   onBack: () => void;
 }) {
@@ -1304,9 +1312,9 @@ function StreamDetail({
   const [videoId, setVideoId] = useState<string | null>(null);
   const [metaLoading, setMetaLoading] = useState(true);
   const [metaError, setMetaError] = useState<Error | null>(null);
-  const [streams, setStreams] = useState<AddonStream[] | null>(null);
-  const [streamsLoading, setStreamsLoading] = useState(item.type !== "series");
-  const [streamsError, setStreamsError] = useState<Error | null>(null);
+  const [primary, setStreams] = useState<AddonStream[] | null>(null);
+  const [primaryLoading, setStreamsLoading] = useState(item.type !== "series");
+  const [primaryError, setStreamsError] = useState<Error | null>(null);
   const [quality, setQuality] = useState<string | null>(null);
   const [starting, setStarting] = useState<{ url: string; viaDebrid: boolean } | null>(null);
   const [run, setRun] = useState(0);
@@ -1335,9 +1343,14 @@ function StreamDetail({
         if (item.type === "series") {
           const { snapshot } = usePlayer.getState();
           const playing = isActive(snapshot) ? snapshot.location : null;
+          const suggested = fromLibrary?.episode;
+          const watched = new Set(fromLibrary?.watchedWithoutCatalogue);
           const preferred = wanted
             ? list.find((v) => v.season === wanted.season && v.episode === wanted.episode)
-            : (playing && list.find((v) => playing === streamLocation(provider, item, v))) || list[0];
+            : (playing && list.find((v) => playing === streamLocation(provider, item, v)))
+              || (suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
+              || (watched.size > 0 && list.find((v) => !watched.has(streamLocation(provider, item, v))))
+              || list[0];
           setVideoId((previous) => previous && list.some((v) => v.id === previous) ? previous : preferred?.id ?? null);
         }
       })
@@ -1353,7 +1366,7 @@ function StreamDetail({
         if (!controller.signal.aborted) setMetaLoading(false);
       });
     return () => controller.abort();
-  }, [baseUrl, item, provider, run, wanted]);
+  }, [baseUrl, item, provider, run, wanted, fromLibrary]);
 
   const streamItemId = item.type === "series" ? videoId : item.id;
 
@@ -1385,6 +1398,14 @@ function StreamDetail({
   }, [baseUrl, item.type, streamItemId, run]);
 
   const selectedVideo = videos.find((v) => v.id === videoId) ?? null;
+  const imdbVideo = videoIdFor(item, meta, selectedVideo);
+  const remote = useStremioSources(addons, item.type, imdbVideo, run);
+  const extra = remote.data?.streams;
+  const streams = useMemo(() => extra?.length
+    ? [...extra.filter((s) => s.stremio?.cached), ...(primary ?? []), ...extra.filter((s) => !s.stremio?.cached)]
+    : primary, [primary, extra]);
+  const streamsLoading = primaryLoading && !extra?.length;
+  const streamsError = extra?.length ? null : primaryError;
   const resuming = resume && (!wanted || (selectedVideo?.season === wanted.season && selectedVideo.episode === wanted.episode));
   useEffect(() => {
     if (resuming && !metaLoading && !streamsLoading && !scrolled.current) {
@@ -1406,13 +1427,16 @@ function StreamDetail({
   for (const stream of streams ?? []) {
     const support = chromecastSupport(stream);
     if (support === "likely") castSources.push(stream);
-    if (support === "unknown" && pluginId && stream.kind === "torrent") checkable.push(stream);
+    if (support === "unknown" && (pluginId || stream.addonId) && stream.kind === "torrent") checkable.push(stream);
   }
   const rd = useRDPlus(streams, debrid);
   const [onlyCached, setOnlyCached] = useState(false);
-  const rdFilter = rd.enabled && onlyCached;
+  const hasAddonHits = !!extra?.some((s) => s.stremio?.cached);
+  const showRD = rd.enabled || hasAddonHits;
+  const rdFilter = showRD && onlyCached;
+  const cachedSource = (s: AddonStream) => s.stremio?.cached || rd.cached(s);
   const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
-  const filteredStreams = rdFilter ? byQuality.filter(rd.cached) : byQuality;
+  const filteredStreams = rdFilter ? byQuality.filter(cachedSource) : byQuality;
 
   const title = meta?.name ?? item.name;
   const description = meta?.description ?? item.description;
@@ -1420,6 +1444,14 @@ function StreamDetail({
   const location = streamLocation(provider, item, selectedVideo);
   const fullTitle = selectedVideo ? `${title} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : title;
   const year = Number((meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0]) || null;
+  const remember = useCallback(() => {
+    void rememberCatalogue({ location: titleLocation, title, year, poster: poster ?? null }, videos)
+      .catch(() => { /* An optional catalogue update must never block playback. */ });
+  }, [titleLocation, title, year, poster, videos]);
+  // Fill in older history and refresh the episode list when a series changes.
+  useEffect(() => {
+    if (meta && progress.size > 0) remember();
+  }, [meta, progress.size, remember]);
   const [saving, setSaving] = useState(false);
   const [savedRevision, setSavedRevision] = useState(0);
   const saved = useLoad(() => streamItemId ? backend.savedStreams(location) : Promise.resolve([]), [location, streamItemId, savedRevision]);
@@ -1435,13 +1467,14 @@ function StreamDetail({
   const bookmarkFor = (stream: AddonStream) => ({
     location, title: fullTitle, year, poster: poster || selectedVideo?.thumbnail || null,
     kind: stream.kind, quality: stream.quality, filename: stream.filename,
-    source: permanentSource(stream, !!pluginId),
+    source: permanentSource(stream, !!pluginId || !!stream.addonId),
   });
 
   const download = async (stream: AddonStream) => {
     setSaving(true);
     try {
       await backend.downloadStream(bookmarkFor(stream), stream.url);
+      remember();
       toast.success(t("Added to Downloads"));
       setSavedRevision((n) => n + 1);
       await downloads.reload();
@@ -1460,6 +1493,7 @@ function StreamDetail({
         toast.info(t("Removed from library"));
       } else {
         await backend.saveStream(bookmarkFor(stream));
+        remember();
         toast.success(selectedVideo ? t("Saved to TV Shows") : t("Saved to Movies"));
       }
       setSavedRevision((n) => n + 1);
@@ -1479,8 +1513,10 @@ function StreamDetail({
       const result = await playCatalogueStream({
         location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
         kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
-        viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: !!pluginId && stream.kind === "torrent",
+        stremio: stream.stremio, addonId: stream.addonId,
+        viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: (!!pluginId || !!stream.addonId) && stream.kind === "torrent",
       }, request.signal, resuming ? resume?.previous : undefined);
+      if (result) remember();
       if (!result || request.signal.aborted) return;
       // AppLayout already opens new videos on Android. Pushing twice makes
       // Back land on another player instead of the saved episode list.
@@ -1664,7 +1700,7 @@ function StreamDetail({
             <QualityChip active={quality === null && !rdFilter} available onClick={() => { setQuality(null); setOnlyCached(false); }}>
               {t("All")}
             </QualityChip>
-            {rd.enabled && (
+            {showRD && (
               <QualityChip active={rdFilter} available onClick={() => setOnlyCached(!rdFilter)}>
                 {rd.loading && <LoaderCircle size={13} className="mr-1 animate-spin" aria-hidden />}RD+
               </QualityChip>
@@ -1682,6 +1718,16 @@ function StreamDetail({
           </div>
         )}
 
+        {remote.supported && !imdbVideo && !metaLoading && streamItemId && (
+          <p className="mb-3 text-xs text-muted">{t("Stremio add-ons need an IMDb ID for this title.")}</p>
+        )}
+        {!!remote.data?.pending && <p role="status" className="mb-3 text-xs text-muted">{t("Looking up Stremio sources…")}</p>}
+        {remote.data?.errors.map((error, i) => <p role="status" key={i} className="mb-3 text-xs text-muted">
+          {error} <button type="button" className="text-accent" onClick={() => setRun((n) => n + 1)}>{t("Try again")}</button>
+        </p>)}
+        {hasAddonHits && <p className="mb-3 text-xs text-muted">{t("RD+ availability is reported by the add-on and can change.")}</p>}
+        {remote.data && !remote.data.pending && !remote.data.errors.length && !extra?.length &&
+          <p className="mb-3 text-xs text-muted">{t("No matching Stremio sources.")}</p>}
         {!sourcesBusy && debrid && rd.enabled && (
           <div className="mb-4 text-xs leading-relaxed text-muted" role="status">
             {rd.error ? (
@@ -1693,14 +1739,15 @@ function StreamDetail({
                 { name: providerName(debrid.provider) })}
           </div>
         )}
-        {!sourcesBusy && debrid?.provider === "off" && streams?.some((s) => s.kind === "torrent" && s.url.startsWith("magnet:?")) && (
+        {!sourcesBusy && !hasAddonHits && debrid?.provider === "off" && streams?.some((s) => s.kind === "torrent" && s.url.startsWith("magnet:?")) && (
           <p className="mb-4 text-xs text-muted">{t("Enable RD+ in Real-Debrid to see reported cache hits.")}</p>
         )}
 
         {castFilter && !sourcesBusy && !!streams?.length && (
           <>
             <p className="mb-4 text-xs leading-relaxed text-muted">
-              {t("Likely matches based on file type and codec labels. Playback depends on your Chromecast model.")}
+              {t("Likely matches based on file type and codec labels. Playback depends on your Chromecast model.")}{" "}
+              {t("For other formats, choose All and use Automatic in the Cast dialog.")}
             </p>
             {checkable.length > 0 && (
               <TorrentFormatCheck
@@ -1708,7 +1755,8 @@ function StreamDetail({
                 streams={checkable}
                 episode={selectedVideo}
                 onFile={(source, filename) => {
-                  setStreams((current) => current?.map((s) => s === source ? withTorrentFile(s, filename) : s) ?? null);
+                  if (source.addonId) remote.update(source, withTorrentFile(source, filename));
+                  else setStreams((current) => current?.map((s) => s === source ? withTorrentFile(s, filename) : s) ?? null);
                 }}
               />
             )}
@@ -1726,7 +1774,7 @@ function StreamDetail({
           <ErrorState error={streamsError} onRetry={() => setRun((n) => n + 1)} />
         )}
 
-        {!sourcesBusy && !streamsError && streams && streams.length === 0 && (
+        {!sourcesBusy && !streamsError && !remote.data?.pending && streams && streams.length === 0 && (
           <EmptyState icon={TriangleAlert} title={t("No playable sources")}
             action={<Button icon={RefreshCw} onClick={() => setRun((n) => n + 1)}>{t("Try again")}</Button>}>
             {item.type === "series" && selectedVideo
@@ -1754,7 +1802,7 @@ function StreamDetail({
         {!sourcesBusy && !streamsError && filteredStreams.length > 0 && (
           <ul className="space-y-3">
             {filteredStreams.map((stream, index) => {
-              const cached = rd.cached(stream);
+              const cached = cachedSource(stream);
               const busy = starting?.url === stream.url && !starting.viaDebrid;
               const cloudBusy = starting?.url === stream.url && starting.viaDebrid;
               const selected = !!bookmark && sameSource(bookmark, stream);
@@ -1777,7 +1825,7 @@ function StreamDetail({
                     </span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold">{stream.kind === "torrent" ? t("BitTorrent") : stream.sourceLabel}</span>
+                        <span className="text-sm font-semibold">{stream.kind === "torrent" && !stream.addonId ? t("BitTorrent") : stream.sourceLabel}</span>
                         {cached && <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-xs font-semibold text-emerald-400">RD+</span>}
                         {stream.quality && (
                           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">{stream.quality}</span>
@@ -1799,7 +1847,7 @@ function StreamDetail({
                         ) : (
                           <>
                             <Link2 size={12} aria-hidden />
-                            {/^https?:\/\/archive\.org\//i.test(stream.url)
+                            {stream.stremio?.cached ? t("Reported cached on Real-Debrid") : /^https?:\/\/archive\.org\//i.test(stream.url)
                               ? t("Direct HTTPS from the Internet Archive.")
                               : t("Direct link from {host}.", { host: stream.sourceLabel })}
                           </>
@@ -1808,7 +1856,7 @@ function StreamDetail({
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className={clsx("flex items-center gap-2", stream.stremio?.cached && "flex-wrap")}>
                       <Button
                         icon={selected ? BookmarkCheck : Bookmark}
                         aria-label={saveLabel}
@@ -1824,16 +1872,16 @@ function StreamDetail({
                         <IconButton icon={Download} label={t("Download {name}", { name: stream.filename })}
                           disabled={saving} className="size-10 border border-line text-fg" onClick={() => void download(stream)} />
                       )}
-                      {!rdFilter && (
+                      {(!rdFilter || stream.stremio?.cached) && (
                         <Button
-                          variant={stream.kind === "torrent" && index === 0 && !cached ? "primary" : "secondary"}
+                          variant={stream.stremio?.cached || (stream.kind === "torrent" && index === 0 && !cached) ? "primary" : "secondary"}
                           icon={busy ? LoaderCircle : Play}
                           disabled={starting !== null}
                           onClick={() => void play(stream)}
-                          aria-label={t("Play {name}", { name: stream.filename })}
+                          aria-label={stream.stremio?.cached ? t("Play {name} via Real-Debrid", { name: stream.filename }) : t("Play {name}", { name: stream.filename })}
                           className="h-10 flex-1"
                         >
-                          {busy ? t("Starting…") : t("Play")}
+                          {busy ? t("Starting…") : stream.stremio?.cached ? t("Play via Real-Debrid") : t("Play")}
                         </Button>
                       )}
                     </div>

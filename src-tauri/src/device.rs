@@ -150,12 +150,12 @@ pub async fn browse_device(path: Option<PathBuf>) -> CommandResult<DeviceFolder>
 
 /// A film of this size fills the screen (`on`), or no longer does.
 #[tauri::command]
-pub async fn watching(on: bool, width: i32, height: i32) -> CommandResult<()> {
+pub async fn watching(on: bool, width: i32, height: i32, keep_awake: bool) -> CommandResult<()> {
     #[cfg(target_os = "android")]
-    return crate::android::watching(on, width, height);
+    return crate::android::watching(on, width, height, keep_awake);
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (on, width, height);
+        let _ = (on, width, height, keep_awake);
         only_android()
     }
 }

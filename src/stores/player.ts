@@ -64,7 +64,14 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
   connect: async () => {
     await get().refresh();
     const offs = await Promise.all([
-      on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => set({ snapshot, error: null })),
+      useSettings.subscribe(({ settings }) => {
+        if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
+      }),
+      on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => {
+        set({ snapshot, error: null });
+        const { episode, queue } = get();
+        if (episode) prepareNext(episode, queue, snapshot);
+      }),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
         const title = parseStreamLocation(e.location) && get().queue?.entries.find((entry) => entry.location === e.location)?.title;
         const name = title ?? e.location.split(/[\\/]/).pop() ?? e.location;
@@ -77,12 +84,14 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         // Consume once, even if the player sends another end notification.
         set({ episode: null });
         if (reason === "eof" && canAdvance(queue, location)) void advance(episode);
+        else cancelPreload();
       }),
       on<QueueView>(QUEUE_EVENT, (queue) => {
         const { episode, upcoming } = get();
         const openingNext = upcoming?.location && current(queue) === upcoming.location;
         if (pending && !openingNext && !canAdvance(queue, pending.from)) cancelAutoplay();
         if (upcoming?.failed && current(queue) !== current(get().queue)) cancelAutoplay();
+        if (preload && !canAdvance(queue, preload.episode.location)) cancelPreload();
         if (episode && current(queue) !== episode.location) set({ episode: null });
         set({ queue });
       }),
@@ -182,7 +191,58 @@ function canAdvance(queue: QueueView | null, location: string) {
 
 let pending: { from: string; controller: AbortController } | null = null;
 
+// This job holds only a source lookup and a cancellable read. It must not
+// change the player, queue, visible "Next episode" state or viewing history.
+let preload: {
+  episode: EpisodeContext;
+  controller: AbortController;
+  lookup: Promise<Awaited<ReturnType<typeof resolveNextEpisode>> | undefined>;
+} | null = null;
+
+function cancelPreload() {
+  preload?.controller.abort();
+  preload = null;
+}
+
+function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: PlaybackSnapshot) {
+  const remaining = (s.duration ?? 0) - s.position;
+  // mpv can report the final timestamp just before the separate EOF event.
+  if (s.location === episode.location && s.duration && remaining <= 0) return;
+  if (!s.duration || remaining > Math.min(90, s.duration * 0.2)
+      || s.idle || s.paused || s.buffering || s.castDevice || s.location !== episode.location
+      || !useSettings.getState().settings?.playback.preload_stream_episodes
+      || !canAdvance(queue, episode.location)) {
+    cancelPreload();
+    return;
+  }
+  // Give the current stream priority. A small remaining buffer is fine if
+  // it already reaches the end of the episode.
+  const reserve = preload?.episode === episode ? 8 : 15;
+  if (s.cacheSeconds != null && s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
+    cancelPreload();
+    return;
+  }
+  if (preload?.episode === episode) return;
+  cancelPreload();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const lookup = resolveNextEpisode(episode, signal).catch(() => undefined);
+  preload = { episode, controller, lookup };
+  void lookup.then((next) => {
+    const first = next?.choices[0];
+    // Never initiate P2P on behalf of an HTTPS or Real-Debrid viewer.
+    if (signal.aborted || preload?.controller !== controller || !episode.torrent || episode.viaDebrid
+        || !first?.torrent || first.viaDebrid) return;
+    const key = parseStreamLocation(first.location);
+    if (!key?.episode) return;
+    return backend.preloadStreamTorrent({
+      source: first.source, filename: first.filename, ...key.episode,
+    }, signal);
+  }).catch(() => { /* Normal playback retries at EOF. */ });
+}
+
 export function cancelAutoplay() {
+  cancelPreload();
   pending?.controller.abort();
   pending = null;
   if (usePlayer.getState().upcoming) usePlayer.setState({ upcoming: null });
@@ -194,11 +254,11 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   const result = await openCatalogueStream(selection, signal, previous);
   if (!result) return;
   await usePlayer.getState().refresh();
-  const { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid } = selection;
+  const { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId } = selection;
   if (current(usePlayer.getState().queue) === location) {
     usePlayer.setState({
       episode: parseStreamLocation(location)?.episode
-        ? { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid }
+        ? { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId, torrent: selection.torrent }
         : null,
       upcoming: null,
     });
@@ -207,13 +267,18 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
 }
 
 async function advance(episode: EpisodeContext) {
+  const prepared = preload?.episode === episode ? preload : null;
+  if (prepared) preload = null;
   cancelAutoplay();
-  const controller = new AbortController();
+  const controller = prepared?.controller ?? new AbortController();
   const { signal } = controller;
   pending = { from: episode.location, controller };
   usePlayer.setState({ upcoming: {} });
   try {
-    const next = await resolveNextEpisode(episode, signal);
+    const ready = prepared ? await prepared.lookup : undefined;
+    if (signal.aborted) return;
+    const next = ready === undefined || ready?.choices.length === 0
+      ? await resolveNextEpisode(episode, signal) : ready;
     if (!next || signal.aborted) return;
     const { title, location, choices } = next;
     usePlayer.setState({ upcoming: { title, location } });
@@ -230,6 +295,7 @@ async function advance(episode: EpisodeContext) {
   } catch {
     if (!signal.aborted) toast.error(t("Could not load the next episode."));
   } finally {
+    prepared?.controller.abort();
     if (pending?.controller === controller) {
       pending = null;
       if (!usePlayer.getState().upcoming?.failed) usePlayer.setState({ upcoming: null });

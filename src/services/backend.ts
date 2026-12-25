@@ -45,6 +45,8 @@ import type {
   Download,
   SavedStream,
   StreamTitle,
+  StreamActivity,
+  StreamCatalogueEntry,
   StreamProgress,
   DeviceFolder,
   RemoteLibrary,
@@ -64,6 +66,9 @@ import type {
   StreamPluginPage,
   StreamTorrentRequest,
   StreamTorrentStream,
+  StreamReplay,
+  StremioAddon, StremioSource, StremioReplay,
+  StreamSegments,
 } from "@/types/api";
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
@@ -137,6 +142,7 @@ export const QUEUE_EVENT = "player://queue";
 export const OPENED_EVENT = "device://opened";
 
 let debridRequest = 0;
+let preloadRequest = 0;
 
 export const backend = {
   appInfo: () => call<AppInfo>("app_info"),
@@ -158,6 +164,8 @@ export const backend = {
     call<LibraryFolder>("add_library_folder", { libraryId, path }),
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
+  streamActivity: () => call<StreamActivity>("stream_activity"),
+  rememberStreamCatalogue: (entry: StreamCatalogueEntry) => call<void>("remember_stream_catalogue", { entry }),
   streamTitles: (location?: string) => call<StreamTitle[]>("stream_titles", { location }),
   setStreamTitle: (item: StreamTitle, saved: boolean) => call<void>("set_stream_title", { item, saved }),
   streamProgress: (location: string) => call<StreamProgress[]>("stream_progress", { location }),
@@ -183,8 +191,11 @@ export const backend = {
   setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
   /** Play addresses in order; `titles` (same order) are shown instead of the file names. */
-  playStream: (location: string, source: string, title: string, previous?: string) =>
-    call<OpenResult>("play_stream", { location, source, title, previous }),
+  streamReplay: (location: string) => call<StreamReplay | null>("stream_replay", { location }),
+  streamSegments: (imdb: string, episode?: [number, number]) =>
+    call<StreamSegments | null>("stream_segments", { imdb, episode }),
+  playStream: (location: string, source: string, title: string, previous?: string, replay?: StreamReplay) =>
+    call<OpenResult>("play_stream", { location, source, title, previous, replay }),
   playLocations: (locations: string[], start = 0, titles?: string[]) => call<OpenResult>("play_locations", { locations, start, titles }),
   queueState: () => call<QueueView>("queue_state"),
   queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),
@@ -265,6 +276,23 @@ export const backend = {
   bundledPlugin: () => call<BundledPlugin>("bundled_plugin"),
   installBundledPlugin: () => call<PluginView>("install_bundled_plugin"),
   debridTokenPage: () => call<void>("debrid_token_page"),
+  stremioList: () => call<StremioAddon[]>("stremio_list"),
+  stremioInstall: (manifest: string | null) =>
+    call<StremioAddon[]>("stremio_install", { manifest, torrentio: manifest === null }),
+  stremioRemove: (id: string) => call<StremioAddon[]>("stremio_remove", { id }),
+  stremioStreams: (id: string, video: string) => call<StremioSource[]>("stremio_streams", { id, video }),
+  stremioPlay: async (replay: StremioReplay, location: string, title: string, previous: string | undefined, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const requestId = ++debridRequest;
+    const cancel = () => { if (inTauri()) void emit(`stremio-cancel-${requestId}`).catch(() => {}); };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      return await call<OpenResult>("stremio_play", { request: { requestId, replay, location, title, previous } });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  },
+
   debridConnected: () => call<boolean>("debrid_connected"),
   debridProvider: () => call<DebridProvider>("debrid_provider"),
   debridConfigure: (enabled: boolean, dmmKey?: string) => call<void>("debrid_configure", { enabled, dmmKey }),
@@ -277,13 +305,13 @@ export const backend = {
   debridSelect: (id: string, fileId: number) => call<void>("debrid_select", { id, fileId }),
   debridPrepare: (request: StreamTorrentRequest) =>
     call<{ id: string; fileId: number; filename: string; size: number }>("debrid_prepare", { request }),
-  debridPlay: async (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal) => {
+  debridPlay: async (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal, filename?: string) => {
     signal?.throwIfAborted();
     const requestId = ++debridRequest;
     const cancel = () => { if (inTauri()) void emit(`debrid-cancel-${requestId}`).catch(() => {}); };
     signal?.addEventListener("abort", cancel, { once: true });
     try {
-      return await call<OpenResult>("debrid_play", { request: { requestId, id, fileId, location, title, previous } });
+      return await call<OpenResult>("debrid_play", { request: { requestId, id, fileId, location, title, previous, filename } });
     } finally {
       signal?.removeEventListener("abort", cancel);
     }
@@ -295,7 +323,19 @@ export const backend = {
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
     call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
   inspectStreamTorrent: (request: StreamTorrentRequest) => call<string>("inspect_stream_torrent", { request }),
-  streamPluginTorrent: (request: StreamTorrentRequest) => call<StreamTorrentStream>("stream_plugin_torrent", { request }),
+  preloadStreamTorrent: async (request: StreamTorrentRequest, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    if (!inTauri()) return;
+    const requestId = ++preloadRequest;
+    const cancel = () => void emit(`preload-cancel-${requestId}`).catch(() => {});
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      await call<void>("preload_stream_torrent", { request, requestId });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  },
+  streamPluginTorrent: (request: StreamTorrentRequest, location: string) => call<StreamTorrentStream>("stream_plugin_torrent", { request, location }),
   loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string }) =>
     call<string>("load_stream_subtitle", request),
   setRemoteStreamQuality: (id: number, maxHeight: number | null) =>
@@ -316,7 +356,8 @@ export const backend = {
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),
-  castStart: (device: { name: string; address: string }, location: string) => call<void>("cast_start", { ...device, location }),
+  castStart: (device: { name: string; address: string }, location: string, quality: "auto" | "original" | "1080p" | "720p") =>
+    call<void>("cast_start", { ...device, location, quality }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
@@ -330,7 +371,8 @@ export const backend = {
   /** A folder on the phone; the storage volumes (or the only one) without a path. */
   browseDevice: (path?: string) => call<DeviceFolder>("browse_device", { path }),
   /** A film of this size fills the phone's screen, or no longer does. */
-  watching: (on: boolean, width: number, height: number) => call<void>("watching", { on, width, height }),
+  watching: (on: boolean, width: number, height: number, keepAwake: boolean) =>
+    call<void>("watching", { on, width, height, keepAwake }),
   setVideoArea: (area: { x: number; y: number; width: number; height: number } | null) =>
     call<void>("set_video_area", { area }),
   videoAreaAvailable: () => call<boolean>("video_area_available"),

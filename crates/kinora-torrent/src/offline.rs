@@ -26,18 +26,18 @@ impl TorrentService {
             .await
             .map_err(|_| failed())?;
         let _cancel = session.cancellation_token().clone().drop_guard();
-        let (listed, (index, filename, size)) = Self::list(&session, request).await?;
+        let (listed, (index, filename, size)) = Self::list(&session, request, None).await?;
         let path = Path::new(&filename);
         if !path.components().all(|c| matches!(c, Component::Normal(_))) {
             return Err(TorrentError::Invalid);
         }
         let response = session
             .add_torrent(
-                AddTorrent::from_bytes(listed.torrent_bytes),
+                AddTorrent::from_bytes(listed.torrent_bytes.clone()),
                 Some(AddTorrentOptions {
                     output_folder: Some(folder.to_str().ok_or(TorrentError::Invalid)?.to_owned()),
                     only_files: Some(vec![index]),
-                    initial_peers: Some(listed.seen_peers),
+                    initial_peers: Some(listed.seen_peers.clone()),
                     overwrite: true,
                     ..Default::default()
                 }),

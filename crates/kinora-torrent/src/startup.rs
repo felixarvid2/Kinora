@@ -1,0 +1,181 @@
+//! Share metadata between inspection, preloading and Play, but never share a
+//! file choice. Two episodes can have the same source and different files.
+use super::*;
+use librqbit::{ListOnlyResponse, ManagedTorrent};
+use std::collections::{HashSet, VecDeque};
+use std::time::Instant;
+use tokio::sync::OnceCell;
+
+type Listing = Arc<OnceCell<Arc<ListOnlyResponse>>>;
+
+#[derive(Default)]
+pub(super) struct Startup {
+    listings: Mutex<VecDeque<(String, Instant, Listing)>>,
+    // A rapid pause/resume can overlap a cancelled read's cleanup.
+    background: tokio::sync::Mutex<()>,
+    // Synchronize turning a speculative download into playback with pausing it.
+    promotion: tokio::sync::Mutex<()>,
+}
+
+impl Startup {
+    pub(super) fn listing(&self, source: &str) -> Listing {
+        let mut cache = self.listings.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|(_, at, _)| at.elapsed() < Duration::from_secs(180));
+        if let Some((_, _, cell)) = cache.iter().find(|(key, _, _)| key == source) {
+            return cell.clone();
+        }
+        if cache.len() >= 6 {
+            cache.pop_front();
+        }
+        let cell = Arc::new(OnceCell::new());
+        cache.push_back((source.to_owned(), Instant::now(), cell.clone()));
+        cell
+    }
+}
+
+// Active rqbit readers receive piece priority. On resume the player already
+// requests the header, so place a reader near the saved time instead.
+// Keep a second reader near the end for indexes (e.g. MP4 moov).
+// Peers transfer whole pieces and may read ahead of both targets.
+pub(super) async fn prime(
+    torrent: Arc<ManagedTorrent>,
+    index: usize,
+    offset: Option<u64>,
+) -> anyhow::Result<()> {
+    let mut head = torrent.clone().stream(index).await?;
+    if let Some(pos) = offset {
+        head.seek(std::io::SeekFrom::Start(pos)).await?;
+    }
+    let size = head.len();
+    let first = async {
+        let mut head = head.take(2 * 1024 * 1024);
+        tokio::io::copy(&mut head, &mut tokio::io::sink()).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let last = async {
+        if size > 2 * 1024 * 1024 {
+            let mut end = torrent.stream(index).await?;
+            end.seek(std::io::SeekFrom::End(-131072)).await?;
+            tokio::io::copy(&mut end, &mut tokio::io::sink()).await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::try_join!(first, last)?;
+    Ok(())
+}
+
+impl TorrentService {
+    pub(super) async fn start(
+        &self,
+        session: &Arc<Session>,
+        request: &TorrentRequest,
+        listed: &ListOnlyResponse,
+        play: Option<usize>,
+    ) -> Result<Arc<ManagedTorrent>, TorrentError> {
+        let error = |e: anyhow::Error| TorrentError::Add(format!("{e:#}"));
+        // Metadata cached on disk deliberately excludes tracker URLs. Restore
+        // only those from the magnet the user is currently opening.
+        let trackers = librqbit::Magnet::parse(request.source.trim())
+            .ok()
+            .filter(|_| listed.seen_peers.is_empty() && !listed.info.info().private)
+            .map(|m| m.trackers);
+        // Two unrelated torrents may both call their video "episode.mp4".
+        // A speculative write must never touch the file being watched.
+        let folder = format!("preload-{}", listed.info_hash.as_string());
+        let sub_folder = (play.is_none()
+            || tokio::fs::try_exists(self.cache_dir.join(&folder))
+                .await
+                .unwrap_or(false))
+        .then_some(folder);
+        let response = session
+            .add_torrent(
+                AddTorrent::from_bytes(listed.torrent_bytes.clone()),
+                Some(AddTorrentOptions {
+                    // With no selection rqbit downloads only for active readers.
+                    only_files: Some(play.into_iter().collect()),
+                    initial_peers: Some(listed.seen_peers.clone()),
+                    trackers,
+                    sub_folder,
+                    overwrite: true,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .map_err(error)?;
+        match response {
+            AddTorrentResponse::Added(_, handle) => Ok(handle),
+            AddTorrentResponse::AlreadyManaged(_, handle) => {
+                // Reopening the same file can also use verified early reads.
+                if let Some(index) = play
+                    && handle.only_files().as_deref() == Some(&[index][..])
+                    && handle
+                        .with_state(|s| matches!(s, librqbit::ManagedTorrentState::Initializing(_)))
+                {
+                    return Ok(handle);
+                }
+                handle.wait_until_initialized().await.map_err(error)?;
+                let _guard = self.startup.promotion.lock().await;
+                if let Some(index) = play {
+                    session
+                        .update_only_files(&handle, &HashSet::from([index]))
+                        .await
+                        .map_err(error)?;
+                }
+                if handle.is_paused() {
+                    session.unpause(&handle).await.map_err(error)?;
+                }
+                Ok(handle)
+            }
+            AddTorrentResponse::ListOnly(_) => {
+                Err(TorrentError::Add("the torrent returned no handle".into()))
+            }
+        }
+    }
+
+    /// Never change the current file selection when preparing a season pack.
+    /// No playback URL, queue entry or watch history is created.
+    pub async fn preload(
+        &self,
+        request: &TorrentRequest,
+        cancelled: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<(), TorrentError> {
+        tokio::pin!(cancelled);
+        let _slot = tokio::select! {
+            biased;
+            _ = &mut cancelled => return Ok(()),
+            slot = self.startup.background.lock() => slot,
+        };
+        let inner = self.inner().await?;
+        let (listed, (index, _, _)) = tokio::select! {
+            biased;
+            _ = &mut cancelled => return Ok(()),
+            result = Self::list(&inner.session, request, Some(self)) => result?,
+        };
+        let handle = self.start(&inner.session, request, &listed, None).await?;
+        // Pausing rqbit during its initial disk check can leave subsequent
+        // readers waiting forever. No files are selected by a new preload.
+        handle
+            .wait_until_initialized()
+            .await
+            .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
+        let budget = async {
+            // If one slow piece stalls the read, stop other read-ahead too.
+            let downloaded = || handle.live().map_or(0, |live| live.get_downloaded_bytes());
+            let start = downloaded();
+            while downloaded().saturating_sub(start) < 8 * 1024 * 1024 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = &mut cancelled => {},
+            _ = budget => {},
+            _ = tokio::time::timeout(Duration::from_secs(15), prime(handle.clone(), index, None)) => {},
+        }
+        let _guard = self.startup.promotion.lock().await;
+        if handle.only_files().is_some_and(|ids| ids.is_empty()) && !handle.is_paused() {
+            let _ = inner.session.pause(&handle).await;
+        }
+        Ok(())
+    }
+}

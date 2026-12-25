@@ -78,6 +78,8 @@ export default {
   "{n} episodes": "{n} avsnitt",
   "Season {n}": "Säsong {n}",
   Quality: "Kvalitet",
+  "For other formats, choose All and use Automatic in the Cast dialog.":
+    "För andra format, välj Alla och sedan Automatisk i Cast-menyn.",
   "Likely matches based on file type and codec labels. Playback depends on your Chromecast model.":
     "Urvalet bygger på filtyp och uppgifter om video och ljud. Stödet varierar mellan Chromecast-modeller.",
   "Some torrents have no file type listed. If you check their file lists, peers can see your IP address.":

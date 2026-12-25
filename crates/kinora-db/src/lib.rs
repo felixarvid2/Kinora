@@ -55,13 +55,13 @@ pub use metadata::{
 pub use models::*;
 pub use network::NetworkSource;
 pub use people::{PersonCredit, PersonDetail};
-pub use playback::PositionUpdate;
+pub use playback::{PositionUpdate, StreamReplay};
 pub use plugins::InstalledPlugin;
 pub use queue::QueueRow;
 pub use remote::RemoteServer;
 pub use saved_streams::SavedStream;
 pub use search::{SearchCount, SearchQuery, SearchResults};
-pub use stream_titles::{StreamProgress, StreamTitle};
+pub use stream_titles::{StreamActivity, StreamCatalogueEntry, StreamProgress, StreamTitle};
 pub use users::{SESSION_IDLE_SECS, User};
 
 /// The local user that exists in every database.

@@ -131,7 +131,8 @@ A deep page does not skip the rows before it. `ItemQuery.after_id` is the id of 
 - `0017_stream_downloads.sql` keeps existing downloads and adds a per-user offline copy keyed by catalogue location. Stream downloads have no server ID.
 - `0018_stream_titles.sql` stores per-user links to film and series detail pages in `saved_stream_titles`. Episode progress comes from `playback_positions` and completed sessions in `watch_history`.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
-- New schema changes go into new files (`0019_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- `0019_stream_replay.sql` adds the last playable source identity to each stream checkpoint. It stores a torrent info hash and filename, a Real-Debrid torrent and file ID, or a stable public HTTPS URL.
+- New schema changes go into new files (`0020_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

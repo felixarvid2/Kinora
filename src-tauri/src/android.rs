@@ -346,10 +346,10 @@ pub fn storage_roots() -> CommandResult<Vec<Root>> {
         .map_err(|e| CommandError::Internal(e.to_string()))
 }
 
-pub fn watching(on: bool, width: i32, height: i32) -> CommandResult<()> {
+pub fn watching(on: bool, width: i32, height: i32, keep_awake: bool) -> CommandResult<()> {
     call(
         "watching",
-        json!({ "on": on, "width": width, "height": height }),
+        json!({ "on": on, "width": width, "height": height, "keepAwake": keep_awake }),
     )
     .map(|_| ())
 }

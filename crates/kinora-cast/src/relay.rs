@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use crate::transcode::{HLS, INDEX, Job};
 use anyhow::{Result, ensure};
 use axum::body::{Body, Bytes};
 use hyper::{
@@ -28,6 +29,7 @@ pub(crate) struct Relay {
     pub captions: Option<String>,
     fetched: Arc<AtomicBool>,
     task: JoinHandle<()>,
+    pub job: Option<Job>,
 }
 
 impl Drop for Relay {
@@ -38,6 +40,7 @@ impl Drop for Relay {
 }
 
 struct Routes {
+    segments: Option<(String, std::path::PathBuf)>,
     source: String,
     client: Option<reqwest::Client>,
     movie: String,
@@ -59,7 +62,24 @@ impl Relay {
         mime: &'static str,
         vtt: Option<Vec<u8>>,
     ) -> Result<Self> {
-        let client = if let Ok(url) = reqwest::Url::parse(&source)
+        Self::build(local, peer, source, mime, vtt, None).await
+    }
+
+    pub async fn hls(local: IpAddr, peer: IpAddr, job: Job, vtt: Option<Vec<u8>>) -> Result<Self> {
+        Self::build(local, peer, String::new(), HLS, vtt, Some(job)).await
+    }
+
+    async fn build(
+        local: IpAddr,
+        peer: IpAddr,
+        source: String,
+        mime: &'static str,
+        vtt: Option<Vec<u8>>,
+        job: Option<Job>,
+    ) -> Result<Self> {
+        let client = if job.is_some() {
+            None
+        } else if let Ok(url) = reqwest::Url::parse(&source)
             && matches!(url.scheme(), "http" | "https")
         {
             Some(
@@ -84,7 +104,14 @@ impl Relay {
         let fetched = Arc::new(AtomicBool::new(false));
         let routes = Arc::new(Routes {
             fetched: fetched.clone(),
-            movie: format!("{base}/video"),
+            segments: job
+                .as_ref()
+                .map(|j| (format!("{base}/"), j.dir.path().to_owned())),
+            movie: if job.is_some() {
+                format!("{base}/{INDEX}")
+            } else {
+                format!("{base}/video")
+            },
             captions: format!("{base}/subtitles.vtt"),
             mime,
             source,
@@ -120,6 +147,7 @@ impl Relay {
             captions,
             fetched,
             task,
+            job,
         })
     }
 }
@@ -134,11 +162,30 @@ impl Routes {
     async fn respond(&self, req: Request<hyper::body::Incoming>) -> Response<Body> {
         let path = req.uri().path();
         let movie = path == self.movie;
-        if !movie && (path != self.captions || self.vtt.is_none()) {
+        let segment = self.segments.as_ref().and_then(|(prefix, dir)| {
+            let name = path.strip_prefix(prefix)?;
+            let id = name.strip_prefix("part")?.strip_suffix(".ts")?;
+            (id.len() == 6 && id.bytes().all(|c| c.is_ascii_digit())).then(|| dir.join(name))
+        });
+        if !movie && segment.is_none() && (path != self.captions || self.vtt.is_none()) {
             return empty(StatusCode::NOT_FOUND);
         }
         let mut res = match *req.method() {
             Method::OPTIONS => empty(StatusCode::NO_CONTENT),
+            Method::GET | Method::HEAD
+                if segment.is_some() || (movie && self.segments.is_some()) =>
+            {
+                let file = segment.unwrap_or_else(|| self.segments.as_ref().unwrap().1.join(INDEX));
+                let Ok(res) = ServeFile::new(file).try_call(req).await else {
+                    return empty(StatusCode::BAD_GATEWAY);
+                };
+                let mut res = res.map(Body::new);
+                res.headers_mut().insert(
+                    CONTENT_TYPE,
+                    HeaderValue::from_static(if movie { HLS } else { "video/mp2t" }),
+                );
+                res
+            }
             Method::GET | Method::HEAD if movie => match self.video(req).await {
                 Ok(mut res) => {
                     res.headers_mut()

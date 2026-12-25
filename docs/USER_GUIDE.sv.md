@@ -98,6 +98,21 @@ sedda avsnitt. För påbörjade avsnitt ser du tittad tid och en förloppsindika
 Du kan byta källa för samma avsnitt och fortsätta där du slutade.
 Tar du bort länken behåller du historiken och eventuella nedladdningar.
 
+Tryck på ett kort under **Fortsätt titta** för att återuppta uppspelningen.
+Kinora använder en nedladdad kopia om den finns. Annars försöker appen öppna
+samma fil i en offentlig torrent, förnya länken till samma Real-Debrid-fil
+eller öppna en sparad HTTPS-adress. När en torrent öppnas kan andra
+fildelare se din IP-adress. Listknappen på kortet låter dig byta källa direkt.
+För äldre poster kan du behöva välja källa en gång till. Tiden följer med.
+
+**Hoppa över intro** och **Hoppa över eftertexter** finns i spelaren och
+i mobilens Cast-vy. Kinora använder namngivna kapitel i filen. Om uppslag
+på nätet är aktiverade kan Kinora också fråga IntroDB efter tider med
+titelns IMDb-id och eventuella säsongs- och avsnittsnummer. Tiderna kan
+skilja sig mellan utgåvor. Utan markeringar kan du visa kontrollerna och
+hoppa 90 sekunder framåt i början av ett avsnitt eller till den angivna
+tiden nära slutet. Hoppen sker bara när du trycker på knappen.
+
 Kort för strömmar kan visa en avsnittsbild, bakgrund eller affisch från
 katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
 kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.
@@ -130,10 +145,21 @@ HTTP. Gästnät som isolerar enheter fungerar inte.
 
 Pausa, spola och ändra volymen i Kinora. **Sluta casta** lämnar filmen pausad
 vid tv:ns position. För att byta undertext, sluta casta, välj spår och casta
-igen. Videon måste ha ett format som mottagaren kan spela, som MP4 eller
-WebM. Kinora kodar inte om videon. Bildbaserade undertexter stöds inte.
-Om det tar för lång tid att läsa ut inbäddad text från en torrent, välj en
-separat undertextfil.
+igen. Bildbaserade undertexter stöds inte. Om det tar för lång tid att
+läsa ut inbäddad text från en torrent, välj en separat undertextfil.
+
+Kinora sparar **Cast-kvalitet** på enheten. **Automatisk** skickar kompatibla
+MP4- och WebM-filer direkt. För andra filer kan Kinora packa om H.264,
+koda om ljudet till AAC i stereo eller koda om videon till H.264. Välj
+**Originalkvalitet** för att skicka filen oförändrad. Valen **Konvertera till 1080p** och
+**Konvertera till 720p** kodar alltid om videon upp till vald upplösning. Välj **Alla**
+under Källor om du vill prova exempelvis HEVC.
+
+Kinora använder FFmpeg på telefonen eller datorn. För att koda om video
+behöver Android en fungerande H.264-kodare i MediaCodec. På dator behövs
+libx264. Anslut gärna laddaren om du ska titta länge. När du spolar börjar
+omkodningen om vid den nya positionen. Det kan ta några sekunder för tv:n
+att ladda videon igen.
 
 ### Kortkommandon
 
@@ -385,6 +411,36 @@ torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
 delar samma fil se din IP-adress. Finns det flera filmer i en torrent laddas bara
 den du väljer ner.
 
+**Förladda nästa avsnitt** är på som standard under **Inställningar →
+Uppspelning** när automatisk uppspelning är aktiverad. Under de sista
+90 sekunderna (högst sista femtedelen av avsnittet) letar Kinora efter
+en liknande källa. Vid lokal BitTorrent-uppspelning kan appen också
+börja hämta början av nästa video och indexdata nära slutet. Det använder
+extra surf och andra fildelare kan se din IP-adress. Paus, buffring eller
+ett hopp tillbaka utanför tidsintervallet avbryter förladdningen.
+Med HTTPS och Real-Debrid förbereds bara källvalet. Förladdningen är
+avstängd under casting. Stäng av reglaget för att vänta med allt detta
+tills avsnittet är slut.
+
+**Stremio-tillägg**. Öppna **Stremio-tillägg** under **Strömmar**. För att
+använda Torrentio ansluter du Real-Debrid och väljer **Aktivera Torrentio med Real-Debrid**.
+Kinora skickar då din personliga API-nyckel för Real-Debrid till
+torrentio.strem.fun i webbadressen. Aktivera bara om du litar på tjänsten.
+Du behöver varken DMM-nyckel eller StremThru. Ta bort tillägget med papperskorgen.
+
+För en annan leverantör klistrar du in den konfigurerade HTTPS- eller
+Stremio-länken till manifestet och väljer **Installera tillägg**. Kinora sparar
+länken i enhetens nyckelring. När du öppnar en titel eller Kinora förbereder
+nästa avsnitt får kompatibla installerade tillägg IMDb-id och avsnittsnummer.
+Tilläggen lägger till källor i den befintliga katalogen. Kinora stöder
+videofiler via HTTPS och infohashar för BitTorrent. Anpassade HTTP-huvuden
+och spellistor stöds inte.
+
+Torrentios träffar med **RD+** visas först under **Källor**. Välj **RD+** för
+att filtrera på cacheträffar och välj vid behov en upplösning. Tillägget
+hämtar länken till filen vid uppspelning. En träff kan vara inaktuell.
+När du väljer en RD+-träff från Torrentio startar Kinora ingen lokal torrent.
+
 **RD+ för Real-Debrid**. Anslut ditt konto under **Strömmar → Real-Debrid**
 och välj **Aktivera RD+**. Fyll i en sponsornyckel för Debrid Media Manager
 om du har en. Då skickas torrenternas hashvärden och DMM-nyckeln till DMM.
@@ -394,9 +450,11 @@ från DMM till StremThru. Nycklarna sparas i enhetens nyckelring.
 **Stäng av RD+** tar bort inställningen och en eventuell DMM-nyckel.
 
 Välj **RD+** under **Källor → Kvalitet**. Du kan också välja en upplösning.
-Märket gäller hela torrenten. En träff kan vara inaktuell eller sakna just ditt
+För DMM och StremThru gäller märket hela torrenten. En träff kan vara inaktuell eller sakna just ditt
 avsnitt. En källa utan träff kan fortfarande fungera. Kontrollen lägger inte
-till något på kontot. **Spela via Real-Debrid** lägger till magnetlänken.
+till något på kontot. **Spela via Real-Debrid** söker först bland de 50 senaste
+överföringarna. Finns rätt fil med en egen länk återanvänder Kinora den.
+Annars lägger Kinora till magnetlänken och väljer filen för uppspelning.
 Vid automatisk uppspelning via Real-Debrid prioriteras träffar för nästa avsnitt.
 
 För att installera ett annat tillägg öppnar du **Tillägg → Installera tillägg…** och

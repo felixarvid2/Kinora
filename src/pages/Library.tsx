@@ -7,7 +7,9 @@ import { SavedStreams } from "@/components/SavedStreams";
 import { useLoad } from "@/hooks/useLoad";
 import { parseStreamLocation, parseStreamTitle } from "@/services/streamResume";
 import { VirtualMediaGrid } from "@/components/Media";
-import { backend } from "@/services/backend";
+import { backend, on } from "@/services/backend";
+import { libraryStreams } from "@/services/streamLibrary";
+import { isActive, usePlayer } from "@/stores/player";
 import type { ItemKind, ItemQuery, ItemSort, ItemSummary, LibraryKind } from "@/types/api";
 import { useLibraries } from "@/stores/libraries";
 import { useScans } from "@/stores/scans";
@@ -193,11 +195,25 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   }, [query, items, loadingMore, total]);
 
   const saved = useLoad(() => section === "music" ? Promise.resolve([]) : backend.savedStreams(), [section]);
-  const titles = useLoad(() => section === "music" ? Promise.resolve([]) : backend.streamTitles(), [section]);
+  const playing = usePlayer(({ snapshot }) =>
+    isActive(snapshot) && snapshot.position >= 1 && snapshot.location?.startsWith("kinora-stream://v1/") ? snapshot.location : null);
+  const titles = useLoad(async () => {
+    if (section === "music") return [];
+    const [links, activity] = await Promise.all([backend.streamTitles(), backend.streamActivity()]);
+    return libraryStreams(links, activity, usePlayer.getState().snapshot);
+  }, [section, playing]);
+  const reloadTitles = titles.reload;
+  useEffect(() => {
+    if (section === "music") return;
+    const off = on<string>("player://stream-progress", () => void reloadTitles());
+    return () => { void off.then((stop) => stop()); };
+  }, [section, reloadTitles]);
   const linked = (titles.data ?? []).filter((item) => parseStreamTitle(item.location)?.type === (section === "tv" ? "series" : "movie"));
   const showStreams = libraryId === "all" && !genre && !favorites;
   const matches = (item: { title: string }) => item.title.toLocaleLowerCase().includes(debounced.toLocaleLowerCase());
-  const visibleTitles = showStreams && !uhd ? linked.filter(matches) : [];
+  const visibleTitles = showStreams && !uhd ? linked.filter((item) =>
+    matches(item) && !(unwatched && item.total && item.completed === item.total && !item.resume),
+  ) : [];
   const bookmarks = (saved.data ?? []).filter((stream) => {
     const key = parseStreamLocation(stream.location);
     return key && section === (key.episode ? "tv" : "movies");
@@ -217,7 +233,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   const visibleCount = visible.length + visibleTitles.length;
   const savedSection = (
     <>
-      {titles.error ? <ErrorState error={titles.error} onRetry={titles.reload} /> : <StreamTitles items={visibleTitles} />}
+      {titles.error ? <ErrorState error={titles.error} onRetry={titles.reload} /> : <StreamTitles items={visibleTitles} reload={reloadTitles} />}
       {saved.error ? <ErrorState error={saved.error} onRetry={saved.reload} />
         : <SavedStreams items={visible} reload={saved.reload} row={!!libraries.length && !!items?.length} />}
     </>

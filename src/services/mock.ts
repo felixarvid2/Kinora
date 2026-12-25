@@ -2,7 +2,7 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { StreamTitle, SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
+import type { StreamCatalogueEntry, StreamReplay, StreamTitle, SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
@@ -48,6 +48,7 @@ export const defaultSettings = (): AppSettings => ({
     default_volume: 100,
     default_speed: 1,
     autoplay_stream_episodes: true,
+    preload_stream_episodes: true,
     resume_threshold_percent: 2,
     watched_threshold_percent: 90,
     audio_languages: [],
@@ -102,7 +103,9 @@ const db = {
   history: [] as HistoryEntry[],
   positions: [] as PlaybackPosition[],
   savedStreams: [] as SavedStream[],
+  replays: new Map<string, StreamReplay>(),
   streamTitles: [] as StreamTitle[],
+  catalogue: new Map<string, StreamCatalogueEntry>(),
   snapshot: null as PlaybackSnapshot | null,
 };
 
@@ -362,6 +365,26 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
     }
+    case "remember_stream_catalogue": {
+      const entry = args.entry as StreamCatalogueEntry;
+      const old = db.catalogue.get(entry.location);
+      db.catalogue.set(entry.location, {
+        ...entry, year: entry.year ?? old?.year ?? null, poster: entry.poster ?? old?.poster ?? null,
+        episodes: entry.episodes.length ? entry.episodes : old?.episodes ?? [],
+      });
+      return r(null);
+    }
+    case "stream_activity": {
+      const watched = new Set(db.history.filter((h) => h.completed && h.location.includes("/series/")).map((h) => h.location));
+      const positions = new Map(db.positions.filter((p) => p.positionMs > 0).map((p) => [p.location, p]));
+      const playback = [...new Set([...positions.keys(), ...watched])].filter((key) => key.startsWith("kinora-stream://v1/"))
+        .map((location) => ({
+          location, title: db.history.find((h) => h.location === location)?.title ?? null,
+          watched: watched.has(location), positionMs: positions.get(location)?.positionMs ?? 0,
+          durationMs: positions.get(location)?.durationMs ?? null,
+        }));
+      return r({ playback, catalogue: [...db.catalogue.values()] });
+    }
     case "stream_titles":
       return r(db.streamTitles.filter((s) => !args.location || s.location === args.location));
     case "set_stream_title": {
@@ -391,13 +414,23 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "remove_saved_stream":
       db.savedStreams = db.savedStreams.filter((s) => s.location !== args.location);
       return r(null);
+    case "stremio_list": return r([]);
+    case "stremio_install": throw new Error("addon_native");
+    case "stremio_play": return mockCall<T>("play_stream", args.request as Record<string, unknown>);
     case "debrid_connected": return r(false);
     case "debrid_provider": return r("off");
+    case "stream_segments": return r(null);
+    case "stream_replay":
+      return r(db.positions.some((p) => p.location === args.location) ? db.replays.get(String(args.location)) ?? null : null);
     case "debrid_play": {
-      const request = args.request as { location: string; title: string };
-      return mockCall<T>("play_stream", { ...request });
+      const request = args.request as { location: string; title: string; id: string; fileId: number; filename?: string };
+      return mockCall<T>("play_stream", { ...request, replay: {
+        kind: "debrid", id: request.id, fileId: request.fileId, filename: request.filename ?? "",
+      } });
     }
     case "play_stream": {
+      if (args.replay) db.replays.set(String(args.location), args.replay as StreamReplay);
+      else db.replays.delete(String(args.location));
       const old = db.positions.find((p) => p.location === args.previous && p.fileId == null);
       if (old && !db.positions.some((p) => p.location === args.location)) old.location = String(args.location);
       return mockCall<T>("play_locations", { locations: [args.location], titles: [args.title], start: 0 });
@@ -554,7 +587,9 @@ export function resetMock() {
   db.history = [];
   db.positions = [];
   db.savedStreams = [];
+  db.replays.clear();
   db.streamTitles = [];
+  db.catalogue.clear();
   db.snapshot = null;
   db.nextId = 1;
   lib.reset();

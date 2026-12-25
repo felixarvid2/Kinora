@@ -3,6 +3,8 @@ import {
   parseAddonMeta, parseAddonStreams, PLUGIN_ADDON_URL, storedAddonUrl,
   type AddonStream, type SeriesVideo,
 } from "./openStreams";
+import { backend } from "./backend";
+import { addonSources, videoIdFor } from "./stremio";
 import { preferCached } from "./rdPlus";
 import type { Selection } from "./savedStreams";
 import { loadStreamPlugin } from "./streamPlugin";
@@ -11,7 +13,7 @@ import { parseStreamLocation, streamLocation } from "./streamResume";
 // Only keep matching hints and series metadata while the episode plays.
 // An expiring link or a torrent's loopback address cannot play the next file.
 export type EpisodeContext = Pick<Selection,
-  "location" | "viaDebrid" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs"
+  "location" | "stremio" | "addonId" | "viaDebrid" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs" | "torrent"
 >;
 
 export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "season" | "episode">) {
@@ -85,11 +87,29 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
   if (!video) return null;
   const title = [meta.name, episodeCode(video.season, video.episode), video.title].filter(Boolean).join(" · ");
   const location = streamLocation(key.provider, { id: key.itemId, type: "series", name: meta.name }, video);
+  const images = [video.thumbnail, meta.background, meta.poster];
+  if (current.addonId) {
+    // Stay on the same add-on and transport. A cloud episode must never
+    // cause local peer traffic, even if a later episode has no cache hits.
+    const installed = await backend.stremioList();
+    const addon = installed.find((a) => a.id === current.addonId);
+    const id = current.stremio?.video.split(":")[0];
+    const next = id ? `${id}:${video.season}:${video.episode}` : videoIdFor(meta, meta, video);
+    if (!addon || !next) return null;
+    signal.throwIfAborted();
+    const results = await addonSources(addon, next);
+    signal.throwIfAborted();
+    const choices: Selection[] = similarSources(current, results.filter((s) => s.kind === current.kind
+      && (!current.stremio?.cached || s.stremio?.cached))).map((s) => ({
+      ...s, source: s.url, torrent: s.kind === "torrent", viaDebrid: current.viaDebrid,
+      title, location, year: current.year, images, meta, baseUrl: plugin ? PLUGIN_ADDON_URL : base,
+    }));
+    return { title, location, choices };
+  }
   const { streams } = plugin
     ? parseAddonStreams(await plugin.api.streams("series", video.id))
     : await fetchAddonStreams(base, "series", video.id, signal);
   signal.throwIfAborted();
-  const images = [video.thumbnail, meta.background, meta.poster];
   // Real-Debrid playback must never silently open a local BitTorrent session.
   const candidates = current.viaDebrid
     ? streams.filter((s) => s.kind === "torrent" && s.url.startsWith("magnet:?"))

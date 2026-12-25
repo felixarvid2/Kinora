@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Clock, FolderPlus, FolderOpen, Globe, History, Sparkles } from "lucide-react";
 import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
@@ -44,6 +45,7 @@ export function HomePage() {
   const hasLibraryResume = !!rows?.continueWatching.length;
 
   const open = useOpenHistory();
+  const [opening, setOpening] = useState<string | null>(null);
 
   return (
     <>
@@ -79,7 +81,12 @@ export function HomePage() {
         {looseResume.length ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
             {looseResume.map((p) => (
-              <ResumeCard key={p.location} position={p} onPlay={() => void open(p.location, history?.find((h) => h.location === p.location)?.title, p.positionMs)} />
+              <ResumeCard key={p.location} position={p} busy={opening === p.location}
+                onPlay={(choose) => {
+                  const title = history?.find((h) => h.location === p.location)?.title;
+                  setOpening(p.location);
+                  void open(p.location, title, p.positionMs, choose).finally(() => setOpening((v) => v === p.location ? null : v));
+                }} />
             ))}
           </div>
         ) : (
