@@ -141,7 +141,7 @@ impl PlaybackService {
             (movie, media)
         };
         let session = tokio::select! {
-            result = movie.cast_with(address,media) => result.map_err(|e| invalid(&e.to_string())),
+            result = movie.cast_with_progress(address, media, |phase| { let _ = app.emit("cast-progress", phase); }) => result.map_err(|e| invalid(&e.to_string())),
             _ = rx.recv() => Err(invalid("Casting cancelled")),
         };
         let session = match session {

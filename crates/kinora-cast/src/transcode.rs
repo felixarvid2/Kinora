@@ -80,6 +80,7 @@ impl Media {
 pub(crate) struct Job {
     child: Child,
     removed: usize,
+    pub embedded: Option<crate::Subtitles>,
     #[cfg(unix)]
     suspended: bool,
     pub dir: tempfile::TempDir,
@@ -87,12 +88,14 @@ pub(crate) struct Job {
 
 impl Job {
     pub async fn start(
-        source: &str,
+        movie: &crate::Movie,
         media: &Media,
         plan: Plan,
         offset: f64,
         planar: bool,
     ) -> Result<Self> {
+        let source = &movie.source;
+        let embedded = movie.embedded();
         std::fs::create_dir_all(&media.cache)?;
         let dir = tempfile::Builder::new()
             .prefix("cast-")
@@ -128,8 +131,21 @@ impl Job {
         {
             cmd.args(["-readrate_initial_burst", "10"]);
         }
-        if offset > 0. {
-            cmd.args(["-ss", &format!("{offset:.3}")]);
+        if embedded.is_some() {
+            // Keep both outputs on the same timeline even when stream
+            // copy has to start on a keyframe before the seek target.
+            cmd.args(["-copyts", "-start_at_zero"]);
+        }
+        // Preserve a cue already on screen at a seek. Output-side
+        // trimming is frame accurate only when encoding the video.
+        let preroll = embedded.is_some() && plan.height.is_some() && offset > 0.;
+        let seek = if preroll {
+            (offset - 3.).max(0.)
+        } else {
+            offset
+        };
+        if seek > 0. {
+            cmd.args(["-ss", &format!("{seek:.3}")]);
         }
         // No manifests or nested protocols from untrusted input. Remote URLs
         // are fetched by the application through a loopback-only relay.
@@ -158,7 +174,15 @@ impl Job {
                 .audio_index
                 .map_or_else(|| "0:a:0?".to_owned(), |id| format!("0:{id}")),
         )
-        .args(["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]);
+        .args(["-dn", "-map_metadata", "-1", "-map_chapters", "-1"]);
+        cmd.arg("-sn");
+        if embedded.is_some() {
+            cmd.args(["-muxdelay", "0", "-avoid_negative_ts", "disabled"]);
+        }
+        if preroll {
+            let time = format!("{offset:.3}");
+            cmd.args(["-ss", &time, "-output_ts_offset", &time]);
+        }
         if let Some(h) = plan.height {
             let (w, bitrate) = if h == 720 {
                 (1280, "3000k")
@@ -215,12 +239,28 @@ impl Job {
             "part%06d.ts",
             INDEX,
         ]);
-        let child =
-            kinora_media::spawn(&mut cmd).context("Cannot start the Chromecast converter")?;
+        if let Some(index) = embedded.and_then(|s| s.index) {
+            // Use one demuxer. FFmpeg's HLS muxer can put sparse text in a
+            // later segment under load. Flush each cue to a separate output
+            // and let the relay select cues by the actual video timestamps.
+            cmd.arg("-map").arg(format!("0:{index}")).args([
+                "-c:s",
+                "webvtt",
+                "-flush_packets",
+                "1",
+                "-fs",
+                "8388608",
+                "live.vtt",
+            ]);
+        }
+        let child = crate::spawn_ffmpeg(cmd)
+            .await
+            .context("Cannot start the Chromecast converter")?;
         Ok(Self {
             child,
             dir,
             removed: 0,
+            embedded: embedded.cloned(),
             #[cfg(unix)]
             suspended: false,
         })
@@ -300,16 +340,93 @@ impl Job {
     }
 }
 
+fn parse_time(time: &str) -> Option<u64> {
+    let (clock, ms) = time.split_once('.')?;
+    let seconds = clock.split(':').try_fold(0u64, |v, part| {
+        v.checked_mul(60)?.checked_add(part.parse().ok()?)
+    })?;
+    seconds.checked_mul(1000)?.checked_add(ms.parse().ok()?)
+}
+
+// Read just the first video presentation timestamp in a TS fragment
+// produced by our own FFmpeg. PTS uses a 90 kHz clock (ISO 13818-1).
+fn video_pts(prefix: &[u8]) -> Option<u64> {
+    for packet in prefix.as_chunks::<188>().0 {
+        if packet[0] != 0x47 || packet[1] & 0x40 == 0 || packet[3] & 0x10 == 0 {
+            continue;
+        }
+        let start = if packet[3] & 0x20 != 0 {
+            5 + packet[4] as usize
+        } else {
+            4
+        };
+        let Some(pes) = packet.get(start..start + 14) else {
+            continue;
+        };
+        if !pes.starts_with(&[0, 0, 1]) || pes[3] & 0xf0 != 0xe0 || pes[7] & 0x80 == 0 {
+            continue;
+        }
+        return Some(
+            (u64::from(pes[9] & 14) << 29)
+                | (u64::from(pes[10]) << 22)
+                | (u64::from(pes[11] >> 1) << 15)
+                | (u64::from(pes[12]) << 7)
+                | u64::from(pes[13] >> 1),
+        );
+    }
+    None
+}
+
+pub(crate) async fn subtitle_fragment(
+    dir: &std::path::Path,
+    id: usize,
+    delay: f64,
+) -> Result<String> {
+    use tokio::io::AsyncReadExt;
+    let mut prefix = Vec::new();
+    tokio::fs::File::open(dir.join(format!("part{id:06}.ts")))
+        .await?
+        .take(188 * 128)
+        .read_to_end(&mut prefix)
+        .await?;
+    let pts = video_pts(&prefix).context("No video timestamp")?;
+    let index = tokio::fs::read_to_string(dir.join(INDEX)).await?;
+    let duration = index
+        .lines()
+        .filter_map(|line| line.strip_prefix("#EXTINF:"))
+        .nth(id)
+        .and_then(|line| line.split(',').next()?.parse::<f64>().ok())
+        .context("Missing segment duration")?;
+    let start = pts as f64 / 90_000. - delay;
+    let shift = (delay * 90_000.).round() as i64;
+    let mut result = format!(
+        "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{}\n\n",
+        shift.rem_euclid(1 << 33)
+    );
+    let bytes = tokio::fs::read(dir.join("live.vtt")).await?;
+    for cue in String::from_utf8_lossy(&bytes).split("\n\n") {
+        let Some((timing, _)) = cue.split_once('\n') else {
+            continue;
+        };
+        let Some((a, b)) = timing.split_once(" --> ") else {
+            continue;
+        };
+        if let (Some(a), Some(b)) = (
+            parse_time(a),
+            parse_time(b.split(' ').next().unwrap_or_default()),
+        ) && b as f64 > start * 1000.
+            && (a as f64) < (start + duration) * 1000.
+        {
+            result.push_str(cue.trim_end());
+            result.push_str("\n\n");
+        }
+    }
+    Ok(result)
+}
+
 /// Rebase external WebVTT cues to the new playlist's origin, including a
 /// subtitle that is already on screen at the seek point.
 pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
-    fn parse(time: &str) -> Option<u64> {
-        let (clock, ms) = time.split_once('.')?;
-        let seconds = clock.split(':').try_fold(0u64, |v, part| {
-            v.checked_mul(60)?.checked_add(part.parse().ok()?)
-        })?;
-        seconds.checked_mul(1000)?.checked_add(ms.parse().ok()?)
-    }
     fn stamp(ms: u64) -> String {
         format!(
             "{:02}:{:02}:{:02}.{:03}",
@@ -332,7 +449,7 @@ pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
             continue;
         };
         let (end, settings) = end.split_at(end.find(' ').unwrap_or(end.len()));
-        if let (Some(a), Some(b)) = (parse(start), parse(end))
+        if let (Some(a), Some(b)) = (parse_time(start), parse_time(end))
             && b > shift
         {
             out.push_str(&format!(
@@ -401,6 +518,7 @@ mod tests {
             child,
             dir,
             removed: 0,
+            embedded: None,
             #[cfg(unix)]
             suspended: false,
         };

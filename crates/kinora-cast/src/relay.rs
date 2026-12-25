@@ -41,6 +41,7 @@ impl Drop for Relay {
 
 struct Routes {
     segments: Option<(String, std::path::PathBuf)>,
+    embedded: Option<(String, f64)>,
     source: String,
     client: Option<reqwest::Client>,
     movie: String,
@@ -102,16 +103,23 @@ impl Relay {
         let base = format!("/{:032x}", u128::from_be_bytes(secret));
         let host = format!("http://{}", listener.local_addr()?);
         let fetched = Arc::new(AtomicBool::new(false));
+        let embedded = job
+            .as_ref()
+            .and_then(|j| j.embedded.as_ref())
+            .map(|sub| (master_playlist(&sub.language), sub.delay));
         let routes = Arc::new(Routes {
             fetched: fetched.clone(),
             segments: job
                 .as_ref()
                 .map(|j| (format!("{base}/"), j.dir.path().to_owned())),
-            movie: if job.is_some() {
+            movie: if embedded.is_some() {
+                format!("{base}/master.m3u8")
+            } else if job.is_some() {
                 format!("{base}/{INDEX}")
             } else {
                 format!("{base}/video")
             },
+            embedded,
             captions: format!("{base}/subtitles.vtt"),
             mime,
             source,
@@ -158,33 +166,96 @@ fn empty(status: StatusCode) -> Response<Body> {
     res
 }
 
+fn master_playlist(lang: &str) -> String {
+    // Never interpolate arbitrary file metadata into a playlist.
+    let lang = if !lang.is_empty()
+        && lang.len() <= 35
+        && lang.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        lang
+    } else {
+        "und"
+    };
+    format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n\
+        #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"{lang}\",LANGUAGE=\"{lang}\",\
+        DEFAULT=YES,AUTOSELECT=YES,FORCED=YES,URI=\"index_vtt.m3u8\"\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=8000000,SUBTITLES=\"subs\"\n{INDEX}\n"
+    )
+}
+
+fn text_response(method: &Method, text: String, mime: &'static str) -> Response<Body> {
+    let len = text.len();
+    let mut res = Response::new(if *method == Method::HEAD {
+        Body::empty()
+    } else {
+        Body::from(text)
+    });
+    res.headers_mut().insert(CONTENT_LENGTH, len.into());
+    res.headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+    res
+}
+
 impl Routes {
     async fn respond(&self, req: Request<hyper::body::Incoming>) -> Response<Body> {
         let path = req.uri().path();
         let movie = path == self.movie;
         let segment = self.segments.as_ref().and_then(|(prefix, dir)| {
             let name = path.strip_prefix(prefix)?;
-            let id = name.strip_prefix("part")?.strip_suffix(".ts")?;
-            (id.len() == 6 && id.bytes().all(|c| c.is_ascii_digit())).then(|| dir.join(name))
+            if self.embedded.is_some() && matches!(name, INDEX | "index_vtt.m3u8") {
+                return Some((dir.join(INDEX), HLS, None));
+            }
+            let (id, ext) = name.strip_prefix("part")?.split_once('.')?;
+            if id.len() != 6 || !id.bytes().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            match ext {
+                "ts" => Some((dir.join(name), "video/mp2t", None)),
+                "vtt" => Some((
+                    dir.clone(),
+                    "text/vtt",
+                    Some((id.parse().ok()?, self.embedded.as_ref()?.1)),
+                )),
+                _ => None,
+            }
         });
         if !movie && segment.is_none() && (path != self.captions || self.vtt.is_none()) {
             return empty(StatusCode::NOT_FOUND);
         }
         let mut res = match *req.method() {
             Method::OPTIONS => empty(StatusCode::NO_CONTENT),
+            Method::GET | Method::HEAD if movie && self.embedded.is_some() => {
+                text_response(req.method(), self.embedded.as_ref().unwrap().0.clone(), HLS)
+            }
             Method::GET | Method::HEAD
                 if segment.is_some() || (movie && self.segments.is_some()) =>
             {
-                let file = segment.unwrap_or_else(|| self.segments.as_ref().unwrap().1.join(INDEX));
-                let Ok(res) = ServeFile::new(file).try_call(req).await else {
-                    return empty(StatusCode::BAD_GATEWAY);
-                };
-                let mut res = res.map(Body::new);
-                res.headers_mut().insert(
-                    CONTENT_TYPE,
-                    HeaderValue::from_static(if movie { HLS } else { "video/mp2t" }),
-                );
-                res
+                let (file, mime, subtitle) = segment
+                    .unwrap_or_else(|| (self.segments.as_ref().unwrap().1.join(INDEX), HLS, None));
+                if let Some((id, delay)) = subtitle {
+                    let Ok(text) = crate::transcode::subtitle_fragment(&file, id, delay).await
+                    else {
+                        return empty(StatusCode::NOT_FOUND);
+                    };
+                    if *req.method() == Method::GET {
+                        self.fetched.store(true, Ordering::Relaxed);
+                    }
+                    text_response(req.method(), text, mime)
+                } else if path.ends_with("/index_vtt.m3u8") {
+                    let Ok(index) = tokio::fs::read_to_string(file).await else {
+                        return empty(StatusCode::NOT_FOUND);
+                    };
+                    text_response(req.method(), index.replace(".ts\n", ".vtt\n"), HLS)
+                } else {
+                    let Ok(res) = ServeFile::new(file).try_call(req).await else {
+                        return empty(StatusCode::BAD_GATEWAY);
+                    };
+                    let mut res = res.map(Body::new);
+                    res.headers_mut()
+                        .insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+                    res
+                }
             }
             Method::GET | Method::HEAD if movie => match self.video(req).await {
                 Ok(mut res) => {

@@ -1,4 +1,8 @@
 export default {
+  "Preparing subtitles…": "Förbereder undertexter…",
+  "Preparing the first video segments…": "Förbereder de första videodelarna…",
+  "Opening the Chromecast receiver…": "Öppnar Chromecast-mottagaren…",
+  "Waiting for the TV to load the video…": "Väntar på att tv:n ska läsa in videon…",
   "Automatic": "Automatisk",
   "Cast quality": "Cast-kvalitet",
   "Original quality": "Originalkvalitet",

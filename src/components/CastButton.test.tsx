@@ -1,7 +1,7 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { backend } from "@/services/backend";
-import { mockCall } from "@/services/mock";
+import { emit, mockCall } from "@/services/mock";
 import { renderApp, resetStores } from "@/test/app";
 
 const location = "http://127.0.0.1:39100/t/secret/1/0/Archive.mp4";
@@ -66,4 +66,19 @@ it("remembers a forced compatibility profile and passes it to a manual receiver"
   fireEvent.change(screen.getByLabelText("Chromecast IP address"), { target: { value: "192.168.1.25" } });
   fireEvent.click(screen.getByRole("button", { name: "Start casting" }));
   expect(start).toHaveBeenCalledWith(expect.objectContaining({address: "192.168.1.25"}), location, "720p");
+});
+
+it("reports progress while preparing the TV and lets the user cancel", async () => {
+  vi.spyOn(backend, "castDevices").mockResolvedValue([{ name: "Family Room", address: "192.168.10.2" }]);
+  vi.spyOn(backend, "castStart").mockImplementation(() => new Promise(() => {}));
+  const command = vi.spyOn(backend, "player").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Family Room/ }));
+  act(() => emit("cast-progress", "video"));
+  expect(screen.getByText("Preparing the first video segments…")).toBeVisible();
+  act(() => emit("cast-progress", "load"));
+  expect(screen.getByText("Waiting for the TV to load the video…")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(command).toHaveBeenCalledWith({ type: "stop" });
 });

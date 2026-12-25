@@ -80,6 +80,12 @@ pub struct Subtitles {
     pub delay: f64,
 }
 
+// The Android spawn watchdog can block for several attempts. Keep
+// cancellation, timeouts and the HTTP relay responsive while it runs.
+async fn spawn_ffmpeg(mut cmd: Command) -> Result<tokio::process::Child> {
+    Ok(tokio::task::spawn_blocking(move || kinora_media::spawn(&mut cmd)).await??)
+}
+
 impl Subtitles {
     async fn webvtt(&self) -> Result<Vec<u8>> {
         // Stream only the selected text track into memory. In particular,
@@ -101,7 +107,7 @@ impl Subtitles {
             .kill_on_drop(true)
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = kinora_media::spawn(&mut cmd)?;
+        let mut child = spawn_ffmpeg(cmd).await?;
         let mut bytes = vec![];
         child
             .stdout
@@ -122,6 +128,12 @@ impl Subtitles {
 }
 
 impl Movie {
+    fn embedded(&self) -> Option<&Subtitles> {
+        self.subtitles
+            .as_ref()
+            .filter(|s| s.index.is_some() && s.source == self.source)
+    }
+
     fn mime(&self) -> Option<&'static str> {
         let path = self.source.split(['?', '#']).next().unwrap_or_default();
         match path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
@@ -147,9 +159,27 @@ impl Movie {
     }
 
     pub async fn cast_with(&self, address: Ipv4Addr, media: Media) -> Result<Session> {
+        self.cast_with_progress(address, media, |_| {}).await
+    }
+
+    pub async fn cast_with_progress(
+        &self,
+        address: Ipv4Addr,
+        media: Media,
+        progress: impl Fn(&'static str),
+    ) -> Result<Session> {
         ensure!(local(address), "Enter the Chromecast's local IPv4 address");
         let mime = self.mime();
-        let plan = media.plan(mime);
+        // Reading a complete embedded track before LOAD scans the entire
+        // remote movie (including unbuffered torrent pieces). Mux the selected
+        // track alongside the video, even for otherwise direct-play MP4s.
+        let embedded = self.embedded().is_some();
+        let remote = self.source.starts_with("https://") || self.source.starts_with("http://");
+        let plan = if embedded && remote && media.quality != Quality::Original {
+            media.plan(None)
+        } else {
+            media.plan(mime)
+        };
         let mime = if plan.is_some() {
             transcode::HLS
         } else {
@@ -185,11 +215,16 @@ impl Movie {
             }
             bridge = Some(input);
         }
+        let segmented = plan.is_some() && embedded;
+        if movie.subtitles.is_some() && !segmented {
+            progress("subtitles");
+        }
         let vtt = match &movie.subtitles {
+            Some(_) if segmented => None,
             Some(s) => Some(
-                timeout(Duration::from_secs(30), s.webvtt())
+                timeout(Duration::from_secs(12), s.webvtt())
                     .await
-                    .context("Subtitle conversion timed out. Try an external SRT file.")??,
+                    .context("Subtitle conversion timed out. Try Automatic quality or an external SRT file.")??,
             ),
             None => None,
         };
@@ -201,8 +236,8 @@ impl Movie {
             _bridge: bridge,
         });
         timeout(
-            Duration::from_secs(50),
-            Session::start(address, &movie, mime, vtt, conversion),
+            Duration::from_secs(48),
+            Session::start(address, &movie, mime, vtt, conversion, progress),
         )
         .await
         .context("Chromecast did not load the movie. Check the network and video format.")?

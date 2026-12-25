@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { Cast, RefreshCw, Tv } from "lucide-react";
-import { backend } from "@/services/backend";
+import { useEffect, useState } from "react";
+import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
+import { backend, on } from "@/services/backend";
 import { usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
 import { t } from "@/i18n";
@@ -27,6 +27,12 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const [address, setAddress] = useState("");
   const [searching, setSearching] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [phase, setPhase] = useState("connect");
+  useEffect(() => {
+    if (!open) return;
+    const subscription = on<string>("cast-progress", setPhase);
+    return () => { void subscription.then((unsubscribe) => unsubscribe()); };
+  }, [open]);
   const [error, setError] = useState("");
   const track = s.tracks.find((v) => v.kind === "subtitle" && v.id === s.subtitleTrack);
 
@@ -44,6 +50,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
 
   async function start(device: Device) {
     if (!s.location || connecting) return;
+    setPhase("connect");
     setConnecting(true);
     setError("");
     try {
@@ -71,9 +78,21 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
         <p className="mb-3 text-sm text-muted">{t("Keep Kinora open on the same Wi-Fi as your Chromecast.")}</p>
         <p className="mb-4 text-sm">{track ? t("Subtitles on TV · {track}", { track: trackLabel(track) })
           : t("No subtitles selected. Choose a track in the player before casting.")}</p>
-        {connecting ? <p role="status">{t("Connecting to Chromecast…")}</p> : (
+        {connecting ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p role="status" className="flex items-center gap-2">
+              <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
+              {phase === "subtitles" ? t("Preparing subtitles…")
+                : phase === "video" ? t("Preparing the first video segments…")
+                : phase === "receiver" ? t("Opening the Chromecast receiver…")
+                : phase === "load" ? t("Waiting for the TV to load the video…")
+                : t("Connecting to Chromecast…")}
+            </p>
+            <Button onClick={close}>{t("Cancel")}</Button>
+          </div>
+        ) : (
           <>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="pointer-events-auto mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("Cast quality")}</span>
               <Select<Quality> label={t("Cast quality")} value={quality} onChange={(value) => {
                 setQuality(value);
