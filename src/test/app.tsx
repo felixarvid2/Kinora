@@ -15,7 +15,7 @@ import type { Library, LibraryKind } from "@/types/api";
 /** The stores as they are when the app has just started. */
 export function resetStores() {
   useLibraries.setState({ libraries: [], loaded: false, error: null });
-  usePlayer.setState({ snapshot: null, queue: null, error: null });
+  usePlayer.setState({ episode: null, upcoming: null, snapshot: null, queue: null, error: null });
   useScans.setState({ running: {}, lastReport: {}, revision: 0 });
   useSettings.setState({ settings: null, error: null });
 }

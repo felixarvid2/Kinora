@@ -311,33 +311,55 @@ fn pick_file(
     if videos.is_empty() {
         return None;
     }
-    if let Some(hint) = request
+    let hint = request
         .filename
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .and_then(|hint| {
+            let wanted = hint.to_lowercase();
+            let base = wanted.rsplit(['/', '\\']).next().unwrap_or(&wanted);
+            videos.iter().find(|(_, name, _)| {
+                let n = name.to_lowercase();
+                n == wanted || n.ends_with(&format!("/{base}")) || n == base
+            })
+        });
+    if let (Some(season), Some(episode)) = (request.season, request.episode)
+        && videos.len() > 1
     {
-        let wanted = hint.to_lowercase();
-        let base = wanted.rsplit(['/', '\\']).next().unwrap_or(&wanted);
-        if let Some(found) = videos.iter().find(|(_, name, _)| {
-            let n = name.to_lowercase();
-            n == wanted || n.ends_with(&format!("/{base}")) || n == base
-        }) {
-            return Some(found.clone());
+        // A season pack can have the same filename hint for every episode.
+        // Prefer explicit episode markers before loose numeric forms (e.g.
+        // the "1.2" in "S01E01.2160p" must never select episode two).
+        let markers = [
+            format!("s{season:02}e{episode:02}"),
+            format!("s{season}e{episode:02}"),
+            format!("s{season:02}e{episode}"),
+            format!("s{season}e{episode}"),
+            format!("{season:02}x{episode:02}"),
+            format!("{season}x{episode:02}"),
+            format!("{season}.{episode}"),
+            format!("{season}-{episode}"),
+        ];
+        for marker in markers {
+            let matches = |name: &str| {
+                let lower = name.to_lowercase();
+                lower.match_indices(&marker).any(|(i, _)| {
+                    !lower[..i].ends_with(|c: char| c.is_ascii_digit())
+                        && !lower[i + marker.len()..].starts_with(|c: char| c.is_ascii_digit())
+                })
+            };
+            if let Some(found) = hint
+                .filter(|(_, name, _)| matches(name))
+                .or_else(|| videos.iter().find(|(_, name, _)| matches(name)))
+            {
+                return Some(found.clone());
+            }
         }
+        // Do not jump to the largest (possibly unrelated) episode.
+        return hint.cloned();
     }
-    if let (Some(season), Some(episode)) = (request.season, request.episode) {
-        let s = format!("s{season:02}");
-        let e = format!("e{episode:02}");
-        if let Some(found) = videos.iter().find(|(_, name, _)| {
-            let n = name.to_lowercase();
-            n.contains(&format!("{s}{e}"))
-                || n.contains(&format!("{season}x{episode:02}"))
-                || n.contains(&format!("{season}.{episode}"))
-                || n.contains(&format!("{season}-{episode}"))
-        }) {
-            return Some(found.clone());
-        }
+    if let Some(found) = hint {
+        return Some(found.clone());
     }
     videos.into_iter().max_by_key(|(_, _, len)| *len)
 }
@@ -517,4 +539,28 @@ async fn respond(sock: &mut TcpStream, status: &str) -> std::io::Result<()> {
         format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn season_pack_matches_episode_before_generic_filename_or_size() {
+        let files: [(usize, String, u64); 3] = [
+            (0, "Movie.S01E01.2160p.mkv".into(), 900_000),
+            (1, "Movie.S01E020.mkv".into(), 700_000),
+            (2, "Movie.S01E02.mkv".into(), 600_000),
+        ];
+        let mut request = TorrentRequest {
+            source: String::new(),
+            filename: Some(files[0].1.clone()),
+            season: Some(1),
+            episode: Some(2),
+        };
+        assert_eq!(pick_file(&files, &request).unwrap().0, 2);
+        request.filename = None;
+        assert!(pick_file(&files[..2], &request).is_none());
+        assert_eq!(pick_file(&files[..1], &request).unwrap().0, 0);
+    }
 }

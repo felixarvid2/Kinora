@@ -9,7 +9,8 @@ import { streamLocation, type StreamResume } from "@/services/streamResume";
 import { StreamPoster } from "@/components/StreamPoster";
 import { useDownloads } from "@/hooks/useDownloads";
 import { useLoad } from "@/hooks/useLoad";
-import { canDownload, playCatalogueStream, permanentSource, sameSource } from "@/services/savedStreams";
+import { playCatalogueStream } from "@/stores/player";
+import { canDownload, permanentSource, sameSource } from "@/services/savedStreams";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import clsx from "clsx";
@@ -49,6 +50,9 @@ import { backend } from "@/services/backend";
 import {
   ADDON_URL_KEY,
   DEFAULT_ADDON_URL,
+  storedAddonUrl,
+  episodeCode,
+  episodeOrder,
   chromecastSupport,
   withTorrentFile,
   fetchAddonCatalog,
@@ -83,20 +87,8 @@ const FIXED_QUALITIES = ["4K", "1080p", "720p", "480p"] as const;
 type BrowseKind = "movie" | "series";
 type BrowseSort = "popular" | "newest";
 
-function storedAddonUrl(): string {
-  try {
-    return normalizeAddonUrl(localStorage.getItem(ADDON_URL_KEY) ?? DEFAULT_ADDON_URL);
-  } catch {
-    return DEFAULT_ADDON_URL;
-  }
-}
-
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-function episodeCode(season: number, episode: number): string {
-  return season > 0 ? `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}` : `E${String(episode).padStart(2, "0")}`;
 }
 
 function licenseLabel(url: string | undefined): string {
@@ -1308,7 +1300,7 @@ function StreamDetail({
       .then((details) => {
         if (controller.signal.aborted) return;
         setMeta(details);
-        const list = [...(details.videos ?? [])].sort((a, b) => Number(a.season === 0) - Number(b.season === 0) || a.season - b.season || a.episode - b.episode);
+        const list = [...(details.videos ?? [])].sort(episodeOrder);
         setVideos(list);
         if (item.type === "series") {
           const preferred = wanted
@@ -1449,7 +1441,8 @@ function StreamDetail({
     try {
       const result = await playCatalogueStream({
         location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
-        filename: stream.filename, source: stream.url, torrent: !!pluginId && stream.kind === "torrent",
+        kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
+        baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: !!pluginId && stream.kind === "torrent",
       }, request.signal, resuming ? resume?.previous : undefined);
       if (result && !request.signal.aborted) navigate("/player");
     } catch (e) {

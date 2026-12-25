@@ -1,10 +1,9 @@
 import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
-import { usePlayer } from "@/stores/player";
 import { toast } from "@/stores/toasts";
 import type { SavedStream } from "@/types/api";
 import { backend } from "./backend";
-import type { AddonStream } from "./openStreams";
+import type { AddonMeta, AddonStream } from "./openStreams";
 import { rememberArtwork } from "./resumeArtwork";
 import { parseStreamLocation } from "./streamResume";
 import { rememberStream } from "./subtitleMatch";
@@ -36,7 +35,13 @@ export function sameSource(saved: SavedStream, stream: AddonStream) {
   return saved.source ? saved.source === stream.url : saved.quality === stream.quality;
 }
 
-interface Selection {
+export interface Selection {
+  kind: AddonStream["kind"];
+  quality: string;
+  container?: string;
+  codecs?: string;
+  baseUrl?: string;
+  meta?: AddonMeta;
   location: string;
   title: string;
   year: number | null;
@@ -48,7 +53,7 @@ interface Selection {
 
 /** Both the library and Streams must start a fresh torrent session and
  * report the same catalogue identity for resume, Cast and subtitle matching. */
-export async function playCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string) {
+export async function openCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string) {
   const { location, title, year, images, torrent } = selection;
   const key = parseStreamLocation(location);
   if (!key) throw new Error(t("Invalid stream"));
@@ -61,6 +66,7 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
     filename = opened.filename;
     size = opened.size;
   }
+  if (signal.aborted) return;
   const result = await backend.playStream(location, source, title, previous);
   await rememberArtwork(location, title, images, torrent ? filename : undefined);
   rememberStream({
@@ -68,7 +74,6 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
     year: year ?? undefined, imdbId: /^tt\d{5,10}$/.test(key.itemId) ? key.itemId : undefined,
     ...key.episode,
   });
-  await usePlayer.getState().refresh();
   if (!signal.aborted && result.start > 1) toast.info(t("Resuming at {time}", { time: formatTime(result.start) }));
   return result;
 }

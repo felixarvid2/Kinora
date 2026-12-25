@@ -11,6 +11,8 @@ import { StreamsPage } from "./Streams";
 import { usePlayer } from "@/stores/player";
 import { streamCard } from "@/services/resumeArtwork";
 import { backend } from "@/services/backend";
+import { emit } from "@/services/mock";
+import { useSettings } from "@/stores/settings";
 import { setMockStreamPlugin } from "@/services/mockPlugins";
 import { ADDON_URL_KEY, DEFAULT_ADDON_URL } from "@/services/openStreams";
 import type { BundledPlugin, PluginView } from "@/types/api";
@@ -149,6 +151,13 @@ function mockAddon(): ReturnType<typeof vi.fn> {
     if (url === `${DEFAULT_ADDON_URL}/stream/movie/ia%3Asample.json`) return json(STREAMS);
     if (url === `${DEFAULT_ADDON_URL}/meta/series/ia%3Aseries.json`) return json(SERIES_META);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A1.json`) return json(SERIES_EPISODE_ONE);
+    if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A2.json`) {
+      return json({ streams: [
+        { url: "http://127.0.0.1:8787/torrent/series/1", title: "series-s01e02-4k.mkv", "x-kinora": { kind: "torrent" } },
+        { url: "https://archive.org/series-s01e02-1080p.mp4", title: "series-s01e02-1080p.mp4" },
+        { url: "https://archive.org/series-s01e02-480p.mp4", title: "series-s01e02-480p.mp4" },
+      ] });
+    }
     return json({ error: "not found" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -413,6 +422,101 @@ describe("streams page", () => {
     await user.click(screen.getByRole("button", { name: "Play Series · S01E01" }));
     await waitFor(() => expect(offline).toHaveBeenCalledWith(copy!.id));
     expect(online).not.toHaveBeenCalled();
+  });
+
+  it("autoplays one matching HTTPS source after leaving Streams and stops at the finale", async () => {
+    resetStores();
+    const fetch = mockAddon();
+    const play = vi.spyOn(backend, "playStream");
+    const user = userEvent.setup();
+    renderApp("/streams");
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: "Play series-s01e01-480.mp4" }));
+    const first = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 });
+    const second = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(first));
+    expect(screen.queryByRole("tab", { name: "TV Shows" })).toBeNull();
+    await act(async () => { await backend.player({ type: "seek_to", seconds: 5832 }); });
+    await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second), { timeout: 5000 });
+    expect(play).toHaveBeenLastCalledWith(second, "https://archive.org/series-s01e02-480p.mp4",
+      "A Sample Series · S01E02 · Stopover", undefined);
+    await act(async () => { emit("player://ended", { reason: "eof", location: second }); });
+    expect(usePlayer.getState().upcoming).toBeNull();
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("series%3A1%3A2.json"))).toHaveLength(1);
+  });
+
+  it("opens a new episode torrent from a saved series and falls back when a magnet fails", async () => {
+    resetStores();
+    const first = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 });
+    const second = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    const magnet = (c: string) => "magnet:?xt=urn:btih:" + c.repeat(40);
+    await backend.saveStream({ location: first, source: magnet("a"), title: "A Sample Series · S01E01", year: 2010,
+      poster: null, kind: "torrent", quality: "1080p", filename: "Show.S01E01.1080p.mkv" });
+    const streams = { streams: [
+      { url: "https://archive.org/other.mp4", title: "Show.S01E02.1080p.mp4" },
+      { url: magnet("c"), title: "Show.S01E02.720p.mkv" },
+      { url: magnet("b"), title: "Show.S01E02.1080p.mkv" },
+    ] };
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}), meta: async () => (${JSON.stringify(SERIES_META)}),
+        streams: async (type, id) => id === "ia:series:1:2" ? (${JSON.stringify(streams)}) : { streams: [] }
+      }) };`);
+    const open = vi.spyOn(backend, "streamPluginTorrent");
+    const user = userEvent.setup();
+    renderApp("/tv");
+    await user.click(await screen.findByRole("button", { name: /Play A Sample Series · S01E01/ }));
+    await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(first));
+    open.mockRejectedValueOnce(new Error("Unavailable"));
+    act(() => {
+      emit("player://ended", { reason: "eof", location: first });
+      emit("player://ended", { reason: "eof", location: first });
+    });
+    await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second));
+    expect(open).toHaveBeenNthCalledWith(2, { source: magnet("b"), season: 1, episode: 2, filename: "Show.S01E02.1080p.mkv" });
+    expect(open).toHaveBeenNthCalledWith(3, { source: magnet("c"), season: 1, episode: 2, filename: "Show.S01E02.720p.mkv" });
+    expect(open).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels a slow autoplay request with Android Back without taking over later", async () => {
+    resetStores();
+    const fetch = mockAddon();
+    const user = userEvent.setup();
+    const play = vi.spyOn(backend, "playStream");
+    renderApp("/streams");
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: "Play series-s01e01-480.mp4" }));
+    await waitFor(() => expect(usePlayer.getState().episode).not.toBeNull());
+    let release!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => { release = resolve; });
+    fetch.mockReturnValueOnce(slow);
+    await act(async () => { await backend.player({ type: "seek_to", seconds: 5832 }); });
+    await screen.findByText("Loading the next episode…", {}, { timeout: 5000 });
+    act(() => { expect(goBack()).toBe(true); });
+    expect(screen.queryByText("Loading the next episode…")).toBeNull();
+    await act(async () => { release(json(MANIFEST)); await slow; });
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["stopped", "error", "queue", "repeat", "disabled"])("does not autoplay on %s", async (reason) => {
+    resetStores();
+    const fetch = mockAddon();
+    const location = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 });
+    await backend.playStream(location, "https://archive.org/first.mp4", "Series");
+    await useSettings.getState().load();
+    const off = await usePlayer.getState().connect();
+    try {
+      if (reason === "disabled") await useSettings.getState().update((s) => { s.playback.autoplay_stream_episodes = false; });
+      const queue = usePlayer.getState().queue!;
+      usePlayer.setState({ episode: { location, year: null, kind: "direct", quality: "480p", filename: "first.mp4" },
+        queue: { ...queue, hasNext: reason === "queue", repeat: reason === "repeat" ? "one" : "off" } });
+      emit("player://ended", { location, reason: ["stopped", "error"].includes(reason) ? reason : "eof" });
+      expect(usePlayer.getState().upcoming).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { off(); }
   });
 
   it("saves an episode magnet and resolves it only on playback from TV Shows", async () => {
@@ -722,7 +826,14 @@ describe("streams page", () => {
         });
       }
       if (url === `${DEFAULT_ADDON_URL}/catalog/movie/movies-popular.json`) return json(CATALOG);
-      return json({ error: "not found" }, 404);
+      if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A2.json`) {
+      return json({ streams: [
+        { url: "http://127.0.0.1:8787/torrent/series/1", title: "series-s01e02-4k.mkv", "x-kinora": { kind: "torrent" } },
+        { url: "https://archive.org/series-s01e02-1080p.mp4", title: "series-s01e02-1080p.mp4" },
+        { url: "https://archive.org/series-s01e02-480p.mp4", title: "series-s01e02-480p.mp4" },
+      ] });
+    }
+    return json({ error: "not found" }, 404);
     });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
@@ -761,7 +872,14 @@ describe("streams page", () => {
       const url = String(input);
       if (url.endsWith("/manifest.json")) return json(MANIFEST);
       if (url.includes("/catalog/")) return json(CATALOG);
-      return json({ error: "not found" }, 404);
+      if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A2.json`) {
+      return json({ streams: [
+        { url: "http://127.0.0.1:8787/torrent/series/1", title: "series-s01e02-4k.mkv", "x-kinora": { kind: "torrent" } },
+        { url: "https://archive.org/series-s01e02-1080p.mp4", title: "series-s01e02-1080p.mp4" },
+        { url: "https://archive.org/series-s01e02-480p.mp4", title: "series-s01e02-480p.mp4" },
+      ] });
+    }
+    return json({ error: "not found" }, 404);
     });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();

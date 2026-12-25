@@ -218,6 +218,12 @@ function PlaybackTab({ s }: { s: AppSettings }) {
         </Field>}
       </Group>
       <Group title={t("Defaults")}>
+        <Toggle
+          label={t("Autoplay the next streamed episode")}
+          description={t("Choose a similar source when an episode ends, including across seasons.")}
+          checked={p.autoplay_stream_episodes}
+          onChange={(v) => update((d) => void (d.playback.autoplay_stream_episodes = v))}
+        />
         <Field label={t("Volume")} description={t("Starting volume for new players (0–150).")}>
           <LazyInput label={t("Default volume")} type="number" min={0} max={150} className="w-24" value={String(p.default_volume)} onCommit={(v) => update((d) => void (d.playback.default_volume = Math.round(Number(v))))} />
         </Field>

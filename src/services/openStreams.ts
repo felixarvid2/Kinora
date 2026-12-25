@@ -172,6 +172,22 @@ export function normalizeAddonUrl(input: string): string {
   return `${url.protocol}//${url.host}${path}`;
 }
 
+export function storedAddonUrl(): string {
+  try {
+    return normalizeAddonUrl(localStorage.getItem(ADDON_URL_KEY) ?? DEFAULT_ADDON_URL);
+  } catch {
+    return DEFAULT_ADDON_URL;
+  }
+}
+
+export function episodeCode(season: number, episode: number): string {
+  return season > 0 ? `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}` : `E${String(episode).padStart(2, "0")}`;
+}
+
+export function episodeOrder(a: SeriesVideo, b: SeriesVideo) {
+  return Number(a.season === 0) - Number(b.season === 0) || a.season - b.season || a.episode - b.episode;
+}
+
 interface JsonRequest {
   method?: string;
   body?: unknown;
@@ -335,6 +351,10 @@ export async function fetchAddonCatalog(
 export async function fetchAddonMeta(baseInput: string, type: string, id: string, signal?: AbortSignal): Promise<AddonMeta> {
   const base = normalizeAddonUrl(baseInput);
   const raw = await requestJson(`${base}/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`, { signal });
+  return parseAddonMeta(raw, type);
+}
+
+export function parseAddonMeta(raw: unknown, type: string): AddonMeta {
   if (!isRecord(raw) || !isRecord(raw.meta) || typeof raw.meta.id !== "string" || typeof raw.meta.name !== "string") {
     throw new Error("The add-on sent metadata in an unexpected shape.");
   }
@@ -500,6 +520,10 @@ export function parseStreams(rawStreams: unknown[]): StreamsResponse {
 export async function fetchAddonStreams(baseInput: string, type: string, id: string, signal?: AbortSignal): Promise<StreamsResponse> {
   const base = normalizeAddonUrl(baseInput);
   const raw = await requestJson(`${base}/stream/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`, { signal });
+  return parseAddonStreams(raw);
+}
+
+export function parseAddonStreams(raw: unknown): StreamsResponse {
   if (!isRecord(raw) || !Array.isArray(raw.streams)) {
     throw new Error("The add-on sent streams in an unexpected shape.");
   }

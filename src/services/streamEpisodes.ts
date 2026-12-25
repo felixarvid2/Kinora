@@ -1,0 +1,98 @@
+import {
+  episodeCode, episodeOrder, fetchAddonManifest, fetchAddonMeta, fetchAddonStreams,
+  parseAddonMeta, parseAddonStreams, PLUGIN_ADDON_URL, storedAddonUrl,
+  type AddonStream, type SeriesVideo,
+} from "./openStreams";
+import type { Selection } from "./savedStreams";
+import { loadStreamPlugin } from "./streamPlugin";
+import { parseStreamLocation, streamLocation } from "./streamResume";
+
+// Only keep matching hints and series metadata while the episode plays.
+// An expiring link or a torrent's loopback address cannot play the next file.
+export type EpisodeContext = Pick<Selection,
+  "location" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs"
+>;
+
+export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "season" | "episode">) {
+  const ordered = videos.filter((v) => Number.isInteger(v.season) && Number.isInteger(v.episode)
+    && v.season >= 0 && v.episode >= 0 && !!v.id).sort(episodeOrder);
+  const here = ordered.find((v) => v.season === current.season && v.episode === current.episode);
+  if (!here) return;
+  // Specials form their own sequence. Never jump back to them after the finale.
+  return ordered.find((v) => v.id !== here.id && (
+    (v.season === here.season && v.episode > here.episode)
+    || (here.season > 0 && v.season > here.season)
+  ));
+}
+
+type Hints = Pick<EpisodeContext, "kind" | "quality" | "filename" | "container" | "codecs">;
+
+function format(source: Hints) {
+  const text = [source.quality, source.filename, source.codecs].join(" ").toLowerCase();
+  const resolution = text.match(/\b(4k|2160p?|1440p?|1080p?|720p?|576p?|480p?|360p?|240p?)\b/)?.[1];
+  return {
+    height: resolution === "4k" ? 2160 : parseInt(resolution ?? "", 10),
+    container: (source.container || source.filename.match(/\.(\w{2,5})$/)?.[1])?.toLowerCase(),
+    video: /hevc|[xh]\.?265/.test(text) ? "hevc" : /avc|[xh]\.?264/.test(text) ? "avc" : text.match(/av1|vp9/)?.[0],
+    audio: text.match(/eac3|ac3|aac|dts|opus/)?.[0],
+    release: source.filename.match(/-([\w]+)(?:\[.*\])?(?:\.\w{2,5})?$/)?.[1]?.toLowerCase(),
+  };
+}
+
+export function similarSources(previous: Hints, streams: AddonStream[]) {
+  const wanted = format(previous);
+  return streams.map((stream) => {
+    const candidate = format(stream);
+    const distance = Math.abs(wanted.height - candidate.height);
+    const sameQuality = previous.quality && previous.quality.toLowerCase() === stream.quality.toLowerCase();
+    const matches = (["video", "audio", "container", "release"] as const)
+      .filter((key) => wanted[key] && wanted[key] === candidate[key]).length;
+    return {
+      stream, sameKind: stream.kind === previous.kind,
+      distance: Number.isFinite(distance) ? distance : sameQuality ? 0 : 10000,
+      matches,
+    };
+  }).sort((a, b) => Number(b.sameKind) - Number(a.sameKind)
+    || a.distance - b.distance || b.matches - a.matches).map((s) => s.stream);
+}
+
+export async function resolveNextEpisode(current: EpisodeContext, signal: AbortSignal) {
+  const key = parseStreamLocation(current.location);
+  if (!key?.episode) return null;
+  let meta = current.meta;
+  let video = meta && nextEpisode(meta.videos ?? [], key.episode);
+  if (meta && !video) return null;
+
+  // Streams unmounts when the player opens. Use a private plugin instance,
+  // leaving the browsing page's virtual add-on and selected provider alone.
+  const addon = current.baseUrl;
+  const plugin = !addon || addon === PLUGIN_ADDON_URL ? await loadStreamPlugin() : null;
+  const base = addon ?? storedAddonUrl();
+  signal.throwIfAborted();
+  if (plugin) {
+    const manifest = plugin.api.manifest();
+    if (!manifest || typeof manifest !== "object" || !("id" in manifest) || manifest.id !== key.provider) throw new Error("Stream provider changed");
+    meta ??= parseAddonMeta(await plugin.api.meta("series", key.itemId), "series");
+  } else {
+    if (base === PLUGIN_ADDON_URL || (await fetchAddonManifest(base, signal)).id !== key.provider) {
+      throw new Error("Stream provider unavailable");
+    }
+    meta ??= await fetchAddonMeta(base, "series", key.itemId, signal);
+  }
+  signal.throwIfAborted();
+  video ??= nextEpisode(meta.videos ?? [], key.episode);
+  if (!video) return null;
+  const title = [meta.name, episodeCode(video.season, video.episode), video.title].filter(Boolean).join(" · ");
+  const location = streamLocation(key.provider, { id: key.itemId, type: "series", name: meta.name }, video);
+  const { streams } = plugin
+    ? parseAddonStreams(await plugin.api.streams("series", video.id))
+    : await fetchAddonStreams(base, "series", video.id, signal);
+  signal.throwIfAborted();
+  const images = [video.thumbnail, meta.background, meta.poster];
+  const choices: Selection[] = similarSources(current, streams).map((s) => ({
+    title, location, year: current.year, images, meta, baseUrl: plugin ? PLUGIN_ADDON_URL : base,
+    kind: s.kind, quality: s.quality, filename: s.filename, container: s.container, codecs: s.codecs,
+    source: s.url, torrent: s.kind === "torrent" && !!plugin,
+  }));
+  return { title, location, choices };
+}

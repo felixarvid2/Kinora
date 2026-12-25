@@ -41,6 +41,7 @@ export interface AppSettings {
     video_surface: VideoSurfaceMode;
     default_volume: number;
     default_speed: number;
+    autoplay_stream_episodes: boolean;
     resume_threshold_percent: number;
     watched_threshold_percent: number;
     audio_languages: string[];

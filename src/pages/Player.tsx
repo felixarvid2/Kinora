@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import {
   Camera,
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { Button, Card, EmptyState, ErrorState, IconButton } from "@/components/ui";
+import { useBack } from "@/lib/back";
 import { SeekBar } from "@/components/SeekBar";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
@@ -26,7 +27,7 @@ import { WatchScreen } from "@/components/WatchScreen";
 import { parseStreamLocation, streamResume } from "@/services/streamResume";
 import { backend } from "@/services/backend";
 import { isAndroid } from "@/lib/device";
-import { isActive, usePlayer } from "@/stores/player";
+import { cancelAutoplay, isActive, usePlayer } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
 import { openFileDialog, takeScreenshot } from "@/hooks/usePlayerShortcuts";
 import type { PlaybackSnapshot, TrackKind, VideoAdjustments } from "@/types/api";
@@ -60,10 +61,23 @@ function ChangeStreamSource({ location, title }: { location: string; title: stri
 export function PlayerPage() {
   const s = usePlayer((p) => p.snapshot);
   const error = usePlayer((p) => p.error);
+  const upcoming = usePlayer((p) => p.upcoming);
+  useBack(!!upcoming, cancelAutoplay);
+  useEffect(() => () => cancelAutoplay(), []);
   const navigate = useNavigate();
   const current = usePlayer((p) => p.queue?.current != null ? p.queue.entries[p.queue.current] : undefined);
   if (error && !isActive(s)) return <ErrorState page error={error} onRetry={() => usePlayer.getState().refresh()} />;
   if (!isActive(s)) {
+    if (upcoming) {
+      return (
+        <EmptyState page icon={Film} title={upcoming.title ?? t("Next episode")}
+          action={upcoming.failed && upcoming.location
+            ? <ChangeStreamSource location={upcoming.location} title={upcoming.title ?? ""} />
+            : <Button onClick={cancelAutoplay}>{t("Cancel")}</Button>}>
+          {upcoming.failed ? t("Could not start the next episode.") : t("Loading the next episode…")}
+        </EmptyState>
+      );
+    }
     if (current && parseStreamLocation(current.location)) {
       return (
         <EmptyState page icon={Film} title={current.title}
