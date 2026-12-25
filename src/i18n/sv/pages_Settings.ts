@@ -1,4 +1,7 @@
 export default {
+  "Open the downloaded .deb with your package installer.": "Öppna den hämtade .deb-filen med ditt paketinstallationsprogram.",
+  "Checksum verified. Confirm the update in your package installer, then restart Kinora.": "Kontrollsumman stämmer. Bekräfta uppdateringen i pakethanteraren och starta sedan om Kinora.",
+  "Check GitHub every six hours while Kinora is open and download the latest .deb. You choose when to install.": "Sök på GitHub var sjätte timme när Kinora är öppet och hämta den senaste .deb-filen. Du väljer när du vill installera.",
   "Could not start installation. Check for updates again in Settings → About.": "Det gick inte att starta installationen. Sök efter uppdateringar igen under Inställningar → Om.",
   "Could not save your update preference.": "Det gick inte att spara inställningen för uppdateringar.",
   "Kinora {version} is ready to install": "Kinora {version} är redo att installeras",

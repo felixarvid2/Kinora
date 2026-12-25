@@ -77,7 +77,8 @@ import { mockCall, mockListen } from "./mock";
 import { mockPluginFactory } from "./mockPlugins";
 
 export type UpdateResult =
-  | { status: "ready"; version: string }
+  | { status: "ready"; version: string; path?: string }
+  | { status: "manual"; path: string }
   | { status: "current" | "unofficial" | "permission" | "opened" };
 
 export const inTauri = (): boolean => isTauri();

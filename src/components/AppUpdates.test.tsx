@@ -11,6 +11,7 @@ beforeEach(() => {
 
 afterEach(() => {
   localStorage.removeItem("kinora.autoUpdates");
+  delete window.__KINORA_DEB__;
   vi.restoreAllMocks();
 });
 
@@ -62,7 +63,7 @@ it("recovers from a failed check without suggesting installation", async () => {
   expect(request).toHaveBeenCalledTimes(2);
 });
 
-it("does not check for Android packages on desktop", async () => {
+it("does not request packages on unsupported desktops or in a browser", async () => {
   const request = vi.spyOn(backend, "appUpdate");
   renderApp("/settings/about");
   await screen.findByText(/A local-first media center/);
@@ -79,4 +80,38 @@ it("reports an installation failure and lets the user check again", async () => 
   await screen.findByText(/Could not start installation/);
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
   await screen.findByText("Kinora 0.11.0 is ready to install");
+});
+
+it("checks for Linux releases at startup and only opens the package on request", async () => {
+  window.__KINORA_DEB__ = true;
+  const path = "/home/test/.local/share/kinora/cache/updates/Kinora_amd64.deb";
+  const request = vi.spyOn(backend, "appUpdate")
+    .mockResolvedValueOnce({ status: "ready", version: "0.11.0", path })
+    .mockResolvedValueOnce({ status: "manual", path });
+  renderApp("/");
+  const button = await screen.findByRole("button", { name: "Install" });
+  expect(request).toHaveBeenCalledExactlyOnceWith("auto", undefined);
+  expect(screen.getByText(/Checksum verified/)).toBeVisible();
+  expect(screen.queryByText(/Android will ask/)).toBeNull();
+  fireEvent.click(button);
+  await screen.findByText(/Open the downloaded .deb/);
+  expect(screen.getByText(path)).toBeVisible();
+  expect(request).toHaveBeenLastCalledWith("install", "0.11.0");
+});
+
+it("allows manual Linux checks with automatic updates turned off", async () => {
+  window.__KINORA_DEB__ = true;
+  useUpdates.setState({ automatic: false });
+  const request = vi.spyOn(backend, "appUpdate")
+    .mockResolvedValueOnce({ status: "ready", version: "0.11.0", path: "/tmp/Kinora_amd64.deb" })
+    .mockResolvedValueOnce({ status: "opened" });
+  renderApp("/settings/about");
+  const check = await screen.findByRole("button", { name: "Check for updates" });
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(check);
+  const install = await screen.findByRole("button", { name: "Install" });
+  expect(request).toHaveBeenCalledExactlyOnceWith("check", undefined);
+  expect(screen.getByText("/tmp/Kinora_amd64.deb")).toBeVisible();
+  fireEvent.click(install);
+  await waitFor(() => expect(request).toHaveBeenLastCalledWith("install", "0.11.0"));
 });

@@ -11,7 +11,13 @@ declare global {
   interface Window {
     /** Set by the Android app before the page starts. */
     __KINORA_TV__?: boolean;
+    /** A native Linux desktop that can install Kinora's amd64 package. */
+    __KINORA_DEB__?: boolean;
   }
+}
+
+export function hasAppUpdates(): boolean {
+  return isAndroid() || window.__KINORA_DEB__ === true;
 }
 
 /** A television: no touchscreen and no pointer, only a remote control. */

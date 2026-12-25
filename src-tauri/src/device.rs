@@ -113,21 +113,26 @@ fn only_android<T>() -> CommandResult<T> {
     Err(CommandError::Invalid("only on Android".into()))
 }
 
-/// The APK is selected, stored and verified by Android. The page never gives
-/// the installer a URL or file path.
+/// Native code selects and verifies the package. The page never gives the
+/// installer a URL or file path.
 #[tauri::command]
 pub async fn app_update(
+    state: tauri::State<'_, crate::AppState>,
     action: String,
     version: Option<String>,
 ) -> CommandResult<serde_json::Value> {
+    #[cfg(target_os = "linux")]
+    return crate::linux_updates::run(&state.paths, &action, version.as_deref()).await;
+    #[cfg(not(target_os = "linux"))]
+    let _ = state;
     #[cfg(target_os = "android")]
     return tokio::task::spawn_blocking(move || crate::android::app_update(action, version))
         .await
         .map_err(|e| CommandError::Internal(e.to_string()))?;
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
     {
         let _ = (action, version);
-        only_android()
+        Err(CommandError::Invalid("updates unavailable".into()))
     }
 }
 

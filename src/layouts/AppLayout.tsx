@@ -8,7 +8,7 @@ import { BottomNav, TopBar } from "@/components/BottomNav";
 import { DevicePicker } from "@/components/DevicePicker";
 import { Toasts } from "@/components/Toasts";
 import { isActive, usePlayer } from "@/stores/player";
-import { isAndroid, usePhone } from "@/lib/device";
+import { hasAppUpdates, isAndroid, usePhone } from "@/lib/device";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
@@ -80,7 +80,7 @@ export function AppLayout() {
             </div>
           </main>
         </div>
-        {isAndroid() && <UpdateNotice />}
+        {hasAppUpdates() && <UpdateNotice />}
         <NowPlayingBar />
         {phone && !watching && <BottomNav />}
       </div>

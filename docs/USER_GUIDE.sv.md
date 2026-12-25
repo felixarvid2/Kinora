@@ -43,21 +43,26 @@ stänga av automatisk hämtning under **Inställningar → Om**. Läs mer under
 [Kinora på Android](#kinora-på-android), och hur du installerar den på en tv
 under [På en tv](#på-en-tv).
 
-**Ubuntu 24.04 och andra Debianbaserade system:** ett `.deb`-paket. Bygg det
-från källkodsmappen och installera det sedan med apt, som också installerar
-libmpv och ffmpeg:
+**Ubuntu 24.04 och andra Debianbaserade system (amd64)** använder ett
+`.deb`-paket. Hämta filen som slutar på `_amd64.deb` från
+[utgåvorna](https://github.com/felixarvid2/Kinora/releases) och öppna den i
+pakethanteraren. Om du vill bygga och installera från källkod kan du köra
+följande kommandon i projektmappen.
 
 ```bash
 npm install
 npx tauri build --bundles deb
-sudo apt install ./target/release/bundle/deb/Kinora_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Kinora_*_amd64.deb
 ```
 
-Kinora syns sedan i programmenyn (eller kör `kinora`). Varje bygge av
-projektet på GitHub gör också paketet (Actions → körningen → Artifacts →
-`kinora-linux-amd64-deb`). Packa upp zip-filen och installera `.deb`-filen på
-samma sätt. Paketet är inte signerat, och det finns ingen automatisk
-uppdatering än.
+Kinora söker på GitHub vid start och var sjätte timme medan appen är öppen.
+Nyligen hämtade resultat återanvänds. Appen hämtar det nya paketet och
+kontrollerar GitHubs SHA-256-kontrollsumma, paketnamn, processorarkitektur
+och version. Paketet är osignerat. Klicka på **Installera**, bekräfta i
+pakethanteraren och starta om Kinora. Under **Inställningar → Om** kan du
+söka manuellt, stänga av automatisk hämtning och se var filen ligger. Om en
+arkivhanterare öppnas kan du öppna filen med en pakethanterare eller köra
+`sudo apt install ./Kinora_amd64.deb` i den angivna mappen.
 
 På andra system bygger du Kinora från källkoden.
 [README](../README.md#1-install-the-dependencies) listar vad varje system

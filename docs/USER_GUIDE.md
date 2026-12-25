@@ -40,20 +40,26 @@ again. You can postpone installation, check manually or turn automatic
 downloads off under **Settings → About**. See [Kinora on Android](#kinora-on-android), and
 how to install it on a TV under [On a TV](#on-a-tv).
 
-**Ubuntu 24.04 and other Debian-based systems:** a `.deb` package. Build it
-from the source folder, then install it with apt, which also installs libmpv
-and ffmpeg:
+**Ubuntu 24.04 and other Debian-based systems (amd64)** use a `.deb` package.
+Get the file ending in `_amd64.deb` from the
+[releases](https://github.com/felixarvid2/Kinora/releases) and open it with
+your package installer. To build and install from source instead, run these
+commands in the project folder.
 
 ```bash
 npm install
 npx tauri build --bundles deb
-sudo apt install ./target/release/bundle/deb/Kinora_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Kinora_*_amd64.deb
 ```
 
-Kinora then appears in the application menu (or run `kinora`). Every build
-of the repository also makes this package (Actions → the run → Artifacts →
-`kinora-linux-amd64-deb`); unzip it and install the `.deb` the same way. The
-package is not signed, and there is no automatic update yet.
+Kinora checks GitHub at startup and every six hours while open, reusing
+recent results. It downloads the newer package, verifies GitHub's SHA-256
+checksum and checks the package name, architecture and version. The package
+is unsigned. Click **Install**, confirm in your package installer and restart
+Kinora. Under **Settings → About** you can check manually, disable automatic
+downloads or find the downloaded file. If your desktop opens an archive
+manager, open the file with a package installer or run
+`sudo apt install ./Kinora_amd64.deb` in the folder shown there.
 
 Elsewhere Kinora is built from source: the
 [README](../README.md#1-install-the-dependencies) lists what each system needs
