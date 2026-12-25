@@ -115,6 +115,7 @@ object Bridge {
           if (args.getBoolean("enable")) multicast.acquire() else multicast.release()
           true
         }
+        "app_update" -> AppUpdates.run(context, activity.get(), args)
         "storage_allowed" -> storageAllowed()
         "storage_ask" -> onMain { askForStorage() }
         "storage_roots" -> storageRoots()

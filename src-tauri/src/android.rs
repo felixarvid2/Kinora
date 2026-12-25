@@ -333,6 +333,14 @@ impl Drop for Multicast {
     }
 }
 
+pub fn app_update(action: String, version: Option<String>) -> CommandResult<Value> {
+    // Match the installed ABI even on devices supporting multiple variants.
+    call(
+        "app_update",
+        json!({ "action": action, "version": version, "arch": std::env::consts::ARCH }),
+    )
+}
+
 pub fn storage_allowed() -> CommandResult<bool> {
     Ok(call("storage_allowed", json!({}))?.as_bool() == Some(true))
 }

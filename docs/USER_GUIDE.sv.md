@@ -32,8 +32,14 @@ ingen automatisk uppdatering än.
 ladda ner filen som slutar på `arm64.apk` (`x86_64.apk` är för Chromebook och
 emulatorer med Intel- eller AMD-processor). Android frågar om webbläsaren får
 installera appar, eftersom den här inte kommer från en butik. Installera en ny
-version ovanpå den gamla, så finns biblioteket kvar. Det finns ingen automatisk
-uppdatering än. Vad som är annorlunda på en telefon står under
+version ovanpå den gamla så finns biblioteket kvar. Officiella Androidversioner av
+Kinora söker efter uppdateringar på GitHub vid start och var sjätte timme
+när appen är öppen. Kinora hämtar rätt APK för enheten, även via mobildata,
+och kontrollerar filens kontrollsumma och Kinoras signatur. Tryck på
+**Installera** för att öppna Androids installationsprogram. Om Android ber
+om tillstånd, tillåt Kinora att installera appar, gå tillbaka och tryck på
+**Installera** igen. Du kan skjuta upp installationen, söka manuellt eller
+stänga av automatisk hämtning under **Inställningar → Om**. Läs mer under
 [Kinora på Android](#kinora-på-android), och hur du installerar den på en tv
 under [På en tv](#på-en-tv).
 

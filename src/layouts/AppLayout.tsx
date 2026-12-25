@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { Sidebar } from "@/components/Sidebar";
+import { UpdateNotice } from "@/components/AppUpdates";
 import { AndroidVideo } from "@/components/MiniPlayer";
 import { NowPlayingBar } from "@/components/NowPlayingBar";
 import { BottomNav, TopBar } from "@/components/BottomNav";
@@ -79,6 +80,7 @@ export function AppLayout() {
             </div>
           </main>
         </div>
+        {isAndroid() && <UpdateNotice />}
         <NowPlayingBar />
         {phone && !watching && <BottomNav />}
       </div>

@@ -113,6 +113,24 @@ fn only_android<T>() -> CommandResult<T> {
     Err(CommandError::Invalid("only on Android".into()))
 }
 
+/// The APK is selected, stored and verified by Android. The page never gives
+/// the installer a URL or file path.
+#[tauri::command]
+pub async fn app_update(
+    action: String,
+    version: Option<String>,
+) -> CommandResult<serde_json::Value> {
+    #[cfg(target_os = "android")]
+    return tokio::task::spawn_blocking(move || crate::android::app_update(action, version))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))?;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (action, version);
+        only_android()
+    }
+}
+
 /// Whether Kinora may read the files on the phone.
 #[tauri::command]
 pub async fn storage_access() -> CommandResult<bool> {

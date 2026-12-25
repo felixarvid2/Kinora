@@ -3,6 +3,7 @@ import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
+import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
@@ -607,6 +608,7 @@ function AboutTab() {
           </div>
         </div>
       </div>
+      {isAndroid() && <UpdateSettings />}
       <p className="text-sm leading-relaxed text-muted">
         {t("A local-first media center. Playback by libmpv, media analysis by FFmpeg. Licensed under the GNU GPL v3 or later.")}
       </p>

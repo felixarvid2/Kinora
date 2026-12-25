@@ -19,6 +19,8 @@ export function resetDevice(access = false) {
 
 export function deviceCommand(command: string, args: Record<string, unknown>): unknown {
   switch (command) {
+    case "app_update":
+      return { status: "current" };
     case "storage_access":
       return allowed;
     case "ask_for_storage_access":

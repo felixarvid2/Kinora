@@ -43,8 +43,9 @@ other devices. No account, no subscription, no cloud.
 
 - The video plays in a **separate mpv window** by default. Showing it inside the Kinora window is
   experimental and only tested on Linux with X11.
-- **There are no automatic updates yet,** and the Windows installer is not signed, so Windows warns
-  before it runs.
+- **Desktop updates are manual.** Windows warns before running the unsigned installer.
+- **Android** checks GitHub for updates and downloads the signed APK automatically. You approve the
+  installation. Manage downloads under **Settings → About**.
 - **The Android app has only been run in emulators,** not yet on a real phone or TV.
 - **Movies need a TMDB API key** (free, under Settings → Metadata). TV and music need no key.
 - Network shares are tested against Samba, WsgiDAV and minidlna on Linux, **not yet against a

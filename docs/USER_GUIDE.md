@@ -31,8 +31,13 @@ libmpv and ffmpeg inside. Open the
 download the file that ends in `arm64.apk` (`x86_64.apk` is for Chromebooks and
 emulators with an Intel or AMD processor). Android asks whether the browser may
 install apps, because this one does not come from a store. Install a new version
-over the old one, and the library stays; there is no automatic update yet. What
-is different on a phone is under [Kinora on Android](#kinora-on-android), and
+over the old one to keep your library. Official Android builds check GitHub
+on startup and every six hours while Kinora is open. They download the APK
+for your device, including over mobile data, and verify its checksum and
+Kinora signature. Tap **Install** to open Android's installer. If Android
+asks for permission, allow Kinora to install apps, return and tap **Install**
+again. You can postpone installation, check manually or turn automatic
+downloads off under **Settings → About**. See [Kinora on Android](#kinora-on-android), and
 how to install it on a TV under [On a TV](#on-a-tv).
 
 **Ubuntu 24.04 and other Debian-based systems:** a `.deb` package. Build it
