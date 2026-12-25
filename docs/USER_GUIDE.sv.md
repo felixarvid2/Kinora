@@ -98,6 +98,15 @@ Du styr det med **Skapa miniatyrbilder** under **Inställningar → Bibliotek**.
 
 ### Casta till Chromecast (experimentellt)
 
+I **Strömmar** väljer du **Källor → Kvalitet → Chromecast** för att visa
+filer som troligen fungerar. Filtret använder filtyp och uppgifter om video
+och ljud. För att passa äldre modeller döljer det bland annat 4K och HEVC.
+Välj **Alla** för att se hela listan.
+
+Om filtypen är okänd kan du välja **Kontrollera torrentformat**. Kinora
+hämtar då fillistor för att hitta rätt fil. Andra fildelare kan se din
+IP-adress under kontrollen. Videon hämtas först när du väljer att spela den.
+
 1. Anslut telefonen eller datorn och Chromecast till samma lokala nätverk.
 2. Starta videon i Kinora. För en film från Internet Archive kan du välja
    **BitTorrent** eller **HTTPS** i **Strömmar**. Välj helst MP4 med H.264 och AAC.

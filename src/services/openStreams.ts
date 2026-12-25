@@ -88,7 +88,7 @@ export interface AddonMeta {
 export type StreamKind = "torrent" | "direct";
 
 export interface AddonStream {
-  /** The URL passed to the player (always http or https). */
+  /** The playback URL, torrent URL or magnet link. */
   url: string;
   kind: StreamKind;
   quality: string;
@@ -97,7 +97,8 @@ export interface AddonStream {
   container: string;
   /** What the source is, in a word: "BitTorrent" or the URL's host. */
   sourceLabel: string;
-  /** Raw fields, kept for diagnostics and tests. */
+  /** Add-ons sometimes give codec details only in the source label. */
+  codecs?: string;
   name?: string;
   title?: string;
 }
@@ -112,7 +113,7 @@ interface RawStream {
   name?: unknown;
   title?: unknown;
   behaviorHints?: { filename?: unknown; videoSize?: unknown };
-  "x-kinora"?: { kind?: unknown; quality?: unknown; filename?: unknown; size?: unknown; container?: unknown };
+  "x-kinora"?: { kind?: unknown; quality?: unknown; filename?: unknown; size?: unknown; container?: unknown; videoCodec?: unknown; audioCodec?: unknown };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -397,6 +398,42 @@ function filenameFromUrl(url: string): string {
   }
 }
 
+export function torrentRequest(stream: AddonStream, episode: SeriesVideo | null) {
+  return {
+    source: stream.url,
+    filename: stream.filename,
+    ...(episode ? { season: episode.season, episode: episode.episode } : {}),
+  };
+}
+
+export function withTorrentFile(stream: AddonStream, filename: string): AddonStream {
+  return { ...stream, filename, container: containerFromName(filename) };
+}
+
+// Kinora relays the original file (see Movie::mime in kinora-cast). A
+// container alone cannot establish codec support on a particular receiver.
+export function chromecastSupport(stream: AddonStream): "likely" | "unknown" | "unsupported" {
+  const urlFile = stream.kind === "direct" ? filenameFromUrl(stream.url) : "";
+  const formats = [stream.container, containerFromName(stream.filename), containerFromName(urlFile)]
+    .map((s) => s.toLowerCase().replace(/^video\//, ""));
+  if (formats.some((f) => /^(mkv|avi|m2?ts|ogv|mpg|mpeg|m3u8|mpd|wmv|flv|vob|ts)$/.test(f))) return "unsupported";
+
+  // Favour older receivers too. HEVC, HDR and surround passthrough depend
+  // on the Chromecast model and on what the connected TV can decode.
+  const info = [stream.filename, stream.title, stream.name, stream.codecs, stream.quality, urlFile].join(" ").replaceAll("_", " ");
+  const unsupportedVideo = /\b(?:[hx][. -]?265|hevc|hev1|hvc1|av0?1|xvid|divx|mpeg[. -]?2|hi10p|1[02][. -]?bit)\b/i;
+  const advancedDisplay = /\b(?:hdr(?:10)?|dovi|dolby[. -]?vision|4k|2160p|4320p|uhd)\b/i;
+  const unsupportedAudio = /\b(?:dts(?:[. -]?hd)?|truehd|atmos|e?[. -]?ac[. -]?3|ddp?|flac|pcm)(?![a-z])/i;
+  if (unsupportedVideo.test(info) || advancedDisplay.test(info) || unsupportedAudio.test(info)) return "unsupported";
+
+  const format = formats.find((f) => /^(mp4|m4v|mov|webm)$/.test(f));
+  if (!format) return "unknown";
+  const wrongCodec = format === "webm"
+    ? /\b(?:[hx][. -]?264|avc1?|aac|mp3)\b/i
+    : /\b(?:vp0?[89]|opus|vorbis|prores)\b/i;
+  return wrongCodec.test(info) ? "unsupported" : "likely";
+}
+
 /** Turn raw Stremio stream objects into what the Streams page can play. */
 export function parseStreams(rawStreams: unknown[]): StreamsResponse {
   const streams: AddonStream[] = [];
@@ -450,6 +487,8 @@ export function parseStreams(rawStreams: unknown[]): StreamsResponse {
       size,
       container,
       sourceLabel,
+      codecs: [name?.split("\n").slice(1).join(" "), x?.videoCodec, x?.audioCodec]
+        .filter((v) => typeof v === "string" && v).join(" ") || undefined,
       name: niceName || undefined,
       title: title?.replace(/\n/g, " · "),
     });

@@ -262,6 +262,48 @@ describe("streams page", () => {
     });
   });
 
+  it("shows Chromecast matches and allows returning to every source", async () => {
+    mockAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    const filter = await screen.findByRole("button", { name: "Chromecast" });
+    await user.click(filter);
+    expect(filter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Play series-s01e01-4k.mkv" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Play series-s01e01-480.mp4" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getByRole("button", { name: "Play series-s01e01-4k.mkv" })).toBeVisible();
+  });
+
+  it("checks unknown plugin torrents only on request, then plays the matching file", async () => {
+    const source = "magnet:?xt=urn:btih:" + "a".repeat(40);
+    const streams = { streams: [{ url: source, title: "Movie 1080p x264", "x-kinora": { kind: "torrent", container: "torrent" } }] };
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}), catalog: async () => (${JSON.stringify(CATALOG)}),
+        meta: async () => (${JSON.stringify(META)}), streams: async () => (${JSON.stringify(streams)}),
+        listSources: () => ({sources: []})
+      }) };`);
+    const inspect = vi.spyOn(backend, "inspectStreamTorrent").mockRejectedValueOnce(new Error("timeout")).mockResolvedValue("Movie.x264.AAC.mp4");
+    const open = vi.spyOn(backend, "streamPluginTorrent").mockResolvedValue({ filename: "Movie.x264.AAC.mp4", url: "http://127.0.0.1:9000/file.mp4", size: 100000 });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await user.click(await screen.findByRole("button", { name: "Chromecast" }));
+    expect(inspect).not.toHaveBeenCalled();
+    expect(screen.getByText("No likely Chromecast matches")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Check torrent formats" }));
+    expect(await screen.findByText(/Some file lists were unavailable/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Check torrent formats" }));
+    expect(inspect).toHaveBeenCalledWith({ source, filename: "Movie 1080p x264" });
+    expect(open).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Play Movie.x264.AAC.mp4" }));
+    expect(open).toHaveBeenCalledWith({ source, filename: "Movie.x264.AAC.mp4" });
+    expect(await screen.findByRole("heading", { name: "Player page" })).toBeVisible();
+  });
+
   it("opens a film, lists torrent and HTTPS sources, and plays one", async () => {
     mockAddon();
     const user = userEvent.setup();

@@ -94,6 +94,15 @@ a local video or a cached torrent file. You can turn this off with
 
 ### Cast to Chromecast (experimental)
 
+In **Streams**, select **Sources → Quality → Chromecast** to see likely
+matches based on file type and codec labels. The filter favours older
+receivers and hides formats such as 4K and HEVC. Choose **All** to see
+every source.
+
+For torrents with no file type listed, choose **Check torrent formats**.
+Kinora requests file lists to identify the relevant video. Peers can see
+your IP address during this check. Video downloads start when you press Play.
+
 1. Connect your phone or computer and Chromecast to the same local network.
 2. Start the movie in Kinora. For Internet Archive titles, choose **BitTorrent**
    or **HTTPS** in **Streams**. Prefer MP4 with H.264 video and AAC audio.

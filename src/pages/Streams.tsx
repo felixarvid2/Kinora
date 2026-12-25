@@ -10,6 +10,7 @@ import { useNavigate } from "react-router";
 import clsx from "clsx";
 import {
   ArrowLeft,
+  Cast,
   Check,
   Clock,
   Download,
@@ -36,10 +37,14 @@ import {
   X,
 } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, PageHeader, TextInput } from "@/components/ui";
+import { TorrentFormatCheck } from "@/components/TorrentFormatCheck";
 import { backend } from "@/services/backend";
 import {
   ADDON_URL_KEY,
   DEFAULT_ADDON_URL,
+  chromecastSupport,
+  torrentRequest,
+  withTorrentFile,
   fetchAddonCatalog,
   fetchAddonManifest,
   fetchAddonMeta,
@@ -67,6 +72,7 @@ import { toast } from "@/stores/toasts";
 import { t, tn } from "@/i18n";
 
 const PAGE_SIZE = 24;
+const CHROMECAST = "Chromecast";
 const FIXED_QUALITIES = ["4K", "1080p", "720p", "480p"] as const;
 
 type BrowseKind = "movie" | "series";
@@ -1322,9 +1328,17 @@ function StreamDetail({
   const seasonVideos = videos.filter((v) => v.season === activeSeason);
 
   const availableQualities = new Set((streams ?? []).map((s) => s.quality));
-  const extraQualities = [...availableQualities].filter((q) => q && !(FIXED_QUALITIES as readonly string[]).includes(q));
+  const extraQualities = [...availableQualities].filter((q) => q && q !== CHROMECAST && !(FIXED_QUALITIES as readonly string[]).includes(q));
   const qualityOptions = [...FIXED_QUALITIES, ...extraQualities];
-  const filteredStreams = (streams ?? []).filter((s) => !quality || s.quality === quality);
+  const castFilter = quality === CHROMECAST;
+  const castSources: AddonStream[] = [];
+  const checkable: AddonStream[] = [];
+  for (const stream of streams ?? []) {
+    const support = chromecastSupport(stream);
+    if (support === "likely") castSources.push(stream);
+    if (support === "unknown" && pluginId && stream.kind === "torrent") checkable.push(stream);
+  }
+  const filteredStreams = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
 
   const play = async (stream: AddonStream) => {
     setStarting(stream.url);
@@ -1335,11 +1349,7 @@ function StreamDetail({
       let filename = stream.filename;
       let size: number | undefined;
       if (pluginId && stream.kind === "torrent") {
-        const opened = await backend.streamPluginTorrent({
-          source: stream.url,
-          filename: stream.filename,
-          ...(selectedVideo ? { season: selectedVideo.season, episode: selectedVideo.episode } : {}),
-        });
+        const opened = await backend.streamPluginTorrent(torrentRequest(stream, selectedVideo));
         location = opened.url;
         filename = opened.filename;
         size = opened.size;
@@ -1509,12 +1519,35 @@ function StreamDetail({
             <QualityChip active={quality === null} available onClick={() => setQuality(null)}>
               {t("All")}
             </QualityChip>
-            {qualityOptions.map((q) => (
-              <QualityChip key={q} active={quality === q} available={availableQualities.has(q)} onClick={() => setQuality(q)}>
-                {q}
-              </QualityChip>
-            ))}
+            <QualityChip active={castFilter} available={castSources.length > 0 || checkable.length > 0} onClick={() => setQuality(CHROMECAST)}>
+              <Cast size={14} className="mr-1.5" aria-hidden />{CHROMECAST}
+            </QualityChip>
+            <div className="flex flex-wrap gap-2">
+              {qualityOptions.map((q) => (
+                <QualityChip key={q} active={quality === q} available={availableQualities.has(q)} onClick={() => setQuality(q)}>
+                  {q}
+                </QualityChip>
+              ))}
+            </div>
           </div>
+        )}
+
+        {castFilter && !sourcesBusy && !!streams?.length && (
+          <>
+            <p className="mb-4 text-xs leading-relaxed text-muted">
+              {t("Likely matches based on file type and codec labels. Playback depends on your Chromecast model.")}
+            </p>
+            {checkable.length > 0 && (
+              <TorrentFormatCheck
+                key={streamItemId}
+                streams={checkable}
+                episode={selectedVideo}
+                onFile={(source, filename) => {
+                  setStreams((current) => current?.map((s) => s === source ? withTorrentFile(s, filename) : s) ?? null);
+                }}
+              />
+            )}
+          </>
         )}
 
         {sourcesBusy && (
@@ -1539,14 +1572,16 @@ function StreamDetail({
         {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && (
           <EmptyState
             icon={TriangleAlert}
-            title={t("No {quality} source for this title", { quality: quality ?? "" })}
+            title={castFilter ? t("No likely Chromecast matches") : t("No {quality} source for this title", { quality: quality ?? "" })}
             action={
               <Button icon={RefreshCw} onClick={() => setQuality(null)}>
                 {t("Show all qualities")}
               </Button>
             }
           >
-            {t("Pick another quality, or show every source that exists for this title.")}
+            {castFilter
+              ? t("Look for an MP4 file with H.264 video and AAC audio, or a WebM file.")
+              : t("Pick another quality, or show every source that exists for this title.")}
           </EmptyState>
         )}
 

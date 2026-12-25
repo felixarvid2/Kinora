@@ -143,8 +143,11 @@ impl TorrentService {
         Ok(inner)
     }
 
-    /// Open one torrent and return a loopback URL mpv can play.
-    pub async fn open(&self, request: &TorrentRequest) -> Result<TorrentStream, TorrentError> {
+    // Inspect and play must pick the same file, including for multi-episode torrents.
+    async fn list(
+        &self,
+        request: &TorrentRequest,
+    ) -> Result<(librqbit::ListOnlyResponse, (usize, String, u64)), TorrentError> {
         let source = request.source.trim();
         let bare_hash = source.len() == 40 && source.bytes().all(|b| b.is_ascii_hexdigit());
         let valid = source.starts_with("magnet:")
@@ -187,6 +190,22 @@ impl TorrentService {
             })
             .collect();
         let picked = pick_file(&files, request).ok_or(TorrentError::NoVideo)?;
+        Ok((listed, picked))
+    }
+
+    /// Fetch metadata only. Never add a managed torrent or start a video download.
+    pub async fn inspect(&self, request: &TorrentRequest) -> Result<String, TorrentError> {
+        let (_, (_, filename, _)) =
+            tokio::time::timeout(Duration::from_secs(12), self.list(request))
+                .await
+                .map_err(|_| TorrentError::Add("timed out checking torrent format".into()))??;
+        Ok(filename)
+    }
+
+    /// Open one torrent and return a loopback URL mpv can play.
+    pub async fn open(&self, request: &TorrentRequest) -> Result<TorrentStream, TorrentError> {
+        let (listed, picked) = self.list(request).await?;
+        let inner = self.inner().await?;
         let response = inner
             .session
             .add_torrent(
