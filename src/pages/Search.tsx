@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Search as SearchIcon } from "lucide-react";
 import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
+import { SavedStreams } from "@/components/SavedStreams";
+import { useLoad } from "@/hooks/useLoad";
 import { MediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import type { ItemKind, ItemSummary } from "@/types/api";
@@ -86,10 +88,12 @@ export function SearchPage() {
     }
   }
 
+  const saved = useLoad(() => backend.savedStreams(), []);
+  const matches = q ? (saved.data ?? []).filter((s) => s.title.toLocaleLowerCase().includes(q.toLocaleLowerCase())) : [];
   const current = results?.q === q ? results : null;
   const items = current?.items ?? [];
   const counts = current?.counts ?? {};
-  const total = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
+  const total = matches.length + Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
   // Groups in the order of their best result, so the closest match is on top.
   const groups = GROUPS.map((g) => ({
     ...g,
@@ -120,7 +124,9 @@ export function SearchPage() {
         </EmptyState>
       )}
       {q && failed?.q === q && <ErrorState error={failed.error} onRetry={() => setAttempt((n) => n + 1)} />}
-      {q && current && items.length === 0 && (
+      {q && saved.error && <ErrorState error={saved.error} onRetry={saved.reload} />}
+      <SavedStreams items={matches} reload={saved.reload} />
+      {q && current && saved.data && !matches.length && items.length === 0 && (
         <EmptyState icon={SearchIcon} title={t("Nothing found")}>
           {t("No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.", { q })}
         </EmptyState>

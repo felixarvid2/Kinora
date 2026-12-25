@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
+import { SavedStreams } from "@/components/SavedStreams";
+import { useLoad } from "@/hooks/useLoad";
+import { parseStreamLocation } from "@/services/streamResume";
 import { VirtualMediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import type { ItemKind, ItemQuery, ItemSort, ItemSummary, LibraryKind } from "@/types/api";
@@ -188,6 +191,22 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
       .finally(() => setLoadingMore(false));
   }, [query, items, loadingMore, total]);
 
+  const saved = useLoad(() => section === "music" ? Promise.resolve([]) : backend.savedStreams(), [section]);
+  const bookmarks = (saved.data ?? []).filter((stream) => {
+    const key = parseStreamLocation(stream.location);
+    return key && section === (key.episode ? "tv" : "movies");
+  });
+  const visible = libraryId === "all" && !genre && !favorites ? bookmarks.filter((stream) =>
+    (!uhd || stream.quality === "4K") && stream.title.toLocaleLowerCase().includes(debounced.toLocaleLowerCase()),
+  ) : [];
+  if (sort === "title" || sort === "year") {
+    visible.sort((a, b) => (sort === "title" ? a.title.localeCompare(b.title) : (a.year ?? 0) - (b.year ?? 0)) * (descending ? -1 : 1));
+  } else if (sort === "added" && !descending) {
+    visible.reverse();
+  }
+  const savedSection = saved.error ? <ErrorState error={saved.error} onRetry={saved.reload} />
+    : <SavedStreams items={visible} reload={saved.reload} row={!!libraries.length && !!items?.length} />;
+
   if (!loaded && librariesError) {
     return (
       <>
@@ -201,13 +220,15 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     return (
       <>
         <PageHeader title={t(meta.title)} />
-        <EmptyState
-          icon={meta.icon}
-          title={t(meta.emptyTitle)}
-          action={<Button variant="primary" icon={FolderPlus} onClick={() => navigate("/settings/libraries")}>{t("Add a library")}</Button>}
-        >
-          {t(meta.emptyText)}
-        </EmptyState>
+        {saved.error || bookmarks.length ? savedSection : saved.data === null ? <SkeletonGrid /> : (
+          <EmptyState
+            icon={meta.icon}
+            title={t(meta.emptyTitle)}
+            action={<Button variant="primary" icon={FolderPlus} onClick={() => navigate("/settings/libraries")}>{t("Add a library")}</Button>}
+          >
+            {t(meta.emptyText)}
+          </EmptyState>
+        )}
       </>
     );
   }
@@ -219,7 +240,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     <>
       <PageHeader
         title={t(meta.title)}
-        subtitle={items ? tn(total, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
+        subtitle={items ? tn(total + visible.length, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
         actions={
           <>
             {libraries.length > 1 && (
@@ -287,12 +308,13 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         </div>
       </div>
 
+      {savedSection}
       {error ? (
         <ErrorState error={error} onRetry={() => setAttempt((n) => n + 1)} />
       ) : items === null ? (
         <SkeletonGrid />
       ) : items.length === 0 ? (
-        filtered ? (
+        visible.length ? null : filtered ? (
           <EmptyState icon={Search} title={t("Nothing matches")}>{t("Try a different search or turn off some filters.")}</EmptyState>
         ) : scanning ? (
           <EmptyState icon={LoaderCircle} title={t("Scanning your folders")}>{t("Items appear here as soon as the scan finishes.")}</EmptyState>

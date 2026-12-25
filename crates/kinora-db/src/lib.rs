@@ -22,6 +22,7 @@ mod plugins;
 mod query_plans;
 mod queue;
 mod remote;
+mod saved_streams;
 mod search;
 mod settings;
 mod users;
@@ -57,6 +58,7 @@ pub use playback::PositionUpdate;
 pub use plugins::InstalledPlugin;
 pub use queue::QueueRow;
 pub use remote::RemoteServer;
+pub use saved_streams::SavedStream;
 pub use search::{SearchCount, SearchQuery, SearchResults};
 pub use users::{SESSION_IDLE_SECS, User};
 

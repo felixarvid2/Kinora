@@ -2,7 +2,7 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
+import type { SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
@@ -100,6 +100,7 @@ const db = {
   nextId: 1,
   history: [] as HistoryEntry[],
   positions: [] as PlaybackPosition[],
+  savedStreams: [] as SavedStream[],
   snapshot: null as PlaybackSnapshot | null,
 };
 
@@ -356,6 +357,16 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
     }
+    case "saved_streams":
+      return r(db.savedStreams.filter((s) => !args.location || s.location === args.location));
+    case "save_stream": {
+      const stream = args.stream as SavedStream;
+      db.savedStreams = [stream, ...db.savedStreams.filter((s) => s.location !== stream.location)];
+      return r(null);
+    }
+    case "remove_saved_stream":
+      db.savedStreams = db.savedStreams.filter((s) => s.location !== args.location);
+      return r(null);
     case "play_stream": {
       const old = db.positions.find((p) => p.location === args.previous && p.fileId == null);
       if (old && !db.positions.some((p) => p.location === args.location)) old.location = String(args.location);
@@ -512,6 +523,7 @@ export function resetMock() {
   db.libraries = [];
   db.history = [];
   db.positions = [];
+  db.savedStreams = [];
   db.snapshot = null;
   db.nextId = 1;
   lib.reset();

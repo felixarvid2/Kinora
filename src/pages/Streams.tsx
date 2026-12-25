@@ -6,13 +6,16 @@
 import { useBack } from "@/lib/back";
 import { formatTime } from "@/lib/format";
 import { streamLocation, type StreamResume } from "@/services/streamResume";
-import { rememberArtwork } from "@/services/resumeArtwork";
-import { rememberStream } from "@/services/subtitleMatch";
+import { StreamPoster } from "@/components/StreamPoster";
+import { useLoad } from "@/hooks/useLoad";
+import { playCatalogueStream, permanentSource, sameSource } from "@/services/savedStreams";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import clsx from "clsx";
 import {
   ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
   Cast,
   Check,
   Clock,
@@ -46,7 +49,6 @@ import {
   ADDON_URL_KEY,
   DEFAULT_ADDON_URL,
   chromecastSupport,
-  torrentRequest,
   withTorrentFile,
   fetchAddonCatalog,
   fetchAddonManifest,
@@ -70,7 +72,6 @@ import {
 import { formatBytes } from "@/lib/items";
 import type { BundledPlugin, StreamPluginInfo } from "@/types/api";
 import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
-import { usePlayer } from "@/stores/player";
 import { toast } from "@/stores/toasts";
 import { t, tn } from "@/i18n";
 
@@ -87,12 +88,6 @@ function storedAddonUrl(): string {
   } catch {
     return DEFAULT_ADDON_URL;
   }
-}
-
-function hueOf(text: string): number {
-  let h = 0;
-  for (const ch of text) h = (h * 31 + ch.codePointAt(0)!) % 360;
-  return h;
 }
 
 function errorText(e: unknown): string {
@@ -114,31 +109,6 @@ function licenseLabel(url: string | undefined): string {
     return "CC BY";
   }
   return t("Open licence");
-}
-
-/** Poster, or a generated title card when there is none or it fails to load. */
-function Poster({ src, title, className }: { src?: string; title: string; className?: string }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
-  const hue = hueOf(title);
-  return (
-    <div className={clsx("relative aspect-[2/3] overflow-hidden rounded-xl bg-surface-2", className)}>
-      {src && !failed ? (
-        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className="absolute inset-0 size-full object-cover" />
-      ) : (
-        <div
-          aria-hidden
-          className="absolute inset-0 flex flex-col justify-end p-3"
-          style={{
-            background: `radial-gradient(120% 90% at 15% 0%, hsl(${hue} 70% 58% / 0.55), transparent 60%), linear-gradient(160deg, hsl(${hue} 35% 22%), hsl(${(hue + 40) % 360} 30% 11%))`,
-          }}
-        >
-          <Film className="absolute top-1/2 left-1/2 -translate-1/2 text-white/25" size={40} />
-          <span className="font-display line-clamp-3 text-base leading-tight font-semibold text-white/90 drop-shadow">{title}</span>
-        </div>
-      )}
-    </div>
-  );
 }
 
 function StatusDot({ ok }: { ok: boolean }) {
@@ -1254,7 +1224,7 @@ export function StreamsPage() {
                           aria-label={t("Open {title}", { title: m.name })}
                           className="group block w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                         >
-                          <Poster
+                          <StreamPoster
                             src={m.poster}
                             title={m.name}
                             className="shadow-card ring-1 ring-line transition-[transform,box-shadow] duration-200 group-hover:-translate-y-1 group-hover:ring-accent/50"
@@ -1415,40 +1385,54 @@ function StreamDetail({
   }
   const filteredStreams = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
 
+  const title = meta?.name ?? item.name;
+  const description = meta?.description ?? item.description;
+  const poster = meta?.poster ?? item.poster;
+  const location = streamLocation(provider, item, selectedVideo);
+  const fullTitle = selectedVideo ? `${title} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : title;
+  const year = Number((meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0]) || null;
+  const [saving, setSaving] = useState(false);
+  const [savedRevision, setSavedRevision] = useState(0);
+  const saved = useLoad(() => streamItemId ? backend.savedStreams(location) : Promise.resolve([]), [location, streamItemId, savedRevision]);
+  const bookmark = saved.data?.find((row) => row.location === location);
+  // A renewed signed URL may now be far down the provider's source list.
+  if (resuming && bookmark) {
+    const index = filteredStreams.findIndex((stream) => sameSource(bookmark, stream));
+    if (index > 0) filteredStreams.unshift(...filteredStreams.splice(index, 1));
+  }
+
+  const toggleSave = async (stream: AddonStream, remove: boolean) => {
+    setSaving(true);
+    try {
+      if (remove) {
+        await backend.removeSavedStream(location);
+        toast.info(t("Removed from library"));
+      } else {
+        await backend.saveStream({
+          location, title: fullTitle, year, poster: poster || selectedVideo?.thumbnail || null,
+          kind: stream.kind, quality: stream.quality, filename: stream.filename,
+          source: permanentSource(stream, !!pluginId),
+        });
+        toast.success(selectedVideo ? t("Saved to TV Shows") : t("Saved to Movies"));
+      }
+      setSavedRevision((n) => n + 1);
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const play = async (stream: AddonStream) => {
     const request = new AbortController();
     opening.current = request;
     setStarting(stream.url);
     try {
-      const baseTitle = meta?.name ?? item.name;
-      const title = item.type === "series" && selectedVideo ? `${baseTitle} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : baseTitle;
-      const location = streamLocation(provider, item, selectedVideo);
-      let source = stream.url;
-      let filename = stream.filename;
-      let size: number | undefined;
-      if (pluginId && stream.kind === "torrent") {
-        const opened = await backend.streamPluginTorrent(torrentRequest(stream, selectedVideo));
-        if (request.signal.aborted) return;
-        source = opened.url;
-        filename = opened.filename;
-        size = opened.size;
-      }
-      const result = await backend.playStream(location, source, title, resuming ? resume?.previous : undefined);
-      await rememberArtwork(location, title, [
-        selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster,
-      ], pluginId && stream.kind === "torrent" ? filename : undefined);
-      const year = (meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0];
-      rememberStream({
-        location, filename, size, title: baseTitle, year: year ? Number(year) : undefined,
-        imdbId: /^tt\d{5,10}$/.test(item.id) ? item.id : undefined,
-        season: selectedVideo?.season, episode: selectedVideo?.episode,
-      });
-      await usePlayer.getState().refresh();
-      if (request.signal.aborted) return;
-      if (result.start > 1) {
-        toast.info(t("Resuming at {time}", { time: `${Math.floor(result.start / 60)}:${String(Math.floor(result.start % 60)).padStart(2, "0")}` }));
-      }
-      navigate("/player");
+      const result = await playCatalogueStream({
+        location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
+        filename: stream.filename, source: stream.url, torrent: !!pluginId && stream.kind === "torrent",
+      }, request.signal, resuming ? resume?.previous : undefined);
+      if (result && !request.signal.aborted) navigate("/player");
     } catch (e) {
       if (!request.signal.aborted) toast.error(errorText(e));
     } finally {
@@ -1456,9 +1440,6 @@ function StreamDetail({
     }
   };
 
-  const title = meta?.name ?? item.name;
-  const description = meta?.description ?? item.description;
-  const poster = meta?.poster ?? item.poster;
   const licenseUrl = meta?.["x-kinora"]?.licenseUrl;
   const sourceName = meta?.["x-kinora"]?.sourceName;
   const archiveUrl = meta?.["x-kinora"]?.archiveUrl ?? meta?.["x-kinora"]?.pageUrl ?? meta?.externalUrl;
@@ -1476,7 +1457,7 @@ function StreamDetail({
       </button>
 
       <div className="mb-8 grid gap-6 md:grid-cols-[210px_minmax(0,1fr)]">
-        <Poster src={poster} title={title} className="shadow-card ring-1 ring-line" />
+        <StreamPoster src={poster} title={title} className="shadow-card ring-1 ring-line" />
         <div className="min-w-0">
           <h2 className="font-display text-2xl font-semibold tracking-tight">{title}</h2>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-muted">
@@ -1608,6 +1589,7 @@ function StreamDetail({
           )}
         </div>
 
+        {saved.error && <ErrorState error={saved.error} onRetry={saved.reload} />}
         {!streamsLoading && streams && streams.length > 0 && (
           <div role="group" aria-label={t("Quality")} className="mb-5 flex flex-wrap items-center gap-2">
             <span className="mr-1 text-xs font-semibold tracking-wide text-faint uppercase">{t("Quality")}</span>
@@ -1685,6 +1667,10 @@ function StreamDetail({
           <ul className="space-y-3">
             {filteredStreams.map((stream, index) => {
               const busy = starting === stream.url;
+              const selected = !!bookmark && sameSource(bookmark, stream);
+              const saveLabel = selected
+                ? t("Remove {name} from library", { name: stream.filename })
+                : t("Save {name} to library", { name: stream.filename });
               return (
                 <li
                   key={`${stream.url}-${index}`}
@@ -1730,16 +1716,29 @@ function StreamDetail({
                       </div>
                     </div>
                   </div>
-                  <Button
-                    variant={stream.kind === "torrent" && index === 0 ? "primary" : "secondary"}
-                    icon={busy ? LoaderCircle : Play}
-                    disabled={starting !== null}
-                    onClick={() => void play(stream)}
-                    aria-label={t("Play {name}", { name: stream.filename })}
-                    className="h-10 shrink-0"
-                  >
-                    {busy ? t("Starting…") : t("Play")}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      icon={selected ? BookmarkCheck : Bookmark}
+                      aria-label={saveLabel}
+                      title={saveLabel}
+                      aria-pressed={selected}
+                      disabled={saving}
+                      className={clsx("h-10 flex-1 border border-line", selected && "text-accent")}
+                      onClick={() => void toggleSave(stream, selected)}
+                    >
+                      {selected ? t("Saved") : t("Save")}
+                    </Button>
+                    <Button
+                      variant={stream.kind === "torrent" && index === 0 ? "primary" : "secondary"}
+                      icon={busy ? LoaderCircle : Play}
+                      disabled={starting !== null}
+                      onClick={() => void play(stream)}
+                      aria-label={t("Play {name}", { name: stream.filename })}
+                      className="h-10 flex-1"
+                    >
+                      {busy ? t("Starting…") : t("Play")}
+                    </Button>
+                  </div>
                 </li>
               );
             })}

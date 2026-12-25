@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HomePage } from "./Home";
 import { PlayerPage } from "./Player";
 import { streamLocation, streamResume } from "@/services/streamResume";
+import { renderApp, resetStores } from "@/test/app";
 import { goBack } from "@/lib/back";
 import { StreamsPage } from "./Streams";
 import { usePlayer } from "@/stores/player";
@@ -333,6 +334,91 @@ describe("streams page", () => {
     expect(await streamCard("kinora-stream://v1/org.kinora.open-streams/movie/ia%3Asample")).toEqual({
       title: "A Sample Film", images: ["https://archive.org/services/img/sample"],
     });
+  });
+
+  it("saves a film without playing it, replaces its source and plays from Movies with no local folders", async () => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    const play = vi.spyOn(backend, "playStream");
+    const page = renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await user.click(await screen.findByRole("button", { name: "Save sample.mp4 to library" }));
+    expect(await screen.findByRole("button", { name: "Remove sample.mp4 from library" })).toHaveAttribute("aria-pressed", "true");
+    expect((await backend.savedStreams())[0]?.source).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save sample-https.mp4 to library" }));
+    await screen.findByRole("button", { name: "Remove sample-https.mp4 from library" });
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    expect(await backend.savedStreams()).toEqual([expect.objectContaining({
+      location, title: "A Sample Film", kind: "direct", source: STREAMS.streams[1]!.url, year: 1935,
+    })]);
+    expect(play).not.toHaveBeenCalled();
+    page.unmount();
+    renderApp("/movies");
+    const film = await screen.findByRole("button", { name: "Play A Sample Film" });
+    expect(screen.queryByText("No movie library yet")).toBeNull();
+    await user.click(film);
+    await waitFor(() => expect(play).toHaveBeenCalledWith(location, STREAMS.streams[1]!.url, "A Sample Film", undefined));
+  });
+
+  it("saves an episode magnet and resolves it only on playback from TV Shows", async () => {
+    resetStores();
+    const source = "magnet:?xt=urn:btih:" + "b".repeat(40);
+    const streams = { streams: [{ url: source, title: "Show.S01E01.mkv", "x-kinora": { kind: "torrent" } }] };
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}), catalog: async () => (${JSON.stringify(SERIES_CATALOG)}),
+        meta: async () => (${JSON.stringify(SERIES_META)}), streams: async () => (${JSON.stringify(streams)}),
+        listSources: () => ({sources: []})
+      }) };`);
+    const open = vi.spyOn(backend, "streamPluginTorrent");
+    const user = userEvent.setup();
+    const page = renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: "Save Show.S01E01.mkv to library" }));
+    await screen.findByRole("button", { name: "Remove Show.S01E01.mkv from library" });
+    expect(open).not.toHaveBeenCalled();
+    page.unmount();
+    const movies = renderApp("/movies");
+    await screen.findByText("No movie library yet");
+    expect(screen.queryByText("Saved streams")).toBeNull();
+    movies.unmount();
+    renderApp("/tv");
+    await user.click(await screen.findByRole("button", { name: /Play A Sample Series · S01E01/ }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith({ source, filename: "Show.S01E01.mkv", season: 1, episode: 1 }));
+    expect((await backend.savedStreams())[0]?.source).toBe(source);
+  });
+
+  it("lists a saved film in search and removes it from Home", async () => {
+    mockAddon();
+    resetStores();
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    await backend.saveStream({ location, title: "A Sample Film", year: 1935, poster: null,
+      filename: "film.mp4", source: null, kind: "direct", quality: "1080p" });
+    const user = userEvent.setup();
+    const page = renderApp("/search?q=sample");
+    await screen.findByRole("button", { name: "Play A Sample Film" });
+    expect(screen.queryByText("Nothing found")).toBeNull();
+    page.unmount();
+    renderApp("/");
+    await user.click(await screen.findByRole("button", { name: "Remove A Sample Film from library" }));
+    await waitFor(() => expect(screen.queryByText("Saved streams")).toBeNull());
+    expect(await backend.savedStreams()).toHaveLength(0);
+  });
+
+  it("offers fresh sources for the same film if the saved torrent fails", async () => {
+    resetStores();
+    mockAddon();
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    await backend.saveStream({ location, title: "A Sample Film", year: 1935, poster: null,
+      filename: "film.mp4", source: "magnet:?xt=urn:btih:" + "c".repeat(40), kind: "torrent", quality: "1080p" });
+    vi.spyOn(backend, "streamPluginTorrent").mockRejectedValueOnce(new Error("unavailable"));
+    const user = userEvent.setup();
+    renderApp("/movies");
+    await user.click(await screen.findByRole("button", { name: "Play A Sample Film" }));
+    expect(await screen.findByRole("button", { name: "Play sample-https.mp4" })).toBeVisible();
+    expect((await backend.savedStreams()).length).toBe(1);
   });
 
   it("restores the series grid, focus and scroll with Android Back", async () => {

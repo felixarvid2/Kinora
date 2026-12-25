@@ -40,6 +40,7 @@ import type {
   QueueCommand,
   QueueView,
   Download,
+  SavedStream,
   DeviceFolder,
   RemoteLibrary,
   RemoteListing,
@@ -150,6 +151,9 @@ export const backend = {
     call<LibraryFolder>("add_library_folder", { libraryId, path }),
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
+  savedStreams: (location?: string) => call<SavedStream[]>("saved_streams", { location }),
+  saveStream: (stream: SavedStream) => call<void>("save_stream", { stream }),
+  removeSavedStream: (location: string) => call<void>("remove_saved_stream", { location }),
   listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
   subtitleQuery: () => call<SubtitleQuery>("subtitle_query"),
   searchPluginSubtitles: (query: SubtitleQuery) => call<PluginSubtitle[]>("search_plugin_subtitles", { query }),

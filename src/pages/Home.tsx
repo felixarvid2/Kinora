@@ -5,6 +5,7 @@ import { useOpenHistory } from "@/hooks/useOpenHistory";
 import { parseStreamLocation } from "@/services/streamResume";
 import { backend } from "@/services/backend";
 import { displayName, formatTime, relativeTime } from "@/lib/format";
+import { SavedStreams } from "@/components/SavedStreams";
 import { ResumeCard } from "@/components/ResumeCard";
 import { MediaRow } from "@/components/Media";
 import { useScans } from "@/stores/scans";
@@ -30,12 +31,13 @@ export function HomePage() {
   // Reload whenever playback starts or stops.
   const inProgress = useLoad(() => backend.continueWatching(12), [location, revision]);
   const played = useLoad(() => backend.playbackHistory(12), [location, revision]);
+  const saved = useLoad(() => backend.savedStreams(), []);
   const home = useLoad(() => backend.homeRows(), [location, revision]);
   const rows = home.data;
   const history = played.data;
   // One message, however many of them failed; the rest of the page stays.
-  const error = home.error ?? inProgress.error ?? played.error ?? (libraries.loaded ? null : libraries.error);
-  const retry = () => Promise.all([home.reload(), inProgress.reload(), played.reload(), ...(libraries.loaded ? [] : [libraries.refresh()])]);
+  const error = saved.error ?? home.error ?? inProgress.error ?? played.error ?? (libraries.loaded ? null : libraries.error);
+  const retry = () => Promise.all([saved.reload(), home.reload(), inProgress.reload(), played.reload(), ...(libraries.loaded ? [] : [libraries.refresh()])]);
 
   // Library files show up in the library rows; this row is for loose files and streams.
   const looseResume = (inProgress.data ?? []).filter((p) => p.fileId == null);
@@ -88,6 +90,7 @@ export function HomePage() {
       </Section>
       )}
 
+      <SavedStreams items={saved.data ?? []} reload={saved.reload} row />
       {!!rows?.recentlyAddedMovies.length && (
         <Section title={t("Recently added movies")} action={<Button variant="ghost" onClick={() => navigate("/movies")}>{t("See all")}</Button>}>
           <MediaRow items={rows.recentlyAddedMovies} onPlay={(i) => void playItem(i)} />
@@ -104,7 +107,7 @@ export function HomePage() {
         </Section>
       )}
 
-      {libraries.loaded && !libraries.libraries.length && (
+      {libraries.loaded && !libraries.libraries.length && !saved.data?.length && (
         <Section title={t("Your library")}>
           <EmptyState
             icon={Sparkles}

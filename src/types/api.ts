@@ -8,6 +8,17 @@ export type PosterSize = "small" | "medium" | "large";
 export type HwDecode = "no" | "auto-safe" | "auto";
 export type VideoSurfaceMode = "window" | "embedded";
 
+export interface SavedStream {
+  location: string;
+  title: string;
+  year: number | null;
+  poster: string | null;
+  kind: "torrent" | "direct";
+  quality: string;
+  filename: string;
+  source: string | null;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
