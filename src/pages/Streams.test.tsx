@@ -347,6 +347,73 @@ describe("streams page", () => {
     });
   });
 
+  it("adds a partially watched film to Movies automatically and drops it when finished", async () => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    const page = renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await user.click(await screen.findByRole("button", { name: "Play sample-https.mp4" }));
+    await screen.findByText("Player page");
+    page.unmount();
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    await backend.player({ type: "stop" });
+    resetStores();
+    renderApp("/movies");
+    const film = await screen.findByRole("button", { name: "Open A Sample Film" });
+    expect(film).toHaveTextContent("29:00 of 1:37:12");
+    expect(await backend.streamTitles()).toEqual([]);
+    await act(async () => {
+      await backend.playStream(streamLocation(MANIFEST.id, META.meta, null), "https://archive.org/new.mp4", "A Sample Film");
+      await backend.player({ type: "seek_to", seconds: 5600 });
+      await backend.player({ type: "stop" });
+    });
+    await screen.findByText("No movie library yet");
+  });
+
+  it.each([false, true])("groups episodes in TV Shows and retains a finished series only when saved (%s)", async (pin) => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    const page = renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: "Play series-s01e01-480.mp4" }));
+    await screen.findByText("Player page");
+    page.unmount();
+    await backend.player({ type: "seek_to", seconds: 5600 });
+    await backend.player({ type: "stop" });
+    resetStores();
+    const tv = renderApp("/tv");
+    const open = await screen.findByRole("button", { name: "Open A Sample Series" });
+    expect(open).toHaveTextContent("1 of 2 episodes watched");
+    expect(open).toHaveTextContent("S01E02");
+    if (pin) {
+      await user.click(await screen.findByRole("button", { name: "Save entire series A Sample Series to TV Shows" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: /Save entire series/ })).toBeNull());
+      expect(await backend.streamTitles()).toHaveLength(1);
+      expect(await backend.savedStreams()).toHaveLength(0);
+    }
+    await user.click(open);
+    expect(await screen.findByRole("button", { name: /S01E02 Stopover/ })).toHaveAttribute("aria-pressed", "true");
+    tv.unmount();
+    const second = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    await backend.playStream(second, "https://archive.org/two.mp4", "Another encode");
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    await backend.player({ type: "stop" });
+    resetStores();
+    renderApp("/tv");
+    const cards = await screen.findAllByRole("button", { name: "Open A Sample Series" });
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toHaveTextContent("S01E02 · 29:00 of 1:37:12");
+    await act(async () => {
+      await backend.playStream(second, "https://archive.org/two.mp4", "Another encode");
+      await backend.player({ type: "seek_to", seconds: 5600 });
+      await backend.player({ type: "stop" });
+    });
+    await screen.findByText(pin ? "2 of 2 episodes watched" : "No TV library yet");
+  });
+
   it("links a whole series to TV Shows and restores its episode list and progress", async () => {
     mockAddon();
     resetStores();

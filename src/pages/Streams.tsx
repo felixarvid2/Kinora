@@ -81,7 +81,8 @@ import {
   type SeriesVideo,
 } from "@/services/openStreams";
 import { formatBytes } from "@/lib/items";
-import type { BundledPlugin, StreamPluginInfo, StreamTitle } from "@/types/api";
+import { rememberCatalogue, type LibraryStream } from "@/services/streamLibrary";
+import type { BundledPlugin, StreamPluginInfo } from "@/types/api";
 import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { toast } from "@/stores/toasts";
 import { t, tn } from "@/i18n";
@@ -749,7 +750,7 @@ function QualityChip({ active, available, onClick, children }: { active: boolean
 export function StreamsPage() {
   const route = useLocation();
   const navigate = useNavigate();
-  const linked = route.state?.streamTitle as StreamTitle | undefined;
+  const linked = route.state?.streamTitle as LibraryStream | undefined;
   const link = linked && parseStreamTitle(linked.location);
   const [resume, setResume] = useState<StreamResume | null>(() => route.state?.resume ?? null);
   const initialSearch = resume?.previous ? resume.title : "";
@@ -1036,7 +1037,7 @@ export function StreamsPage() {
           provider={manifest.id}
           debrid={debrid}
           resume={resume}
-          fromLibrary={!!linked}
+          fromLibrary={linked}
           onBack={closeDetail}
         />
       )}
@@ -1294,7 +1295,7 @@ function StreamDetail({
   pluginId?: string | null;
   provider: string;
   debrid: DebridConnection;
-  fromLibrary: boolean;
+  fromLibrary?: LibraryStream;
   resume: StreamResume | null;
   onBack: () => void;
 }) {
@@ -1335,9 +1336,14 @@ function StreamDetail({
         if (item.type === "series") {
           const { snapshot } = usePlayer.getState();
           const playing = isActive(snapshot) ? snapshot.location : null;
+          const suggested = fromLibrary?.episode;
+          const watched = new Set(fromLibrary?.watchedWithoutCatalogue);
           const preferred = wanted
             ? list.find((v) => v.season === wanted.season && v.episode === wanted.episode)
-            : (playing && list.find((v) => playing === streamLocation(provider, item, v))) || list[0];
+            : (playing && list.find((v) => playing === streamLocation(provider, item, v)))
+              || (suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
+              || (watched.size > 0 && list.find((v) => !watched.has(streamLocation(provider, item, v))))
+              || list[0];
           setVideoId((previous) => previous && list.some((v) => v.id === previous) ? previous : preferred?.id ?? null);
         }
       })
@@ -1353,7 +1359,7 @@ function StreamDetail({
         if (!controller.signal.aborted) setMetaLoading(false);
       });
     return () => controller.abort();
-  }, [baseUrl, item, provider, run, wanted]);
+  }, [baseUrl, item, provider, run, wanted, fromLibrary]);
 
   const streamItemId = item.type === "series" ? videoId : item.id;
 
@@ -1420,6 +1426,14 @@ function StreamDetail({
   const location = streamLocation(provider, item, selectedVideo);
   const fullTitle = selectedVideo ? `${title} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : title;
   const year = Number((meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0]) || null;
+  const remember = useCallback(() => {
+    void rememberCatalogue({ location: titleLocation, title, year, poster: poster ?? null }, videos)
+      .catch(() => { /* An optional catalogue update must never block playback. */ });
+  }, [titleLocation, title, year, poster, videos]);
+  // Fill in older history and refresh the episode list when a series changes.
+  useEffect(() => {
+    if (meta && progress.size > 0) remember();
+  }, [meta, progress.size, remember]);
   const [saving, setSaving] = useState(false);
   const [savedRevision, setSavedRevision] = useState(0);
   const saved = useLoad(() => streamItemId ? backend.savedStreams(location) : Promise.resolve([]), [location, streamItemId, savedRevision]);
@@ -1442,6 +1456,7 @@ function StreamDetail({
     setSaving(true);
     try {
       await backend.downloadStream(bookmarkFor(stream), stream.url);
+      remember();
       toast.success(t("Added to Downloads"));
       setSavedRevision((n) => n + 1);
       await downloads.reload();
@@ -1460,6 +1475,7 @@ function StreamDetail({
         toast.info(t("Removed from library"));
       } else {
         await backend.saveStream(bookmarkFor(stream));
+        remember();
         toast.success(selectedVideo ? t("Saved to TV Shows") : t("Saved to Movies"));
       }
       setSavedRevision((n) => n + 1);
@@ -1481,6 +1497,7 @@ function StreamDetail({
         kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
         viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: !!pluginId && stream.kind === "torrent",
       }, request.signal, resuming ? resume?.previous : undefined);
+      if (result) remember();
       if (!result || request.signal.aborted) return;
       // AppLayout already opens new videos on Android. Pushing twice makes
       // Back land on another player instead of the saved episode list.

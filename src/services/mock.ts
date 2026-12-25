@@ -2,7 +2,7 @@
 // browser (`npm run dev` without Tauri) and in UI tests. It simulates enough
 // behaviour to exercise every screen; it never touches real files.
 
-import type { StreamReplay, StreamTitle, SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
+import type { StreamCatalogueEntry, StreamReplay, StreamTitle, SavedStream, AppSettings, HistoryEntry, ItemQuery, Library, PlaybackPosition, PickableArt, PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView, SearchQuery } from "@/types/api";
 import * as lib from "./mockLibrary";
 import { listCommand, playlistQueue, resetLists } from "./mockLists";
 import { networkCommand, resetNetwork } from "./mockNetwork";
@@ -105,6 +105,7 @@ const db = {
   savedStreams: [] as SavedStream[],
   replays: new Map<string, StreamReplay>(),
   streamTitles: [] as StreamTitle[],
+  catalogue: new Map<string, StreamCatalogueEntry>(),
   snapshot: null as PlaybackSnapshot | null,
 };
 
@@ -364,6 +365,26 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
     }
+    case "remember_stream_catalogue": {
+      const entry = args.entry as StreamCatalogueEntry;
+      const old = db.catalogue.get(entry.location);
+      db.catalogue.set(entry.location, {
+        ...entry, year: entry.year ?? old?.year ?? null, poster: entry.poster ?? old?.poster ?? null,
+        episodes: entry.episodes.length ? entry.episodes : old?.episodes ?? [],
+      });
+      return r(null);
+    }
+    case "stream_activity": {
+      const watched = new Set(db.history.filter((h) => h.completed && h.location.includes("/series/")).map((h) => h.location));
+      const positions = new Map(db.positions.filter((p) => p.positionMs > 0).map((p) => [p.location, p]));
+      const playback = [...new Set([...positions.keys(), ...watched])].filter((key) => key.startsWith("kinora-stream://v1/"))
+        .map((location) => ({
+          location, title: db.history.find((h) => h.location === location)?.title ?? null,
+          watched: watched.has(location), positionMs: positions.get(location)?.positionMs ?? 0,
+          durationMs: positions.get(location)?.durationMs ?? null,
+        }));
+      return r({ playback, catalogue: [...db.catalogue.values()] });
+    }
     case "stream_titles":
       return r(db.streamTitles.filter((s) => !args.location || s.location === args.location));
     case "set_stream_title": {
@@ -565,6 +586,7 @@ export function resetMock() {
   db.savedStreams = [];
   db.replays.clear();
   db.streamTitles = [];
+  db.catalogue.clear();
   db.snapshot = null;
   db.nextId = 1;
   lib.reset();

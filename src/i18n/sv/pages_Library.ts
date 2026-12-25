@@ -1,4 +1,7 @@
 export default {
+  "Save entire series {title} to TV Shows": "Spara hela serien {title} i TV-serier",
+  "Save {title} to Movies": "Spara {title} i Filmer",
+  "{seen} of {total} episodes watched": "{seen} av {total} avsnitt sedda",
   "Save series to TV Shows": "Spara serien i TV-serier",
   "Save to Movies": "Spara i Filmer",
   "Remove from TV Shows": "Ta bort från TV-serier",

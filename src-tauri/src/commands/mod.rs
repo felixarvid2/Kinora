@@ -35,6 +35,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         library::delete_library,
         library::add_library_folder,
         library::remove_library_folder,
+        browse::stream_activity,
+        browse::remember_stream_catalogue,
         browse::stream_titles,
         browse::set_stream_title,
         browse::stream_progress,

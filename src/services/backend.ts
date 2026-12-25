@@ -45,6 +45,8 @@ import type {
   Download,
   SavedStream,
   StreamTitle,
+  StreamActivity,
+  StreamCatalogueEntry,
   StreamProgress,
   DeviceFolder,
   RemoteLibrary,
@@ -161,6 +163,8 @@ export const backend = {
     call<LibraryFolder>("add_library_folder", { libraryId, path }),
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
+  streamActivity: () => call<StreamActivity>("stream_activity"),
+  rememberStreamCatalogue: (entry: StreamCatalogueEntry) => call<void>("remember_stream_catalogue", { entry }),
   streamTitles: (location?: string) => call<StreamTitle[]>("stream_titles", { location }),
   setStreamTitle: (item: StreamTitle, saved: boolean) => call<void>("set_stream_title", { item, saved }),
   streamProgress: (location: string) => call<StreamProgress[]>("stream_progress", { location }),

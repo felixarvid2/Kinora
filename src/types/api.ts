@@ -22,6 +22,15 @@ export interface StreamProgress {
   durationMs: number | null;
 }
 
+export interface StreamCatalogueEntry extends StreamTitle {
+  episodes: [number, number][];
+}
+
+export interface StreamActivity {
+  playback: (StreamProgress & { title: string | null })[];
+  catalogue: StreamCatalogueEntry[];
+}
+
 export interface SavedStream extends StreamTitle {
   kind: "torrent" | "direct";
   quality: string;

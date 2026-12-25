@@ -8,6 +8,21 @@ use crate::library::LibraryService;
 use crate::{AppState, CommandResult};
 
 #[tauri::command]
+pub async fn stream_activity(
+    state: State<'_, AppState>,
+) -> CommandResult<kinora_db::StreamActivity> {
+    Ok(state.db.stream_activity().await?)
+}
+
+#[tauri::command]
+pub async fn remember_stream_catalogue(
+    state: State<'_, AppState>,
+    entry: kinora_db::StreamCatalogueEntry,
+) -> CommandResult<()> {
+    Ok(state.db.remember_stream_catalogue(&entry).await?)
+}
+
+#[tauri::command]
 pub async fn stream_titles(
     state: State<'_, AppState>,
     location: Option<String>,
