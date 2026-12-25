@@ -123,6 +123,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         remote::play_remote,
         remote::downloads,
         remote::download_item,
+        remote::download_stream,
         remote::pause_download,
         remote::resume_download,
         remote::remove_download,

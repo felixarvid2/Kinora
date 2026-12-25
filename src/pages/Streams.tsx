@@ -7,8 +7,9 @@ import { useBack } from "@/lib/back";
 import { formatTime } from "@/lib/format";
 import { streamLocation, type StreamResume } from "@/services/streamResume";
 import { StreamPoster } from "@/components/StreamPoster";
+import { useDownloads } from "@/hooks/useDownloads";
 import { useLoad } from "@/hooks/useLoad";
-import { playCatalogueStream, permanentSource, sameSource } from "@/services/savedStreams";
+import { canDownload, playCatalogueStream, permanentSource, sameSource } from "@/services/savedStreams";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import clsx from "clsx";
@@ -42,7 +43,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { Button, Card, EmptyState, ErrorState, PageHeader, TextInput } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorState, IconButton, PageHeader, TextInput } from "@/components/ui";
 import { TorrentFormatCheck } from "@/components/TorrentFormatCheck";
 import { backend } from "@/services/backend";
 import {
@@ -1401,6 +1402,28 @@ function StreamDetail({
     if (index > 0) filteredStreams.unshift(...filteredStreams.splice(index, 1));
   }
 
+  const downloads = useDownloads();
+  const copy = downloads.data?.find((d) => d.streamLocation === location);
+  const bookmarkFor = (stream: AddonStream) => ({
+    location, title: fullTitle, year, poster: poster || selectedVideo?.thumbnail || null,
+    kind: stream.kind, quality: stream.quality, filename: stream.filename,
+    source: permanentSource(stream, !!pluginId),
+  });
+
+  const download = async (stream: AddonStream) => {
+    setSaving(true);
+    try {
+      await backend.downloadStream(bookmarkFor(stream), stream.url);
+      toast.success(t("Added to Downloads"));
+      setSavedRevision((n) => n + 1);
+      await downloads.reload();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const toggleSave = async (stream: AddonStream, remove: boolean) => {
     setSaving(true);
     try {
@@ -1408,11 +1431,7 @@ function StreamDetail({
         await backend.removeSavedStream(location);
         toast.info(t("Removed from library"));
       } else {
-        await backend.saveStream({
-          location, title: fullTitle, year, poster: poster || selectedVideo?.thumbnail || null,
-          kind: stream.kind, quality: stream.quality, filename: stream.filename,
-          source: permanentSource(stream, !!pluginId),
-        });
+        await backend.saveStream(bookmarkFor(stream));
         toast.success(selectedVideo ? t("Saved to TV Shows") : t("Saved to Movies"));
       }
       setSavedRevision((n) => n + 1);
@@ -1589,6 +1608,12 @@ function StreamDetail({
           )}
         </div>
 
+        {copy && (
+          <Button className="mb-4" icon={copy.status === "done" ? Check : Download}
+            onClick={() => navigate("/downloads")} aria-label={t("Manage download for {name}", { name: fullTitle })}>
+            {copy.status === "done" ? t("Available offline") : t("Downloads")}
+          </Button>
+        )}
         {saved.error && <ErrorState error={saved.error} onRetry={saved.reload} />}
         {!streamsLoading && streams && streams.length > 0 && (
           <div role="group" aria-label={t("Quality")} className="mb-5 flex flex-wrap items-center gap-2">
@@ -1728,6 +1753,10 @@ function StreamDetail({
                     >
                       {selected ? t("Saved") : t("Save")}
                     </Button>
+                    {!copy && canDownload(stream.kind, stream.url) && (
+                      <IconButton icon={Download} label={t("Download {name}", { name: stream.filename })}
+                        disabled={saving} className="size-10 border border-line text-fg" onClick={() => void download(stream)} />
+                    )}
                     <Button
                       variant={stream.kind === "torrent" && index === 0 ? "primary" : "secondary"}
                       icon={busy ? LoaderCircle : Play}

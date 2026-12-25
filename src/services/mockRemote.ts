@@ -2,7 +2,7 @@
 // pretend server at studio.local:8686 with the account "demo" / "preview";
 // every other address is unreachable.
 
-import type { Download, ItemKind, ItemQuery, ItemSummary, RemoteLibrary, RemoteServer } from "@/types/api";
+import type { Download, SavedStream, ItemKind, ItemQuery, ItemSummary, RemoteLibrary, RemoteServer } from "@/types/api";
 
 const HOST = "http://studio.local:8686";
 const LIBRARIES: RemoteLibrary[] = [
@@ -128,6 +128,20 @@ export function downloadCommand(command: string, a: Record<string, unknown>): un
   switch (command) {
     case "downloads":
       return [...downloads].reverse();
+    case "download_stream": {
+      const s = a.stream as SavedStream;
+      if (downloads.some((d) => d.streamLocation === s.location)) throw invalid("This title is already in Downloads");
+      const now = Math.floor(Date.now() / 1000);
+      const id = nextDownload++;
+      const d: Download = {
+        id, streamLocation: s.location, streamKind: s.kind, streamFilename: s.filename,
+        serverId: 0, itemId: 0, title: s.title, subtitle: s.quality, kind: s.location.includes("/series/") ? "episode" : "movie",
+        poster: null, path: `downloads/streams/${id}.mp4`, sizeBytes: 734_003_200, receivedBytes: 734_003_200,
+        status: "done", error: null, createdAt: now, completedAt: now, maxHeight: null, progress: null,
+      };
+      downloads.push(d);
+      return d;
+    }
     case "download_item": {
       server(a.id);
       const it = ITEMS.find((i) => i.id === Number(a.item));
@@ -162,7 +176,7 @@ export function downloadCommand(command: string, a: Record<string, unknown>): un
 export function downloadLocation(id: unknown): { location: string; title: string } {
   const d = downloads.find((x) => x.id === Number(id));
   if (!d) throw { kind: "not_found", message: "download not found" };
-  return { location: `/preview/data/${d.path}`, title: d.title };
+  return { location: d.streamLocation ?? `/preview/data/${d.path}`, title: d.title };
 }
 
 export function resetDownloads() {

@@ -1,4 +1,4 @@
-// Offline copies of items on Kinora servers: progress, pause and resume,
+// Offline copies of streams and Kinora server items: progress, pause and resume,
 // play, remove.
 
 import { useEffect, useState } from "react";
@@ -7,7 +7,7 @@ import { Download as DownloadIcon, Pause, Play, RotateCcw, Trash2 } from "lucide
 import { Button, EmptyState, ErrorState, IconButton, PageHeader } from "@/components/ui";
 import { Artwork } from "@/components/Media";
 import { backend } from "@/services/backend";
-import { useLoad } from "@/hooks/useLoad";
+import { useDownloads } from "@/hooks/useDownloads";
 import { toast } from "@/stores/toasts";
 import { formatBytes } from "@/lib/items";
 import { t } from "@/i18n";
@@ -48,21 +48,13 @@ function asItem(d: Download): ItemSummary {
 }
 
 export function DownloadsPage() {
-  const { data: downloads, error, reload: load } = useLoad(backend.downloads, []);
+  const { data: downloads, error, reload: load } = useDownloads();
   const [servers, setServers] = useState<RemoteServer[]>([]);
   const navigate = useNavigate();
 
   useEffect(() => {
     void backend.remoteServers().then(setServers).catch(() => undefined);
   }, []);
-
-  // Refresh while something is downloading.
-  const active = !error && (downloads ?? []).some((d) => d.status === "downloading" || d.status === "queued");
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => void load(), 1000);
-    return () => clearInterval(timer);
-  }, [active, load]);
 
   const act = async (f: () => Promise<unknown>) => {
     try {
@@ -86,20 +78,21 @@ export function DownloadsPage() {
 
   return (
     <>
-      <PageHeader title={t("Downloads")} subtitle={t("Offline copies from your Kinora servers.")} />
+      <PageHeader title={t("Downloads")} subtitle={t("Offline copies from Streams and Kinora servers.")} />
       {error && <ErrorState error={error} onRetry={load} />}
       {downloads && downloads.length === 0 ? (
         <EmptyState
           icon={DownloadIcon}
           title={t("No downloads yet")}
           action={
-            <Link to="/network">
-              <Button variant="primary">{t("Open a Kinora server")}</Button>
-            </Link>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link to="/streams"><Button variant="primary">{t("Streams")}</Button></Link>
+              <Link to="/network"><Button>{t("Open a Kinora server")}</Button></Link>
+            </div>
           }
         >
           {t(
-            "Open a film or episode on one of your Kinora servers (Network → Kinora servers) and choose Download to keep a copy on this computer. Copies play without the server; where you stop is sent to the server when it can be reached.",
+            "Choose Download next to a source in Streams or on a Kinora server to watch a film or episode offline.",
           )}
         </EmptyState>
       ) : (
@@ -111,7 +104,7 @@ export function DownloadsPage() {
                 <Artwork item={asItem(d)} className="w-14 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{d.title}</div>
-                  <div className="truncate text-xs text-muted">{[d.subtitle, serverName(d.serverId)].filter(Boolean).join(" · ")}</div>
+                  <div className="truncate text-xs text-muted">{[d.subtitle, d.streamLocation ? (d.streamKind === "torrent" ? "BitTorrent" : "HTTPS") : serverName(d.serverId)].filter(Boolean).join(" · ")}</div>
                   <div className={d.status === "failed" ? "mt-1 truncate text-xs text-danger" : "mt-1 truncate text-xs text-faint"}>{describeDownload(d)}</div>
                   {d.status !== "done" && (
                     <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)} aria-label={t("{title} progress", { title: d.title })}>
@@ -131,7 +124,10 @@ export function DownloadsPage() {
                     icon={Trash2}
                     label={t("Remove {name}", { name: d.title })}
                     onClick={() => {
-                      if (window.confirm(t("Delete the downloaded copy of “{title}” from this computer? It stays on the server.", { title: d.title }))) void act(() => backend.removeDownload(d.id));
+                      const prompt = d.streamLocation
+                        ? t("Delete the downloaded copy of “{title}” from this device?", { title: d.title })
+                        : t("Delete the downloaded copy of “{title}” from this computer? It stays on the server.", { title: d.title });
+                      if (window.confirm(prompt)) void act(() => backend.removeDownload(d.id));
                     }}
                   />
                 </div>

@@ -272,6 +272,7 @@ export const backend = {
   /** Offline copies of server items. */
   downloads: () => call<Download[]>("downloads"),
   /** `maxHeight` asks the server for a smaller copy; `null` keeps the original file. */
+  downloadStream: (stream: SavedStream, url: string) => call<Download>("download_stream", { stream, url }),
   downloadItem: (id: number, item: number, maxHeight: number | null = null) => call<Download>("download_item", { id, item, maxHeight }),
   pauseDownload: (id: number) => call<Download>("pause_download", { id }),
   resumeDownload: (id: number) => call<Download>("resume_download", { id }),

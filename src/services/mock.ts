@@ -359,10 +359,12 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     }
     case "saved_streams":
       return r(db.savedStreams.filter((s) => !args.location || s.location === args.location));
+    case "download_stream":
     case "save_stream": {
+      const copy = command_ === "download_stream" ? downloadCommand(command_, args) : null;
       const stream = args.stream as SavedStream;
       db.savedStreams = [stream, ...db.savedStreams.filter((s) => s.location !== stream.location)];
-      return r(null);
+      return r(copy);
     }
     case "remove_saved_stream":
       db.savedStreams = db.savedStreams.filter((s) => s.location !== args.location);

@@ -156,6 +156,27 @@ pub async fn download_item(
 }
 
 #[tauri::command]
+pub async fn download_stream(
+    state: State<'_, AppState>,
+    downloads: State<'_, DownloadService>,
+    stream: kinora_db::SavedStream,
+    url: String,
+) -> CommandResult<Download> {
+    let valid = url.starts_with("https://")
+        || (stream.kind == "torrent"
+            && (url.starts_with("magnet:?")
+                || url.starts_with("http://127.0.0.1:")
+                || url.starts_with("http://localhost:")));
+    if !valid || stream.source.as_ref().is_some_and(|link| link != &url) {
+        return Err(CommandError::Invalid("invalid download source".into()));
+    }
+    let d = state.db.add_stream_download(&stream).await?;
+    downloads
+        .resume_stream(&state.db, &state.paths, d, Some(url))
+        .await
+}
+
+#[tauri::command]
 pub async fn pause_download(
     state: State<'_, AppState>,
     downloads: State<'_, DownloadService>,
@@ -171,6 +192,12 @@ pub async fn resume_download(
     downloads: State<'_, DownloadService>,
     id: i64,
 ) -> CommandResult<Download> {
+    let d = state.db.get_download(id).await?;
+    if d.stream_location.is_some() {
+        return downloads
+            .resume_stream(&state.db, &state.paths, d, None)
+            .await;
+    }
     downloads.resume(&state.db, &state.paths, &remote, id).await
 }
 
@@ -197,5 +224,17 @@ pub async fn play_download(
             .playable(&state.db, &state.paths, &app.state::<RemoteService>(), id)
             .await?
     };
+    if let Some(key) = app
+        .state::<AppState>()
+        .db
+        .get_download(id)
+        .await?
+        .stream_location
+    {
+        let mut entry = kinora_playback::QueueEntry::for_location(&key);
+        entry.title = title;
+        entry.named = true;
+        return playback.play_stream(&app, entry, location).await;
+    }
     super::queue::play_locations(app, playback, vec![location], Some(0), Some(vec![title])).await
 }

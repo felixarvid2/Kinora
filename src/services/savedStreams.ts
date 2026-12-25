@@ -9,6 +9,14 @@ import { rememberArtwork } from "./resumeArtwork";
 import { parseStreamLocation } from "./streamResume";
 import { rememberStream } from "./subtitleMatch";
 
+// The downloader needs a whole file, not a playlist of segments.
+export function canDownload(kind: AddonStream["kind"], url: string) {
+  if (kind === "torrent") {
+    return /^(magnet:\?|https:\/\/|http:\/\/(?:127\.0\.0\.1|localhost):\d+\/torrent\/)/.test(url);
+  }
+  return url.startsWith("https://") && !/\.(?:m3u8|mpd|torrent)(?:[?#]|$)/i.test(url);
+}
+
 // Proxy URLs, signed links and credentials shouldn't travel with a bookmark.
 // The catalogue ID still lets us request a fresh source for these entries.
 export function permanentSource(stream: AddonStream, plugin: boolean): string | null {

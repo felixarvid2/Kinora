@@ -361,6 +361,60 @@ describe("streams page", () => {
     await waitFor(() => expect(play).toHaveBeenCalledWith(location, STREAMS.streams[1]!.url, "A Sample Film", undefined));
   });
 
+  it("downloads HTTPS to Movies, resumes offline at 29:00 and keeps the bookmark when the copy is removed", async () => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    await backend.playStream(location, STREAMS.streams[0]!.url, "A Sample Film");
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    await backend.player({ type: "stop" });
+    const online = vi.spyOn(backend, "playStream");
+    const offline = vi.spyOn(backend, "playDownload");
+    const page = renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await user.click(await screen.findByRole("button", { name: "Download sample-https.mp4" }));
+    await screen.findByText("Available offline");
+    const [copy] = await backend.downloads();
+    expect(copy).toMatchObject({ streamLocation: location, streamKind: "direct", status: "done" });
+    expect(screen.queryByRole("button", { name: "Download sample.mp4" })).toBeNull();
+    page.unmount();
+    const home = renderApp("/");
+    await user.click((await screen.findAllByRole("button", { name: /29:00 of/ }))[0]!);
+    await waitFor(() => expect(usePlayer.getState().snapshot?.position).toBeCloseTo(1740, 0));
+    expect(offline).toHaveBeenCalledWith(copy!.id);
+    home.unmount();
+    const movies = renderApp("/movies");
+    await user.click(await screen.findByRole("button", { name: "Play A Sample Film" }));
+    await waitFor(() => expect(offline).toHaveBeenCalledTimes(2));
+    expect(online).not.toHaveBeenCalled();
+    movies.unmount();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderApp("/downloads");
+    await user.click(await screen.findByRole("button", { name: "Remove A Sample Film" }));
+    await screen.findByText("No downloads yet");
+    expect(await backend.savedStreams()).toHaveLength(1);
+  });
+
+  it("downloads a saved episode magnet and plays it without reopening the torrent", async () => {
+    resetStores();
+    const user = userEvent.setup();
+    const source = "magnet:?xt=urn:btih:" + "a".repeat(40);
+    const location = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 });
+    await backend.saveStream({ location, source, kind: "torrent", title: "Series · S01E01", year: null,
+      filename: "Series.S01E01.mkv", quality: "1080p", poster: null });
+    const online = vi.spyOn(backend, "streamPluginTorrent");
+    const offline = vi.spyOn(backend, "playDownload");
+    renderApp("/tv");
+    await user.click(await screen.findByRole("button", { name: "Download Series · S01E01" }));
+    await screen.findByText(/Available offline/);
+    const [copy] = await backend.downloads();
+    expect(copy).toMatchObject({ kind: "episode", streamLocation: location, streamKind: "torrent" });
+    await user.click(screen.getByRole("button", { name: "Play Series · S01E01" }));
+    await waitFor(() => expect(offline).toHaveBeenCalledWith(copy!.id));
+    expect(online).not.toHaveBeenCalled();
+  });
+
   it("saves an episode magnet and resolves it only on playback from TV Shows", async () => {
     resetStores();
     const source = "magnet:?xt=urn:btih:" + "b".repeat(40);

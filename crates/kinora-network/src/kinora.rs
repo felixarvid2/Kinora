@@ -240,6 +240,86 @@ impl ServerClient {
             req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
         }
         let response = check(req.send().await.map_err(unreachable)?).await?;
+        Self::checked_transfer(response, from)
+    }
+
+    /// Download a media file without Kinora credentials. Only the torrent
+    /// engines on loopback use plain HTTP, and cannot redirect the request.
+    pub async fn stream_transfer(url: &str, from: u64, torrent: bool) -> Result<Transfer> {
+        let invalid = || NetworkError::Unreachable("expected a downloadable video file".into());
+        let url = Url::parse(url).map_err(|_| invalid())?;
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(invalid());
+        }
+        let builder = reqwest::Client::builder()
+            .user_agent(concat!("Kinora/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(12))
+            .read_timeout(Duration::from_secs(90))
+            .referer(false);
+        let builder = match url.scheme() {
+            "https" => builder
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::limited(8)),
+            "http"
+                if torrent
+                    && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+                    && (url.path().starts_with("/t/") || url.path().starts_with("/torrent/")) =>
+            {
+                builder
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+            }
+            _ => return Err(invalid()),
+        };
+        let mut req = builder
+            .build()
+            .map_err(unreachable)?
+            .get(url)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity");
+        if from > 0 {
+            req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
+        }
+        let response = req.send().await.map_err(unreachable)?;
+        if !matches!(
+            response.status(),
+            StatusCode::OK | StatusCode::PARTIAL_CONTENT
+        ) {
+            return Err(NetworkError::Unreachable(format!(
+                "download failed ({})",
+                response.status()
+            )));
+        }
+        let mime = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let path = response.url().path().to_ascii_lowercase();
+        if mime.starts_with("text/")
+            || mime.contains("mpegurl")
+            || mime.contains("json")
+            || mime.contains("xml")
+            || mime.contains("bittorrent")
+            || mime.starts_with("image/")
+            || [".m3u8", ".mpd", ".torrent"]
+                .iter()
+                .any(|suffix| path.ends_with(suffix))
+        {
+            return Err(invalid());
+        }
+        let transfer = Self::checked_transfer(response, from)?;
+        if transfer.total == Some(0) || (transfer.resumed && transfer.total.is_none()) {
+            return Err(invalid());
+        }
+        Ok(transfer)
+    }
+
+    fn checked_transfer(response: reqwest::Response, from: u64) -> Result<Transfer> {
         let resumed = response.status() == StatusCode::PARTIAL_CONTENT;
         let range = if resumed {
             response
@@ -436,6 +516,39 @@ impl ServerClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn catalogue_download_uses_ranges_without_credentials() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/t/secret/video", listener.local_addr().unwrap());
+        assert!(ServerClient::stream_transfer(&url, 0, false).await.is_err());
+        let task = tokio::spawn(async move {
+            for response in [
+                "206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\n\r\ndef",
+                "200 OK\r\nContent-Type: text/html\r\n\r\nerror",
+                "302 Found\r\nLocation: https://example.invalid\r\n\r\n",
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                assert!(request.contains("range: bytes=3-"));
+                assert!(!request.contains("authorization:"));
+                socket
+                    .write_all(format!("HTTP/1.1 {response}").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let t = ServerClient::stream_transfer(&url, 3, true).await.unwrap();
+        assert_eq!((t.resumed, t.total, t.expected), (true, Some(6), Some(3)));
+        assert_eq!(t.response.bytes().await.unwrap().as_ref(), b"def");
+        for _ in 0..2 {
+            assert!(ServerClient::stream_transfer(&url, 3, true).await.is_err());
+        }
+        task.await.unwrap();
+    }
 
     #[test]
     fn addresses_are_normalised() {

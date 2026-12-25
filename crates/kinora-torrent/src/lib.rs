@@ -6,6 +6,7 @@
 //! other URL. Nothing runs outside Kinora.
 
 mod cached;
+mod offline;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -86,6 +87,17 @@ impl TorrentService {
         }
     }
 
+    fn session_options() -> SessionOptions {
+        SessionOptions {
+            dht: Some(DhtSessionConfig {
+                persistence: None,
+                ..Default::default()
+            }),
+            persistence: None,
+            ..Default::default()
+        }
+    }
+
     async fn inner(&self) -> Result<Arc<Inner>, TorrentError> {
         let mut guard = self.inner.lock().await;
         if let Some(inner) = guard.as_ref() {
@@ -94,14 +106,7 @@ impl TorrentService {
         tokio::fs::create_dir_all(&self.cache_dir)
             .await
             .map_err(|e| TorrentError::Stream(format!("cache folder: {e}")))?;
-        let opts = SessionOptions {
-            dht: Some(DhtSessionConfig {
-                persistence: None,
-                ..Default::default()
-            }),
-            persistence: None,
-            ..Default::default()
-        };
+        let opts = Self::session_options();
         let session = Session::new_with_opts(self.cache_dir.clone(), opts)
             .await
             .map_err(|e| TorrentError::Stream(format!("{e:#}")))?;
@@ -145,7 +150,7 @@ impl TorrentService {
 
     // Inspect and play must pick the same file, including for multi-episode torrents.
     async fn list(
-        &self,
+        session: &Arc<Session>,
         request: &TorrentRequest,
     ) -> Result<(librqbit::ListOnlyResponse, (usize, String, u64)), TorrentError> {
         let source = request.source.trim();
@@ -162,11 +167,10 @@ impl TorrentService {
         } else {
             source.to_string()
         };
-        let inner = self.inner().await?;
         // The list of files first: only the chosen one is downloaded.
         let listed = tokio::time::timeout(
             ADD_TIMEOUT,
-            inner.session.add_torrent(
+            session.add_torrent(
                 AddTorrent::from_url(source),
                 Some(AddTorrentOptions {
                     list_only: true,
@@ -195,17 +199,19 @@ impl TorrentService {
 
     /// Fetch metadata only. Never add a managed torrent or start a video download.
     pub async fn inspect(&self, request: &TorrentRequest) -> Result<String, TorrentError> {
-        let (_, (_, filename, _)) =
-            tokio::time::timeout(Duration::from_secs(12), self.list(request))
-                .await
-                .map_err(|_| TorrentError::Add("timed out checking torrent format".into()))??;
+        let (_, (_, filename, _)) = tokio::time::timeout(
+            Duration::from_secs(12),
+            Self::list(&self.inner().await?.session, request),
+        )
+        .await
+        .map_err(|_| TorrentError::Add("timed out checking torrent format".into()))??;
         Ok(filename)
     }
 
     /// Open one torrent and return a loopback URL mpv can play.
     pub async fn open(&self, request: &TorrentRequest) -> Result<TorrentStream, TorrentError> {
-        let (listed, picked) = self.list(request).await?;
         let inner = self.inner().await?;
+        let (listed, picked) = Self::list(&inner.session, request).await?;
         let response = inner
             .session
             .add_torrent(

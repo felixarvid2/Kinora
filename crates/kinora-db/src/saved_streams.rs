@@ -18,6 +18,17 @@ pub struct SavedStream {
 
 impl Database {
     pub async fn save_stream(&self, stream: &SavedStream) -> DbResult<()> {
+        let mut tx = self.write_tx().await?;
+        self.save_stream_in(stream, &mut tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn save_stream_in(
+        &self,
+        stream: &SavedStream,
+        conn: &mut sqlx::SqliteConnection,
+    ) -> DbResult<()> {
         if !stream.location.starts_with("kinora-stream://v1/")
             || stream.title.trim().is_empty()
             || !matches!(stream.kind.as_str(), "torrent" | "direct")
@@ -46,7 +57,7 @@ impl Database {
         .bind(&stream.filename)
         .bind(&stream.source)
         .bind(now())
-        .execute(&self.pool)
+        .execute(conn)
         .await?;
         Ok(())
     }

@@ -296,8 +296,11 @@ export interface RemoteLibrary {
   folders?: string[] | null;
 }
 
-/** An offline copy of an item on a Kinora server. */
+/** An offline copy of a catalogue stream or Kinora server item. */
 export interface Download {
+  streamLocation?: string | null;
+  streamKind?: "torrent" | "direct" | null;
+  streamFilename?: string | null;
   id: number;
   serverId: number;
   itemId: number;
