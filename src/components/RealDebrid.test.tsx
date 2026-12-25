@@ -97,3 +97,14 @@ it("cancels a slow cloud link when the viewer closes the dialog", async () => {
   expect(play.mock.calls[0]?.[5]?.aborted).toBe(true);
   expect(screen.queryByText("Resume")).toBeNull();
 });
+
+it("keeps the file picker open and reports access denial before opening the player", async () => {
+  vi.spyOn(backend, "debridInfo").mockResolvedValue({ files, status: "downloaded", progress: 100 });
+  vi.spyOn(backend, "debridPlay").mockRejectedValue(new Error("rd_access"));
+  const user = await setup(true);
+  await user.click(await screen.findByText("Example"));
+  await user.click(await screen.findByText("Film.mp4"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Real-Debrid denied access");
+  expect(screen.getByRole("button", { name: /Film\.mp4/ })).toBeEnabled();
+  expect(screen.queryByText("Resume")).toBeNull();
+});

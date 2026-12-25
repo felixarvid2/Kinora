@@ -6,7 +6,7 @@ use kinora_playback::{QueueEntry, RepeatMode};
 use serde::Deserialize;
 use tauri::{AppHandle, State};
 
-use crate::playback::{OpenResult, PlaybackService, QueueView, Step};
+use crate::playback::{OpenResult, PlaybackService, QueueView, Step, StreamSource};
 use crate::{AppState, CommandError, CommandResult};
 
 pub(crate) fn entry(row: QueueRow) -> QueueEntry {
@@ -126,8 +126,29 @@ pub async fn play_stream(
     title: String,
     previous: Option<String>,
 ) -> CommandResult<OpenResult> {
+    play_catalogue(
+        &app,
+        &playback,
+        &state,
+        location,
+        source.into(),
+        title,
+        previous,
+    )
+    .await
+}
+
+pub(super) async fn play_catalogue(
+    app: &AppHandle,
+    playback: &PlaybackService,
+    state: &AppState,
+    location: String,
+    source: StreamSource,
+    title: String,
+    previous: Option<String>,
+) -> CommandResult<OpenResult> {
     let http = |url: &str| url.starts_with("http://") || url.starts_with("https://");
-    if !location.starts_with("kinora-stream://v1/") || !http(&source) {
+    if !location.starts_with("kinora-stream://v1/") || !http(source.url()) {
         return Err(CommandError::Invalid("invalid stream".into()));
     }
     if let Some(old) = previous.filter(|s| http(s)) {
@@ -136,7 +157,7 @@ pub async fn play_stream(
     let mut entry = QueueEntry::for_location(&location);
     entry.title = title.chars().take(500).collect();
     entry.named = true;
-    playback.play_stream(&app, entry, source).await
+    playback.play_stream(app, entry, source).await
 }
 
 /// Play files or URLs in this order (a folder on a network share).

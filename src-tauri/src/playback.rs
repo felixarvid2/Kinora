@@ -34,7 +34,30 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 enum OpenMode {
     Normal,
     Seek(f64),
-    Stream(String),
+    Stream(StreamSource),
+}
+
+/// Keep the private loopback server alive for the lifetime of the source,
+/// including seeks, repeats and handoff to Cast.
+#[derive(Clone)]
+pub enum StreamSource {
+    Direct(String),
+    Debrid(Arc<kinora_network::debrid::DebridStream>),
+}
+
+impl StreamSource {
+    pub fn url(&self) -> &str {
+        match self {
+            Self::Direct(url) => url,
+            Self::Debrid(stream) => stream.url(),
+        }
+    }
+}
+
+impl From<String> for StreamSource {
+    fn from(url: String) -> Self {
+        Self::Direct(url)
+    }
 }
 
 /// What is being played, for history and resume points.
@@ -53,7 +76,7 @@ struct Inner {
     queue: Queue,
     cast: Option<cast::Casting>,
     /// Resolved source, kept private (can include a proxy token).
-    source: Option<(String, String)>,
+    source: Option<(String, StreamSource)>,
     /// The playing file is a server's HLS stream that starts this far
     /// into the film: only the part it has encoded can be seeked in.
     transcoded: Option<Transcoded>,
@@ -199,15 +222,22 @@ impl PlaybackService {
         &self,
         app: &AppHandle,
         entry: QueueEntry,
-        source: String,
+        source: impl Into<StreamSource>,
     ) -> CommandResult<OpenResult> {
         let title = entry.given_title();
         let location = entry.location.clone();
         self.edit_queue(app, |q| {
             q.replace(vec![entry], 0);
         });
-        self.open_inner(app, location, title, true, true, OpenMode::Stream(source))
-            .await
+        self.open_inner(
+            app,
+            location,
+            title,
+            true,
+            true,
+            OpenMode::Stream(source.into()),
+        )
+        .await
     }
 
     /// Replace the queue and play from `start`.
@@ -382,8 +412,8 @@ impl PlaybackService {
             .into_iter()
             .filter(|p| std::path::Path::new(p).is_file())
             .collect();
-        options.stream_url = match mode {
-            OpenMode::Stream(url) => Some(url),
+        let stream = match mode {
+            OpenMode::Stream(source) => Some(source),
             // Repeat within the current session can reuse the resolved URL.
             _ if catalog_stream => Some(
                 self.lock()
@@ -393,8 +423,9 @@ impl PlaybackService {
                     .map(|(_, url)| url.clone())
                     .ok_or_else(|| CommandError::Playback("choose a stream source".into()))?,
             ),
-            _ => stream_url,
+            _ => None,
         };
+        options.stream_url = stream.as_ref().map(|s| s.url().to_owned()).or(stream_url);
         let given_title = title.clone();
         options.title = title;
         let start = options.start.unwrap_or(0.0);
@@ -426,10 +457,14 @@ impl PlaybackService {
                     Some(self.create_player(app, &settings, &state.paths.screenshots())?);
             }
             let player = inner.player.as_ref().expect("player was just created");
-            let source = options
-                .stream_url
-                .clone()
-                .unwrap_or_else(|| location.clone());
+            let source = stream.unwrap_or_else(|| {
+                StreamSource::Direct(
+                    options
+                        .stream_url
+                        .clone()
+                        .unwrap_or_else(|| location.clone()),
+                )
+            });
             player
                 .load(&location, options)
                 .map_err(|e| CommandError::Playback(e.to_string()))?;
@@ -642,6 +677,18 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                 .filter(|s| s.cast_device.is_some())
                 .map_or(position, |s| s.position);
             if let Some(message) = &error {
+                let debrid_error = inner
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .source
+                    .as_ref()
+                    .and_then(|(key, source)| match source {
+                        StreamSource::Debrid(stream) if key == &location => {
+                            Some(stream.failure().unwrap_or("rd_player"))
+                        }
+                        _ => None,
+                    });
+                let message = debrid_error.unwrap_or(message);
                 let _ = app.emit(
                     ERROR_EVENT,
                     serde_json::json!({ "location": location, "message": message }),

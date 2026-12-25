@@ -1,11 +1,14 @@
 //! Real-Debrid REST v1. The API key is used only at the API origin.
 //! Neither original hoster links nor fresh playback URLs belong in history.
+mod stream;
 use std::time::Duration;
+pub use stream::DebridStream;
 
 use reqwest::{Client, Method, StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
+const AGENT: &str = concat!("Kinora/", env!("CARGO_PKG_VERSION"));
 const API: &str = "https://api.real-debrid.com/rest/1.0/";
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub type Result<T> = std::result::Result<T, &'static str>;
@@ -72,6 +75,7 @@ fn error(status: StatusCode, body: &[u8]) -> &'static str {
     match (status, code) {
         (StatusCode::UNAUTHORIZED, _) | (_, Some(8..=11)) => "rd_auth",
         (StatusCode::TOO_MANY_REQUESTS, _) | (_, Some(5)) => "rd_limit",
+        (_, Some(22)) => "rd_access",
         (_, Some(19 | 23 | 24 | 28)) => "rd_premium",
         (StatusCode::NOT_FOUND, _) | (_, Some(16 | 17 | 34 | 35)) => "rd_file",
         _ => "rd_request",
@@ -88,7 +92,7 @@ impl Debrid {
             header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| "rd_auth")?;
         token.set_sensitive(true);
         let client = Client::builder()
-            .user_agent(concat!("Kinora/", env!("CARGO_PKG_VERSION")))
+            .user_agent(AGENT)
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(25))
@@ -190,20 +194,28 @@ impl Debrid {
         .await
     }
 
-    pub async fn playback_url(&self, torrent: &str, file: usize) -> Result<String> {
+    async fn unrestrict(&self, link: &str) -> Result<Url> {
         #[derive(Deserialize)]
         struct Unrestricted {
             download: String,
         }
-        let info = self.info(torrent).await?;
         let result: Unrestricted = self
-            .request("unrestrict/link", Some(("link", info.link(file)?)))
+            .request("unrestrict/link", Some(("link", link)))
             .await?;
-        let url = Url::parse(&result.download).map_err(|_| "rd_file")?;
+        let mut url = Url::parse(&result.download).map_err(|_| "rd_file")?;
+        // Accounts with insecure downloads enabled can return an HTTP URL.
+        // Only try its encrypted equivalent on Real-Debrid hosts.
+        if url.scheme() == "http"
+            && url
+                .host_str()
+                .is_some_and(|h| h.ends_with(".real-debrid.com") || h == "real-debrid.com")
+        {
+            url.set_scheme("https").map_err(|_| "rd_file")?;
+        }
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
             return Err("rd_file");
         }
-        Ok(result.download)
+        Ok(url)
     }
 }
 
@@ -302,7 +314,10 @@ mod tests {
         let torrent = api.add("magnet:?xt=urn:btih:test&dn=demo").await.unwrap();
         api.select(&torrent, 3).await.unwrap();
         assert_eq!(
-            api.playback_url(&torrent, 3).await.unwrap(),
+            api.unrestrict(api.info(&torrent).await.unwrap().link(3).unwrap())
+                .await
+                .unwrap()
+                .as_str(),
             "https://example.org/film.mp4"
         );
         assert_eq!(api.verify().await, Err("rd_request"));

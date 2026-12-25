@@ -176,4 +176,11 @@ export default {
   "Real-Debrid is preparing this torrent. Check its progress in Streams → Real-Debrid.": "Real-Debrid förbereder torrenten. Följ förloppet under Strömmar → Real-Debrid.",
   "Real-Debrid needs a supported magnet link.": "Real-Debrid behöver en magnetlänk som stöds.",
   "Real-Debrid could not complete the request. Please try again.": "Real-Debrid kunde inte slutföra begäran. Försök igen.",
+  "Real-Debrid denied access. Check your account and whether your VPN or IP address is allowed.": "Real-Debrid nekade åtkomst. Kontrollera kontot och att din VPN eller IP-adress är tillåten.",
+  "The Real-Debrid link has expired. Open the file again in My torrents.": "Real-Debrid-länken har gått ut. Öppna filen igen i Mina torrenter.",
+  "Could not read the video from Real-Debrid. Check your connection and try again.": "Det gick inte att läsa videon från Real-Debrid. Kontrollera anslutningen och försök igen.",
+  "Real-Debrid returned an empty file, an archive or an error page. Choose another video.": "Real-Debrid skickade en tom fil, en arkivfil eller en felsida. Välj en annan video.",
+  "Kinora could not start the local video stream. Restart the app and try again.": "Kinora kunde inte starta den lokala videoströmmen. Starta om appen och försök igen.",
+  "Real-Debrid could not read this position in the video. Choose another file.": "Real-Debrid kunde inte läsa den här delen av videon. Välj en annan fil.",
+  "The player could not open this Real-Debrid video. Try another file or format.": "Spelaren kunde inte öppna videon från Real-Debrid. Prova en annan fil eller ett annat format.",
 };

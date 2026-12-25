@@ -12,7 +12,7 @@ use tauri::{AppHandle, Listener, State};
 
 use crate::{
     AppState, CommandError, CommandResult,
-    playback::{OpenResult, PlaybackService},
+    playback::{OpenResult, PlaybackService, StreamSource},
 };
 
 fn invalid(code: &str) -> CommandError {
@@ -166,7 +166,7 @@ pub async fn debrid_play(
     state: State<'_, AppState>,
     request: PlayRequest,
 ) -> CommandResult<OpenResult> {
-    // Resolving a link takes two network trips. Back must be able to
+    // Resolving and checking the media link can take time. Back must be able to
     // cancel them before a late result replaces the current queue.
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let event = format!("debrid-cancel-{}", request.request_id);
@@ -176,23 +176,23 @@ pub async fn debrid_play(
     let resolve = async {
         client(&state)
             .await?
-            .playback_url(&request.id, request.file_id)
+            .stream(&request.id, request.file_id)
             .await
             .map_err(invalid)
     };
     let result = tokio::select! {
         biased;
         _ = cancelled => Err(invalid("rd_cancelled")),
-        url = resolve => url,
+        stream = resolve => stream,
     };
     app.unlisten(listener);
-    let url = result?;
-    super::queue::play_stream(
-        app,
-        playback,
-        state,
+    let stream = result?;
+    super::queue::play_catalogue(
+        &app,
+        &playback,
+        &state,
         request.location,
-        url,
+        StreamSource::Debrid(stream.into()),
         request.title,
         request.previous,
     )

@@ -1,0 +1,409 @@
+//! Keep signed URLs out of mpv and ffmpeg. In particular Android's subtitle
+//! extractor supports loopback HTTP but cannot open HTTPS itself.
+use super::{Debrid, Result};
+use crate::proxy::{parse_range, random_hex, read_head, respond_status, same_secret};
+use reqwest::{Client, Response, StatusCode, Url, header};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpListener, TcpStream},
+    task::{JoinHandle, JoinSet},
+    time::timeout,
+};
+
+pub struct DebridStream {
+    local: String,
+    failure: Arc<Mutex<Option<&'static str>>>,
+    task: JoinHandle<()>,
+}
+
+impl DebridStream {
+    pub fn failure(&self) -> Option<&'static str> {
+        *self.failure.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn url(&self) -> &str {
+        &self.local
+    }
+}
+
+impl Drop for DebridStream {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+struct Media {
+    client: Client,
+    url: Url,
+    path: String,
+    size: u64,
+    failure: Arc<Mutex<Option<&'static str>>>,
+}
+
+fn media_error(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        401 | 403 | 451 => "rd_access",
+        404 | 410 => "rd_expired",
+        416 => "rd_range",
+        429 => "rd_limit",
+        _ => "rd_network",
+    }
+}
+
+impl Debrid {
+    pub async fn stream(&self, torrent: &str, file: usize) -> Result<DebridStream> {
+        // Separate client. Only the API sees the bearer header. A read
+        // timeout permits a long movie without a whole-request deadline.
+        let client = Client::builder()
+            .user_agent(super::AGENT)
+            .https_only(true)
+            .referer(false)
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .connect_timeout(Duration::from_secs(12))
+            .read_timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|_| "rd_network")?;
+        let info = self.info(torrent).await?;
+        let link = info.link(file)?;
+        let video = info.files.iter().find(|f| f.id == file).ok_or("rd_file")?;
+        let ext = video
+            .path
+            .rsplit_once('.')
+            .map(|(_, ext)| ext)
+            .filter(|ext| ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .unwrap_or("bin");
+        let mut media = Media {
+            client,
+            url: self.unrestrict(link).await?,
+            path: format!("/{}/video.{ext}", random_hex(16)),
+            size: video.bytes,
+            failure: Arc::default(),
+        };
+        media.check_link(self.unrestrict(link)).await?;
+        media.listen().await
+    }
+}
+
+impl Media {
+    // Poll the second unrestrict request only on a stale or rejected link.
+    // Never re-add the magnet or fall back to a local torrent.
+    async fn check_link(&mut self, refresh: impl Future<Output = Result<Url>>) -> Result<()> {
+        match self.probe().await {
+            Err("rd_access" | "rd_expired") => {
+                self.url = refresh.await?;
+                self.probe().await
+            }
+            result => result,
+        }
+    }
+
+    async fn fetch(&self, range: Option<(u64, u64)>) -> Result<Response> {
+        let mut get = self
+            .client
+            .get(self.url.clone())
+            .header(header::ACCEPT_ENCODING, "identity");
+        if let Some((start, end)) = range {
+            get = get.header(header::RANGE, format!("bytes={start}-{end}"));
+        }
+        let response = get.send().await.map_err(|_| "rd_network")?;
+        match response.status() {
+            StatusCode::OK if range.is_some_and(|(start, _)| start != 0) => return Err("rd_range"),
+            StatusCode::OK => {}
+            StatusCode::PARTIAL_CONTENT => {
+                let (from, to) = range.unwrap_or((0, self.size - 1));
+                let expected = format!("bytes {from}-{to}/{}", self.size);
+                let actual = response
+                    .headers()
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok());
+                if actual != Some(expected.as_str()) {
+                    return Err("rd_range");
+                }
+            }
+            status => return Err(media_error(status)),
+        }
+        let mime = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if mime.starts_with("text/")
+            || mime.contains("json")
+            || mime.contains("zip")
+            || mime.contains("rar")
+        {
+            return Err("rd_content");
+        }
+        if response.status() == StatusCode::OK
+            && response.content_length().is_some_and(|n| n != self.size)
+        {
+            return Err("rd_content");
+        }
+        Ok(response)
+    }
+
+    async fn probe(&mut self) -> Result<()> {
+        if self.size == 0 {
+            return Err("rd_file");
+        }
+        let mut response = self.fetch(Some((0, (self.size - 1).min(4095)))).await?;
+        let mut prefix = Vec::new();
+        while prefix.len() < 32 {
+            let Some(chunk) = response.chunk().await.map_err(|_| "rd_network")? else {
+                break;
+            };
+            prefix.extend_from_slice(&chunk[..chunk.len().min(64)]);
+        }
+        let data = prefix.trim_ascii_start();
+        if prefix.is_empty()
+            || data.starts_with(b"<")
+            || data.starts_with(b"{")
+            || data.starts_with(b"PK\x03\x04")
+            || data.starts_with(b"Rar!")
+        {
+            return Err("rd_content");
+        }
+        // Keep the final HTTPS location after redirects; never forward a
+        // redirect, cookie or the original signed path to the player.
+        self.url = response.url().clone();
+        Ok(())
+    }
+
+    async fn listen(self) -> Result<DebridStream> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .map_err(|_| "rd_local")?;
+        let local = format!(
+            "http://{}{}",
+            listener.local_addr().map_err(|_| "rd_local")?,
+            self.path
+        );
+        let failure = self.failure.clone();
+        let media = Arc::new(self);
+        let task = tokio::spawn(async move {
+            let mut active = JoinSet::new();
+            while let Ok((socket, peer)) = listener.accept().await {
+                while active.try_join_next().is_some() {}
+                if !peer.ip().is_loopback() || active.len() >= 16 {
+                    continue;
+                }
+                let media = media.clone();
+                active.spawn(async move {
+                    let _ = media.serve(socket).await;
+                });
+            }
+        });
+        Ok(DebridStream {
+            local,
+            task,
+            failure,
+        })
+    }
+
+    async fn serve(&self, mut socket: TcpStream) -> io::Result<()> {
+        let Ok(Ok(Some(head))) = timeout(Duration::from_secs(8), read_head(&mut socket)).await
+        else {
+            return Ok(());
+        };
+        if !same_secret(&head.target, &self.path) {
+            return respond_status(&mut socket, "404 Not Found").await;
+        }
+        if !matches!(head.method.as_str(), "GET" | "HEAD") {
+            return respond_status(&mut socket, "405 Method Not Allowed").await;
+        }
+        let size = self.size;
+        let Ok(range) = parse_range(head.range.as_deref(), size) else {
+            return socket.write_all(format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+        };
+        let mut body = if head.method == "HEAD" {
+            None
+        } else {
+            let result = self.fetch(range).await;
+            *self.failure.lock().unwrap_or_else(|e| e.into_inner()) =
+                result.as_ref().err().copied();
+            match result {
+                Ok(response) => Some(response),
+                Err(_) => return respond_status(&mut socket, "502 Bad Gateway").await,
+            }
+        };
+        let (status, mut remaining) = match range {
+            Some((start, end)) => (
+                format!("206 Partial Content\r\nContent-Range: bytes {start}-{end}/{size}"),
+                end - start + 1,
+            ),
+            None => ("200 OK".to_string(), size),
+        };
+        let mime = crate::proxy::content_type(&self.path);
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {remaining}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        );
+        socket.write_all(headers.as_bytes()).await?;
+        if let Some(response) = body.as_mut() {
+            while remaining != 0 {
+                let Ok(Some(chunk)) = response.chunk().await else {
+                    *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some("rd_network");
+                    break;
+                };
+                let n = remaining.min(chunk.len() as u64) as usize;
+                socket.write_all(&chunk[..n]).await?;
+                remaining -= n as u64;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    async fn media(replies: Vec<(&'static str, &'static str)>) -> (Media, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!(
+            "http://{}/signed?private",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let task = tokio::spawn(async move {
+            for (range, reply) in replies {
+                let (mut socket, _) = timeout(Duration::from_secs(8), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(socket.read_u8().await.unwrap());
+                }
+                let request = String::from_utf8(request).unwrap().to_lowercase();
+                assert!(request.contains(range));
+                assert!(!request.contains("authorization:") && !request.contains("cookie:"));
+                socket
+                    .write_all(format!("HTTP/1.1 {reply}").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        (
+            Media {
+                client: Client::builder().no_proxy().build().unwrap(),
+                url,
+                path: "/test/video.mkv".into(),
+                size: 10,
+                failure: Arc::default(),
+            },
+            task,
+        )
+    }
+
+    #[tokio::test]
+    async fn private_seekable_stream_for_player_and_subtitle_extractor() {
+        let (mut media, server) = media(vec![
+            ("range: bytes=0-9", "206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\n\r\n0123456789"),
+            ("range: bytes=2-5", "206 Partial Content\r\nContent-Range: bytes 2-5/10\r\nContent-Length: 4\r\nSet-Cookie: private\r\n\r\n2345"),
+            ("range: bytes=7-9", "403 Forbidden\r\nContent-Length: 0\r\n\r\n"),
+        ]).await;
+        media.probe().await.unwrap();
+        let stream = media.listen().await.unwrap();
+        assert!(!stream.url().contains("signed"));
+        let client = Client::builder().no_proxy().build().unwrap();
+        assert_eq!(
+            client
+                .get(stream.url().replace("test/", "wrong/"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        let head = client.head(stream.url()).send().await.unwrap();
+        assert_eq!(head.headers()[header::CONTENT_LENGTH], "10");
+        assert_eq!(head.headers()[header::CONTENT_TYPE], "video/x-matroska");
+        let seek = client
+            .get(stream.url())
+            .bearer_auth("dummy")
+            .header(header::COOKIE, "secret")
+            .header(header::RANGE, "bytes=2-5")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(seek.status(), 206);
+        assert_eq!(seek.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
+        assert!(!seek.headers().contains_key(header::SET_COOKIE));
+        assert_eq!(seek.text().await.unwrap(), "2345");
+        assert_eq!(
+            client
+                .get(stream.url())
+                .header(header::RANGE, "bytes=10-")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            416
+        );
+        assert_eq!(
+            client
+                .get(stream.url())
+                .header(header::RANGE, "bytes=-3")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            502
+        );
+        assert_eq!(stream.failure(), Some("rd_access"));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refreshes_a_rejected_link_once_before_starting() {
+        let (mut original, old_server) = media(vec![(
+            "range: bytes=0-9",
+            "403 Forbidden\r\nContent-Length: 0\r\n\r\n",
+        )])
+        .await;
+        let (fresh, new_server) = media(vec![(
+            "range: bytes=0-9",
+            "200 OK\r\nContent-Length: 10\r\n\r\n0123456789",
+        )])
+        .await;
+        original
+            .check_link(async { Ok(fresh.url.clone()) })
+            .await
+            .unwrap();
+        assert_eq!(original.url, fresh.url);
+        old_server.await.unwrap();
+        new_server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reject_unplayable_responses_before_replacing_the_queue() {
+        for (reply, code) in [
+            ("403 Forbidden\r\nContent-Length: 0\r\n\r\n", "rd_access"),
+            ("410 Gone\r\nContent-Length: 0\r\n\r\n", "rd_expired"),
+            ("200 OK\r\nContent-Length: 0\r\n\r\n", "rd_content"),
+            (
+                "200 OK\r\nContent-Type: text/html\r\nContent-Length: 3\r\n\r\nbad",
+                "rd_content",
+            ),
+            (
+                "200 OK\r\nContent-Length: 10\r\n\r\n<html>oops",
+                "rd_content",
+            ),
+            (
+                "206 Partial Content\r\nContent-Range: bytes 3-5/10\r\nContent-Length: 3\r\n\r\n345",
+                "rd_range",
+            ),
+        ] {
+            let (mut media, task) = media(vec![("range: bytes=0-9", reply)]).await;
+            assert_eq!(media.probe().await, Err(code));
+            task.await.unwrap();
+        }
+    }
+}
