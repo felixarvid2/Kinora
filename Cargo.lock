@@ -3341,6 +3341,7 @@ dependencies = [
  "mdns-sd",
  "prost",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

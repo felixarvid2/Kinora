@@ -66,7 +66,7 @@ build_ffmpeg() { # abi
     (
       cd "$build/src"
       # Reads everything; writes only what Kinora asks for: pictures (jpg,
-      # png), WebVTT subtitles for Cast and MP4 for downloads. No network
+      # png), Cast video, audio, HLS and WebVTT, MP4 for downloads. No network
       # beyond http, which reaches Kinora's own proxy on 127.0.0.1.
       ./configure --prefix="$build/out" --build-suffix=_kinora \
         --target-os=android --arch="$arch" "${cpu[@]}" --enable-cross-compile \
@@ -74,10 +74,10 @@ build_ffmpeg() { # abi
         --ar="$bin/llvm-ar" --nm="$bin/llvm-nm" --ranlib="$bin/llvm-ranlib" --strip="$bin/llvm-strip" \
         --enable-gpl --enable-version3 --enable-shared --disable-static --enable-small \
         --disable-doc --disable-ffplay --disable-avdevice --disable-debug \
-        --disable-encoders --enable-encoder=mjpeg,png,rawvideo,pcm_s16le,wrapped_avframe,webvtt \
-        --disable-muxers --enable-muxer=image2,mjpeg,mp4,mov,matroska,null,webvtt \
+        --enable-jni --enable-mediacodec --disable-encoders --enable-encoder=h264_mediacodec,aac,mjpeg,png,rawvideo,pcm_s16le,wrapped_avframe,webvtt \
+        --disable-muxers --enable-muxer=hls,mpegts,image2,mjpeg,mp4,mov,matroska,null,webvtt \
         --disable-protocols --enable-protocol=file,pipe,fd,http,tcp \
-        --disable-filters --enable-filter=thumbnail,scale,format,null,anull,aresample,aformat,transpose,hflip,vflip,rotate,crop \
+        --disable-filters --enable-filter=fps,thumbnail,scale,format,null,anull,aresample,aformat,transpose,hflip,vflip,rotate,crop \
         --extra-ldflags='-Wl,-z,max-page-size=16384' > configure.log
       # The programs look for their libraries beside themselves. (Not the
       # libraries: make takes one more dollar from their flags.)

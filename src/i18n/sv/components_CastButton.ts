@@ -1,4 +1,11 @@
 export default {
+  "Automatic": "Automatisk",
+  "Cast quality": "Cast-kvalitet",
+  "Original quality": "Originalkvalitet",
+  "Convert to 1080p": "Konvertera till 1080p",
+  "Convert to 720p": "Konvertera till 720p",
+  "Your Chromecast must support the original file.": "Din Chromecast måste stödja originalfilen.",
+  "Converting video uses more battery. Try 720p if playback stutters.": "Omkodning drar mer batteri. Prova 720p om uppspelningen hackar.",
   "Cast to Chromecast": "Casta till Chromecast",
   "Keep Kinora open on the same Wi-Fi as your Chromecast.": "Håll Kinora öppet på samma wifi som din Chromecast.",
   "Subtitles on TV · {track}": "Undertexter på tv:n · {track}",

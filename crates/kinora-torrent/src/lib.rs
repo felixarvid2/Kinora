@@ -53,6 +53,14 @@ pub struct TorrentRequest {
     pub episode: Option<u32>,
 }
 
+/// Canonical v1 identity shared by local torrents and cloud cache lookups.
+pub fn magnet_hash(source: &str) -> Option<String> {
+    librqbit::Magnet::parse(source.trim())
+        .ok()?
+        .as_id20()
+        .map(|id| id.as_string())
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentStream {
@@ -180,10 +188,7 @@ impl TorrentService {
         }
         // The user can reopen a torrent while its metadata is already in
         // memory. Do not wait for peers to list the same files a second time.
-        let hash = librqbit::Magnet::parse(source)
-            .ok()
-            .and_then(|magnet| magnet.as_id20())
-            .map(|id| id.as_string());
+        let hash = magnet_hash(source);
         let cached = if let Some(hash) = &hash {
             session.with_torrents(|items| {
                 for (_, handle) in items {
@@ -627,6 +632,12 @@ async fn respond(sock: &mut TcpStream, status: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn magnet_cache_key_ignores_display_name_and_trackers() {
+        assert_eq!(magnet_hash("magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567&dn=test&tr=udp://test.invalid").as_deref(), Some("0123456789abcdef0123456789abcdef01234567"));
+        assert_eq!(magnet_hash("https://example.org/a.torrent"), None);
+    }
 
     #[test]
     fn replay_requires_the_same_video_path() {

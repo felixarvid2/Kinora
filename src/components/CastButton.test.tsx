@@ -7,6 +7,7 @@ import { renderApp, resetStores } from "@/test/app";
 const location = "http://127.0.0.1:39100/t/secret/1/0/Archive.mp4";
 
 beforeEach(async () => {
+  localStorage.removeItem("kinora.cast.quality");
   resetStores();
   await mockCall("player_open", { location, resume: false });
   await mockCall("player_command", { command: { type: "pause" } });
@@ -24,7 +25,7 @@ it("shows the selected track and sends the current movie and receiver to Kinora"
   fireEvent.click(button);
   expect(await screen.findByText(/Subtitles on TV · .*SUBRIP/)).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: /Living room/ }));
-  expect(start).toHaveBeenCalledWith(tv, location);
+  expect(start).toHaveBeenCalledWith(tv, location, "auto");
   await waitFor(() => expect(screen.queryByText("Living room")).toBeNull());
 });
 
@@ -50,4 +51,19 @@ it("shows the remote controls instead of local track settings while casting", as
   expect(control).toHaveBeenCalledWith({ type: "toggle_pause" });
   fireEvent.click(screen.getByRole("button", { name: "Stop casting" }));
   expect(control).toHaveBeenCalledWith({ type: "stop" });
+});
+
+it("remembers a forced compatibility profile and passes it to a manual receiver", async () => {
+  vi.spyOn(backend, "castDevices").mockResolvedValue([]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  const view = renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  fireEvent.change(screen.getByLabelText("Cast quality"), { target: { value: "720p" } });
+  view.unmount();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  expect(screen.getByLabelText("Cast quality")).toHaveValue("720p");
+  fireEvent.change(screen.getByLabelText("Chromecast IP address"), { target: { value: "192.168.1.25" } });
+  fireEvent.click(screen.getByRole("button", { name: "Start casting" }));
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({address: "192.168.1.25"}), location, "720p");
 });

@@ -1717,7 +1717,8 @@ function StreamDetail({
         {castFilter && !sourcesBusy && !!streams?.length && (
           <>
             <p className="mb-4 text-xs leading-relaxed text-muted">
-              {t("Likely matches based on file type and codec labels. Playback depends on your Chromecast model.")}
+              {t("Likely matches based on file type and codec labels. Playback depends on your Chromecast model.")}{" "}
+              {t("For other formats, choose All and use Automatic in the Cast dialog.")}
             </p>
             {checkable.length > 0 && (
               <TorrentFormatCheck

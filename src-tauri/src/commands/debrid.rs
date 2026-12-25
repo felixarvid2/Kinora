@@ -181,6 +181,30 @@ pub struct Prepared {
     size: u64,
 }
 
+// Match against the entire pack before checking which files were selected.
+// Otherwise a single previously selected episode can look like a standalone film.
+fn picked(info: &Info, request: &TorrentRequest) -> Option<(usize, String, u64)> {
+    let files = info
+        .files
+        .iter()
+        .map(|f| (f.id, f.path.clone(), f.bytes))
+        .collect::<Vec<_>>();
+    kinora_torrent::pick_file(&files, request)
+}
+
+async fn existing(api: &Debrid, request: &TorrentRequest) -> Option<Prepared> {
+    let hash = kinora_torrent::magnet_hash(&request.source)?;
+    let (id, file) = api
+        .ready_transfer(&hash, |info| picked(info, request).map(|item| item.0))
+        .await?;
+    Some(Prepared {
+        id,
+        file_id: file.id,
+        filename: file.path,
+        size: file.bytes,
+    })
+}
+
 /// A cached magnet may be ready right away. For a longer transfer leave it
 /// in the user's cloud, where they can follow progress and play it later.
 #[tauri::command]
@@ -189,26 +213,30 @@ pub async fn debrid_prepare(
     request: TorrentRequest,
 ) -> CommandResult<Prepared> {
     let api = client(&state).await?;
+    if let Ok(Some(ready)) =
+        tokio::time::timeout(Duration::from_secs(3), existing(&api, &request)).await
+    {
+        return Ok(ready);
+    }
     let id = api.add(&request.source).await.map_err(invalid)?;
     let mut selected = None;
     for attempt in 0..10 {
         if attempt != 0 {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            let delay = match attempt {
+                1 => 400,
+                2 => 900,
+                _ => 2000,
+            };
+            tokio::time::sleep(Duration::from_millis(delay)).await;
         }
         let info = api.info(&id).await.map_err(invalid)?;
         match info.status.as_str() {
             "waiting_files_selection" | "downloaded" => {
                 let ready = info.status == "downloaded";
-                let files = info
-                    .files
-                    .iter()
-                    .filter(|f| !ready || f.selected == 1)
-                    .map(|f| (f.id, f.path.clone(), f.bytes))
-                    .collect::<Vec<_>>();
-                let (file_id, filename, size) = kinora_torrent::pick_file(&files, &request)
-                    .ok_or_else(|| invalid("rd_file"))?;
+                let (file_id, filename, size) =
+                    picked(&info, &request).ok_or_else(|| invalid("rd_file"))?;
                 if ready {
-                    if selected.is_some_and(|s| s != file_id) {
+                    if selected.is_some_and(|s| s != file_id) || !info.can_play(file_id) {
                         return Err(invalid("rd_file"));
                     }
                     return Ok(Prepared {
@@ -287,4 +315,30 @@ pub async fn debrid_play(
         request.previous,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cached_season_must_include_the_requested_episode() {
+        let info: Info = serde_json::from_value(serde_json::json!({
+            "status":"downloaded","progress":100,
+            "files":[{"id":10,"path":"/Show.S01E01.mkv","bytes":100000,"selected":1},
+                     {"id":22,"path":"/Show.S01E02.mkv","bytes":150000,"selected":0}],
+            "links":["private"]
+        }))
+        .unwrap();
+        let mut request = TorrentRequest {
+            source: "magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567".into(),
+            filename: None,
+            season: Some(1),
+            episode: Some(2),
+        };
+        let (id, _, _) = picked(&info, &request).unwrap();
+        assert_eq!(id, 22);
+        assert!(!info.can_play(id));
+        request.episode = Some(1);
+        assert!(info.can_play(picked(&info, &request).unwrap().0));
+    }
 }

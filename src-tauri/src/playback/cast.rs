@@ -68,10 +68,11 @@ impl PlaybackService {
         address: Ipv4Addr,
         name: String,
         location: String,
+        quality: kinora_cast::Quality,
     ) -> CommandResult<()> {
         let (tx, mut rx) = mpsc::channel(32);
         let token = tx.downgrade();
-        let movie = {
+        let (movie, media) = {
             let mut inner = self.lock();
             if inner.cast.is_some() || inner.transcoded.is_some() {
                 return Err(invalid("Cannot cast this session"));
@@ -90,6 +91,37 @@ impl PlaybackService {
             if !snapshot.has_video || snapshot.idle {
                 return Err(invalid("No video is playing"));
             }
+            let selected = |kind, id| {
+                snapshot
+                    .tracks
+                    .iter()
+                    .find(|t| t.kind == kind && Some(t.id) == id)
+            };
+            let video = selected(TrackKind::Video, snapshot.video_track);
+            let audio = selected(TrackKind::Audio, snapshot.audio_track);
+            let media = kinora_cast::Media {
+                quality,
+                video: video
+                    .and_then(|t| t.codec.clone())
+                    .or_else(|| snapshot.video_codec.clone())
+                    .unwrap_or_default(),
+                pixel_format: snapshot.pixel_format.clone(),
+                width: snapshot.width.unwrap_or_default(),
+                height: snapshot.height.unwrap_or_default(),
+                video_index: video.and_then(|t| t.ff_index),
+                audio_index: audio.and_then(|t| t.ff_index),
+                audio: audio.and_then(|t| t.codec.clone()),
+                channels: audio.and_then(|t| t.channels),
+                alternate_audio: audio.is_some_and(|t| {
+                    snapshot
+                        .tracks
+                        .iter()
+                        .find(|x| x.kind == TrackKind::Audio)
+                        .is_some_and(|a| a.id != t.id)
+                }),
+                duration: snapshot.duration,
+                cache: app.state::<AppState>().paths.root().join("cache/cast"),
+            };
             let movie = Movie {
                 subtitles: selected_subtitles(&snapshot, &source)?,
                 source,
@@ -106,10 +138,10 @@ impl PlaybackService {
             snapshot.cast_device = Some(name);
             snapshot.buffering = true;
             inner.cast = Some(Casting { snapshot, tx });
-            movie
+            (movie, media)
         };
         let session = tokio::select! {
-            result = movie.cast(address) => result.map_err(|e| invalid(&e.to_string())),
+            result = movie.cast_with(address,media) => result.map_err(|e| invalid(&e.to_string())),
             _ = rx.recv() => Err(invalid("Casting cancelled")),
         };
         let session = match session {

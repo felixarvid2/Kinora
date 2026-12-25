@@ -26,8 +26,11 @@ pub async fn cast_start(
     address: std::net::Ipv4Addr,
     name: String,
     location: String,
+    quality: Option<kinora_cast::Quality>,
 ) -> CommandResult<()> {
-    playback.cast(app, address, name, location).await
+    playback
+        .cast(app, address, name, location, quality.unwrap_or_default())
+        .await
 }
 
 /// Open a file path or URL. Resumes from the stored position unless

@@ -140,9 +140,19 @@ over HTTP. Guest networks that isolate devices will prevent this.
 
 Pause, seek and adjust volume in Kinora. **Stop casting** leaves local playback
 paused at the TV's position. To change tracks, stop casting, select the track
-and cast again. Use receiver-compatible media such as MP4 or WebM. Kinora
-does not transcode video or convert bitmap subtitles. If extracting embedded
+and cast again. Bitmap subtitles are unsupported. If extracting embedded
 text from a torrent times out, select an external subtitle file.
+
+**Cast quality** is saved on this device. **Automatic** sends compatible MP4
+or WebM directly. For other files Kinora can repackage H.264, convert audio
+to stereo AAC, or encode video as H.264. Choose **Original quality** to send
+the source unchanged. **Convert to 1080p** and **Convert to 720p** force video
+conversion up to the chosen resolution. To try HEVC, choose **All** in Sources.
+
+Kinora converts on the phone or computer using FFmpeg. Android needs a
+working MediaCodec H.264 encoder, and desktop builds need libx264 for video
+conversion. Keep the device powered during long sessions. Seeking restarts
+conversion at the new position. Allow a few seconds for the TV to reload.
 
 ### Keyboard shortcuts
 
@@ -408,7 +418,9 @@ device keychain. **Disable RD+** removes the setting and any DMM key.
 Choose **RD+** under **Sources → Quality**. You can combine it with a resolution.
 The badge applies to a whole torrent. A report can be stale or omit your
 episode. Unmarked sources may still work. Checking leaves your account unchanged.
-**Play via Real-Debrid** adds the magnet to your account. Real-Debrid autoplay
+**Play via Real-Debrid** checks the 50 most recent transfers and reuses a
+matching file with its own link. Otherwise Kinora adds the magnet to your
+account and selects the file for playback. Real-Debrid autoplay
 prioritizes reported hits for the next episode.
 
 To install another plugin, open **Plugins → Install plugin…** and choose its

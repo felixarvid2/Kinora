@@ -338,7 +338,8 @@ export const backend = {
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),
-  castStart: (device: { name: string; address: string }, location: string) => call<void>("cast_start", { ...device, location }),
+  castStart: (device: { name: string; address: string }, location: string, quality: "auto" | "original" | "1080p" | "720p") =>
+    call<void>("cast_start", { ...device, location, quality }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),

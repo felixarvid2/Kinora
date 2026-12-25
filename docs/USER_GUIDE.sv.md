@@ -145,10 +145,21 @@ HTTP. Gästnät som isolerar enheter fungerar inte.
 
 Pausa, spola och ändra volymen i Kinora. **Sluta casta** lämnar filmen pausad
 vid tv:ns position. För att byta undertext, sluta casta, välj spår och casta
-igen. Videon måste ha ett format som mottagaren kan spela, som MP4 eller
-WebM. Kinora kodar inte om videon. Bildbaserade undertexter stöds inte.
-Om det tar för lång tid att läsa ut inbäddad text från en torrent, välj en
-separat undertextfil.
+igen. Bildbaserade undertexter stöds inte. Om det tar för lång tid att
+läsa ut inbäddad text från en torrent, välj en separat undertextfil.
+
+Kinora sparar **Cast-kvalitet** på enheten. **Automatisk** skickar kompatibla
+MP4- och WebM-filer direkt. För andra filer kan Kinora packa om H.264,
+koda om ljudet till AAC i stereo eller koda om videon till H.264. Välj
+**Originalkvalitet** för att skicka filen oförändrad. Valen **Konvertera till 1080p** och
+**Konvertera till 720p** kodar alltid om videon upp till vald upplösning. Välj **Alla**
+under Källor om du vill prova exempelvis HEVC.
+
+Kinora använder FFmpeg på telefonen eller datorn. För att koda om video
+behöver Android en fungerande H.264-kodare i MediaCodec. På dator behövs
+libx264. Anslut gärna laddaren om du ska titta länge. När du spolar börjar
+omkodningen om vid den nya positionen. Det kan ta några sekunder för tv:n
+att ladda videon igen.
 
 ### Kortkommandon
 
@@ -422,7 +433,9 @@ från DMM till StremThru. Nycklarna sparas i enhetens nyckelring.
 Välj **RD+** under **Källor → Kvalitet**. Du kan också välja en upplösning.
 Märket gäller hela torrenten. En träff kan vara inaktuell eller sakna just ditt
 avsnitt. En källa utan träff kan fortfarande fungera. Kontrollen lägger inte
-till något på kontot. **Spela via Real-Debrid** lägger till magnetlänken.
+till något på kontot. **Spela via Real-Debrid** söker först bland de 50 senaste
+överföringarna. Finns rätt fil med en egen länk återanvänder Kinora den.
+Annars lägger Kinora till magnetlänken och väljer filen för uppspelning.
 Vid automatisk uppspelning via Real-Debrid prioriteras träffar för nästa avsnitt.
 
 För att installera ett annat tillägg öppnar du **Tillägg → Installera tillägg…** och

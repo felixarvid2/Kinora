@@ -3,6 +3,9 @@
 
 mod protocol;
 mod relay;
+mod transcode;
+use relay::Relay;
+pub use transcode::{Media, Quality};
 
 use std::{
     collections::BTreeMap,
@@ -58,6 +61,7 @@ pub fn discover() -> Result<Vec<Device>> {
     Ok(found.into_values().collect())
 }
 
+#[derive(Clone)]
 pub struct Movie {
     pub source: String,
     pub title: String,
@@ -66,6 +70,7 @@ pub struct Movie {
     pub subtitles: Option<Subtitles>,
 }
 
+#[derive(Clone)]
 pub struct Subtitles {
     /// mpv's external-filename, or the movie itself for embedded text.
     pub source: String,
@@ -117,29 +122,70 @@ impl Subtitles {
 }
 
 impl Movie {
-    fn mime(&self) -> Result<&'static str> {
+    fn mime(&self) -> Option<&'static str> {
         let path = self.source.split(['?', '#']).next().unwrap_or_default();
-        match path
-            .rsplit('.')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "webm" => Ok("video/webm"),
-            "mp4" | "m4v" | "mov" => Ok("video/mp4"),
-            "mkv" | "avi" | "ts" | "ogv" | "mpg" | "mpeg" | "m3u8" | "mpd" => {
-                anyhow::bail!("Choose an MP4 or WebM version for Chromecast")
-            }
-            // Add-on URLs often contain a file index instead of a filename.
-            _ => Ok("video/mp4"),
+        match path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
+            "webm" => Some("video/webm"),
+            "mp4" | "m4v" | "mov" => Some("video/mp4"),
+            "mkv" => Some("video/x-matroska"),
+            "avi" => Some("video/x-msvideo"),
+            "ts" => Some("video/mp2t"),
+            "mpg" | "mpeg" => Some("video/mpeg"),
+            _ => None,
         }
     }
 
     pub async fn cast(&self, address: Ipv4Addr) -> Result<Session> {
+        self.cast_with(
+            address,
+            Media {
+                quality: Quality::Original,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    pub async fn cast_with(&self, address: Ipv4Addr, media: Media) -> Result<Session> {
         ensure!(local(address), "Enter the Chromecast's local IPv4 address");
-        let mime = self.mime()?;
-        let vtt = match &self.subtitles {
+        let mime = self.mime();
+        let plan = media.plan(mime);
+        let mime = if plan.is_some() {
+            transcode::HLS
+        } else {
+            mime.unwrap_or("video/mp4")
+        };
+        let mut movie = self.clone();
+        let mut bridge = None;
+        // Android FFmpeg has HTTP only. Keep HTTPS and any signed query
+        // inside reqwest, even when extracting an embedded subtitle.
+        if (plan.is_some()
+            || self
+                .subtitles
+                .as_ref()
+                .is_some_and(|s| s.source == self.source))
+            && (movie.source.starts_with("https://")
+                || (movie.source.starts_with("http://")
+                    && !movie.source.starts_with("http://127.0.0.1:")))
+        {
+            let ip = Ipv4Addr::LOCALHOST.into();
+            let input = Relay::start(
+                ip,
+                ip,
+                self.source.clone(),
+                "application/octet-stream",
+                None,
+            )
+            .await?;
+            if let Some(sub) = movie.subtitles.as_mut().filter(|s| s.source == self.source) {
+                sub.source = input.movie.clone();
+            }
+            if plan.is_some() {
+                movie.source = input.movie.clone();
+            }
+            bridge = Some(input);
+        }
+        let vtt = match &movie.subtitles {
             Some(s) => Some(
                 timeout(Duration::from_secs(30), s.webvtt())
                     .await
@@ -147,9 +193,16 @@ impl Movie {
             ),
             None => None,
         };
+        let conversion = plan.map(|plan| protocol::Conversion {
+            media,
+            plan,
+            movie: movie.clone(),
+            vtt: vtt.clone(),
+            _bridge: bridge,
+        });
         timeout(
-            Duration::from_secs(45),
-            Session::start(address, self, mime, vtt),
+            Duration::from_secs(50),
+            Session::start(address, &movie, mime, vtt, conversion),
         )
         .await
         .context("Chromecast did not load the movie. Check the network and video format.")?
