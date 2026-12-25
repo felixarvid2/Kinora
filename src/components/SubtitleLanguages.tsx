@@ -4,12 +4,16 @@ import { locale, t } from "@/i18n";
 import { languageChoices, languageKey, languageName, uniqueLanguages } from "@/lib/languages";
 import { IconButton, Select } from "./ui";
 
+function pickerOrder(code: string) {
+  return code === "en" ? 0 : code === "sv" ? 1 : 2;
+}
+
 export function SubtitleLanguages({ values, onChange }: { values: string[]; onChange: (languages: string[]) => void }) {
   const language = locale();
   const options = useMemo(() => {
     const collator = new Intl.Collator(language);
     return languageChoices.map((value) => ({ value, label: languageName(value) }))
-      .sort((a, b) => collator.compare(a.label, b.label));
+      .sort((a, b) => pickerOrder(a.value) - pickerOrder(b.value) || collator.compare(a.label, b.label));
   }, [language]);
   const choices = uniqueLanguages(values);
   const selected = new Set(choices.map(languageKey));

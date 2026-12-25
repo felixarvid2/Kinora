@@ -15,6 +15,7 @@ it("saves ordered choices and preserves legacy language codes across visits", as
   const view = renderApp("/settings/subtitles");
   const select = await screen.findByRole("combobox", { name: "Preferred subtitle languages" });
   expect(screen.queryByRole("option", { name: "English" })).toBeNull();
+  expect(screen.getAllByRole("option")[1]).toHaveTextContent("Swedish");
   await user.selectOptions(select, "sv");
   await user.click(await screen.findByLabelText("Move Swedish up"));
   await waitFor(async () => expect((await backend.getSettings()).subtitles.languages).toEqual(["sv", "eng"]));
@@ -35,6 +36,8 @@ it.each(["en", "sv"] as const)("shows only unique names in %s even without WebVi
     render(<SubtitleLanguages values={[]} onChange={vi.fn()} />);
     const labels = screen.getAllByRole("option").slice(1).map((option) => option.textContent);
     expect(labels).toHaveLength(187);
+    expect(labels.slice(0, 2)).toEqual(ui === "sv" ? ["engelska", "svenska"] : ["English", "Swedish"]);
+    expect(labels.slice(2)).toEqual(labels.slice(2).sort(new Intl.Collator(ui).compare));
     expect(new Set(labels).size).toBe(labels.length);
     expect(labels.every((name) => name && !/^[a-z]{2}$/i.test(name))).toBe(true);
     expect(labels).toEqual(expect.arrayContaining(ui === "sv"
