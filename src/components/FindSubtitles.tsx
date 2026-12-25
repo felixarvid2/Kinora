@@ -12,6 +12,7 @@ import { loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlug
 import { toast } from "@/stores/toasts";
 import type { PluginSubtitle, StreamSubtitleObject, SubtitleQuery } from "@/types/api";
 import { t } from "@/i18n";
+import { languageName, uniqueLanguages, withoutLanguagePrefix } from "@/lib/languages";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -69,7 +70,7 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
             pluginName: plugin.info.name,
             id: sub.id,
             language: sub.lang,
-            name: sub.label ?? `${plugin.info.name} · ${sub.lang || "?"}`,
+            name: withoutLanguagePrefix(sub.label ?? "", sub.lang) || plugin.info.name,
             format: subtitleFormat(sub.url),
             hearingImpaired: /\b(sdh|hi)\b/i.test(sub.label ?? ""),
           };
@@ -81,7 +82,9 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
     let pluginResults: PluginSubtitle[] = [];
     let pluginError: string | null = null;
     try {
-      pluginResults = await backend.searchPluginSubtitles(q);
+      pluginResults = (await backend.searchPluginSubtitles(q)).map((sub) => ({
+        ...sub, name: withoutLanguagePrefix(sub.name, sub.language) || sub.pluginName,
+      }));
     } catch (e) {
       pluginError = (e as Error).message;
     }
@@ -161,7 +164,7 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
         <p className="mb-4 break-all text-xs text-muted">
           {[query.year, query.fileName].filter(Boolean).join(" · ")}
           {episode}
-          {query.languages.length > 0 && ` · ${t("Preferred languages: {list}", { list: query.languages.join(", ") })}`}
+          {query.languages.length > 0 && ` · ${t("Preferred languages: {list}", { list: uniqueLanguages(query.languages).map(languageName).join(", ") })}`}
         </p>
       )}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
@@ -172,8 +175,8 @@ export function FindSubtitlesDialog({ open, onClose }: { open: boolean; onClose:
             const key = `${s.plugin}/${s.id}`;
             return (
               <li key={key} className="flex items-center gap-3 px-4 py-2.5">
-                <span className="w-10 shrink-0 text-xs font-semibold uppercase text-accent">{s.language || "?"}</span>
                 <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-semibold text-accent">{languageName(s.language)}</span>
                   <span className="block truncate text-sm">{matchesRelease(query?.fileName ?? null, s.name) && <span className="text-accent">✓ </span>}{s.name}</span>
                   <span className="block text-xs text-muted">
                     {[s.pluginName, s.format.toUpperCase(), s.hearingImpaired ? t("For the hard of hearing") : null].filter(Boolean).join(" · ")}

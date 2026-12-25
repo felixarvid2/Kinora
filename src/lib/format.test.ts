@@ -66,6 +66,14 @@ describe("trackLabel", () => {
     expect(trackLabel({ ...track, title: "SDH", language: "swe", default: true })).toBe("svenska · #3 · SDH · SUBRIP · Standardspår");
   });
 
+  it("hides redundant ISO aliases but keeps useful subtitle details", () => {
+    const track = { kind: "subtitle", title: "swe", language: "sv", codec: "srt", channels: null, external: false, forced: false };
+    expect(trackLabel(track)).toBe("Swedish · SRT");
+    expect(trackLabel({ ...track, title: "SWE · SDH" })).toBe("Swedish · SDH · SRT");
+    expect(trackLabel({ ...track, language: "und", title: "eng" })).toBe("English · SRT");
+    expect(trackLabel({ ...track, language: "deu", title: "ger" })).toBe("German · SRT");
+  });
+
   it("combines language, title and technical details", () => {
     expect(
       trackLabel({ title: "Commentary", language: "eng", codec: "aac", channels: 2, external: false, forced: false }),

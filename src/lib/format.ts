@@ -1,4 +1,7 @@
-import { locale, msg, t, tn } from "@/i18n";
+import { t, tn } from "@/i18n";
+import { languageFromTitle, languageName, withoutLanguagePrefix } from "./languages";
+
+export { languageName } from "./languages";
 
 /** `3725.4` → `1:02:05`; `65` → `1:05`. Negative and invalid input give `0:00`. */
 export function formatTime(seconds: number | null | undefined): string {
@@ -46,7 +49,9 @@ export function trackLabel(track: {
   if (label) parts.push(label);
   else if (subtitle) parts.push(t("Unknown language"));
   if (subtitle && track.id != null) parts.push("#" + track.id);
-  if (title && ![tag, language, titleLanguage, track.codec].some((value) => value?.toLowerCase() === title.toLowerCase())) parts.push(title);
+  const detail = title && language && tag ? withoutLanguagePrefix(title, tag) : title;
+  if (detail && ![tag, label, track.codec].some((value) => value?.toLowerCase() === detail.toLowerCase())
+    && !(titleLanguage && languageName(detail) === titleLanguage)) parts.push(detail);
   const tech = [track.codec?.toUpperCase(), channelLabel(track.channels)].filter(Boolean).join(" ");
   if (tech) parts.push(tech);
   if (subtitle && track.default) parts.push(t("Default track"));
@@ -58,52 +63,6 @@ export function trackLabel(track: {
 function channelLabel(channels: number | null): string | null {
   if (!channels) return null;
   return ({ 1: t("Mono"), 2: t("Stereo"), 6: "5.1", 8: "7.1" } as Record<number, string>)[channels] ?? `${channels}ch`;
-}
-
-/** Language name → the ISO 639-1 and 639-2 codes that stand for it. */
-const LANGUAGE_CODES: [string, string[]][] = [
-  [msg("English"), ["en", "eng"]],
-  [msg("Swedish"), ["sv", "swe"]],
-  [msg("German"), ["de", "ger", "deu"]],
-  [msg("French"), ["fr", "fre", "fra"]],
-  [msg("Spanish"), ["es", "spa"]],
-  [msg("Italian"), ["it", "ita"]],
-  [msg("Japanese"), ["ja", "jpn"]],
-  [msg("Korean"), ["ko", "kor"]],
-  [msg("Chinese"), ["zh", "chi", "zho"]],
-  [msg("Norwegian"), ["no", "nor", "nb"]],
-  [msg("Danish"), ["da", "dan"]],
-  [msg("Finnish"), ["fi", "fin"]],
-  [msg("Dutch"), ["nl", "dut", "nld"]],
-  [msg("Portuguese"), ["pt", "por"]],
-  [msg("Russian"), ["ru", "rus"]],
-  [msg("Polish"), ["pl", "pol"]],
-  [msg("Arabic"), ["ar", "ara"]],
-  [msg("Hindi"), ["hi", "hin"]],
-  [msg("Turkish"), ["tr", "tur"]],
-];
-
-const LANGUAGES: Record<string, string> = Object.fromEntries(
-  LANGUAGE_CODES.flatMap(([name, codes]) => codes.map((code) => [code, name])),
-);
-
-function languageFromTitle(title: string): string | null {
-  const token = /^[a-z]+/i.exec(title)?.[0].toLowerCase();
-  if (!token) return null;
-  const match = LANGUAGE_CODES.find(([name, codes]) =>
-    name.toLowerCase() === token || t(name).toLowerCase() === token || codes.includes(token));
-  return match ? t(match[0]) : null;
-}
-
-export function languageName(code: string): string {
-  const name = LANGUAGES[code.toLowerCase()];
-  if (name) return t(name);
-  try {
-    const names = new Intl.DisplayNames(locale(), { type: "language", fallback: "none" });
-    return names.of(code.replaceAll("_", "-")) || code.toUpperCase();
-  } catch {
-    return code.toUpperCase();
-  }
 }
 
 /** `1700000000` → a short relative description such as `3 days ago`. */
