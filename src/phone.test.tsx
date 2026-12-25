@@ -77,12 +77,36 @@ describe("a film", () => {
     expect(await screen.findByRole("button", { name: "Pause" })).toBeVisible();
     expect(document.documentElement).toHaveClass("watching");
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
-    expect(watching).toHaveBeenLastCalledWith(true, 1920, 1080);
+    expect(watching).toHaveBeenLastCalledWith(true, 1920, 1080, true);
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(at()).toBe("/movies"));
     expect(document.documentElement).not.toHaveClass("watching");
-    await waitFor(() => expect(watching).toHaveBeenLastCalledWith(false, 0, 0), { timeout: 2000 });
+    await waitFor(() => expect(watching).toHaveBeenLastCalledWith(false, 0, 0, false), { timeout: 2000 });
+  });
+
+  it("keeps a stream awake before video dimensions arrive, releases on pause and hands off to Cast", async () => {
+    const watching = vi.spyOn(backend, "watching").mockResolvedValue();
+    await start("/streams");
+    const location = "kinora-stream://v1/demo/series/show/1/1";
+    await act(async () => {
+      await backend.playStream(location, "https://example.test/episode.mp4", "Episode 1");
+      // Freeze the mock timer and drive subsequent mpv snapshots explicitly.
+      await backend.player({ type: "pause" });
+    });
+    await waitFor(() => expect(at()).toBe("/player"));
+    const stream = { ...(await backend.playerState())!, width: null, height: null, buffering: true, paused: false };
+    act(() => usePlayer.setState({ snapshot: stream }));
+    expect(watching).toHaveBeenLastCalledWith(true, 0, 0, true);
+    const playing = { ...stream, width: 1280, height: 720, buffering: false };
+    act(() => usePlayer.setState({ snapshot: playing }));
+    expect(watching).toHaveBeenLastCalledWith(true, 1280, 720, true);
+    act(() => usePlayer.setState({ snapshot: { ...playing, paused: true } }));
+    expect(watching).toHaveBeenLastCalledWith(true, 1280, 720, false);
+    act(() => usePlayer.setState({ snapshot: { ...playing, buffering: true } }));
+    expect(watching).toHaveBeenLastCalledWith(true, 1280, 720, true);
+    act(() => usePlayer.setState({ snapshot: { ...playing, castDevice: "TV" } }));
+    await waitFor(() => expect(watching).toHaveBeenLastCalledWith(false, 0, 0, false), { timeout: 2000 });
   });
 
   it("shows and hides the controls with a tap, and skips with a double tap", async () => {

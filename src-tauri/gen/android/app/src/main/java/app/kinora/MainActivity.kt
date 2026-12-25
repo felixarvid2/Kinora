@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
@@ -22,6 +23,24 @@ import org.json.JSONObject
  */
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
+  private var videoView: SurfaceView? = null
+  private var started = false
+  private var videoPlaying = false
+
+  fun keepVideoAwake(playing: Boolean) {
+    videoPlaying = playing
+    updateScreenOn()
+  }
+
+  // mpv draws into the SurfaceView underneath the WebView. Keep the
+  // request on that view as well as the window, including during rotation
+  // or while the video surface is being attached.
+  private fun updateScreenOn() {
+    val awake = started && videoPlaying
+    videoView?.keepScreenOn = awake
+    if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  }
 
   /** Where the page was, when Android has made this activity anew. */
   private var place: String? = null
@@ -103,6 +122,8 @@ class MainActivity : TauriActivity() {
   private fun putVideoUnder(webView: WebView) {
     val parent = webView.parent as? ViewGroup ?: return
     val video = SurfaceView(this)
+    videoView = video
+    updateScreenOn()
     video.holder.addCallback(
       object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) = Unit
@@ -154,15 +175,22 @@ class MainActivity : TauriActivity() {
   /** A television gives nothing the focus by itself: the first press would only do that. */
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
-    if (hasFocus && Bridge.isTv(this)) page?.requestFocus()
+    if (hasFocus) {
+      if (videoPlaying) updateScreenOn()
+      if (Bridge.isTv(this)) page?.requestFocus()
+    }
   }
 
   override fun onStart() {
     super.onStart()
+    started = true
+    updateScreenOn()
     Bridge.event("visible", "true")
   }
 
   override fun onStop() {
+    started = false
+    updateScreenOn()
     super.onStop()
     // Not when the same screen gets a new activity at once.
     if (!isChangingConfigurations) Bridge.event("visible", "false")
@@ -170,6 +198,7 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     page = null
+    videoView = null
     Bridge.gone(this)
     super.onDestroy()
   }

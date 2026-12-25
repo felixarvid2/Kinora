@@ -352,7 +352,8 @@ export const backend = {
   /** A folder on the phone; the storage volumes (or the only one) without a path. */
   browseDevice: (path?: string) => call<DeviceFolder>("browse_device", { path }),
   /** A film of this size fills the phone's screen, or no longer does. */
-  watching: (on: boolean, width: number, height: number) => call<void>("watching", { on, width, height }),
+  watching: (on: boolean, width: number, height: number, keepAwake: boolean) =>
+    call<void>("watching", { on, width, height, keepAwake }),
   setVideoArea: (area: { x: number; y: number; width: number; height: number } | null) =>
     call<void>("set_video_area", { area }),
   videoAreaAvailable: () => call<boolean>("video_area_available"),

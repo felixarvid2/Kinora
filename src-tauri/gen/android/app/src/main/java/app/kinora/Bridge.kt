@@ -20,7 +20,6 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.Surface
-import android.view.WindowManager
 import androidx.annotation.Keep
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -121,7 +120,9 @@ object Bridge {
         "content_open" -> contentOpen(Uri.parse(args.getString("uri")))
         "save_picture" -> savePicture(File(args.getString("path")))
         "open_url" -> onMain { openUrl(args.getString("url")) }
-        "watching" -> onMain { watching(args.getBoolean("on"), args.optInt("width"), args.optInt("height")) }
+        "watching" -> onMain {
+          watching(args.getBoolean("on"), args.optInt("width"), args.optInt("height"), args.getBoolean("keepAwake"))
+        }
         "session" -> onMain { PlaybackService.update(context, Playing.from(args)) }
         "restart" -> onMain { restart() }
         else -> throw IllegalArgumentException("unknown call $name")
@@ -242,14 +243,15 @@ object Bridge {
     }
   }
 
-  /** Full screen while a film shows: no bars, the screen stays on, turned as the film is. */
-  private fun watching(on: Boolean, width: Int, height: Int) {
+  /** A paused film stays full screen but allows the display to sleep. */
+  private fun watching(on: Boolean, width: Int, height: Int, keepAwake: Boolean) {
     val activity = activity.get() ?: return
+    activity.keepVideoAwake(on && keepAwake)
     val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
     if (on) {
       bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
       bars.hide(WindowInsetsCompat.Type.systemBars())
-      activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      if (width <= 0 || height <= 0) return
       activity.requestedOrientation = when {
         width > height -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         height > width -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -257,7 +259,6 @@ object Bridge {
       }
     } else {
       bars.show(WindowInsetsCompat.Type.systemBars())
-      activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
   }

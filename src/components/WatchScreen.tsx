@@ -26,9 +26,9 @@ let leaving: ReturnType<typeof setTimeout> | undefined;
 
 /** Full screen, turned as the film is. Leaving waits a moment, so that the
  *  screen does not turn between two episodes. */
-function watch(on: boolean, width = 0, height = 0) {
+function watch(on: boolean, width = 0, height = 0, keepAwake = false) {
   clearTimeout(leaving);
-  const tell = () => void backend.watching(on, width, height).catch(() => {});
+  const tell = () => void backend.watching(on, width, height, keepAwake).catch(() => {});
   if (on) tell();
   else leaving = setTimeout(tell, 800);
 }
@@ -58,10 +58,12 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
       watch(false);
     };
   }, []);
-  const { width, height } = s;
+  const { width, height, paused, location } = s;
   useEffect(() => {
-    if (width && height) watch(true, width, height);
-  }, [width, height]);
+    // mpv can select a video track before its dimensions arrive. Buffering
+    // is separate from an explicit pause and must keep the display awake.
+    watch(true, width ?? 0, height ?? 0, !paused);
+  }, [width, height, paused, location]);
 
   // Away again after a while, but not under a finger that is choosing.
   const hideLater = useCallback(() => {
