@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { Search as SearchIcon } from "lucide-react";
 import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
+import { StreamSearchResults } from "@/components/StreamSearchResults";
+import { useStreamSearch } from "@/hooks/useStreamSearch";
+import { streamLocation } from "@/services/streamResume";
 import { StreamTitles } from "@/components/StreamTitles";
 import { SavedStreams } from "@/components/SavedStreams";
 import { useLoad } from "@/hooks/useLoad";
@@ -42,6 +45,8 @@ function countsByKind(counts: { kind: ItemKind; total: number }[]): Partial<Reco
 export function SearchPage() {
   const [params] = useSearchParams();
   const q = (params.get("q") ?? "").trim();
+  const navigate = useNavigate();
+  const streams = useStreamSearch(q);
   const [results, setResults] = useState<Results | null>(null);
   const [failed, setFailed] = useState<{ q: string; error: Error } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -93,6 +98,9 @@ export function SearchPage() {
   const titles = useLoad(() => backend.streamTitles(), []);
   const linked = q ? (titles.data ?? []).filter((s) => s.title.toLocaleLowerCase().includes(q.toLocaleLowerCase())) : [];
   const matches = q ? (saved.data ?? []).filter((s) => s.title.toLocaleLowerCase().includes(q.toLocaleLowerCase())) : [];
+  const existing = new Set([...linked, ...matches].map((item) => item.location));
+  const unseen = (items: typeof streams.movie) => items.filter((m) => !existing.has(streamLocation(streams.provider, m, null)));
+  const remote = { ...streams, movie: unseen(streams.movie), series: unseen(streams.series) };
   const current = results?.q === q ? results : null;
   const items = current?.items ?? [];
   const counts = current?.counts ?? {};
@@ -131,9 +139,14 @@ export function SearchPage() {
       {q && titles.error && <ErrorState error={titles.error} onRetry={titles.reload} />}
       <StreamTitles items={linked} />
       <SavedStreams items={matches} reload={saved.reload} />
-      {q && current && titles.data && !linked.length && saved.data && !matches.length && items.length === 0 && (
+      <StreamSearchResults key={q} results={remote} onOpen={(item) => {
+        const streamTitle = { title: item.name, location: streamLocation(streams.provider, item, null),
+          year: Number(item.releaseInfo?.match(/\d{4}/)?.[0]) || null, poster: item.poster ?? null };
+        navigate("/streams", { state: { streamTitle } });
+      }} />
+      {q && !streams.pending && !streams.failed && !remote.movie.length && !remote.series.length && current && titles.data && !linked.length && saved.data && !matches.length && items.length === 0 && (
         <EmptyState icon={SearchIcon} title={t("Nothing found")}>
-          {t("No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one.", { q })}
+          {t("No results for “{q}”. Try a shorter title or check the spelling.", { q })}
         </EmptyState>
       )}
       {groups.map((g) => (

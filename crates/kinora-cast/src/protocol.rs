@@ -196,12 +196,11 @@ pub(crate) struct Conversion {
 
 impl Conversion {
     async fn prepare(&self, offset: f64) -> Result<Job> {
-        timeout(Duration::from_secs(30), async {
+        timeout(Duration::from_secs(24), async {
             let mut plan = self.plan;
             let mut planar = false;
             loop {
-                let mut job =
-                    Job::start(&self.movie.source, &self.media, plan, offset, planar).await?;
+                let mut job = Job::start(&self.movie, &self.media, plan, offset, planar).await?;
                 match job.ready().await {
                     Ok(()) => return Ok(job),
                     // If stream copy fails before the first segment, retry
@@ -245,6 +244,7 @@ pub struct Session {
     transport: String,
     relay: Relay,
     id: u64,
+    text_track: Option<u64>,
     pub status: Status,
 }
 
@@ -255,17 +255,32 @@ impl Session {
         mime: &'static str,
         vtt: Option<Vec<u8>>,
         conversion: Option<Conversion>,
+        progress: impl Fn(&'static str),
     ) -> Result<Self> {
         let offset = if conversion.is_some() {
             movie.position.max(0.)
         } else {
             0.
         };
-        let job = match &conversion {
-            Some(c) => Some(c.prepare(offset).await?),
-            None => None,
+        progress("connect");
+        // Test the LAN connection while the first segments are produced.
+        let prepare = async {
+            match &conversion {
+                Some(c) => {
+                    progress("video");
+                    c.prepare(offset).await.map(Some)
+                }
+                None => Ok(None),
+            }
         };
-        let socket = timeout(Duration::from_secs(6), TcpStream::connect((address, 8009))).await??;
+        let connect = async {
+            timeout(Duration::from_secs(6), TcpStream::connect((address, 8009)))
+                .await
+                .context("Chromecast connection timed out. Check Wi-Fi and VPN settings.")?
+                .context("Cannot connect to Chromecast. Check Wi-Fi and VPN settings.")
+        };
+        let (socket, job) = tokio::try_join!(connect, prepare)?;
+        progress("receiver");
         let local = socket.local_addr()?.ip();
         // Receivers use self-signed certificates. Keep this connector private
         // to the chosen LAN device, never use it for the HTTP media source.
@@ -273,9 +288,12 @@ impl Session {
             .danger_accept_invalid_certs(true)
             .danger_accept_invalid_hostnames(true)
             .build()?;
-        let socket = TlsConnector::from(tls)
-            .connect(&address.to_string(), socket)
-            .await?;
+        let socket = timeout(
+            Duration::from_secs(5),
+            TlsConnector::from(tls).connect(&address.to_string(), socket),
+        )
+        .await
+        .context("Chromecast handshake timed out")??;
         let mut channel = Channel {
             socket,
             buffer: vec![],
@@ -286,7 +304,10 @@ impl Session {
         } else {
             Relay::start(local, address.into(), movie.source.clone(), mime, vtt).await?
         };
-        let transport = channel.launch().await?;
+        let transport = timeout(Duration::from_secs(10), channel.launch())
+            .await
+            .context("Chromecast did not open the media receiver")??;
+        progress("load");
         channel
             .send(&transport, MEDIA, load(movie, &relay, mime))
             .await?;
@@ -297,6 +318,7 @@ impl Session {
             transport,
             relay,
             id: 0,
+            text_track: None,
             status: Status {
                 position: movie.position,
                 paused: movie.paused,
@@ -304,7 +326,8 @@ impl Session {
                 ..Default::default()
             },
         };
-        session.wait_for_load().await?;
+        timeout(Duration::from_secs(18), session.wait_for_load()).await
+            .context("Chromecast could not load the video. Allow local network traffic and check VPN settings.")??;
         Ok(session)
     }
 
@@ -335,13 +358,16 @@ impl Session {
             self.id = state["mediaSessionId"]
                 .as_u64()
                 .context("Missing Cast session")?;
+            self.text_track = self.relay.captions.as_ref().map(|_| 1);
             self.update(state);
-            if self.relay.captions.is_some()
+            if let Some(id) = self.text_track
                 && !self.status.buffering
-                && state["activeTrackIds"] != json!([1])
+                && !state["activeTrackIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|t| t == id))
             {
-                // Some firmware ignores activeTrackIds on the initial LOAD.
-                self.media(json!({"type":"EDIT_TRACKS_INFO","activeTrackIds":[1]}))
+                // Some firmware ignores the default on initial LOAD.
+                self.media(json!({"type":"EDIT_TRACKS_INFO","activeTrackIds":[id]}))
                     .await?;
             }
             return Ok(());
@@ -384,6 +410,20 @@ impl Session {
     }
 
     fn update(&mut self, state: &Value) {
+        // The receiver assigns IDs for in-manifest HLS tracks. Never
+        // assume track 1 is text (it may be the audio rendition).
+        if self
+            .relay
+            .job
+            .as_ref()
+            .is_some_and(|j| j.embedded.is_some())
+            && let Some(id) = state["media"]["tracks"]
+                .as_array()
+                .and_then(|tracks| tracks.iter().find(|t| t["type"] == "TEXT"))
+                .and_then(|t| t["trackId"].as_u64())
+        {
+            self.text_track = Some(id);
+        }
         let s = &mut self.status;
         s.position = state["currentTime"]
             .as_f64()
@@ -412,6 +452,7 @@ impl Session {
     ) -> Result<()> {
         let mut tick = interval(Duration::from_secs(1));
         let mut last_status = Instant::now();
+        let mut buffering_since = None;
         let mut count = 0u32;
         // A successful LOAD alone does not mean the TV requested the VTT.
         // Give older firmware one retry after playback actually starts.
@@ -428,6 +469,7 @@ impl Session {
                             timeout(Duration::from_secs(48),self.seek_hls(t)).await.context("Chromecast seek timed out")??;
                             last_status=Instant::now();
                             waiting=0;
+                            buffering_since=None;
                             report(self.status);
                             continue;
                         }
@@ -449,11 +491,17 @@ impl Session {
                         }
                     }
                     ensure!(last_status.elapsed() < Duration::from_secs(20), "Chromecast stopped responding");
-                    if self.relay.captions.is_some() && !self.relay.captions_requested()
+                    if self.status.buffering {
+                        if buffering_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(35) {
+                            let _ = self.media(json!({"type":"STOP"})).await;
+                            bail!("Chromecast is stuck buffering. Try 720p or another source.");
+                        }
+                    } else { buffering_since = None; }
+                    if let Some(id) = self.text_track && !self.relay.captions_requested()
                         && !self.status.paused && !self.status.buffering {
                         waiting += 1;
                         if waiting == 4 {
-                            self.media(json!({"type":"EDIT_TRACKS_INFO","activeTrackIds":[1]})).await?;
+                            self.media(json!({"type":"EDIT_TRACKS_INFO","activeTrackIds":[id]})).await?;
                         }
                         if waiting >= 15 {
                             let _ = self.media(json!({"type":"STOP"})).await;
@@ -490,6 +538,121 @@ mod tests {
     use crate::Subtitles;
     use reqwest::{Client, Method, StatusCode};
     use std::{fs, net::Ipv4Addr};
+
+    #[tokio::test]
+    async fn embedded_stream_uses_one_pass_hls_at_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let ip = Ipv4Addr::LOCALHOST.into();
+        let client = Client::builder().no_proxy().build().unwrap();
+        for (file, text) in [("en.srt", "Hello"), ("sv.srt", "Hej")] {
+            let cues = format!(
+                "1\n00:00:05,100 --> 00:00:06,300\n{text}\n\n2\n00:00:45,100 --> 00:00:46,300\nLater\n"
+            );
+            fs::write(dir.path().join(file), cues).unwrap();
+        }
+        let video = dir.path().join("remote.mkv");
+        let status = tokio::process::Command::new(kinora_media::tool_path("ffmpeg"))
+            .current_dir(dir.path())
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=128x72:rate=25:duration=50",
+                "-i",
+                "en.srt",
+                "-i",
+                "sv.srt",
+                "-map",
+                "0:v",
+                "-map",
+                "1:s",
+                "-map",
+                "2:s",
+                "-c:v",
+                "libx264",
+                "-g",
+                "25",
+                "-c:s",
+                "srt",
+            ])
+            .arg(&video)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        let source = Relay::start(
+            ip,
+            ip,
+            video.display().to_string(),
+            "video/x-matroska",
+            None,
+        )
+        .await
+        .unwrap();
+        let media = Media {
+            video: "h264".into(),
+            cache: dir.path().to_owned(),
+            ..Default::default()
+        };
+        let c = Conversion {
+            plan: media.plan(None).unwrap(),
+            media,
+            movie: Movie {
+                source: source.movie.clone(),
+                title: "Stream".into(),
+                position: 4.,
+                paused: false,
+                subtitles: Some(Subtitles {
+                    source: source.movie.clone(),
+                    index: Some(2),
+                    language: "sv".into(),
+                    delay: 0.25,
+                }),
+            },
+            vtt: None,
+            _bridge: Some(source),
+        };
+        let job = timeout(Duration::from_secs(12), c.prepare(4.))
+            .await
+            .unwrap()
+            .unwrap();
+        let relay = c.relay(ip, ip, job, 4.).await.unwrap();
+        let url = reqwest::Url::parse(&relay.movie).unwrap();
+        let get = |path: &str| {
+            let req = client.get(url.join(path).unwrap());
+            async move {
+                req.send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .text()
+                    .await
+                    .unwrap()
+            }
+        };
+        let master = get("master.m3u8").await;
+        assert!(
+            master.contains("LANGUAGE=\"sv\"")
+                && master.contains("DEFAULT=YES")
+                && master.contains("index_vtt.m3u8")
+        );
+        assert!(!master.contains(&c.movie.source));
+        assert!(get("index.m3u8").await.contains("part000000.ts"));
+        assert!(get("index_vtt.m3u8").await.contains("part000000.vtt"));
+        let cue = get("part000000.vtt").await;
+        assert!(
+            cue.contains("MPEGTS:22500") && cue.contains("Hej") && !cue.contains("Hello"),
+            "{cue}"
+        );
+        assert!(
+            !load(&c.movie, &relay, HLS)
+                .to_string()
+                .contains("trackContentId")
+        );
+    }
 
     #[tokio::test]
     async fn converted_loopback_stream_can_start_mid_movie_with_webvtt() {

@@ -1,4 +1,8 @@
 export default {
+  "Kinora tries each language in order.": "Kinora väljer språk i den ordning de står i listan.",
+  "Add language…": "Lägg till språk…",
+  "Remove {language}": "Ta bort {language}",
+  "Move {language} up": "Flytta upp {language}",
   "Preload the next episode": "Förladda nästa avsnitt",
   "Look for the next episode in the last 90 seconds. Torrent playback can use extra data to buffer the next file.": "Leta efter nästa avsnitt under de sista 90 sekunderna. Vid torrentuppspelning kan det gå åt extra surf för att buffra nästa fil.",
   "Autoplay the next streamed episode": "Spela automatiskt nästa streamade avsnitt",

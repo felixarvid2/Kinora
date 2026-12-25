@@ -3,6 +3,7 @@ import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
+import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { backend, pickBackupDestination, pickBackupFile, pickFolder, pickHistoryDestination } from "@/services/backend";
@@ -258,8 +259,8 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
   return (
     <>
       <Group title={t("Selection")}>
-        <Field label={t("Preferred languages")} description={t("ISO codes in order of preference, e.g. sv, en.")}>
-          <LazyInput label={t("Preferred subtitle languages")} className="w-56" value={sub.languages.join(", ")} onCommit={(v) => update((d) => void (d.subtitles.languages = toList(v)))} />
+        <Field label={t("Preferred languages")} description={t("Kinora tries each language in order.")}>
+          <SubtitleLanguages values={sub.languages} onChange={(languages) => update((d) => void (d.subtitles.languages = languages))} />
         </Field>
         <Toggle label={t("Select subtitles automatically")} description={t("Pick a track in a preferred language when a file starts. External .srt/.ass files next to a video are always found.")} checked={sub.auto_select} onChange={(v) => update((d) => void (d.subtitles.auto_select = v))} />
       </Group>
@@ -268,7 +269,10 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
           <LazyInput label={t("Subtitle scale")} type="number" step={0.1} min={0.3} max={3} className="w-24" value={String(sub.font_scale)} onCommit={(v) => update((d) => void (d.subtitles.font_scale = Number(v)))} />
         </Field>
         <Field label={t("Font")}>
-          <LazyInput label={t("Subtitle font")} className="w-56" value={sub.font} onCommit={(v) => update((d) => void (d.subtitles.font = v || "sans-serif"))} />
+          <Select label={t("Subtitle font")} value={sub.font}
+            options={[...new Set(["sans-serif", "serif", "monospace", "Roboto", "Noto Sans", "Arial", "Verdana", sub.font])]
+              .map((value) => ({ value, label: value }))}
+            onChange={(v) => update((d) => void (d.subtitles.font = v))} />
         </Field>
         <Field label={t("Colours")} description={t("Text and outline.")}>
           <div className="flex gap-2">

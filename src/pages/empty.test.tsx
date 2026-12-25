@@ -49,7 +49,7 @@ const CASES: Case[] = [
     text: "Add the files to the library's folder and scan the library.",
   },
   { path: "/search", title: "Search your libraries", text: "Type in the search box at the top of the sidebar." },
-  { path: "/search?q=zzzz", title: "Nothing found", text: "No titles or descriptions match “{q}”. Search looks at every library, but not at files that are not in one." },
+  { path: "/search?q=zzzz", title: "Nothing found", text: "No results for “{q}”. Try a shorter title or check the spelling." },
   {
     path: "/person/101",
     given: async () => {

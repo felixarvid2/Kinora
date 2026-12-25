@@ -212,12 +212,115 @@ describe("streams page", () => {
     expect(screen.getByRole("button", { name: "Open A Sample Film" })).toBeInTheDocument();
   });
 
+  it("searches films and series from the top bar and opens the series detail", async () => {
+    resetStores();
+    mockAddon();
+    const user = userEvent.setup();
+    renderApp("/");
+    await user.type(await screen.findByRole("searchbox", { name: "Search all libraries" }), "chaplin");
+    await screen.findByRole("button", { name: "Open Search Hit" });
+    expect(screen.getByText("Streams · Movies")).toBeVisible();
+    expect(screen.getByText("Streams · TV shows")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    expect(await screen.findByText("Home Town")).toBeVisible();
+  });
+
+  it("shows Cinemeta before the Archive finishes and ignores an obsolete response", async () => {
+    resetStores();
+    const manifest = { ...MANIFEST, catalogs: [...MANIFEST.catalogs, { type: "movie", id: "cinema-movies", name: "Cinema" }] };
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: (host) => ({
+        manifest: () => (${JSON.stringify(manifest)}),
+        catalog: async (type, id, query) => {
+          if (type !== "movie") return { metas: [] };
+          await host.fetch("https://v3-cinemeta.strem.io/catalog/movie/top/search=" + query);
+          const metas = [{ id: "tt1234567", type, name: "Fast " + query }];
+          if (id === "movies-popular") {
+            await host.fetch("https://archive.org/" + query);
+            metas.push({ id: "ia:a", type, name: "Archive " + query });
+          }
+          return { metas };
+        }
+      }) };`);
+    const response = { status: 200, url: "", contentType: null, body: "" };
+    let finish!: () => void;
+    const fetch = vi.spyOn(backend, "streamPluginFetch").mockImplementation(async (_, { url }) => {
+      if (url === "https://archive.org/early") await new Promise<void>((resolve) => { finish = resolve; });
+      return response;
+    });
+    const user = userEvent.setup();
+    renderApp("/search?q=early");
+    expect(await screen.findByRole("button", { name: "Open Fast early" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open Archive early" })).toBeNull();
+    expect(fetch.mock.calls.filter(([, r]) => r.url.includes("cinemeta"))).toHaveLength(1);
+    const input = screen.getByRole("searchbox", { name: "Search all libraries" });
+    await user.clear(input);
+    await user.type(input, "later");
+    expect(await screen.findByRole("button", { name: "Open Archive later" })).toBeVisible();
+    await act(async () => finish());
+    expect(screen.queryByRole("button", { name: "Open Archive early" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open Fast later" })).toBeVisible();
+  });
+
+  it("searches both catalogues above the tabs and returns to the same result from a series", async () => {
+    const fetch = mockAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("A Sample Film");
+    const both = screen.getByRole("searchbox", { name: "Search movies and TV shows" });
+    const tabs = screen.getByRole("tablist", { name: "Browse" });
+    expect(both.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.type(both, "chaplin");
+    await screen.findByRole("button", { name: "Open Search Hit" });
+    const series = await screen.findByRole("button", { name: "Open A Sample Series" });
+    expect(screen.getByText("Streams · Movies")).toBeVisible();
+    expect(screen.getByText("Streams · TV shows")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open A Sample Film" })).toBeNull();
+    const main = screen.getByRole("main");
+    main.scrollTop = 320;
+    await user.click(series);
+    expect(await screen.findByText("Home Town")).toBeVisible();
+    act(() => { expect(goBack()).toBe(true); });
+    expect(series).toHaveFocus();
+    expect(main.scrollTop).toBe(320);
+    expect(both).toHaveValue("chaplin");
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("search=chaplin"))).toHaveLength(2);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("manifest.json"))).toHaveLength(1);
+    act(() => { expect(goBack()).toBe(true); });
+    expect(both).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Open A Sample Film" })).toBeVisible();
+  });
+
+  it("keeps the tab search separate and restores it when the combined search is cleared", async () => {
+    const fetch = mockAddon();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("A Sample Film");
+    await user.type(screen.getByRole("searchbox", { name: "Search films" }), "chaplin");
+    await screen.findByRole("button", { name: "Open Search Hit" });
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("/catalog/series/"))).toBe(false);
+    const both = screen.getByRole("searchbox", { name: "Search movies and TV shows" });
+    await user.type(both, "sample");
+    expect(await screen.findByRole("button", { name: "Open A Sample Series" })).toBeVisible();
+    expect(screen.getByText("Some Streams results are unavailable.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByRole("searchbox", { name: "Search films" })).toHaveValue("chaplin");
+    expect(screen.getByRole("button", { name: "Open Search Hit" })).toBeVisible();
+    await user.type(both, "chaplin");
+    await user.click(screen.getByRole("tab", { name: "TV Shows" }));
+    expect(both).toHaveValue("");
+    fetch.mockClear();
+    await user.type(screen.getByRole("searchbox", { name: "Search series" }), "sample");
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("series-popular/search=sample"))).toBe(true));
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("/catalog/movie/"))).toBe(false);
+  });
+
   it("searches the catalog after a pause in typing", async () => {
     const fetchMock = mockAddon();
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("A Sample Film");
-    await user.type(screen.getByRole("searchbox", { name: "Search open films and series" }), "chaplin");
+    await user.type(screen.getByRole("searchbox", { name: "Search films" }), "chaplin");
     expect(await screen.findByRole("button", { name: "Open Search Hit" })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/movie/movies-popular/search=chaplin.json"))).toBe(true);
   });
@@ -242,7 +345,7 @@ describe("streams page", () => {
     expect(showsTab).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Movies" })).toHaveAttribute("aria-selected", "false");
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/series/series-popular.json"))).toBe(true);
-    expect(screen.getByRole("searchbox", { name: "Search open films and series" })).toHaveAttribute("placeholder", "Search series");
+    expect(screen.getByRole("searchbox", { name: "Search series" })).toHaveAttribute("placeholder", "Search series");
   });
 
   it("shows episodes for a series, filters sources by quality and plays the chosen episode", async () => {
