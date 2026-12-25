@@ -253,6 +253,7 @@ export const backend = {
     inTauri() ? loadPluginScript(id, version) : mockPluginFactory(await mockCall<string>("stream_plugin_script", { id })),
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
     call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
+  inspectStreamTorrent: (request: StreamTorrentRequest) => call<string>("inspect_stream_torrent", { request }),
   streamPluginTorrent: (request: StreamTorrentRequest) => call<StreamTorrentStream>("stream_plugin_torrent", { request }),
   loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string }) =>
     call<string>("load_stream_subtitle", request),
@@ -278,6 +279,7 @@ export const backend = {
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
+  resumeThumbnail: (location: string) => call<string | null>("resume_thumbnail", { location }),
   continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
   playableExtensions: () => call<string[]>("playable_extensions"),
   storageAccess: () => call<boolean>("storage_access"),

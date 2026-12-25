@@ -39,14 +39,29 @@ afterEach(() => {
 });
 
 describe("navigation", () => {
+  it("opens Streams directly and keeps More selected for Music", async () => {
+    await start();
+    const nav = within(screen.getByRole("navigation", { name: "Main" }));
+    const streams = nav.getByRole("link", { name: "Streams" });
+    const more = nav.getByRole("link", { name: "More" });
+    fireEvent.click(streams);
+    expect(at()).toBe("/streams");
+    expect(streams).toHaveAttribute("aria-current", "page");
+    fireEvent.click(more);
+    fireEvent.click(within(screen.getByRole("main")).getByRole("link", { name: "Music" }));
+    expect(at()).toBe("/music");
+    expect(more).toHaveAttribute("aria-current", "page");
+    expect(streams).not.toHaveAttribute("aria-current");
+  });
+
   it("has every page of the app within two taps", async () => {
     await start();
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Movies", "TV Shows", "Music", "More"]);
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Movies", "TV Shows", "Streams", "More"]);
     expect(screen.getByRole("searchbox", { name: "Search all libraries" })).toBeVisible();
     fireEvent.click(within(nav).getByRole("link", { name: "More" }));
     const main = screen.getByRole("main");
-    expect(within(main).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/collections", "/playlists", "/streams", "/network", "/downloads", "/plugins", "/settings"]);
+    expect(within(main).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/collections", "/playlists", "/music", "/network", "/downloads", "/plugins", "/settings"]);
     fireEvent.click(within(main).getByRole("link", { name: "Settings" }));
     expect(at()).toBe("/settings");
     expect(within(nav).getByRole("link", { name: "More" })).toHaveAttribute("aria-current", "page");

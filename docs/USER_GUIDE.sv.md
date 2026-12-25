@@ -91,7 +91,21 @@ fortsätter därifrån nästa gång. Det du inte har sett klart finns under
 *Fortsätt titta* på startsidan. När du har passerat gränsen för *sedd* (90 %
 om du inte ändrar den, Inställningar → Uppspelning) räknas objektet som sett.
 
+Kort för strömmar kan visa en avsnittsbild, bakgrund eller affisch från
+katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
+kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.
+Du styr det med **Skapa miniatyrbilder** under **Inställningar → Bibliotek**.
+
 ### Casta till Chromecast (experimentellt)
+
+I **Strömmar** väljer du **Källor → Kvalitet → Chromecast** för att visa
+filer som troligen fungerar. Filtret använder filtyp och uppgifter om video
+och ljud. För att passa äldre modeller döljer det bland annat 4K och HEVC.
+Välj **Alla** för att se hela listan.
+
+Om filtypen är okänd kan du välja **Kontrollera torrentformat**. Kinora
+hämtar då fillistor för att hitta rätt fil. Andra fildelare kan se din
+IP-adress under kontrollen. Videon hämtas först när du väljer att spela den.
 
 1. Anslut telefonen eller datorn och Chromecast till samma lokala nätverk.
 2. Starta videon i Kinora. För en film från Internet Archive kan du välja
@@ -139,8 +153,8 @@ Hela listan finns under **Inställningar → Kortkommandon**.
 
 Appen är hela Kinora och ingen fjärrkontroll: den spelar filer på telefonen,
 bygger bibliotek av dem och når nätverksresurser och Kinoraservrar. Sidorna är
-desamma som på datorn. Raden längst ner leder till de vanligaste och **Mer**
-till de övriga.
+desamma som på datorn. Du hittar **Strömmar** i raden längst ner och
+**Musik** under **Mer**.
 
 - **Dina filer:** första gången du väljer en fil eller mapp ber Kinora om
   åtkomst till alla filer. Ett bibliotek behöver det för att hitta undertexter
@@ -357,8 +371,8 @@ igen nästa gång filen spelas. *Åtgärdstillägg* lägger till åtgärder i me
 föreslå en webbsida. Kinora visar adressen först och öppnar den i webbläsaren
 bara om du väljer **Öppna länk**.
 
-**Open Streams** följer med Kinora: öppna **Strömmar** (på en telefon eller tv:
-**Mer → Strömmar**) och välj **Installera**. Det körs inuti appen, utan server,
+**Open Streams** följer med Kinora. Öppna **Strömmar** och välj
+**Installera**. Det körs inuti appen, utan server,
 dator eller terminal. Det skickar förfrågningar till Internet Archive,
 torrentsajter och sidorna du lägger till, och med BitTorrent kan andra som
 delar samma fil se din IP-adress. Finns det flera filmer i en torrent laddas bara

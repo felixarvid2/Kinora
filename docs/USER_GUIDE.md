@@ -87,7 +87,21 @@ continues from there next time; unfinished items are listed under *Continue
 watching* on the home page. Once you pass the *watched* threshold (90 % by
 default, Settings → Playback) the item counts as watched.
 
+Stream cards can show an episode still, backdrop or poster from the catalogue.
+If artwork is missing or online metadata is off, Kinora can take a frame from
+a local video or a cached torrent file. You can turn this off with
+**Generate thumbnails** under **Settings → Libraries**.
+
 ### Cast to Chromecast (experimental)
+
+In **Streams**, select **Sources → Quality → Chromecast** to see likely
+matches based on file type and codec labels. The filter favours older
+receivers and hides formats such as 4K and HEVC. Choose **All** to see
+every source.
+
+For torrents with no file type listed, choose **Check torrent formats**.
+Kinora requests file lists to identify the relevant video. Peers can see
+your IP address during this check. Video downloads start when you press Play.
 
 1. Connect your phone or computer and Chromecast to the same local network.
 2. Start the movie in Kinora. For Internet Archive titles, choose **BitTorrent**
@@ -133,8 +147,8 @@ The full list is under **Settings → Shortcuts**.
 
 The app is Kinora itself, not a remote control: it plays files on the phone,
 builds libraries from them, and reaches network shares and Kinora servers. The
-pages are the same as on a computer. The bar at the bottom leads to the most
-used ones, and **More** to the others.
+pages are the same as on a computer. You’ll find **Streams** in the bottom
+bar and **Music** under **More**.
 
 - **Your files:** the first time you choose a file or a folder, Kinora asks for
   access to all files. A library needs it, to find the subtitles and artwork
@@ -345,8 +359,8 @@ actions to the **Plugin actions** menu on a title's page. An action can show
 you a message or suggest a web page: Kinora shows the address first and
 opens it in your browser only if you choose **Open link**.
 
-**Open Streams** comes with Kinora: open **Streams** (on a phone or TV: **More
-→ Streams**) and choose **Install**. It runs inside the app, without a server,
+**Open Streams** comes with Kinora. Open **Streams** and choose **Install**.
+It runs inside the app, without a server,
 a computer or a terminal. It sends requests to the Internet Archive, torrent
 sites and the pages you add, and with BitTorrent others who share the same file
 can see your IP address. When a torrent holds several films, only the one you

@@ -1,10 +1,13 @@
 import clsx from "clsx";
 import { Menu } from "lucide-react";
 import { Link, useLocation } from "react-router";
-import { MAIN, SearchBox } from "./Sidebar";
+import { MORE_GROUPS, PHONE_MAIN, SearchBox } from "./Sidebar";
 import { msg, t } from "@/i18n";
 
 const MORE = { to: "/more", label: msg("More"), icon: Menu };
+
+const TABS = [...PHONE_MAIN, MORE];
+const UNDER_MORE = ["/remote", ...MORE_GROUPS.flatMap((group) => group.items.map((item) => item.to))];
 
 /** Search, at the top of every page on a phone. */
 export function TopBar() {
@@ -21,13 +24,12 @@ export function TopBar() {
 /** The main pages, at the bottom of a phone's screen; the rest is under More. */
 export function BottomNav() {
   const { pathname } = useLocation();
-  const main = MAIN.find((i) => i.to === pathname);
+  const main = TABS.find((i) => i.to === pathname);
   // Pages opened from another (an item, a person, search) belong to no tab.
-  const under = ["/more", "/collections", "/playlists", "/network", "/remote", "/downloads", "/plugins", "/settings"];
-  const current = main?.to ?? (under.some((p) => pathname.startsWith(p)) ? "/more" : null);
+  const current = main?.to ?? (UNDER_MORE.some((p) => pathname === p || pathname.startsWith(p + "/")) ? MORE.to : null);
   return (
     <nav aria-label={t("Main")} className="grid shrink-0 grid-cols-5 border-t border-line bg-surface">
-      {[...MAIN, MORE].map((i) => (
+      {TABS.map((i) => (
         <Link
           key={i.to}
           to={i.to}

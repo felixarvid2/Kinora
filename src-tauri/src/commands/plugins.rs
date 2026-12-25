@@ -114,6 +114,18 @@ pub async fn load_stream_subtitle(
     Ok(path_string)
 }
 
+/// Return the selected filename without starting the video transfer.
+#[tauri::command]
+pub async fn inspect_stream_torrent(
+    torrents: State<'_, kinora_torrent::TorrentService>,
+    request: kinora_torrent::TorrentRequest,
+) -> CommandResult<String> {
+    torrents
+        .inspect(&request)
+        .await
+        .map_err(|e| crate::CommandError::Invalid(e.to_string()))
+}
+
 /// Open a magnet link or torrent URL in Kinora's built-in BitTorrent client.
 #[tauri::command]
 pub async fn stream_plugin_torrent(

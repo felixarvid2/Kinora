@@ -54,6 +54,16 @@ export default {
   "{n} episodes": "{n} avsnitt",
   "Season {n}": "Säsong {n}",
   Quality: "Kvalitet",
+  "Likely matches based on file type and codec labels. Playback depends on your Chromecast model.":
+    "Urvalet bygger på filtyp och uppgifter om video och ljud. Stödet varierar mellan Chromecast-modeller.",
+  "Some torrents have no file type listed. If you check their file lists, peers can see your IP address.":
+    "Vissa torrenter saknar filtyp. Om du hämtar fillistorna kan andra fildelare se din IP-adress.",
+  "Check torrent formats": "Kontrollera torrentformat",
+  "Checking torrents ({done}/{total})": "Kontrollerar torrenter ({done}/{total})",
+  "Some file lists were unavailable. Try again later.": "Det gick inte att hämta alla fillistor. Försök igen senare.",
+  "No likely Chromecast matches": "Hittade inga lämpliga källor för Chromecast",
+  "Look for an MP4 file with H.264 video and AAC audio, or a WebM file.":
+    "Leta efter en MP4-fil med H.264-video och AAC-ljud eller en WebM-fil.",
   "The add-on found no BitTorrent or HTTPS source for this episode.": "Tillägget hittade ingen BitTorrent- eller HTTPS-källa för avsnittet.",
   "No {quality} source for this title": "Ingen {quality}-källa för den här titeln",
   "Show all qualities": "Visa alla kvaliteter",

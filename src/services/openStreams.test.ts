@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  chromecastSupport,
   deleteCustomSource,
   fetchAddonCatalog,
   fetchAddonManifest,
@@ -77,6 +78,29 @@ describe("stream parsing", () => {
   it("labels a direct archive.org stream as HTTPS", () => {
     const parsed = parseStreams([{ url: "https://archive.org/download/sample/sample.mp4" }]);
     expect(parsed.streams[0]).toMatchObject({ kind: "direct", sourceLabel: "HTTPS", filename: "sample.mp4", quality: "HTTPS", container: "mp4" });
+  });
+});
+
+describe("Chromecast source filtering", () => {
+  const support = (raw: object) => chromecastSupport(parseStreams([raw]).streams[0]!);
+
+  it("uses the actual video, including Archive torrents, direct URL paths and extensionless add-on links", () => {
+    expect(support({ url: "https://archive.org/download/item/item_archive.torrent", behaviorHints: { filename: "film.h264.aac.mp4" } })).toBe("likely");
+    expect(support({ url: "https://cdn.example/film%20VP9.WEBM?token=.mkv", title: "Movie" })).toBe("likely");
+    expect(support({ url: "http://127.0.0.1:8787/torrent/id/1", "x-kinora": { kind: "torrent", container: "M4V" } })).toBe("likely");
+    expect(support({ url: "magnet:?xt=urn:btih:example", title: "Film.1080p.x264", "x-kinora": { container: "torrent" } })).toBe("unknown");
+    expect(support({ url: "https://example.test/stream?file=sample.mp4" })).toBe("unknown");
+  });
+
+  it.each(["movie.mkv", "film.avi", "live.m3u8", "film.H.265.mp4", "film.HEVC.mp4", "film.10Bit.mp4",
+    "film.4K.mp4", "film.DDP5.1.mp4", "film.DTS.mp4", "film.x264.webm", "film.av1.mp4"])("hides %s", (file) => {
+    expect(support({ url: "https://example.test/" + file })).toBe("unsupported");
+  });
+
+  it("rejects conflicting container and codec hints", () => {
+    expect(support({ url: "https://example.test/file.mkv", title: "Movie.mp4" })).toBe("unsupported");
+    expect(support({ url: "https://example.test/file.mp4", name: "Provider\n1080p x265" })).toBe("unsupported");
+    expect(support({ url: "https://example.test/file.mp4", "x-kinora": { audioCodec: "E-AC-3" } })).toBe("unsupported");
   });
 });
 
