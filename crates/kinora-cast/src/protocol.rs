@@ -17,6 +17,19 @@ use crate::{
     transcode::{self, HLS, Job, Plan},
 };
 
+/// Only an explicit media rejection warrants retrying the load in another
+/// format. Retrying authentication, cancellation or LAN errors wastes time.
+#[derive(Debug)]
+pub(crate) struct LoadRejected;
+
+impl std::fmt::Display for LoadRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Chromecast could not load this format")
+    }
+}
+
+impl std::error::Error for LoadRejected {}
+
 const RECEIVER: &str = "receiver-0";
 const APP: &str = "CC1AD845"; // Google Default Media Receiver
 const CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
@@ -103,8 +116,8 @@ impl Channel {
                     .await?
             }
             "CLOSE" => bail!("Chromecast closed the connection"),
+            "LOAD_FAILED" => return Err(LoadRejected.into()),
             "LAUNCH_ERROR"
-            | "LOAD_FAILED"
             | "LOAD_CANCELLED"
             | "INVALID_REQUEST"
             | "INVALID_PLAYER_STATE"
@@ -174,7 +187,23 @@ pub enum Command {
     Seek(f64),
     Volume(f64),
     Mute(bool),
+    Subtitle(Option<i64>),
     Stop,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum SessionEnd {
+    Stopped,
+    Finished,
+    Subtitle(Option<i64>),
+}
+
+fn idle_end(state: &Value) -> Result<SessionEnd> {
+    match state["idleReason"].as_str() {
+        Some("ERROR") => bail!("Chromecast could not play this movie"),
+        Some("FINISHED") => Ok(SessionEnd::Finished),
+        _ => Ok(SessionEnd::Stopped),
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -351,10 +380,12 @@ impl Session {
             {
                 continue;
             }
-            ensure!(
-                state["playerState"] != "IDLE",
-                "Chromecast could not load this format"
-            );
+            if state["playerState"] == "IDLE" {
+                if state["idleReason"] == "ERROR" {
+                    return Err(LoadRejected.into());
+                }
+                bail!("Chromecast stopped loading the video");
+            }
             self.id = state["mediaSessionId"]
                 .as_u64()
                 .context("Missing Cast session")?;
@@ -447,9 +478,9 @@ impl Session {
     /// movie, dropping its command sender stops only this mediaSessionId.
     pub async fn run(
         mut self,
-        mut commands: mpsc::Receiver<Command>,
+        commands: &mut mpsc::Receiver<Command>,
         mut report: impl FnMut(Status),
-    ) -> Result<()> {
+    ) -> Result<SessionEnd> {
         let mut tick = interval(Duration::from_secs(1));
         let mut last_status = Instant::now();
         let mut buffering_since = None;
@@ -476,9 +507,14 @@ impl Session {
                         Some(Command::Seek(t)) => json!({"type":"SEEK","currentTime":t.max(0.)}),
                         Some(Command::Volume(v)) => json!({"type":"SET_VOLUME","volume":{"level":(v/100.).clamp(0.,1.)}}),
                         Some(Command::Mute(v)) => json!({"type":"SET_VOLUME","volume":{"muted":v}}),
+                        Some(Command::Subtitle(track)) => {
+                            // Release the relay and any hardware encoder before replacing the TV load.
+                            self.media(json!({"type":"STOP"})).await?;
+                            return Ok(SessionEnd::Subtitle(track));
+                        }
                         Some(Command::Stop) | None => {
                             self.media(json!({"type":"STOP"})).await?;
-                            return Ok(());
+                            return Ok(SessionEnd::Stopped);
                         }
                     };
                     self.media(data).await?;
@@ -518,10 +554,9 @@ impl Session {
                     let data = self.channel.receive(frame?).await?;
                     if data["type"] != "MEDIA_STATUS" { continue; }
                     let state = &data["status"][0];
-                    if state["mediaSessionId"] != self.id { return Ok(()); }
+                    if state["mediaSessionId"] != self.id { return Ok(SessionEnd::Stopped); }
                     if state["playerState"] == "IDLE" {
-                        ensure!(state["idleReason"] != "ERROR", "Chromecast could not play this movie");
-                        return Ok(());
+                        return idle_end(state);
                     }
                     last_status = Instant::now();
                     self.update(state);
@@ -538,6 +573,21 @@ mod tests {
     use crate::Subtitles;
     use reqwest::{Client, Method, StatusCode};
     use std::{fs, net::Ipv4Addr};
+
+    #[test]
+    fn only_a_finished_receiver_can_advance_the_queue() {
+        for reason in ["CANCELLED", "INTERRUPTED", "UNKNOWN"] {
+            assert_eq!(
+                idle_end(&json!({"idleReason": reason})).unwrap(),
+                SessionEnd::Stopped
+            );
+        }
+        assert!(idle_end(&json!({"idleReason":"ERROR"})).is_err());
+        assert_eq!(
+            idle_end(&json!({"idleReason":"FINISHED"})).unwrap(),
+            SessionEnd::Finished
+        );
+    }
 
     #[tokio::test]
     async fn embedded_stream_uses_one_pass_hls_at_resume() {

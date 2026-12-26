@@ -18,7 +18,7 @@ use anyhow::{Context, Result, ensure};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
-pub use protocol::{Command as Control, Session, Status};
+pub use protocol::{Command as Control, Session, SessionEnd, Status};
 
 #[derive(serde::Serialize)]
 pub struct Device {
@@ -167,6 +167,35 @@ impl Movie {
         address: Ipv4Addr,
         media: Media,
         progress: impl Fn(&'static str),
+    ) -> Result<Session> {
+        let first = self.load_once(address, media.clone(), &progress).await;
+        if media.quality != Quality::Auto
+            || !first
+                .as_ref()
+                .is_err_and(|e| e.is::<protocol::LoadRejected>())
+            || media
+                .plan(self.mime())
+                .is_some_and(|p| p.height == Some(720))
+        {
+            return first;
+        }
+        let mut fallback = media;
+        fallback.quality = Quality::Mobile;
+        self.load_once(address, fallback, &|phase| {
+            progress(if matches!(phase, "connect" | "video") {
+                "fallback"
+            } else {
+                phase
+            });
+        })
+        .await
+    }
+
+    async fn load_once(
+        &self,
+        address: Ipv4Addr,
+        media: Media,
+        progress: &impl Fn(&'static str),
     ) -> Result<Session> {
         ensure!(local(address), "Enter the Chromecast's local IPv4 address");
         let mime = self.mime();

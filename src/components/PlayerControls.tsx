@@ -122,7 +122,7 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
   return (
     <>
     <FindSubtitlesDialog open={finding} onClose={() => setFinding(false)} />
-    <Popover trigger={(open, toggle) => <IconButton icon={Captions} label={t("Subtitles")} active={open || s.subtitleTrack !== null} onClick={toggle} disabled={!s.hasVideo} />}>
+    <Popover trigger={(open, toggle) => <IconButton icon={Captions} label={t("Subtitles")} active={open || s.subtitleTrack !== null} onClick={toggle} disabled={!s.hasVideo || (!!s.castDevice && s.buffering)} />}>
       {(close) => (
         <>
           <MenuLabel>{t("Subtitles")}</MenuLabel>
@@ -134,6 +134,7 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
               {trackLabel(track)}
             </MenuItem>
           ))}
+          {!s.castDevice && <>
           <div className="my-1 border-t border-line" />
           <MenuItem
             onClick={async () => {
@@ -152,6 +153,7 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
           >
             {t("Find subtitles…")}
           </MenuItem>
+          </>}
         </>
       )}
     </Popover>

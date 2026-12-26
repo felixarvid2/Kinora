@@ -334,6 +334,29 @@ impl RemoteService {
         self.get(&server, "/api/libraries").await
     }
 
+    /// Fetch account-specific rows separately from the paged library.
+    pub async fn resume_row(
+        &self,
+        db: &Database,
+        paths: &AppPaths,
+        id: i64,
+        next: bool,
+    ) -> CommandResult<Vec<Value>> {
+        let server = db.get_remote_server(id).await?;
+        let endpoint = if next {
+            "/api/items/next-up?limit=12"
+        } else {
+            "/api/items/continue?limit=12"
+        };
+        let Value::Array(mut items) = self.get(&server, endpoint).await? else {
+            return Err(CommandError::Invalid("the server sent no item list".into()));
+        };
+        items.truncate(12);
+        self.localise_images(&server, paths, &mut items, &["poster"])
+            .await;
+        Ok(items)
+    }
+
     /// Items matching `query` (the server's `ItemQuery`, passed through).
     pub async fn items(
         &self,
@@ -839,6 +862,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(heat["positionMs"], 30_000);
+        let row = service
+            .resume_row(&db, &paths, server.id, false)
+            .await
+            .unwrap();
+        assert!(
+            row.iter()
+                .any(|item| item["id"] == items[0] && item["positionMs"] == 30_000)
+        );
+        service
+            .resume_row(&db, &paths, server.id, true)
+            .await
+            .unwrap();
         assert!(
             heat["poster"]
                 .as_str()

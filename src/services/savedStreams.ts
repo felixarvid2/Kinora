@@ -7,6 +7,7 @@ import { debridError } from "./debrid";
 import { backend } from "./backend";
 import type { AddonMeta, AddonStream } from "./openStreams";
 import { torrentHash } from "./rdPlus";
+import { measureStartup } from "./startupTimes";
 import { rememberArtwork, streamCard } from "./resumeArtwork";
 import { parseStreamLocation } from "./streamResume";
 import { rememberStream } from "./subtitleMatch";
@@ -60,7 +61,7 @@ export interface Selection {
 
 /** Both the library and Streams must start a fresh torrent session and
  * report the same catalogue identity for resume, Cast and subtitle matching. */
-export async function openCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string) {
+export async function openCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string, startPaused = false) {
   const { location, title, year, images, torrent } = selection;
   const key = parseStreamLocation(location);
   if (!key) throw new Error(t("Invalid stream"));
@@ -69,14 +70,16 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   const file = selection.debridFile;
   let result: OpenResult;
   if (signal.aborted) return;
+  const record = measureStartup(selection.viaDebrid || file || selection.stremio?.cached
+    ? "Real-Debrid" : selection.stremio ? "Stremio" : torrent ? "BitTorrent" : "HTTPS");
   if (selection.stremio) {
-    result = await backend.stremioPlay(selection.stremio, location, title, previous, signal)
+    result = await backend.stremioPlay(selection.stremio, location, title, previous, signal, startPaused)
       .catch((e) => { throw new Error(addonError(e)); });
   } else if (selection.viaDebrid || file) {
     try {
       const opened = file
-        ? await backend.debridPlay(file.id, file.fileId, location, title, previous, signal)
-        : await backend.debridPlayTorrent({ source, filename, ...key.episode }, location, title, previous, signal);
+        ? await backend.debridPlay(file.id, file.fileId, location, title, previous, signal, startPaused)
+        : await backend.debridPlayTorrent({ source, filename, ...key.episode }, location, title, previous, signal, startPaused);
       result = opened;
       filename = opened.filename || filename;
       size = opened.size;
@@ -100,12 +103,13 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
       replay = { kind: "direct", url: source };
     }
     try {
-      result = await backend.playStream(location, source, title, previous, replay);
+      result = await backend.playStream(location, source, title, previous, replay, startPaused);
     } catch (error) {
       if (torrent) void backend.retireStreamTorrent(source).catch(() => {});
       throw error;
     }
   }
+  if (!signal.aborted) record();
   await rememberArtwork(location, title, images, torrent && !file && !selection.viaDebrid ? filename : undefined);
   rememberStream({
     location, filename, size, title: key.episode ? title.split(" · ")[0]! : title,

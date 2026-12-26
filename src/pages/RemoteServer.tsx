@@ -8,7 +8,7 @@ import { ChevronRight, Download, KeyRound, LibraryBig, Play, Plus, RotateCcw, Se
 import { Button, Chip, EmptyState, ErrorState, IconButton, PageHeader, Section, Select, TextInput } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 import { MenuItem, MenuLabel, Popover } from "@/components/Popover";
-import { Artwork, VirtualMediaGrid } from "@/components/Media";
+import { Artwork, MediaRow, VirtualMediaGrid } from "@/components/Media";
 import { backend } from "@/services/backend";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
@@ -342,6 +342,17 @@ export function RemoteServersSection() {
   );
 }
 
+function ServerRow({ id, next, play }: { id: number; next: boolean; play: (item: ItemSummary) => void }) {
+  // Older servers can lack these endpoints. Keep browsing available.
+  const row = useLoad(() => backend.remoteResumeRow(id, next), [id, next]);
+  if (!row.data?.length) return null;
+  return (
+    <Section title={next ? t("Next up") : t("Continue watching")}>
+      <MediaRow items={row.data} shape="wide" onPlay={play} linkFor={(item) => `/remote/${id}?item=${item.id}`} />
+    </Section>
+  );
+}
+
 export function RemoteServerPage() {
   const id = Number(useParams().id);
   const [params, setParams] = useSearchParams();
@@ -462,8 +473,8 @@ export function RemoteServerPage() {
   };
 
   const playable = (items ?? []).filter((i) => isPlayable(i.kind));
-  const play = async (item: ItemSummary) => {
-    const list = playable.some((i) => i.id === item.id) ? playable : [item];
+  const play = async (item: ItemSummary, single = false) => {
+    const list = !single && playable.some((i) => i.id === item.id) ? playable : [item];
     const start = Math.max(0, list.findIndex((i) => i.id === item.id));
     try {
       await backend.playRemote(id, list.map((i) => i.id), start, list.map((i) => i.title));
@@ -552,6 +563,12 @@ export function RemoteServerPage() {
       ) : (
         <>
           <NowPlayingSection id={id} />
+          {libraries?.length && !libraryId && !trail.length && !search && !itemId ? (
+            <div key={id}>
+              <ServerRow id={id} next={false} play={(item) => void play(item, true)} />
+              <ServerRow id={id} next play={(item) => void play(item, true)} />
+            </div>
+          ) : null}
           <div className="mb-4 flex flex-wrap items-center gap-2">
             {(libraries ?? []).map((l) => (
               <Chip key={l.id} active={library?.id === l.id && !search} icon={LibraryBig} onClick={() => go({ library: l.id, trail: [], q: "" })}>

@@ -1,4 +1,5 @@
 export default {
+  "The TV rejected the format. Retrying at 720p…": "Tv:n nekade formatet. Försöker igen i 720p…",
   "Preparing subtitles…": "Förbereder undertexter…",
   "Preparing the first video segments…": "Förbereder de första videodelarna…",
   "Opening the Chromecast receiver…": "Öppnar Chromecast-mottagaren…",

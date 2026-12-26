@@ -100,6 +100,9 @@ export function remoteCommand(command: string, a: Record<string, unknown>): unkn
     case "remote_libraries":
       server(a.id);
       return LIBRARIES;
+    case "remote_resume_row":
+      server(a.id);
+      return a.next ? [] : ITEMS.filter((item) => item.positionMs);
     case "remote_items":
       return { server: server(a.id), items: query((a.query ?? {}) as ItemQuery), total: null };
     case "remote_item": {

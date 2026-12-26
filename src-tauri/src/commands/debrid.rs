@@ -275,6 +275,8 @@ pub struct PlayRequest {
     location: String,
     title: String,
     previous: Option<String>,
+    #[serde(default)]
+    start_paused: bool,
 }
 
 #[derive(Serialize)]
@@ -330,7 +332,6 @@ pub async fn debrid_play(
     let result = super::queue::play_catalogue(
         &app,
         &playback,
-        &state,
         request.location,
         StreamSource::Debrid(
             stream.into(),
@@ -342,6 +343,7 @@ pub async fn debrid_play(
         ),
         request.title,
         request.previous,
+        request.start_paused,
     )
     .await?;
     Ok(Played {

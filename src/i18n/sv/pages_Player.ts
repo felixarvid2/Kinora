@@ -1,4 +1,6 @@
 export default {
+  "Could not resume casting.": "Kunde inte fortsätta casta. Prova att ansluta igen.",
+  "Autoplay in {seconds} s · Cancel": "Automatisk uppspelning om {seconds} s · Avbryt",
   "Skip intro": "Hoppa över intro",
   "Skip credits": "Hoppa över eftertexter",
   "Next episode": "Nästa avsnitt",

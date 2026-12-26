@@ -35,7 +35,7 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 enum OpenMode {
     Normal,
     Seek(f64),
-    Stream(StreamSource),
+    Stream(StreamSource, bool),
 }
 
 /// Keep the private loopback server alive for the lifetime of the source,
@@ -356,14 +356,22 @@ impl PlaybackService {
         app: &AppHandle,
         entry: QueueEntry,
         source: StreamSource,
+        start_paused: bool,
     ) -> CommandResult<OpenResult> {
         let title = entry.given_title();
         let location = entry.location.clone();
         self.edit_queue(app, |q| {
             q.replace(vec![entry], 0);
         });
-        self.open_inner(app, location, title, true, true, OpenMode::Stream(source))
-            .await
+        self.open_inner(
+            app,
+            location,
+            title,
+            true,
+            true,
+            OpenMode::Stream(source, start_paused),
+        )
+        .await
     }
 
     /// Replace the queue and play from `start`.
@@ -444,7 +452,10 @@ impl PlaybackService {
         };
         match restart {
             Some((location, title, target)) => {
-                tracing::info!(%location, target, "seek outside the encoded part; restarting the stream");
+                tracing::info!(
+                    target,
+                    "seek outside the encoded part; restarting the stream"
+                );
                 self.lock().restarting = Some(Restart {
                     location: location.clone(),
                     loaded: false,
@@ -513,7 +524,7 @@ impl PlaybackService {
                 options.subtitle_track =
                     p.subtitle_track.map(|t| if t < 0 { None } else { Some(t) });
             } else if let Some(id) = p.subtitle_track {
-                let same_file = matches!(&mode, OpenMode::Stream(source) if source.same_file(previous.as_ref()));
+                let same_file = matches!(&mode, OpenMode::Stream(source, _) if source.same_file(previous.as_ref()));
                 SubtitleState::saved(id, choice.as_deref(), p.subtitle_delay_ms)
                     .restore(&mut options, same_file);
             }
@@ -522,7 +533,7 @@ impl PlaybackService {
         }
         // A stalled stream can be replaced while still open. Its live
         // position is more precise than the last ten-second checkpoint.
-        if let OpenMode::Stream(source) = &mode
+        if let OpenMode::Stream(source, _) = &mode
             && let Some(s) = self.snapshot()
             && s.location.as_ref() == Some(&location)
             && s.position > 0.0
@@ -551,7 +562,12 @@ impl PlaybackService {
             .filter(|p| std::path::Path::new(p).is_file())
             .collect();
         let stream = match mode {
-            OpenMode::Stream(source) => Some(source),
+            OpenMode::Stream(source, paused) => {
+                // A cast handoff needs mpv's tracks without briefly playing
+                // the next episode through the phone speaker.
+                options.paused = paused;
+                Some(source)
+            }
             // Repeat within the current session can reuse the resolved URL.
             _ if catalog_stream => Some(
                 self.lock()
@@ -641,7 +657,7 @@ impl PlaybackService {
                     .await;
             });
         }
-        tracing::info!(%location, start, "opening media");
+        tracing::info!(catalog_stream, start, "opening media");
         Ok(OpenResult { location, start })
     }
 
@@ -818,7 +834,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             duration,
             error,
         } => {
-            let (session, turn, snapshot) = {
+            let (session, turn, snapshot, cast_target) = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(r) = guard.restarting.as_ref().filter(|r| r.location == location) {
                     if !(r.loaded && reason == EndReason::Error) {
@@ -838,14 +854,21 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                 {
                     guard.transcoded = None;
                 }
-                let snapshot = guard
+                let mut cast = guard
                     .cast
-                    .take_if(|c| c.snapshot.location.as_ref() == Some(&location))
+                    .take_if(|c| c.snapshot.location.as_ref() == Some(&location));
+                let cast_target = cast.as_mut().and_then(|c| c.finished.take());
+                let snapshot = cast
                     .map(|c| c.snapshot)
                     .or_else(|| guard.player.as_ref().map(Player::snapshot));
                 let session = guard.session.take_if(|s| s.location == location);
                 let turn = guard.checkpoints.enqueue(&location);
-                (session, turn, snapshot)
+                (session, turn, snapshot, cast_target)
+            };
+            let reason = if cast_target.is_some() {
+                EndReason::Eof
+            } else {
+                reason
             };
             let position = snapshot
                 .as_ref()
@@ -871,7 +894,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             }
             let _ = app.emit(
                 ENDED_EVENT,
-                serde_json::json!({ "location": location, "reason": reason, "position": position }),
+                serde_json::json!({ "location": location, "reason": reason, "position": position, "cast":cast_target }),
             );
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -911,7 +934,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                             )
                             .await
                     {
-                        tracing::warn!(location = %entry.location, error = %e, "could not play the next queue entry");
+                        tracing::warn!(error = %e, "could not play the next queue entry");
                         let _ = app.emit(
                             ERROR_EVENT,
                             serde_json::json!({ "location": entry.location, "message": e.to_string() }),

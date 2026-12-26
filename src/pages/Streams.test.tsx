@@ -816,7 +816,7 @@ describe("streams page", () => {
     const film = await screen.findByRole("button", { name: "Play A Sample Film" });
     expect(screen.queryByText("No movie library yet")).toBeNull();
     await user.click(film);
-    await waitFor(() => expect(play).toHaveBeenCalledWith(location, STREAMS.streams[1]!.url, "A Sample Film", undefined, { kind: "direct", url: STREAMS.streams[1]!.url }));
+    await waitFor(() => expect(play).toHaveBeenCalledWith(location, STREAMS.streams[1]!.url, "A Sample Film", undefined, { kind: "direct", url: STREAMS.streams[1]!.url }, false));
   });
 
   it("downloads HTTPS to Movies, resumes offline at 29:00 and keeps the bookmark when the copy is removed", async () => {
@@ -889,7 +889,7 @@ describe("streams page", () => {
     await act(async () => { await backend.player({ type: "seek_to", seconds: 5832 }); });
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second), { timeout: 5000 });
     expect(play).toHaveBeenLastCalledWith(second, "https://archive.org/series-s01e02-480p.mp4",
-      "A Sample Series · S01E02 · Stopover", undefined, { kind: "direct", url: "https://archive.org/series-s01e02-480p.mp4" });
+      "A Sample Series · S01E02 · Stopover", undefined, { kind: "direct", url: "https://archive.org/series-s01e02-480p.mp4" }, false);
     await act(async () => { emit("player://ended", { reason: "eof", location: second }); });
     expect(usePlayer.getState().upcoming).toBeNull();
     expect(play).toHaveBeenCalledTimes(2);
@@ -1051,7 +1051,7 @@ describe("streams page", () => {
     const nextLocation = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(nextLocation));
     expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ source: next.streams[1]!.url, episode: 2 }),
-      nextLocation, "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal));
+      nextLocation, "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal), false);
     expect(play).not.toHaveBeenCalled();
     expect(torrent).not.toHaveBeenCalled();
     expect(direct).not.toHaveBeenCalled();
@@ -1175,7 +1175,7 @@ describe("streams page", () => {
     if (mode === "debrid") {
       expect(prepare).toHaveBeenCalledTimes(1);
       expect(rd).toHaveBeenCalledTimes(1);
-      expect(rd).toHaveBeenLastCalledWith("T5", 7, location, expect.any(String), undefined, expect.any(AbortSignal));
+      expect(rd).toHaveBeenLastCalledWith("T5", 7, location, expect.any(String), undefined, expect.any(AbortSignal), false);
       expect(torrent).not.toHaveBeenCalled();
       expect(direct).not.toHaveBeenCalled();
     } else {
@@ -1216,7 +1216,7 @@ describe("streams page", () => {
     expect(await screen.findByText("Choose a source to resume at 29:00")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Play series-s01e01-480.mp4" }));
     await screen.findByText("Player page");
-    expect(play).toHaveBeenLastCalledWith(location, SERIES_EPISODE_ONE.streams[1]!.url, "A Sample Series · S01E01 · Home Town", undefined, { kind: "direct", url: SERIES_EPISODE_ONE.streams[1]!.url });
+    expect(play).toHaveBeenLastCalledWith(location, SERIES_EPISODE_ONE.streams[1]!.url, "A Sample Series · S01E01 · Home Town", undefined, { kind: "direct", url: SERIES_EPISODE_ONE.streams[1]!.url }, false);
     expect(usePlayer.getState().snapshot?.position).toBeCloseTo(1740, 0);
     expect((await backend.playStream(streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 }), "https://archive.org/2.mp4", "Next")).start).toBe(0);
   });
@@ -1533,7 +1533,7 @@ describe("Stremio stream providers", () => {
     await user.click(screen.getByRole("button", { name: "Play Sample.S01E02.mkv via Real-Debrid" }));
     await screen.findByText("Player page");
     expect(cloud).toHaveBeenCalledWith(expect.objectContaining({ addon: "addon", video: "tt1234567:1:2", key: "chosen", cached: true }),
-      expect.stringMatching(/\/1\/2$/), expect.stringContaining("Stopover"), undefined, expect.any(AbortSignal));
+      expect.stringMatching(/\/1\/2$/), expect.stringContaining("Stopover"), undefined, expect.any(AbortSignal), false);
     expect(local).not.toHaveBeenCalled();
     expect(availability).not.toHaveBeenCalled();
   });

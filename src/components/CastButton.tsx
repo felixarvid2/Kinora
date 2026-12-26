@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
 import { backend, on } from "@/services/backend";
+import { measureStartup } from "@/services/startupTimes";
 import { usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
 import { t } from "@/i18n";
@@ -54,7 +55,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
     setConnecting(true);
     setError("");
     try {
+      const record = measureStartup("Chromecast");
       await backend.castStart(device, s.location, quality);
+      record();
       setOpen(false);
     } catch (e) {
       setError((e as Error).message);
@@ -83,6 +86,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
             <p role="status" className="flex items-center gap-2">
               <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
               {phase === "subtitles" ? t("Preparing subtitles…")
+                : phase === "fallback" ? t("The TV rejected the format. Retrying at 720p…")
                 : phase === "video" ? t("Preparing the first video segments…")
                 : phase === "receiver" ? t("Opening the Chromecast receiver…")
                 : phase === "load" ? t("Waiting for the TV to load the video…")
