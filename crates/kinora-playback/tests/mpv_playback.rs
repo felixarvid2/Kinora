@@ -851,7 +851,10 @@ fn restores_the_selected_external_subtitle_even_when_its_number_changes() {
     let choice = kinora_playback::SubtitleChoice::current(&s).unwrap();
     p.stop().unwrap();
     wait_event(&rx, "stopped", |e| matches!(e, PlayerEvent::Ended { .. }));
-    let other = dir.path().join("alternative.sv.srt");
+    // Both files have the same language and basename, but different paths.
+    let alternative = dir.path().join("alternative");
+    std::fs::create_dir(&alternative).unwrap();
+    let other = alternative.join("chosen.sv.srt");
     std::fs::copy(&sub, &other).unwrap();
     p.load(
         key,

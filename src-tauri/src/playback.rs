@@ -1151,6 +1151,7 @@ mod tests {
             codec: Some("subrip".into()),
             default: false,
             forced: false,
+            hearing_impaired: false,
             external: false,
             external_filename: None,
             ff_index: None,

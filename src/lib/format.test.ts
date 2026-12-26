@@ -62,6 +62,8 @@ describe("trackLabel", () => {
     expect(trackLabel(track)).toBe("Unknown language · #3 · SUBRIP");
     expect(trackLabel({ ...track, language: "pt-BR" })).toContain("Portuguese");
     expect(trackLabel({ ...track, title: "English" })).toBe("English · #3 · SUBRIP");
+    expect(trackLabel({ ...track, language: "sv", hearingImpaired: true })).toBe("Swedish · #3 · SDH · SUBRIP");
+    expect(trackLabel({ ...track, language: "sv", hearingImpaired: true, title: "SDH" })).toBe("Swedish · #3 · SDH · SUBRIP");
     setLanguage("sv");
     expect(trackLabel({ ...track, title: "SDH", language: "swe", default: true })).toBe("svenska · #3 · SDH · SUBRIP · Standardspår");
   });

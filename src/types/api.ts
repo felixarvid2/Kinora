@@ -117,6 +117,7 @@ export interface Track {
   codec: string | null;
   default: boolean;
   forced: boolean;
+  hearingImpaired?: boolean;
   external: boolean;
   selected: boolean;
   channels: number | null;

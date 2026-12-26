@@ -32,6 +32,7 @@ export function trackLabel(track: {
   kind?: string;
   id?: number;
   default?: boolean;
+  hearingImpaired?: boolean;
   title: string | null;
   language: string | null;
   codec: string | null;
@@ -52,6 +53,7 @@ export function trackLabel(track: {
   const detail = title && language && tag ? withoutLanguagePrefix(title, tag) : title;
   if (detail && ![tag, label, track.codec].some((value) => value?.toLowerCase() === detail.toLowerCase())
     && !(titleLanguage && languageName(detail) === titleLanguage)) parts.push(detail);
+  if (subtitle && track.hearingImpaired && !/\b(SDH|CC|hearing.impaired)\b/i.test(title ?? "")) parts.push("SDH");
   const tech = [track.codec?.toUpperCase(), channelLabel(track.channels)].filter(Boolean).join(" ");
   if (tech) parts.push(tech);
   if (subtitle && track.default) parts.push(t("Default track"));

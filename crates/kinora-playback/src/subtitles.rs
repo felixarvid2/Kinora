@@ -20,7 +20,23 @@ fn group(tag: &str) -> Option<&'static Language> {
 
 fn canonical(tag: &str) -> String {
     let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
-    group(&tag).map(|l| l.codes[0].clone()).unwrap_or(tag)
+    if let Some(language) = group(&tag) {
+        return language.codes[0].clone();
+    }
+    if let Some((base, rest)) = tag.split_once('-')
+        && let Some(language) = group(base)
+    {
+        return format!("{}-{rest}", language.codes[0]);
+    }
+    tag
+}
+
+// Accept the unqualified language if the original variant is unavailable.
+// Never infer that two different, explicitly tagged variants are the same.
+fn compatible(a: &str, b: &str) -> bool {
+    a == b
+        || a.split_once('-').is_some_and(|(base, _)| base == b)
+        || b.split_once('-').is_some_and(|(base, _)| base == a)
 }
 
 /// Keep equivalent ISO 639 tags together before trying the next preference,
@@ -45,6 +61,8 @@ pub struct SubtitleChoice {
     language: Option<String>,
     title: Option<String>,
     forced: bool,
+    #[serde(default)]
+    hearing_impaired: bool,
     external: bool,
     file: Option<String>,
 }
@@ -55,12 +73,10 @@ fn label(value: Option<&str>) -> Option<&str> {
         .filter(|s| !s.is_empty() && s.len() <= 512 && !s.contains("://"))
 }
 
-fn filename(track: &Track) -> Option<&str> {
+fn local_file(track: &Track) -> Option<&str> {
     let path = track.external_filename.as_deref()?;
-    if path.contains("://") {
-        return None;
-    }
-    std::path::Path::new(path).file_name()?.to_str()
+    (track.external && !path.contains("://") && std::path::Path::new(path).is_absolute())
+        .then_some(path)
 }
 
 impl SubtitleChoice {
@@ -74,8 +90,9 @@ impl SubtitleChoice {
             language: label(track.language.as_deref()).map(canonical),
             title: label(track.title.as_deref()).map(str::to_owned),
             forced: track.forced,
+            hearing_impaired: track.hearing_impaired,
             external: track.external,
-            file: filename(track).map(str::to_owned),
+            file: local_file(track).map(str::to_owned),
         })
     }
 
@@ -85,7 +102,7 @@ impl SubtitleChoice {
         let subs = || tracks.iter().filter(|t| t.kind == TrackKind::Subtitle);
         if self.external
             && let Some(file) = &self.file
-            && let Some(track) = subs().find(|t| t.external && filename(t) == Some(file))
+            && let Some(track) = subs().find(|t| local_file(t) == Some(file))
         {
             return Some(track.id);
         }
@@ -101,8 +118,11 @@ impl SubtitleChoice {
                 .as_deref()
                 .is_some_and(|s| name.is_some_and(|v| s.eq_ignore_ascii_case(v)));
             let id_matches = !self.external && !track.external && same_source_id == Some(track.id);
-            if self.language.is_some() {
-                if self.language != language {
+            if let Some(saved) = &self.language {
+                if !language
+                    .as_deref()
+                    .is_some_and(|lang| compatible(saved, lang))
+                {
                     continue;
                 }
             } else if !title_matches && !id_matches {
@@ -111,6 +131,8 @@ impl SubtitleChoice {
             let rank = (
                 title_matches,
                 id_matches,
+                self.hearing_impaired == track.hearing_impaired,
+                self.language == language,
                 self.external == track.external,
                 name.is_none(),
             );
@@ -150,6 +172,33 @@ mod tests {
         assert_eq!(saved.resolve(&tracks, None), Some(4));
         assert_eq!(saved.resolve(&tracks[..3], Some(1)), Some(3));
         assert_eq!(saved.resolve(&tracks[..2], Some(1)), None);
+    }
+
+    #[test]
+    fn preserve_accessibility_flags_and_prefer_an_exact_language_variant() {
+        let saved = choice(r#"[{"type":"sub","id":1,"lang":"swe_SE","hearing-impaired":true}]"#);
+        let tracks = parse_tracks(
+            r#"[
+                {"type":"sub","id":1,"lang":"sv-SE"},
+                {"type":"sub","id":2,"lang":"sv-FI","hearing-impaired":true},
+                {"type":"sub","id":3,"lang":"swe","hearing-impaired":true},
+                {"type":"sub","id":4,"lang":"sv-SE","hearing-impaired":true}
+            ]"#,
+        );
+        assert_eq!(saved.resolve(&tracks, None), Some(4));
+        assert_eq!(saved.resolve(&tracks[..3], None), Some(3));
+        assert_eq!(saved.resolve(&tracks[1..2], None), None);
+        assert_eq!(saved.resolve(&tracks[..1], None), Some(1));
+    }
+
+    #[test]
+    fn never_save_remote_subtitle_urls_or_signed_track_titles() {
+        let saved = choice(
+            r#"[{"type":"sub","id":1,"external":true,
+            "title":"https://example.org/private","external-filename":"https://example.org/private.srt?key=123"}]"#,
+        );
+        assert!(saved.file.is_none());
+        assert!(saved.title.is_none());
     }
 
     #[test]
