@@ -113,7 +113,8 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `GET` | `/api/health` | none |
 | `POST` | `/api/auth/login` | none |
 | `POST` | `/api/auth/pair` | one-time code |
-| `POST` or `DELETE` | `/api/me/invite` | account |
+| `POST` | `/api/me/invite` | account |
+| `DELETE` | `/api/me/invite` | account |
 | `GET` | `/api/me/devices` | account |
 | `DELETE` | `/api/me/devices/{id}` | account |
 | `POST` | `/api/me/catalogue` | account |
