@@ -64,20 +64,32 @@ impl Database {
     }
 
     pub async fn stream_titles(&self, location: Option<&str>) -> DbResult<Vec<StreamTitle>> {
+        // The save button only needs this title. Keep its composite key
+        // lookup separate from loading and sorting the whole library.
+        if let Some(key) = location {
+            return Ok(sqlx::query_as(
+                "SELECT location, title, year, poster FROM saved_stream_titles
+                 WHERE user_id = ?1 AND location = ?2",
+            )
+            .bind(self.user_id)
+            .bind(key)
+            .fetch_all(&self.pool)
+            .await?);
+        }
         Ok(sqlx::query_as(
             "SELECT location, title, year, poster FROM saved_stream_titles
-            WHERE user_id = ?1 AND (?2 IS NULL OR location = ?2)
+            WHERE user_id = ?1
             ORDER BY saved_at DESC, title COLLATE NOCASE",
         )
         .bind(self.user_id)
-        .bind(location)
         .fetch_all(&self.pool)
         .await?)
     }
 
     /// One query for every season. A completed session survives a rewatch.
-    /// The range [title + '/', title + '0') matches only the exact title's
-    /// episodes, even for IDs with SQL wildcard characters.
+    /// Bound both index walks by [title, title + '0'). Within that range
+    /// accept the exact title and its '/' children, excluding near matches
+    /// such as 'title-extra'. A top-level OR can scan all watched titles.
     pub async fn stream_progress(&self, location: &str) -> DbResult<Vec<StreamProgress>> {
         validate(location)?;
         Ok(sqlx::query_as(
@@ -86,11 +98,11 @@ impl Database {
              FROM (
                 SELECT DISTINCT location, 1 AS watched, 0 AS position_ms, NULL AS duration_ms
                 FROM watch_history WHERE user_id = ?1 AND completed = 1
-                  AND (location = ?2 OR (location >= ?3 AND location < ?4))
+                  AND location >= ?2 AND location < ?4 AND (location = ?2 OR location >= ?3)
                 UNION ALL
                 SELECT location, 0, position_ms, duration_ms FROM playback_positions
                 WHERE user_id = ?1 AND position_ms > 0
-                  AND (location = ?2 OR (location >= ?3 AND location < ?4))
+                  AND location >= ?2 AND location < ?4 AND (location = ?2 OR location >= ?3)
              ) GROUP BY location",
         )
         .bind(self.user_id)
@@ -214,6 +226,7 @@ mod tests {
             .unwrap();
         for other in [
             &second,
+            &format!("{key}-extra/1/1"),
             &format!("{key}0/1/1"),
             &key.replace("%3A_", "xxx3Ab"),
         ] {
@@ -233,6 +246,8 @@ mod tests {
         drop(db);
         let db = Database::open(&path).await.unwrap();
         assert_eq!(db.stream_titles(None).await.unwrap().len(), 1);
+        assert_eq!(db.stream_titles(Some(key)).await.unwrap().len(), 1);
+        assert!(db.stream_titles(Some(&first)).await.unwrap().is_empty());
         db.set_stream_title(&title, false).await.unwrap();
         assert!(db.stream_titles(None).await.unwrap().is_empty());
         let progress = db.stream_progress(key).await.unwrap();
@@ -262,6 +277,10 @@ mod tests {
                 .await
                 .unwrap();
         }
+        let progress = db.stream_progress(movie).await.unwrap();
+        assert_eq!(progress.len(), 1);
+        assert_eq!(progress[0].location, movie);
+        assert!(progress[0].watched);
         let mut entry = StreamCatalogueEntry {
             item: StreamTitle {
                 location: series.into(),
