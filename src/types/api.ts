@@ -53,6 +53,7 @@ export interface AppSettings {
     home_sections: string[];
     poster_size: PosterSize;
     reduce_motion: boolean;
+    separate_stream_tabs: boolean;
     language: UiLanguage;
   };
   playback: {
@@ -117,6 +118,7 @@ export interface Track {
   codec: string | null;
   default: boolean;
   forced: boolean;
+  hearingImpaired?: boolean;
   external: boolean;
   selected: boolean;
   channels: number | null;

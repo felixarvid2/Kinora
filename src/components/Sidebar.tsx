@@ -132,7 +132,7 @@ export function SearchBox() {
 }
 
 export function Sidebar() {
-  const playing = isActive(usePlayer((s) => s.snapshot));
+  const playing = usePlayer((s) => isActive(s.snapshot));
   return (
     <nav aria-label={t("Main")} className="flex w-60 shrink-0 flex-col gap-7 overflow-y-auto border-r border-line bg-surface/60 px-3 pt-5 pb-4">
       <div className="flex items-center gap-2.5 px-3">

@@ -96,13 +96,32 @@ impl Database {
         Ok(())
     }
 
-    /// Subtitle files downloaded for `location`, oldest first (the order
+    /// A manually selected subtitle belongs only to the current profile.
+    pub async fn remember_stream_subtitle(&self, location: &str, path: &str) -> DbResult<()> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO stream_subtitles (user_id, location, path, added_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(self.user_id)
+        .bind(location)
+        .bind(path)
+        .bind(now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Downloaded and manually selected files for `location`, oldest first (the order
     /// they were loaded in, so remembered track numbers still match).
     pub async fn downloaded_subtitles(&self, location: &str) -> DbResult<Vec<String>> {
         Ok(sqlx::query_scalar(
-            "SELECT path FROM downloaded_subtitles WHERE location = ? ORDER BY added_at, path",
+            "SELECT path FROM (
+                SELECT path, added_at FROM downloaded_subtitles WHERE location = ?1
+                UNION ALL
+                SELECT path, added_at FROM stream_subtitles WHERE location = ?1 AND user_id = ?2
+             ) GROUP BY path ORDER BY MIN(added_at), path",
         )
         .bind(location)
+        .bind(self.user_id)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -126,19 +145,30 @@ impl Database {
         u: &PositionUpdate<'_>,
         source: Option<&StreamReplay>,
     ) -> DbResult<()> {
+        self.save_checkpoint(u, source, None).await
+    }
+
+    /// Keep a stream's track identity, source and position in a single write.
+    pub async fn save_checkpoint(
+        &self,
+        u: &PositionUpdate<'_>,
+        source: Option<&StreamReplay>,
+        subtitle_choice: Option<&str>,
+    ) -> DbResult<()> {
         let replay = source
             .filter(|s| u.location.starts_with("kinora-stream://v1/") && s.valid())
             .map(serde_json::to_string)
             .transpose()?;
         sqlx::query(
             "INSERT INTO playback_positions (user_id, location, file_id, position_ms, duration_ms, audio_track,
-                 subtitle_track, subtitle_delay_ms, audio_delay_ms, updated_at, stream_replay)
-             VALUES (?1, ?2, COALESCE(?3, (SELECT id FROM media_files WHERE path = ?2)), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 subtitle_track, subtitle_delay_ms, audio_delay_ms, updated_at, stream_replay, subtitle_choice)
+             VALUES (?1, ?2, COALESCE(?3, (SELECT id FROM media_files WHERE path = ?2)), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(user_id, location) DO UPDATE SET
                  file_id = excluded.file_id, position_ms = excluded.position_ms, duration_ms = excluded.duration_ms,
                  audio_track = excluded.audio_track, subtitle_track = excluded.subtitle_track,
                  subtitle_delay_ms = excluded.subtitle_delay_ms, audio_delay_ms = excluded.audio_delay_ms,
-                 updated_at = excluded.updated_at, stream_replay = excluded.stream_replay",
+                 updated_at = excluded.updated_at, stream_replay = excluded.stream_replay,
+                 subtitle_choice = excluded.subtitle_choice",
         )
         .bind(self.user_id)
         .bind(u.location)
@@ -151,9 +181,38 @@ impl Database {
         .bind(u.audio_delay_ms)
         .bind(now())
         .bind(replay)
+        .bind(subtitle_choice)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// One consistent read, with private track/source data kept out of UI responses.
+    pub async fn resume_checkpoint(
+        &self,
+        location: &str,
+    ) -> DbResult<Option<(PlaybackPosition, Option<StreamReplay>, Option<String>)>> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            #[sqlx(flatten)]
+            position: PlaybackPosition,
+            stream_replay: Option<String>,
+            subtitle_choice: Option<String>,
+        }
+        let row: Option<Row> =
+            sqlx::query_as("SELECT * FROM playback_positions WHERE user_id = ? AND location = ?")
+                .bind(self.user_id)
+                .bind(location)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(|row| {
+            let source = row
+                .stream_replay
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .filter(StreamReplay::valid);
+            (row.position, source, row.subtitle_choice)
+        }))
     }
 
     pub async fn get_position(&self, location: &str) -> DbResult<Option<PlaybackPosition>> {
@@ -171,7 +230,7 @@ impl Database {
     pub async fn adopt_stream_position(&self, old: &str, location: &str) -> DbResult<()> {
         let mut tx = self.write_tx().await?;
         sqlx::query(
-            "UPDATE OR IGNORE playback_positions SET location = ?, audio_track = NULL, subtitle_track = NULL
+            "UPDATE OR IGNORE playback_positions SET location = ?, audio_track = NULL, subtitle_track = NULL, subtitle_choice = NULL
              WHERE user_id = ? AND location = ? AND file_id IS NULL",
         )
         .bind(location)
@@ -317,6 +376,112 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn upgrading_existing_stream_positions_keeps_the_file_track_and_delay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let old = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+        crate::MIGRATOR.run_to(20, &old).await.unwrap();
+        let key = "kinora-stream://v1/demo/series/42/1/1";
+        let source = StreamReplay::Torrent {
+            hash: "a".repeat(40),
+            filename: "episode.mkv".into(),
+        };
+        sqlx::query(
+            "INSERT INTO playback_positions
+             (user_id, location, position_ms, subtitle_track, subtitle_delay_ms, stream_replay, updated_at)
+             VALUES (?, ?, 1740000, 3, -250, ?, 1)",
+        )
+        .bind(crate::LOCAL_USER_ID)
+        .bind(key)
+        .bind(serde_json::to_string(&source).unwrap())
+        .execute(&old)
+        .await
+        .unwrap();
+        old.close().await;
+
+        let db = Database::open(&path).await.unwrap();
+        let (position, replay, choice) = db.resume_checkpoint(key).await.unwrap().unwrap();
+        assert_eq!(position.position_ms, 1_740_000);
+        assert_eq!(position.subtitle_track, Some(3));
+        assert_eq!(position.subtitle_delay_ms, -250);
+        assert_eq!(replay, Some(source));
+        assert!(choice.is_none());
+    }
+
+    #[tokio::test]
+    async fn subtitle_metadata_follows_only_its_episode_and_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let db = Database::open(&path).await.unwrap();
+        let location = "kinora-stream://v1/provider/series/title/2/1";
+        let point = PositionUpdate {
+            location,
+            position_ms: 1_740_000,
+            subtitle_track: Some(2),
+            ..Default::default()
+        };
+        let choice = r#"{"language":"sv","title":"SDH"}"#;
+        db.save_checkpoint(&point, None, Some(choice))
+            .await
+            .unwrap();
+        db.remember_stream_subtitle(location, "/private/sv.srt")
+            .await
+            .unwrap();
+        let other = db.for_user(42);
+        assert!(
+            other
+                .downloaded_subtitles(location)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(other.resume_checkpoint(location).await.unwrap().is_none());
+        assert!(
+            db.resume_checkpoint("kinora-stream://v1/provider/series/title/2/2")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        drop(other);
+        drop(db);
+        let db = Database::open(&path).await.unwrap();
+        let (p, _, metadata) = db.resume_checkpoint(location).await.unwrap().unwrap();
+        assert_eq!(p.position_ms, 1_740_000);
+        assert_eq!(p.subtitle_track, Some(2));
+        assert_eq!(
+            db.downloaded_subtitles(location).await.unwrap(),
+            ["/private/sv.srt"]
+        );
+        assert_eq!(metadata.as_deref(), Some(choice));
+        db.save_checkpoint(
+            &PositionUpdate {
+                subtitle_track: Some(-1),
+                ..point
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(
+            db.resume_checkpoint(location)
+                .await
+                .unwrap()
+                .unwrap()
+                .2
+                .is_none()
+        );
+        db.clear_position(location).await.unwrap();
+        assert!(db.resume_checkpoint(location).await.unwrap().is_none());
+    }
 
     #[tokio::test]
     async fn stream_source_and_position_survive_restart_as_one_checkpoint() {

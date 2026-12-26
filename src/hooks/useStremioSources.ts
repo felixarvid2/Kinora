@@ -27,7 +27,7 @@ export function useStremioSources(addons: StremioAddon[], kind: string, video: s
           errors: error ? [...old.errors, addon.name + " · " + error] : old.errors,
         });
       };
-      addonSources(addon, request.video).then((streams) => receive(streams), (e) => receive([], addonError(e)));
+      addonSources(addon, request.video, request.run > 0).then((streams) => receive(streams), (e) => receive([], addonError(e)));
     }
     return () => { active = false; };
   }, [request]);

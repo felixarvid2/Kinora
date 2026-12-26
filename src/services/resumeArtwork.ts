@@ -16,10 +16,19 @@ async function keyFor(location: string) {
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Home asks for many cards together. Parse a given storage snapshot once
+// and still notice changes made by another window or a cleared WebView.
+let parsed: { raw: string; cards: Record<string, StreamCard> } | undefined;
+
 function readCards(): Record<string, StreamCard> {
   try {
-    const cards = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
-    if (cards && typeof cards === "object" && !Array.isArray(cards)) return cards;
+    const raw = localStorage.getItem(storageKey) ?? "{}";
+    if (parsed?.raw === raw) return parsed.cards;
+    const cards = JSON.parse(raw);
+    if (cards && typeof cards === "object" && !Array.isArray(cards)) {
+      parsed = { raw, cards };
+      return cards;
+    }
   } catch { /* Storage is optional. */ }
   return {};
 }
@@ -41,7 +50,7 @@ export async function rememberArtwork(location: string, title: string, sources: 
   if (recent.size > maxCards) recent.delete(recent.keys().next().value!);
   try {
     const key = await keyFor(location);
-    const cards = readCards();
+    const cards = { ...readCards() };
     delete cards[key];
     cards[key] = card;
     localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(Object.entries(cards).slice(-maxCards))));

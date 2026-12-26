@@ -6,14 +6,17 @@ import { StreamGrid } from "./StreamGrid";
 import { Button, Section } from "./ui";
 
 // Show a short row from each catalogue before expanding either group.
-export function StreamSearchResults({ results, onOpen }: {
+export function StreamSearchResults({ results, onOpen, mixed }: {
   results: ReturnType<typeof useStreamSearch>;
+  mixed?: CatalogMeta[];
   onOpen: (item: CatalogMeta, button: HTMLButtonElement) => void;
 }) {
   const [expanded, setExpanded] = useState({ movie: false, series: false });
   return (
     <>
-      {(["movie", "series"] as const).map((kind) => {
+      {mixed ? (
+        mixed.length > 0 && <StreamGrid label={t("Movies, TV shows and anime")} metas={mixed} onOpen={onOpen} />
+      ) : (["movie", "series"] as const).map((kind) => {
         const items = results[kind];
         if (!items.length) return null;
         const title = kind === "movie" ? t("Streams · Movies") : t("Streams · TV shows");

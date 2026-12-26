@@ -3,7 +3,7 @@ use kinora_core::settings::HwDecode;
 use kinora_db::{HistoryEntry, PlaybackPosition};
 use kinora_playback::{PlaybackSnapshot, VideoAdjustments};
 use serde::Deserialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::playback::{OpenResult, PlaybackService};
 use crate::{AppState, CommandResult};
@@ -113,6 +113,20 @@ pub async fn player_command(
     }
     // Seeks may need a new stream from a server, which is async.
     match &command {
+        C::AddSubtitle { path } => {
+            let location = playback.session_location();
+            playback.with_player(|p| p.add_subtitle(path))?;
+            if let Some(key) = location.filter(|key| key.starts_with("kinora-stream://v1/"))
+                && std::path::Path::new(path).is_absolute()
+                && tokio::fs::metadata(path).await.is_ok_and(|f| f.is_file())
+            {
+                app.state::<AppState>()
+                    .db
+                    .remember_stream_subtitle(&key, path)
+                    .await?;
+            }
+            return Ok(());
+        }
         C::SeekTo { seconds } => return playback.seek(&app, *seconds).await,
         C::SeekBy { seconds } => {
             let position = playback.snapshot().map(|s| s.position).unwrap_or(0.0);
@@ -133,7 +147,7 @@ pub async fn player_command(
         C::SetSpeed { speed } => p.set_speed(*speed),
         C::SetAudioTrack { id } => p.set_audio_track(*id),
         C::SetSubtitleTrack { id } => p.set_subtitle_track(*id),
-        C::AddSubtitle { path } => p.add_subtitle(path),
+        C::AddSubtitle { .. } => unreachable!("handled above"),
         C::SetSubtitleDelay { seconds } => p.set_subtitle_delay(*seconds),
         C::SetAudioDelay { seconds } => p.set_audio_delay(*seconds),
         C::SetChapter { index } => p.set_chapter(*index),

@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { Link, useLocation } from "react-router";
 import { Film, Music2, Pause, Play, SkipForward } from "lucide-react";
 import { displayName } from "@/lib/format";
@@ -10,22 +11,25 @@ import { AudioMenu, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, Volume
 
 /** Compact player shown at the bottom of every page while something plays. */
 export function NowPlayingBar() {
-  const s = usePlayer((p) => p.snapshot);
+  const { pathname } = useLocation();
+  const phone = usePhone();
+  const s = usePlayer(useShallow(({ snapshot }) => {
+    if (pathname === "/player" || !isActive(snapshot)) return null;
+    if (!phone) return snapshot;
+    const { location, mediaTitle, castDevice, buffering, paused, hasVideo } = snapshot;
+    return { location, mediaTitle, castDevice, buffering, paused, hasVideo };
+  }));
   const send = usePlayer((p) => p.send);
   const entry = usePlayer((p) => (p.queue?.current != null ? p.queue.entries[p.queue.current] : undefined));
   const hasNext = usePlayer((p) => p.queue?.hasNext ?? false);
-  const phone = usePhone();
-  const { pathname } = useLocation();
-  if (!isActive(s) || pathname === "/player") return null;
+  if (!s) return null;
   const fromQueue = entry?.location === s.location ? entry : undefined;
   const title = fromQueue?.title || s.mediaTitle || displayName(s.location ?? "");
   const status = s.castDevice ? t("Casting to {device}", { device: s.castDevice }) : s.buffering ? t("Buffering…") : s.paused ? t("Paused") : t("Playing");
-  if (phone) {
+  if (!("position" in s)) {
     return (
       <div className="relative flex h-16 shrink-0 items-center gap-1 border-t border-line bg-surface pr-2 pl-3">
-        <div className="absolute inset-x-0 top-0 h-0.5 bg-surface-3" aria-hidden>
-          <div className="accent-gradient h-full" style={{ width: s.duration ? `${Math.min(100, (s.position / s.duration) * 100)}%` : 0 }} />
-        </div>
+        <PhoneProgress />
         <Link to="/player" aria-label={t("Now playing")} className="flex min-w-0 flex-1 items-center gap-3">
           <span className="accent-gradient flex size-10 shrink-0 items-center justify-center rounded-lg text-white">
             {s.hasVideo ? <Film size={18} /> : <Music2 size={18} />}
@@ -66,6 +70,18 @@ export function NowPlayingBar() {
         </>}
         <VolumeControl s={s} />
       </div>
+    </div>
+  );
+}
+
+// On a phone, only this thin line moves as the player clock ticks.
+function PhoneProgress() {
+  const width = usePlayer(({ snapshot: s }) =>
+    s?.duration ? Math.min(100, Math.round(1000 * s.position / s.duration) / 10) : 0,
+  );
+  return (
+    <div className="absolute inset-x-0 top-0 h-0.5 bg-surface-3" aria-hidden>
+      <div className="accent-gradient h-full" style={{ width: width + "%" }} />
     </div>
   );
 }

@@ -12,11 +12,21 @@ import { playCatalogueStream, usePlayer } from "@/stores/player";
 import { useToasts } from "@/stores/toasts";
 import { streamCard } from "@/services/resumeArtwork";
 import { backend } from "@/services/backend";
-import { emit } from "@/services/mock";
+import { emit, mockCall } from "@/services/mock";
 import { useSettings } from "@/stores/settings";
 import { setMockStreamPlugin } from "@/services/mockPlugins";
 import { ADDON_URL_KEY, DEFAULT_ADDON_URL } from "@/services/openStreams";
 import type { BundledPlugin, PluginView } from "@/types/api";
+
+// Simulate the single native play command, including its durable replay identity.
+function playCloudFile(id: string, fileId: number, filename: string, size: number) {
+  return async (_torrent: unknown, location: string, title: string) => {
+    const opened = await mockCall<{ location: string; start: number }>("play_stream", {
+      location, title, replay: { kind: "debrid", id, fileId, filename },
+    });
+    return { ...opened, filename, size };
+  };
+}
 
 const MANIFEST = {
   id: "org.kinora.open-streams",
@@ -133,7 +143,7 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function mockAddon(): ReturnType<typeof vi.fn> {
+function mockAddon(movieSources: unknown = STREAMS) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === `${DEFAULT_ADDON_URL}/manifest.json`) return json(MANIFEST);
@@ -149,7 +159,7 @@ function mockAddon(): ReturnType<typeof vi.fn> {
     if (url === `${DEFAULT_ADDON_URL}/catalog/series/series-popular.json`) return json(SERIES_CATALOG);
     if (url === `${DEFAULT_ADDON_URL}/catalog/series/series-newest.json`) return json(SERIES_CATALOG);
     if (url === `${DEFAULT_ADDON_URL}/meta/movie/ia%3Asample.json`) return json(META);
-    if (url === `${DEFAULT_ADDON_URL}/stream/movie/ia%3Asample.json`) return json(STREAMS);
+    if (url === `${DEFAULT_ADDON_URL}/stream/movie/ia%3Asample.json`) return json(movieSources);
     if (url === `${DEFAULT_ADDON_URL}/meta/series/ia%3Aseries.json`) return json(SERIES_META);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A1.json`) return json(SERIES_EPISODE_ONE);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A2.json`) {
@@ -178,6 +188,7 @@ function renderPage(resume?: Awaited<ReturnType<typeof streamResume>>) {
 
 beforeEach(() => {
   localStorage.clear();
+  useSettings.setState({ settings: null });
   useToasts.setState({ toasts: [] });
   usePlayer.setState({ snapshot: null, queue: null, error: null });
 });
@@ -325,6 +336,131 @@ describe("streams page", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/movie/movies-popular/search=chaplin.json"))).toBe(true);
   });
 
+  it("saves the combined Streams layout without tabs and restores the default tabs", async () => {
+    resetStores();
+    mockAddon();
+    const user = userEvent.setup();
+    const label = "Separate tabs in Streams";
+    const settings = renderApp("/settings/interface");
+    const toggle = await screen.findByRole("switch", { name: label });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    settings.unmount();
+    resetStores();
+    const browse = renderApp("/streams");
+    await screen.findByRole("button", { name: "Open A Sample Film" });
+    const series = await screen.findByRole("button", { name: "Open A Sample Series" });
+    expect(screen.queryByRole("tablist", { name: "Browse" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Anime" })).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "Search films" })).toBeNull();
+    await user.click(series);
+    expect(await screen.findByText("Home Town")).toBeVisible();
+    act(() => { expect(goBack()).toBe(true); });
+    expect(series).toHaveFocus();
+    await user.type(screen.getByRole("searchbox", { name: "Search movies, TV shows and anime" }), "chaplin");
+    expect(await screen.findByRole("button", { name: "Open Search Hit" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Open A Sample Series" })).toBeVisible();
+    expect(screen.queryByText("Streams · TV shows")).toBeNull();
+    browse.unmount();
+    const again = renderApp("/settings/interface");
+    const saved = await screen.findByRole("switch", { name: label });
+    expect(saved).not.toBeChecked();
+    await user.click(saved);
+    await waitFor(() => expect(saved).toBeChecked());
+    again.unmount();
+    resetStores();
+    renderApp("/streams");
+    await screen.findByRole("tab", { name: "Movies" });
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Movies", "TV Shows", "Anime"]);
+  });
+
+  it("keeps independent cursors and IDs when mixing movie and series pages", async () => {
+    const settings = await backend.getSettings();
+    useSettings.setState({ settings: { ...settings, interface: { ...settings.interface, separate_stream_tabs: false } } });
+    const fetch = mockAddon();
+    const standard = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("series-popular.json")) return json({ metas: Array.from({ length: 24 }, (_, i) =>
+        ({ id: i ? "s" + i : "ia:sample", type: "series", name: "Series " + i })) });
+      if (url.endsWith("series-popular/skip=24.json")) return json(SERIES_CATALOG);
+      return standard(input);
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    expect(await screen.findByRole("button", { name: "Open A Sample Series" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open A Sample Film" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open Series 0" })).toBeVisible();
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("movies-popular"))).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  function mockAnimePlugin() {
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.2.3", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}),
+        catalog: async (type, id, search) => search ? {metas: []} :
+          type === "movie" ? (${JSON.stringify(CATALOG)}) : (${JSON.stringify(SERIES_CATALOG)}),
+        meta: async (type, id) => ({meta: { type, id, name: type === "movie" ? "Anime Film" : "Anime Show",
+          videos: type === "movie" ? [] : [{id: id + ":1:1", season: 1, episode: 1, title: "First episode"}] }}),
+        streams: async () => (${JSON.stringify(STREAMS)}), listSources: () => ({sources: []})
+      }) };`);
+    return vi.spyOn(backend, "streamPluginFetch").mockImplementation(async (_, { url }) => {
+      const movie = url.includes("/movie/");
+      return { status: 200, url, contentType: "application/json", body: JSON.stringify({ metas: [
+        { id: movie ? "tt1234567" : "tt7654321", name: movie ? "Anime Film" : "Anime Show" },
+      ] }) };
+    });
+  }
+
+  it("merges anime films and shows into the same grid when browsing and searching", async () => {
+    resetStores();
+    const settings = await backend.getSettings();
+    useSettings.setState({ settings: { ...settings, interface: { ...settings.interface, separate_stream_tabs: false } } });
+    const fetch = mockAnimePlugin();
+    const user = userEvent.setup();
+    renderPage();
+    for (const name of ["A Sample Film", "A Sample Series", "Anime Film", "Anime Show"]) {
+      expect(await screen.findByRole("button", { name: "Open " + name })).toBeVisible();
+    }
+    expect(screen.getByRole("list", { name: "Movies, TV shows and anime" }).children).toHaveLength(4);
+    expect(screen.queryByRole("tab")).toBeNull();
+    await user.type(screen.getByRole("searchbox", { name: "Search movies, TV shows and anime" }), "anime");
+    expect(await screen.findByRole("button", { name: "Open Anime Film" })).toBeVisible();
+    expect(screen.getByRole("list", { name: "Movies, TV shows and anime" }).children).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Open Anime Show" }));
+    expect(await screen.findByText("First episode")).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens anime films and series through the installed plugin and filters without leaking unrelated results", async () => {
+    resetStores();
+    const fetch = mockAnimePlugin();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Open A Sample Film" });
+    expect(fetch).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("tab", { name: "Anime" }));
+    await screen.findByRole("button", { name: "Open Anime Show" });
+    expect(screen.queryByRole("button", { name: "Open A Sample Film" })).toBeNull();
+    const filter = screen.getByRole("searchbox", { name: "Filter loaded anime" });
+    await user.type(filter, "show");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open Anime Film" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Open Anime Show" }));
+    expect(await screen.findByText("First episode")).toBeVisible();
+    act(() => { expect(goBack()).toBe(true); });
+    expect(filter).toHaveValue("show");
+    await user.clear(filter);
+    await user.click(await screen.findByRole("button", { name: "Open Anime Film" }));
+    expect(await screen.findByRole("button", { name: "Play sample.mp4" })).toBeVisible();
+    expect(fetch.mock.calls.map(([, { url }]) => url)).toEqual([
+      "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Anime.json",
+      "https://v3-cinemeta.strem.io/catalog/series/top/genre=Anime.json",
+    ]);
+  });
+
   it("switches between Movies and TV Shows and between Popular and Newest", async () => {
     const fetchMock = mockAddon();
     const user = userEvent.setup();
@@ -346,6 +482,37 @@ describe("streams page", () => {
     expect(screen.getByRole("tab", { name: "Movies" })).toHaveAttribute("aria-selected", "false");
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/series/series-popular.json"))).toBe(true);
     expect(screen.getByRole("searchbox", { name: "Search series" })).toHaveAttribute("placeholder", "Search series");
+  });
+
+  it("renders sources in batches but filters the entire list before paging", async () => {
+    mockAddon({ streams: Array.from({ length: 35 }, (_, i) => ({
+      url: `https://archive.org/download/sample/source-${i}.mp4`,
+      title: `source-${i}.mp4`,
+      "x-kinora": { kind: "direct", filename: `source-${i}.mp4`, quality: i === 34 ? "4K" : "1080p" },
+    })) });
+    let scrollToEnd: () => void;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        scrollToEnd = () => notify([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await screen.findByText("source-0.mp4");
+    expect(screen.queryByText("source-16.mp4")).toBeNull();
+    act(() => scrollToEnd());
+    expect(screen.getByText("source-16.mp4")).toBeVisible();
+    expect(screen.queryByText("source-34.mp4")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "4K" }));
+    expect(screen.getByText("source-34.mp4")).toBeVisible();
+    expect(screen.queryByText("source-0.mp4")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.queryByText("source-16.mp4")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(screen.getByText("source-16.mp4")).toBeVisible();
   });
 
   it("shows episodes for a series, filters sources by quality and plays the chosen episode", async () => {
@@ -823,7 +990,7 @@ describe("streams page", () => {
     vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
     vi.spyOn(backend, "debridProvider").mockResolvedValue("dmm");
     const lookup = vi.spyOn(backend, "debridCached").mockResolvedValue([b]);
-    const prepare = vi.spyOn(backend, "debridPrepare").mockRejectedValue(new Error("rd_pending"));
+    const prepare = vi.spyOn(backend, "debridPlayTorrent").mockRejectedValue(new Error("rd_pending"));
     const user = userEvent.setup();
     renderApp("/streams");
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
@@ -839,7 +1006,7 @@ describe("streams page", () => {
     await screen.findByText("No RD+ matches for this filter");
     await user.click(screen.getByRole("button", { name: "720p" }));
     await user.click(screen.getByRole("button", { name: "Play Show.S01E01.720p.mkv via Real-Debrid" }));
-    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ source: first.streams[1]!.url, episode: 1 }));
+    expect(prepare.mock.calls[0]?.[0]).toMatchObject({ source: first.streams[1]!.url, episode: 1 });
     expect(lookup).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "All" }));
     await screen.findByText("Other.mp4");
@@ -861,10 +1028,10 @@ describe("streams page", () => {
         listSources: () => ({sources: []})
       }) };`);
     vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
-    const prepare = vi.spyOn(backend, "debridPrepare")
+    const prepare = vi.spyOn(backend, "debridPlayTorrent")
       .mockRejectedValueOnce(new Error("rd_pending"))
-      .mockResolvedValueOnce({ id: "T1", fileId: 7, filename: "Show.S01E01.mkv", size: 800 })
-      .mockResolvedValueOnce({ id: "T2", fileId: 9, filename: "Show.S01E02.mkv", size: 900 });
+      .mockImplementationOnce(playCloudFile("T1", 7, "Show.S01E01.mkv", 800))
+      .mockImplementationOnce(playCloudFile("T2", 9, "Show.S01E02.mkv", 900));
     const torrent = vi.spyOn(backend, "streamPluginTorrent");
     const direct = vi.spyOn(backend, "playStream");
     const play = vi.spyOn(backend, "debridPlay");
@@ -879,11 +1046,13 @@ describe("streams page", () => {
     await user.click(button);
     const location = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 });
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(location));
-    expect(prepare).toHaveBeenLastCalledWith({ source, filename: "Show.S01E01.mkv", season: 1, episode: 1 });
+    expect(prepare.mock.calls.at(-1)?.[0]).toEqual({ source, filename: "Show.S01E01.mkv", season: 1, episode: 1 });
     act(() => emit("player://ended", { reason: "eof", location }));
-    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
-    expect(play).toHaveBeenLastCalledWith("T2", 9, streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 }),
-      "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal), "Show.S01E02.mkv");
+    const nextLocation = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(nextLocation));
+    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ source: next.streams[1]!.url, episode: 2 }),
+      nextLocation, "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal));
+    expect(play).not.toHaveBeenCalled();
     expect(torrent).not.toHaveBeenCalled();
     expect(direct).not.toHaveBeenCalled();
   });
@@ -974,7 +1143,7 @@ describe("streams page", () => {
     const hash = "b".repeat(40);
     const filename = "season/series-s01e01.mkv";
     const file = { filename, size: 800, infoHash: hash };
-    const prepare = vi.spyOn(backend, "debridPrepare").mockResolvedValue({ ...file, id: "T5", fileId: 7 });
+    const prepare = vi.spyOn(backend, "debridPlayTorrent").mockImplementation(playCloudFile("T5", 7, filename, 800));
     const rd = vi.spyOn(backend, "debridPlay");
     const torrent = vi.spyOn(backend, "streamPluginTorrent")
       .mockResolvedValueOnce({ ...file, url: "http://127.0.0.1:8000/t/expired" });
@@ -1005,8 +1174,8 @@ describe("streams page", () => {
     expect(usePlayer.getState().snapshot?.position).toBeCloseTo(1740, 0);
     if (mode === "debrid") {
       expect(prepare).toHaveBeenCalledTimes(1);
-      expect(rd).toHaveBeenCalledTimes(2);
-      expect(rd).toHaveBeenLastCalledWith("T5", 7, location, expect.any(String), undefined, expect.any(AbortSignal), filename);
+      expect(rd).toHaveBeenCalledTimes(1);
+      expect(rd).toHaveBeenLastCalledWith("T5", 7, location, expect.any(String), undefined, expect.any(AbortSignal));
       expect(torrent).not.toHaveBeenCalled();
       expect(direct).not.toHaveBeenCalled();
     } else {
@@ -1357,7 +1526,7 @@ describe("Stremio stream providers", () => {
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
     await user.click(await screen.findByRole("button", { name: /Stopover/ }));
-    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2"));
+    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2", false));
     await user.click(await screen.findByRole("button", { name: "RD+" }));
     await user.click(screen.getByRole("button", { name: "1080p" }));
     expect(screen.queryByText("series-s01e01-480.mp4")).toBeNull();
@@ -1379,9 +1548,11 @@ describe("Stremio stream providers", () => {
     renderPage();
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
-    await waitFor(() => expect(streams).toHaveBeenCalledWith("addon", "tt1234567:1:1"));
+    await waitFor(() => expect(streams).toHaveBeenCalledWith("addon", "tt1234567:1:1", false));
     await user.click(await screen.findByRole("button", { name: /Stopover/ }));
     await screen.findByText(/rate limiting requests/);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2", true));
     await act(async () => finish([hit]));
     expect(screen.queryByText(hit.filename)).toBeNull();
     expect(await screen.findByText("series-s01e01-480.mp4")).toBeInTheDocument();

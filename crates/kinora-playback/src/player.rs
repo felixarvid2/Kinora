@@ -31,6 +31,8 @@ pub struct LoadOptions {
     /// mpv track ids to select; `Some(None)` turns the track type off.
     pub audio_track: Option<Option<i64>>,
     pub subtitle_track: Option<Option<i64>>,
+    /// Resolve after adding external tracks. An explicit off choice wins.
+    pub subtitle_choice: Option<crate::SubtitleChoice>,
     pub subtitle_delay: f64,
     pub audio_delay: f64,
     /// Subtitle files to add to this file.
@@ -803,7 +805,15 @@ fn apply_load_options(mpv: &Mpv, o: &LoadOptions) {
     if let Some(aid) = o.audio_track {
         set("aid", track_value(aid));
     }
-    if let Some(sid) = o.subtitle_track {
+    let sid = match (&o.subtitle_choice, o.subtitle_track) {
+        (Some(choice), id) if id != Some(None) => mpv
+            .get_property::<String>("track-list")
+            .ok()
+            .and_then(|list| choice.resolve(&parse_tracks(&list), id.flatten()))
+            .map(Some),
+        _ => o.subtitle_track,
+    };
+    if let Some(sid) = sid {
         set("sid", track_value(sid));
     }
     set("sub-delay", o.subtitle_delay.to_string());

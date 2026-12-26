@@ -2,19 +2,10 @@ import { createHashRouter, RouterProvider } from "react-router";
 import { AppLayout } from "@/layouts/AppLayout";
 import { HomePage } from "@/pages/Home";
 import { PlayerPage } from "@/pages/Player";
-import { MediaServerPage, NetworkBrowserPage, NetworkPage } from "@/pages/Network";
-import { SettingsPage } from "@/pages/Settings";
-import { RemoteServerPage } from "@/pages/RemoteServer";
 import { LibraryPage } from "@/pages/Library";
-import { ItemDetailPage } from "@/pages/ItemDetail";
 import { SearchPage } from "@/pages/Search";
-import { PersonPage } from "@/pages/Person";
-import { PluginsPage } from "@/pages/Plugins";
-import { DownloadsPage } from "@/pages/Downloads";
 import { StreamsPage } from "@/pages/Streams";
-import { CollectionDetailPage, CollectionsPage } from "@/pages/Collections";
 import { MorePage } from "@/pages/More";
-import { PlaylistDetailPage, PlaylistsPage } from "@/pages/Playlists";
 import { useSettings } from "@/stores/settings";
 import { setLanguage } from "@/i18n";
 
@@ -22,29 +13,30 @@ export const routes = [
   {
     path: "/",
     element: <AppLayout />,
+    hydrateFallbackElement: <div className="h-1 w-full animate-pulse bg-accent" role="progressbar" />,
     children: [
       { index: true, element: <HomePage /> },
       { path: "player", element: <PlayerPage /> },
       { path: "movies", element: <LibraryPage section="movies" /> },
       { path: "tv", element: <LibraryPage section="tv" /> },
       { path: "music", element: <LibraryPage section="music" /> },
-      { path: "item/:id", element: <ItemDetailPage /> },
+      { path: "item/:id", lazy: async () => ({ Component: (await import("@/pages/ItemDetail")).ItemDetailPage }) },
       { path: "search", element: <SearchPage /> },
-      { path: "person/:id", element: <PersonPage /> },
-      { path: "collections", element: <CollectionsPage /> },
-      { path: "collections/:id", element: <CollectionDetailPage /> },
-      { path: "playlists", element: <PlaylistsPage /> },
-      { path: "playlists/:id", element: <PlaylistDetailPage /> },
-      { path: "network", element: <NetworkPage /> },
-      { path: "network/dlna", element: <MediaServerPage /> },
-      { path: "network/:id", element: <NetworkBrowserPage /> },
-      { path: "remote/:id", element: <RemoteServerPage /> },
-      { path: "downloads", element: <DownloadsPage /> },
+      { path: "person/:id", lazy: async () => ({ Component: (await import("@/pages/Person")).PersonPage }) },
+      { path: "collections", lazy: async () => ({ Component: (await import("@/pages/Collections")).CollectionsPage }) },
+      { path: "collections/:id", lazy: async () => ({ Component: (await import("@/pages/Collections")).CollectionDetailPage }) },
+      { path: "playlists", lazy: async () => ({ Component: (await import("@/pages/Playlists")).PlaylistsPage }) },
+      { path: "playlists/:id", lazy: async () => ({ Component: (await import("@/pages/Playlists")).PlaylistDetailPage }) },
+      { path: "network", lazy: async () => ({ Component: (await import("@/pages/Network")).NetworkPage }) },
+      { path: "network/dlna", lazy: async () => ({ Component: (await import("@/pages/Network")).MediaServerPage }) },
+      { path: "network/:id", lazy: async () => ({ Component: (await import("@/pages/Network")).NetworkBrowserPage }) },
+      { path: "remote/:id", lazy: async () => ({ Component: (await import("@/pages/RemoteServer")).RemoteServerPage }) },
+      { path: "downloads", lazy: async () => ({ Component: (await import("@/pages/Downloads")).DownloadsPage }) },
       { path: "streams", element: <StreamsPage /> },
-      { path: "plugins", element: <PluginsPage /> },
+      { path: "plugins", lazy: async () => ({ Component: (await import("@/pages/Plugins")).PluginsPage }) },
       { path: "more", element: <MorePage /> },
-      { path: "settings", element: <SettingsPage /> },
-      { path: "settings/:tab", element: <SettingsPage /> },
+      { path: "settings", lazy: async () => ({ Component: (await import("@/pages/Settings")).SettingsPage }) },
+      { path: "settings/:tab", lazy: async () => ({ Component: (await import("@/pages/Settings")).SettingsPage }) },
     ],
   },
 ];

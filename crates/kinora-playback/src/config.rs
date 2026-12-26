@@ -129,36 +129,6 @@ pub fn gpu_context_for(
     }
 }
 
-/// Keep each language's ISO 639-1, 639-2/T and 639-2/B tags together
-/// before trying the next preference, even on mpv versions matching literally.
-/// The settings picker reads the same groups and saves just one tag per choice.
-fn subtitle_tags(preferences: &[String]) -> String {
-    #[derive(serde::Deserialize)]
-    struct Language {
-        codes: Vec<String>,
-    }
-    static LANGUAGES: std::sync::LazyLock<Vec<Language>> = std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!("subtitle_languages.json"))
-            .expect("valid subtitle language catalogue")
-    });
-
-    let mut tags = Vec::new();
-    for pref in preferences {
-        let tag = pref.trim().replace('_', "-");
-        if let Some(language) = LANGUAGES
-            .iter()
-            .find(|l| l.codes.iter().any(|code| code.eq_ignore_ascii_case(&tag)))
-        {
-            if !tags.contains(&language.codes[0]) {
-                tags.extend(language.codes.iter().cloned());
-            }
-        } else if !tag.is_empty() && !tags.contains(&tag) {
-            tags.push(tag);
-        }
-    }
-    tags.join(",")
-}
-
 impl PlayerConfig {
     /// Build a configuration from user settings.
     pub fn from_settings(
@@ -238,7 +208,10 @@ impl PlayerConfig {
             o.push(("alang", self.audio_languages.join(",")));
         }
         if !self.subtitle_languages.is_empty() {
-            o.push(("slang", subtitle_tags(&self.subtitle_languages)));
+            o.push((
+                "slang",
+                crate::subtitles::subtitle_tags(&self.subtitle_languages),
+            ));
         }
         if !self.subtitle_auto_select {
             o.push(("sid", "no".into()));

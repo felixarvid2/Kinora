@@ -64,6 +64,7 @@ pub struct Track {
     pub codec: Option<String>,
     pub default: bool,
     pub forced: bool,
+    pub hearing_impaired: bool,
     pub external: bool,
     #[serde(skip)]
     pub external_filename: Option<String>,
@@ -153,6 +154,8 @@ struct RawTrack {
     default: bool,
     #[serde(default)]
     forced: bool,
+    #[serde(default, rename = "hearing-impaired")]
+    hearing_impaired: bool,
     #[serde(default)]
     external: bool,
     #[serde(rename = "external-filename")]
@@ -228,6 +231,7 @@ pub(crate) fn parse_tracks(json: &str) -> Vec<Track> {
                 codec: t.codec,
                 default: t.default,
                 forced: t.forced,
+                hearing_impaired: t.hearing_impaired,
                 external: t.external,
                 external_filename: t.external_filename,
                 ff_index: t.ff_index.and_then(|i| i.try_into().ok()),

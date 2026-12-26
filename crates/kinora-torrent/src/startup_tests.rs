@@ -74,6 +74,41 @@ async fn range_byte(url: &str, position: u64) {
 }
 
 #[tokio::test]
+async fn replay_uses_managed_torrent_and_keeps_seekable_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = TorrentService::new(dir.path().into());
+    let count = 1024;
+    std::fs::File::create(dir.path().join("test.mp4"))
+        .unwrap()
+        .set_len(count as u64 * 65536)
+        .unwrap();
+    let (mut request, calls) = fixture(count).await;
+    let first = service.open(&request).await.unwrap();
+    let inner = service.inner().await.unwrap();
+    let handle = inner
+        .session
+        .with_torrents(|items| items.next().unwrap().1.clone());
+    handle.wait_until_initialized().await.unwrap();
+    request.source = first.info_hash.unwrap();
+    request.filename = Some(first.filename);
+    let mut samples = Vec::new();
+    for _ in 0..11 {
+        let start = Instant::now();
+        let opened = service
+            .open_at(&request, Some((1_740_000, 3_600_000)))
+            .await
+            .unwrap();
+        range_byte(&opened.url, opened.size * 29 / 60).await;
+        samples.push(start.elapsed());
+    }
+    samples.sort();
+    eprintln!("Median replay to first byte: {:?}", samples[5]);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(inner.session.with_torrents(|items| items.count() == 1));
+    inner.session.stop().await;
+}
+
+#[tokio::test]
 async fn inspect_then_play() {
     let dir = tempfile::tempdir().unwrap();
     let service = TorrentService::new(dir.path().into());
@@ -165,7 +200,7 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
     service
         .startup
         .listing(&request.source)
-        .set(Arc::new(listed))
+        .set(startup::Metadata::new(listed))
         .ok()
         .unwrap();
     let (_cancel, rx) = tokio::sync::oneshot::channel();
@@ -199,9 +234,8 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
         .values()
         .next()
         .unwrap()
-        .resume_prime
-        .clone()
-        .unwrap();
+        .prime
+        .clone();
     tokio::time::timeout(Duration::from_secs(1), async {
         while !task.is_finished() {
             tokio::task::yield_now().await;
@@ -309,5 +343,134 @@ async fn cached_resume_checks_the_whole_piece_across_episode_boundaries() {
     assert!(read().is_none());
     std::fs::write(&first, vec![1; 32767]).unwrap();
     assert!(read().is_none());
+    inner.session.stop().await;
+}
+
+#[test]
+fn season_pack_shares_metadata_but_not_selection_or_trackers() {
+    let source = format!(
+        "magnet:?xt=urn:btih:{}&tr=https%3A%2F%2Ftracker.example",
+        "1".repeat(40)
+    );
+    let episode = |index| TorrentRequest {
+        source: format!("{source}&so={index}"),
+        filename: None,
+        season: None,
+        episode: None,
+    };
+    let files = vec![
+        (0, "One.mkv".to_owned(), 80_000),
+        (1, "Two.mkv".to_owned(), 90_000),
+    ];
+    let startup = startup::Startup::default();
+    let listing = |s: &str| startup.listing(&startup::metadata_source(s));
+    assert!(Arc::ptr_eq(
+        &listing(&episode(0).source),
+        &listing(&episode(1).source)
+    ));
+    assert!(Arc::ptr_eq(
+        &listing(&format!("magnet:?so=2&{}", &source[8..])),
+        &listing(&source)
+    ));
+    assert!(!Arc::ptr_eq(
+        &listing(&source),
+        &listing(&source.replace("tracker", "other"))
+    ));
+    assert!(!Arc::ptr_eq(
+        &listing("https://example.org/a?so=0"),
+        &listing("https://example.org/a?so=1")
+    ));
+    for i in [0, 1] {
+        assert_eq!(select_video(&files, &episode(i)).unwrap().0, i);
+    }
+    assert!(select_video(&files, &episode(2)).is_none());
+}
+
+#[tokio::test]
+async fn metadata_load_does_not_wait_for_saved_position() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = TorrentService::new(dir.path().into());
+    let (request, calls) = fixture(1).await;
+    let progress = async {
+        while calls.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Some((1_740_000, 3_600_000))
+    };
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        service.open_with_progress(&request, progress),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    service.inner().await.unwrap().session.stop().await;
+}
+
+#[tokio::test]
+async fn retiring_a_source_keeps_new_readers_and_reuses_verified_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = TorrentService::new(dir.path().into());
+    let (request, calls) = fixture(1).await;
+    std::fs::write(dir.path().join("test.mp4"), vec![0; 65536]).unwrap();
+    let first = service.open(&request).await.unwrap();
+    let inner = service.inner().await.unwrap();
+    let handle = inner
+        .session
+        .with_torrents(|items| items.next().unwrap().1.clone());
+    handle.wait_until_initialized().await.unwrap();
+    let next = service.open(&request).await.unwrap();
+    service.retire(&format!("{}x", first.url)).await;
+    assert_eq!(inner.entries.lock().unwrap().len(), 2);
+    service.retire(&first.url).await;
+    service.retire(&first.url).await;
+    assert!(!handle.is_paused());
+    assert_eq!(inner.entries.lock().unwrap().len(), 1);
+    range_byte(&next.url, 12345).await;
+    service.retire(&next.url).await;
+    assert!(handle.is_paused());
+    assert!(inner.entries.lock().unwrap().is_empty());
+    assert_eq!(handle.only_files(), Some(vec![]));
+    let resumed = service.open(&request).await.unwrap();
+    assert!(!handle.is_paused());
+    assert_eq!(handle.only_files(), Some(vec![0]));
+    range_byte(&resumed.url, 12345).await;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    // The promotion lock orders a simultaneous close and re-open.
+    let (_, new) = tokio::join!(service.retire(&resumed.url), service.open(&request));
+    range_byte(&new.unwrap().url, 23456).await;
+    assert!(!handle.is_paused());
+    inner.session.stop().await;
+}
+
+#[tokio::test]
+async fn inactive_download_is_paused_without_affecting_the_next_torrent() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = TorrentService::new(dir.path().into());
+    let (one, _) = fixture(11).await;
+    let (two, _) = fixture(16).await;
+    let first = service.open(&one).await.unwrap();
+    let inner = service.inner().await.unwrap();
+    let handle = inner
+        .session
+        .with_torrents(|items| items.next().unwrap().1.clone());
+    handle.wait_until_initialized().await.unwrap();
+    assert!(!handle.stats().finished);
+    let next = service.open(&two).await.unwrap();
+    assert_ne!(first.info_hash, next.info_hash);
+    service.retire(&first.url).await;
+    assert!(handle.is_paused());
+    let current = inner
+        .entries
+        .lock()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .torrent
+        .clone();
+    current.wait_until_initialized().await.unwrap();
+    assert!(!current.is_paused());
+    service.retire(&next.url).await;
     inner.session.stop().await;
 }

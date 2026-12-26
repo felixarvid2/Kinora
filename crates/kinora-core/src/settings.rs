@@ -214,6 +214,8 @@ pub struct InterfaceSettings {
     /// Poster size in the library grids.
     pub poster_size: PosterSize,
     pub reduce_motion: bool,
+    /// Keep separate movie, series and anime tabs when browsing Streams.
+    pub separate_stream_tabs: bool,
     /// The language of the interface.
     pub language: UiLanguage,
 }
@@ -234,6 +236,7 @@ impl Default for InterfaceSettings {
             .to_vec(),
             poster_size: PosterSize::Medium,
             reduce_motion: false,
+            separate_stream_tabs: true,
             language: UiLanguage::En,
         }
     }
@@ -415,6 +418,7 @@ mod tests {
     #[test]
     fn sections_round_trip() {
         let mut s = AppSettings::default();
+        s.interface.separate_stream_tabs = false;
         s.playback.default_volume = 80;
         let mut copy = AppSettings::default();
         for section in AppSettings::SECTIONS {
@@ -427,6 +431,9 @@ mod tests {
     #[test]
     fn missing_fields_take_defaults() {
         let mut s = AppSettings::default();
+        s.apply_section("interface", serde_json::json!({ "theme": "light" }))
+            .unwrap();
+        assert!(s.interface.separate_stream_tabs);
         s.apply_section("playback", serde_json::json!({ "default_volume": 50 }))
             .unwrap();
         assert_eq!(s.playback.default_volume, 50);

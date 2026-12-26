@@ -1,4 +1,6 @@
 export default {
+  "Separate tabs in Streams": "Separata flikar i Streams",
+  "Turn off to browse movies, TV shows and anime in one list.": "Stäng av för att visa filmer, serier och anime i samma lista.",
   "Open the downloaded .deb with your package installer.": "Öppna den hämtade .deb-filen med ditt paketinstallationsprogram.",
   "Checksum verified. Confirm the update in your package installer, then restart Kinora.": "Kontrollsumman stämmer. Bekräfta uppdateringen i pakethanteraren och starta sedan om Kinora.",
   "Check GitHub every six hours while Kinora is open and download the latest .deb. You choose when to install.": "Sök på GitHub var sjätte timme när Kinora är öppet och hämta den senaste .deb-filen. Du väljer när du vill installera.",

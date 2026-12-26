@@ -81,37 +81,52 @@ impl Availability<'_> {
         {
             return Err("rd_magnet");
         }
-        let http = Client::builder()
-            .user_agent(AGENT)
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(8))
-            .build()
-            .map_err(|_| "rd_plus_request")?;
+        static POOL: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+        let http = crate::pooled_client(&POOL, || {
+            Client::builder()
+                .user_agent(AGENT)
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(8))
+                .build()
+        })
+        .map_err(|_| "rd_plus_request")?;
         let mut hits = BTreeSet::new();
         // DMM permits 100 hashes per request. Keep StremThru URLs under 5 KiB.
-        for batch in hashes.chunks(100) {
-            let mut response = self
-                .request(&http, batch)?
-                .send()
-                .await
-                .map_err(|_| "rd_plus_request")?;
-            match response.status() {
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err("rd_plus_auth"),
-                StatusCode::TOO_MANY_REQUESTS => return Err("rd_plus_limit"),
-                StatusCode::OK => (),
-                _ => return Err("rd_plus_request"),
+        // A pair at a time bounds concurrent requests even for a 500-hash list.
+        let mut batches = hashes.chunks(100);
+        while let Some(first) = batches.next() {
+            if let Some(second) = batches.next() {
+                let (a, b) = tokio::try_join!(self.batch(&http, first), self.batch(&http, second))?;
+                hits.extend(a);
+                hits.extend(b);
+            } else {
+                hits.extend(self.batch(&http, first).await?);
             }
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| "rd_plus_request")? {
-                if body.len() + chunk.len() > MAX_RESPONSE {
-                    return Err("rd_plus_request");
-                }
-                body.extend_from_slice(&chunk);
-            }
-            hits.extend(self.parse(&body, batch)?);
         }
         Ok(hits.into_iter().collect())
+    }
+
+    async fn batch(&self, http: &Client, batch: &[String]) -> Result<Vec<String>> {
+        let mut response = self
+            .request(http, batch)?
+            .send()
+            .await
+            .map_err(|_| "rd_plus_request")?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err("rd_plus_auth"),
+            StatusCode::TOO_MANY_REQUESTS => return Err("rd_plus_limit"),
+            StatusCode::OK => (),
+            _ => return Err("rd_plus_request"),
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "rd_plus_request")? {
+            if body.len() + chunk.len() > MAX_RESPONSE {
+                return Err("rd_plus_request");
+            }
+            body.extend_from_slice(&chunk);
+        }
+        self.parse(&body, batch)
     }
 }
 

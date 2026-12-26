@@ -72,7 +72,8 @@ pub struct TorrentStream {
 
 #[derive(Clone)]
 struct Entry {
-    resume_prime: Option<tokio::task::AbortHandle>,
+    prime: tokio::task::AbortHandle,
+    resume_hint: bool,
     torrent: Arc<librqbit::ManagedTorrent>,
     file_index: usize,
     filename: String,
@@ -177,7 +178,7 @@ impl TorrentService {
         session: &Arc<Session>,
         source: &str,
         cache: Option<&Self>,
-    ) -> Result<Arc<librqbit::ListOnlyResponse>, TorrentError> {
+    ) -> Result<startup::Metadata, TorrentError> {
         let bare_hash = source.len() == 40 && source.bytes().all(|b| b.is_ascii_hexdigit());
         let valid = source.starts_with("magnet:")
             || source.starts_with("http://")
@@ -230,7 +231,7 @@ impl TorrentService {
         let AddTorrentResponse::ListOnly(listed) = listed else {
             return Err(TorrentError::Add("the torrent did not list files".into()));
         };
-        Ok(Arc::new(listed))
+        Ok(startup::Metadata::new(listed))
     }
 
     // Only the metadata is shared. Re-run selection for every episode in a pack.
@@ -239,27 +240,15 @@ impl TorrentService {
         request: &TorrentRequest,
         cache: Option<&Self>,
     ) -> Result<(Arc<librqbit::ListOnlyResponse>, (usize, String, u64)), TorrentError> {
-        let source = request.source.trim();
-        let listed = match cache {
-            Some(service) => service
-                .startup
-                .listing(source)
-                .get_or_try_init(|| Self::resolve(session, source, cache))
-                .await?
-                .clone(),
-            None => Self::resolve(session, source, None).await?,
-        };
-        let files: Vec<(usize, String, u64)> = listed
-            .info
-            .iter_file_details()
-            .enumerate()
-            .map(|(i, f)| {
-                let name = f.filename.to_pathbuf().to_string_lossy().into_owned();
-                (i, name, f.len)
-            })
-            .collect();
-        let picked = pick_file(&files, request).ok_or(TorrentError::NoVideo)?;
-        Ok((listed, picked))
+        let source = startup::metadata_source(request.source.trim());
+        let cell = cache
+            .map(|service| service.startup.listing(&source))
+            .unwrap_or_default();
+        let metadata = cell
+            .get_or_try_init(|| Self::resolve(session, &source, cache))
+            .await?;
+        let picked = select_video(&metadata.videos, request).ok_or(TorrentError::NoVideo)?;
+        Ok((metadata.listed.clone(), picked))
     }
 
     /// Fetch metadata only. Never add a managed torrent or start a video download.
@@ -284,10 +273,25 @@ impl TorrentService {
         request: &TorrentRequest,
         progress: Option<(i64, i64)>,
     ) -> Result<TorrentStream, TorrentError> {
-        let inner = self.inner().await?;
-        let (listed, picked) = Self::list(&inner.session, request, Some(self)).await?;
-        let info_hash = (!listed.info.info().private).then(|| listed.info_hash.as_string());
-        let torrent = self
+        self.open_with_progress(request, std::future::ready(progress))
+            .await
+    }
+
+    /// The playback database can be read while establishing the torrent.
+    pub async fn open_with_progress(
+        &self,
+        request: &TorrentRequest,
+        progress: impl Future<Output = Option<(i64, i64)>>,
+    ) -> Result<TorrentStream, TorrentError> {
+        let prepare = async {
+            let inner = self.inner().await?;
+            let (listed, picked) = Self::list(&inner.session, request, Some(self)).await?;
+            let info_hash = (!listed.info.info().private).then(|| listed.info_hash.as_string());
+            Ok::<_, TorrentError>((inner, listed, picked, info_hash))
+        };
+        let ((inner, listed, picked, info_hash), progress) =
+            tokio::try_join!(prepare, async { Ok(progress.await) })?;
+        let (torrent, _registration) = self
             .start(&inner.session, request, &listed, Some(picked.0))
             .await?;
         // Never block the playback URL on a disk write or a peer.
@@ -317,7 +321,8 @@ impl TorrentService {
             .insert(
                 entry_id,
                 Entry {
-                    resume_prime: offset.map(|_| prime.abort_handle()),
+                    prime: prime.abort_handle(),
+                    resume_hint: offset.is_some(),
                     torrent,
                     file_index: picked.0,
                     filename: filename.clone(),
@@ -349,19 +354,12 @@ fn valid_extension(name: &str) -> bool {
     )
 }
 
-fn video_files(files: &[(usize, String, u64)]) -> Vec<(usize, String, u64)> {
-    files
-        .iter()
-        .filter(|(_, name, len)| {
-            let lower = name.to_lowercase().replace('\\', "/");
-            *len >= 50_000
-                && valid_extension(&lower)
-                && !lower.starts_with('.')
-                && !lower.contains("/sample/")
-                && !lower.contains("sample.")
-        })
-        .cloned()
-        .collect()
+fn is_video(name: &str, len: u64) -> bool {
+    if len < 50_000 || name.starts_with('.') {
+        return false;
+    }
+    let lower = name.to_lowercase().replace('\\', "/");
+    valid_extension(&lower) && !lower.contains("/sample/") && !lower.contains("sample.")
 }
 
 /// Stremio specifies a zero-based fileIdx. Encode a single index as
@@ -377,9 +375,20 @@ pub fn pick_file(
     files: &[(usize, String, u64)],
     request: &TorrentRequest,
 ) -> Option<(usize, String, u64)> {
-    let videos = video_files(files);
+    let videos: Vec<_> = files
+        .iter()
+        .filter(|(_, name, len)| is_video(name, *len))
+        .cloned()
+        .collect();
+    select_video(&videos, request)
+}
+
+fn select_video(
+    videos: &[(usize, String, u64)],
+    request: &TorrentRequest,
+) -> Option<(usize, String, u64)> {
     if let Some(index) = selected_index(&request.source) {
-        return videos.into_iter().find(|(i, _, _)| *i == index);
+        return videos.iter().find(|(i, _, _)| *i == index).cloned();
     }
     // A replay carries the exact path originally returned by librqbit.
     let source = request.source.trim();
@@ -387,7 +396,7 @@ pub fn pick_file(
         && source.bytes().all(|b| b.is_ascii_hexdigit())
         && let Some(path) = request.filename.as_deref()
     {
-        return videos.into_iter().find(|(_, name, _)| name == path);
+        return videos.iter().find(|(_, name, _)| name == path).cloned();
     }
     if videos.is_empty() {
         return None;
@@ -442,7 +451,7 @@ pub fn pick_file(
     if let Some(found) = hint {
         return Some(found.clone());
     }
-    videos.into_iter().max_by_key(|(_, _, len)| *len)
+    videos.iter().max_by_key(|(_, _, len)| *len).cloned()
 }
 
 fn random_hex(n: usize) -> String {
@@ -565,7 +574,8 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         file_index,
         filename,
         size,
-        resume_prime,
+        prime,
+        resume_hint,
     }) = entry
     else {
         return respond(&mut sock, "404 Not Found").await;
@@ -603,11 +613,8 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     }
     // The demuxer has now located the real keyframe. Drop the estimate so
     // it cannot compete for peers on a variable bitrate file.
-    if start >= 256 * 1024
-        && size - start > 128 * 1024
-        && let Some(task) = resume_prime
-    {
-        task.abort();
+    if start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint {
+        prime.abort();
     }
     let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
     if start > end {

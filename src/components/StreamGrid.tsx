@@ -15,7 +15,7 @@ export function StreamGrid({ metas, label, onOpen }: {
       style={{ gridTemplateColumns: "repeat(auto-fill, minmax(158px, 1fr))" }}
     >
       {metas.map((m) => (
-        <li key={m.id} className="min-w-0">
+        <li key={m.type + "/" + m.id} className="min-w-0">
           <button
             type="button"
             onClick={(event) => onOpen(m, event.currentTarget)}

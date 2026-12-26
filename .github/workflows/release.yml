@@ -158,7 +158,11 @@ jobs:
               git push -q origin "refs/tags/$TAG"
             fi
             # A draft until every file is there.
-            gh release create "$TAG" --verify-tag --draft --prerelease --title "Kinora ${TAG#v}" --notes-file "docs/releases/$TAG.md"
+            gh release create "$TAG" --verify-tag --draft --title "Kinora ${TAG#v}" --notes-file "docs/releases/$TAG.md"
           fi
           gh release upload "$TAG" files/* --clobber
-          gh release edit "$TAG" --notes-file "docs/releases/$TAG.md" --draft=false
+          flags=(--prerelease)
+          if [[ "$TAG" == v1.0.0 ]]; then
+            flags=(--prerelease=false --latest)
+          fi
+          gh release edit "$TAG" --notes-file "docs/releases/$TAG.md" --draft=false "${flags[@]}"

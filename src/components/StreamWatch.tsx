@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useMemo } from "react";
 import { Check } from "lucide-react";
 import { useLoad } from "@/hooks/useLoad";
@@ -20,7 +21,11 @@ export function useStreamProgress(title: string) {
 }
 
 export function StreamWatch({ location, saved }: { location: string; saved?: StreamProgress }) {
-  const active = usePlayer(({ snapshot }) => isActive(snapshot) && snapshot.location === location ? snapshot : null);
+  const active = usePlayer(useShallow(({ snapshot }) =>
+    isActive(snapshot) && snapshot.location === location
+      ? { position: Math.floor(snapshot.position), duration: snapshot.duration }
+      : null,
+  ));
   const seconds = active ? active.position : (saved?.positionMs ?? 0) / 1000;
   const duration = active?.duration ?? (saved?.durationMs ?? 0) / 1000;
   const watched = saved?.watched;

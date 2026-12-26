@@ -821,3 +821,145 @@ fn a_film_without_sound_waits_for_its_video() {
     });
     assert!(s.position < 5.0, "from where it was: {}", s.position);
 }
+
+#[test]
+fn restores_the_selected_external_subtitle_even_when_its_number_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let sub = dir.path().join("chosen.sv.srt");
+    std::fs::write(&sub, "1\n00:00:00,000 --> 00:00:05,000\nHej!\n").unwrap();
+    let path = sub.to_str().unwrap();
+    let (p, rx) = player(dir.path());
+    let key = "kinora-stream://v1/test/series/show/2/1";
+    let options = LoadOptions {
+        stream_url: Some(clip.display().to_string()),
+        paused: true,
+        start: Some(3.0),
+        ..Default::default()
+    };
+    p.load(key, options.clone()).unwrap();
+    wait_event(&rx, "loaded", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    p.add_subtitle(path).unwrap();
+    let selected = |s: &PlaybackSnapshot| {
+        s.tracks
+            .iter()
+            .any(|t| t.external_filename.as_deref() == Some(path) && Some(t.id) == s.subtitle_track)
+    };
+    let s = wait_state(&rx, "selected external track", selected);
+    let choice = kinora_playback::SubtitleChoice::current(&s).unwrap();
+    p.stop().unwrap();
+    wait_event(&rx, "stopped", |e| matches!(e, PlayerEvent::Ended { .. }));
+    // Both files have the same language and basename, but different paths.
+    let alternative = dir.path().join("alternative");
+    std::fs::create_dir(&alternative).unwrap();
+    let other = alternative.join("chosen.sv.srt");
+    std::fs::copy(&sub, &other).unwrap();
+    p.load(
+        key,
+        LoadOptions {
+            external_subtitles: vec![other.display().to_string(), path.into()],
+            subtitle_choice: Some(choice),
+            ..options
+        },
+    )
+    .unwrap();
+    wait_event(&rx, "reopened", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    let resumed = wait_state(&rx, "same subtitle after resume", |s| {
+        selected(s) && s.position > 2.8
+    });
+    assert_ne!(resumed.subtitle_track, s.subtitle_track);
+}
+
+#[test]
+fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change() {
+    // One small frame per second allows a real 29-minute seek without waiting
+    // for the movie to play. English is marked as default in both encodes.
+    let dir = tempfile::tempdir().unwrap();
+    let clip = |name: &str, languages: [&str; 2]| {
+        let path = dir.path().join(name);
+        let mut ffmpeg = Command::new("ffmpeg");
+        ffmpeg.args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=64x36:rate=1:duration=1800",
+        ]);
+        for lang in languages {
+            let sub = dir.path().join(format!("{lang}.srt"));
+            std::fs::write(&sub, format!("1\n00:28:59,000 --> 00:29:15,000\n{lang}\n")).unwrap();
+            ffmpeg.arg("-i").arg(sub);
+        }
+        ffmpeg.args([
+            "-map", "0:v", "-map", "1:s", "-map", "2:s", "-c:v", "ffv1", "-g", "1", "-c:s", "srt",
+        ]);
+        for (i, lang) in languages.iter().enumerate() {
+            ffmpeg
+                .arg(format!("-metadata:s:s:{i}"))
+                .arg(format!("language={lang}"));
+            ffmpeg
+                .arg(format!("-disposition:s:{i}"))
+                .arg(if *lang == "eng" { "default" } else { "0" });
+        }
+        assert!(ffmpeg.arg(&path).status().unwrap().success());
+        path.display().to_string()
+    };
+    let original = clip("original.mkv", ["eng", "swe"]);
+    let replacement = clip("alternative.mkv", ["swe", "eng"]);
+    let key = "kinora-stream://v1/test/series/show/2/1";
+    let common = LoadOptions {
+        paused: true,
+        start: Some(1740.0),
+        subtitle_delay: 0.25,
+        ..Default::default()
+    };
+    let saved = {
+        let (p, rx) = player(dir.path());
+        p.load(
+            key,
+            LoadOptions {
+                stream_url: Some(original),
+                ..common.clone()
+            },
+        )
+        .unwrap();
+        wait_event(&rx, "first file", |e| {
+            matches!(e, PlayerEvent::FileLoaded { .. })
+        });
+        p.set_subtitle_track(Some(2)).unwrap();
+        let s = wait_state(&rx, "manually selected Swedish", |s| {
+            s.subtitle_track == Some(2) && s.paused && (s.position - 1740.0).abs() < 0.5
+        });
+        let choice = kinora_playback::SubtitleChoice::current(&s).unwrap();
+        serde_json::to_string(&choice).unwrap()
+    };
+    // A fresh player cannot inherit the previous sid from mpv.
+    let (p, rx) = player(dir.path());
+    p.load(
+        key,
+        LoadOptions {
+            stream_url: Some(replacement),
+            subtitle_choice: Some(serde_json::from_str(&saved).unwrap()),
+            ..common
+        },
+    )
+    .unwrap();
+    let s = wait_state(&rx, "Swedish at 29:00 on the new file", |s| {
+        s.paused
+            && (s.position - 1740.0).abs() < 0.5
+            && s.subtitle_delay == 0.25
+            && s.tracks.iter().any(|t| {
+                t.kind == TrackKind::Subtitle
+                    && Some(t.id) == s.subtitle_track
+                    && t.language.as_deref() == Some("swe")
+                    && !t.external
+            })
+    });
+    assert_eq!(s.subtitle_track, Some(1));
+    assert_eq!(s.location.as_deref(), Some(key));
+}

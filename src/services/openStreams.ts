@@ -335,21 +335,7 @@ export async function fetchAddonCatalog(
   if (!isRecord(raw) || !Array.isArray(raw.metas)) {
     throw new Error("The add-on sent a catalog without a list of films.");
   }
-  const metas: CatalogMeta[] = [];
-  for (const m of raw.metas) {
-    if (!isRecord(m) || typeof m.id !== "string" || typeof m.name !== "string") continue;
-    metas.push({
-      id: m.id,
-      imdbId: imdbField(m),
-      type: typeof m.type === "string" ? m.type : catalog.type,
-      name: m.name,
-      poster: typeof m.poster === "string" ? m.poster : undefined,
-      background: typeof m.background === "string" ? m.background : undefined,
-      description: typeof m.description === "string" ? m.description : undefined,
-      releaseInfo: typeof m.releaseInfo === "string" ? m.releaseInfo : undefined,
-    });
-  }
-  return { metas };
+  return { metas: parseCatalogMetas(raw.metas, catalog.type) };
 }
 
 function imdbField(m: Record<string, unknown>) {
@@ -625,7 +611,7 @@ export interface CustomSourcePreview {
   streamError?: string;
 }
 
-function parseCatalogMetas(rawMetas: unknown[], fallbackType: string): CatalogMeta[] {
+export function parseCatalogMetas(rawMetas: unknown[], fallbackType: string): CatalogMeta[] {
   const metas: CatalogMeta[] = [];
   for (const m of rawMetas) {
     if (!isRecord(m) || typeof m.id !== "string" || typeof m.name !== "string") continue;

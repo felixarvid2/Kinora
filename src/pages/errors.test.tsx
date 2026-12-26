@@ -70,7 +70,7 @@ describe("a page that cannot be loaded", () => {
         throw { kind: "internal", message: "the disk is on fire" };
       });
       renderApp(path);
-      const main = screen.getByRole("main");
+      const main = await screen.findByRole("main");
       const text = await within(main).findByText("the disk is on fire");
       const box = text.closest("div.rounded-2xl") as HTMLElement;
       const retry = within(box).getByRole("button", { name: t("Try again") });

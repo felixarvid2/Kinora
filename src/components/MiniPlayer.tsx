@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useNavigate } from "react-router";
 import { Maximize2, X } from "lucide-react";
@@ -42,8 +43,11 @@ type Page = RefObject<HTMLDivElement | null>;
 
 /** One owner for screen orientation, wake lock and Android PiP across routes. */
 export function AndroidVideo({ page, fullscreen }: { page: Page; fullscreen: boolean }) {
-  const snapshot = usePlayer((p) => p.snapshot);
-  const video = isActive(snapshot) && snapshot.hasVideo && !snapshot.castDevice && (fullscreen || !isTv()) ? snapshot : null;
+  const video = usePlayer(useShallow(({ snapshot: s }) =>
+    isActive(s) && s.hasVideo && !s.castDevice && (fullscreen || !isTv())
+      ? { width: s.width, height: s.height, paused: s.paused }
+      : null,
+  ));
   const on = !!video && fullscreen;
   const width = video?.width ?? 0;
   const height = video?.height ?? 0;
