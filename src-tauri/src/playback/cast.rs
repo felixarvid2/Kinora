@@ -105,7 +105,7 @@ impl PlaybackService {
         let (tx, mut rx) = mpsc::channel(32);
         let token = tx.downgrade();
         let (cancel_load, mut cancelled) = tokio::sync::watch::channel(false);
-        let (mut movie, media) = {
+        let (mut movie, mut media) = {
             let mut inner = self.lock();
             if inner.cast.is_some() || inner.transcoded.is_some() {
                 return Err(invalid("Cannot cast this session"));
@@ -196,6 +196,8 @@ impl PlaybackService {
             let mut retried = false;
             let error =
                 loop {
+                    let retry_format =
+                        media.quality == kinora_cast::Quality::Auto && session.can_retry_format();
                     let outcome = session
                         .run(&mut rx, |s| service.cast_status(&app, &token, s))
                         .await;
@@ -222,6 +224,10 @@ impl PlaybackService {
                             break None;
                         }
                         Ok(SessionEnd::Subtitle(id)) => Some(id),
+                        Err(e) if retry_format && e.is::<kinora_cast::LoadRejected>() => {
+                            media.quality = kinora_cast::Quality::Mobile;
+                            None
+                        }
                         Err(e)
                             if !retried
                                 && (e.is::<std::io::Error>()
@@ -311,6 +317,9 @@ impl PlaybackService {
             s.speed = 1.;
             s.clone()
         };
+        if status.subtitle_warning {
+            let _ = app.emit("cast-subtitles-missing", ());
+        }
         publish(app, &self.inner, snapshot);
     }
 
@@ -326,12 +335,10 @@ impl PlaybackService {
             let Some(player) = &inner.player else {
                 return false;
             };
-            if failed {
-                if !cast.snapshot.paused {
-                    let _ = player.play();
-                }
-            } else {
-                // Leave the local player paused at the TV's position.
+            // A failed handoff must never restart sound on the phone.
+            // Keep the original local position when the TV never started.
+            let _ = player.pause();
+            if !failed {
                 let _ = player.seek_to(cast.snapshot.position);
             }
             // The seek is asynchronous. A paused checkpoint must already
@@ -339,8 +346,8 @@ impl PlaybackService {
             let mut snapshot = player.snapshot();
             if !failed {
                 snapshot.position = cast.snapshot.position;
-                snapshot.paused = true;
             }
+            snapshot.paused = true;
             snapshot
         };
         publish(app, &self.inner, snapshot);

@@ -183,6 +183,11 @@ starting at your playback position. The connection dialog shows the current
 step and lets you cancel. If the TV cannot load the video, check whether
 your VPN allows local network traffic.
 
+Kinora waits for playback to begin on the TV. If the receiver rejects
+the format in **Automatic** mode, Kinora retries with a different format
+at up to 720p. If startup fails, the phone stays paused. If the TV skips
+the subtitle download, Kinora warns you and keeps the video playing.
+
 **Cast quality** is saved on this device. **Automatic** can send compatible
 MP4 or WebM directly without embedded subtitles. For other files Kinora can repackage H.264, convert audio
 to stereo AAC, or encode video as H.264. Choose **Original quality** to send

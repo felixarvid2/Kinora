@@ -61,7 +61,10 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       record();
       setOpen(false);
     } catch (e) {
-      setError((e as Error).message);
+      const message = (e as Error).message;
+      setError(message.startsWith("No media request reached Kinora.")
+        ? t("The TV could not reach Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.")
+        : message);
     } finally {
       setConnecting(false);
     }
@@ -97,6 +100,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
           </div>
         ) : (
           <>
+            {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
             <div className="pointer-events-auto mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("Cast quality")}</span>
               <Select<Quality> label={t("Cast quality")} value={quality} onChange={(value) => {
@@ -134,7 +138,6 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
                 value={address} onChange={(e) => setAddress(e.target.value)} />
               <Button type="submit" variant="primary" icon={Cast} disabled={!address.trim()}>{t("Start casting")}</Button>
             </form>
-            {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
           </>
         )}
       </Dialog>

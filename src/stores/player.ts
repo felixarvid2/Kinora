@@ -75,6 +75,9 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         const { episode, queue } = get();
         if (episode) prepareNext(episode, queue, snapshot);
       }),
+      on("cast-subtitles-missing", () => {
+        toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
+      }),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
         const title = parseStreamLocation(e.location) && get().queue?.entries.find((entry) => entry.location === e.location)?.title;
         const name = title ?? e.location.split(/[\\/]/).pop() ?? e.location;
