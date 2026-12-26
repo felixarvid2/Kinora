@@ -378,6 +378,45 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn upgrading_existing_stream_positions_keeps_the_file_track_and_delay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let old = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+        crate::MIGRATOR.run_to(20, &old).await.unwrap();
+        let key = "kinora-stream://v1/demo/series/42/1/1";
+        let source = StreamReplay::Torrent {
+            hash: "a".repeat(40),
+            filename: "episode.mkv".into(),
+        };
+        sqlx::query(
+            "INSERT INTO playback_positions
+             (user_id, location, position_ms, subtitle_track, subtitle_delay_ms, stream_replay, updated_at)
+             VALUES (?, ?, 1740000, 3, -250, ?, 1)",
+        )
+        .bind(crate::LOCAL_USER_ID)
+        .bind(key)
+        .bind(serde_json::to_string(&source).unwrap())
+        .execute(&old)
+        .await
+        .unwrap();
+        old.close().await;
+
+        let db = Database::open(&path).await.unwrap();
+        let (position, replay, choice) = db.resume_checkpoint(key).await.unwrap().unwrap();
+        assert_eq!(position.position_ms, 1_740_000);
+        assert_eq!(position.subtitle_track, Some(3));
+        assert_eq!(position.subtitle_delay_ms, -250);
+        assert_eq!(replay, Some(source));
+        assert!(choice.is_none());
+    }
+
+    #[tokio::test]
     async fn subtitle_metadata_follows_only_its_episode_and_user() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("library.db");
