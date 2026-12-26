@@ -104,13 +104,15 @@ pub(super) async fn prime(
 }
 
 impl TorrentService {
-    pub(super) async fn start(
-        &self,
+    // Hold promotion through registration of a playback URL. Retiring the
+    // last old URL must never pause a handle between unpause and registration.
+    pub(super) async fn start<'a>(
+        &'a self,
         session: &Arc<Session>,
         request: &TorrentRequest,
         listed: &ListOnlyResponse,
         play: Option<usize>,
-    ) -> Result<Arc<ManagedTorrent>, TorrentError> {
+    ) -> Result<(Arc<ManagedTorrent>, tokio::sync::MutexGuard<'a, ()>), TorrentError> {
         let error = |e: anyhow::Error| TorrentError::Add(format!("{e:#}"));
         // A preloaded or previously played torrent already has a verified
         // identity and a handle. Avoid parsing the torrent a second time.
@@ -147,7 +149,9 @@ impl TorrentService {
                 .await
                 .map_err(error)?;
             match response {
-                AddTorrentResponse::Added(_, handle) => return Ok(handle),
+                AddTorrentResponse::Added(_, handle) => {
+                    return Ok((handle, self.startup.promotion.lock().await));
+                }
                 // Two concurrent opens can both miss the lookup above.
                 AddTorrentResponse::AlreadyManaged(_, handle) => handle,
                 AddTorrentResponse::ListOnly(_) => {
@@ -156,14 +160,17 @@ impl TorrentService {
             }
         };
         // Reopening the same file can also use verified early reads.
-        if let Some(index) = play
-            && handle.only_files().as_deref() == Some(&[index][..])
-            && handle.with_state(|s| matches!(s, librqbit::ManagedTorrentState::Initializing(_)))
-        {
-            return Ok(handle);
+        if let Some(index) = play {
+            let guard = self.startup.promotion.lock().await;
+            if handle.only_files().as_deref() == Some(&[index][..])
+                && handle
+                    .with_state(|s| matches!(s, librqbit::ManagedTorrentState::Initializing(_)))
+            {
+                return Ok((handle, guard));
+            }
         }
         handle.wait_until_initialized().await.map_err(error)?;
-        let _guard = self.startup.promotion.lock().await;
+        let guard = self.startup.promotion.lock().await;
         if let Some(index) = play
             && handle.only_files().as_deref() != Some(&[index][..])
         {
@@ -175,7 +182,64 @@ impl TorrentService {
         if handle.is_paused() {
             session.unpause(&handle).await.map_err(error)?;
         }
-        Ok(handle)
+        Ok((handle, guard))
+    }
+
+    /// Retire a replaced playback URL. Offline downloads use another session.
+    /// Keep verified pieces and the handle available for a later resume.
+    pub async fn retire(&self, url: &str) {
+        let Some(inner) = self.inner.lock().await.clone() else {
+            return;
+        };
+        let prefix = format!("http://{}/t/{}/", inner.addr, inner.secret);
+        let Some(id) = url
+            .strip_prefix(&prefix)
+            .and_then(|path| path.split_once('/'))
+            .and_then(|(id, _)| id.parse::<u64>().ok())
+        else {
+            return;
+        };
+        let removed = {
+            let mut entries = inner.entries.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(entry) = entries.get(&id) else {
+                return;
+            };
+            if url
+                != format!(
+                    "{prefix}{id}/{}/{}",
+                    entry.file_index,
+                    percent_encode(&entry.filename)
+                )
+            {
+                return;
+            }
+            entries.remove(&id)
+        };
+        let Some(entry) = removed else { return };
+        entry.prime.abort();
+        let handle = entry.torrent;
+        if handle.wait_until_initialized().await.is_err() {
+            return;
+        }
+        // Run in the cleanup task, apart from the new playback path. A
+        // speculative read might still need the old season pack.
+        let _background = self.startup.background.lock().await;
+        let _guard = self.startup.promotion.lock().await;
+        let in_use = inner
+            .entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|e| Arc::ptr_eq(&e.torrent, &handle));
+        if !in_use && !handle.is_paused() {
+            // A later preload may unpause this pack. Don't restart the old
+            // episode's full download along with that bounded read.
+            let _ = inner
+                .session
+                .update_only_files(&handle, &HashSet::new())
+                .await;
+            let _ = inner.session.pause(&handle).await;
+        }
     }
 
     /// Never change the current file selection when preparing a season pack.
@@ -197,7 +261,7 @@ impl TorrentService {
             _ = &mut cancelled => return Ok(()),
             result = Self::list(&inner.session, request, Some(self)) => result?,
         };
-        let handle = self.start(&inner.session, request, &listed, None).await?;
+        let (handle, _) = self.start(&inner.session, request, &listed, None).await?;
         // Pausing rqbit during its initial disk check can leave subsequent
         // readers waiting forever. No files are selected by a new preload.
         handle

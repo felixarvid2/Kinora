@@ -72,7 +72,8 @@ pub struct TorrentStream {
 
 #[derive(Clone)]
 struct Entry {
-    resume_prime: Option<tokio::task::AbortHandle>,
+    prime: tokio::task::AbortHandle,
+    resume_hint: bool,
     torrent: Arc<librqbit::ManagedTorrent>,
     file_index: usize,
     filename: String,
@@ -286,13 +287,13 @@ impl TorrentService {
             let inner = self.inner().await?;
             let (listed, picked) = Self::list(&inner.session, request, Some(self)).await?;
             let info_hash = (!listed.info.info().private).then(|| listed.info_hash.as_string());
-            let torrent = self
-                .start(&inner.session, request, &listed, Some(picked.0))
-                .await?;
-            Ok::<_, TorrentError>((inner, listed, picked, info_hash, torrent))
+            Ok::<_, TorrentError>((inner, listed, picked, info_hash))
         };
-        let ((inner, listed, picked, info_hash, torrent), progress) =
+        let ((inner, listed, picked, info_hash), progress) =
             tokio::try_join!(prepare, async { Ok(progress.await) })?;
+        let (torrent, _registration) = self
+            .start(&inner.session, request, &listed, Some(picked.0))
+            .await?;
         // Never block the playback URL on a disk write or a peer.
         if let Some(hash) = info_hash.clone() {
             let path = self.cache_dir.clone();
@@ -320,7 +321,8 @@ impl TorrentService {
             .insert(
                 entry_id,
                 Entry {
-                    resume_prime: offset.map(|_| prime.abort_handle()),
+                    prime: prime.abort_handle(),
+                    resume_hint: offset.is_some(),
                     torrent,
                     file_index: picked.0,
                     filename: filename.clone(),
@@ -572,7 +574,8 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         file_index,
         filename,
         size,
-        resume_prime,
+        prime,
+        resume_hint,
     }) = entry
     else {
         return respond(&mut sock, "404 Not Found").await;
@@ -610,11 +613,8 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     }
     // The demuxer has now located the real keyframe. Drop the estimate so
     // it cannot compete for peers on a variable bitrate file.
-    if start >= 256 * 1024
-        && size - start > 128 * 1024
-        && let Some(task) = resume_prime
-    {
-        task.abort();
+    if start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint {
+        prime.abort();
     }
     let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
     if start > end {

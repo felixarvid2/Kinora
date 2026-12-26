@@ -145,6 +145,16 @@ pub async fn preload_stream_torrent(
     result.map_err(|e| crate::CommandError::Invalid(e.to_string()))
 }
 
+/// A cancelled Play request may receive a URL that never reaches mpv.
+#[tauri::command]
+pub async fn retire_stream_torrent(
+    torrents: State<'_, kinora_torrent::TorrentService>,
+    url: String,
+) -> CommandResult<()> {
+    torrents.retire(&url).await;
+    Ok(())
+}
+
 /// Open a magnet link or torrent URL in Kinora's built-in BitTorrent client.
 #[tauri::command]
 pub async fn stream_plugin_torrent(

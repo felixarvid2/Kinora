@@ -573,7 +573,7 @@ impl PlaybackService {
             }
         }
 
-        let dead = {
+        let (dead, replaced) = {
             let mut inner = self.lock();
             let dead = inner.player.take_if(|p| !p.is_alive());
             if inner.player.is_none() {
@@ -593,6 +593,13 @@ impl PlaybackService {
             player
                 .load(&location, options)
                 .map_err(|e| CommandError::Playback(e.to_string()))?;
+            let replaced = inner.source.as_ref().and_then(|(key, old)| {
+                let url = old.url();
+                (key.starts_with("kinora-stream://")
+                    && url.starts_with("http://127.0.0.1:")
+                    && url != source.url())
+                .then(|| url.to_owned())
+            });
             inner.source = Some((location.clone(), source));
             inner.transcoded = transcoded;
             if let Some(r) = inner.restarting.as_mut()
@@ -609,9 +616,17 @@ impl PlaybackService {
                 inner.queue.sync_to(&location, given_title.as_deref());
             }
             let _ = app.emit(QUEUE_EVENT, QueueView::from(&inner.queue));
-            dead
+            (dead, replaced)
         };
         drop(dead);
+        if let Some(url) = replaced {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                app.state::<kinora_torrent::TorrentService>()
+                    .retire(&url)
+                    .await;
+            });
+        }
         tracing::info!(%location, start, "opening media");
         Ok(OpenResult { location, start })
     }

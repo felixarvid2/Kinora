@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseStreams } from "./openStreams";
-import { permanentSource, sameSource } from "./savedStreams";
+import { backend } from "./backend";
+import { openCatalogueStream, permanentSource, sameSource } from "./savedStreams";
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("saved sources", () => {
   it.each([
@@ -20,4 +23,26 @@ describe("saved sources", () => {
     expect(sameSource(saved, stream)).toBe(true);
     expect(sameSource(saved, { ...stream, filename: "second.mp4" })).toBe(false);
   });
+});
+
+it.each(["back", "load error"])("retires an unclaimed torrent URL after %s", async (reason) => {
+  const request = new AbortController();
+  const url = "http://127.0.0.1:8080/t/token/1/0/movie.mp4";
+  vi.spyOn(backend, "streamPluginTorrent").mockImplementation(async () => {
+    if (reason === "back") request.abort();
+    return { url, filename: "movie.mp4", size: 100000 };
+  });
+  const play = vi.spyOn(backend, "playStream").mockRejectedValue(new Error("load error"));
+  const retire = vi.spyOn(backend, "retireStreamTorrent").mockResolvedValue();
+  const start = openCatalogueStream({
+    location: "kinora-stream://v1/demo/movie/title", source: "magnet:?xt=urn:btih:" + "a".repeat(40),
+    torrent: true, filename: "movie.mp4", title: "Test", year: null, images: [], kind: "torrent", quality: "720p",
+  }, request.signal);
+  if (reason === "back") {
+    await expect(start).resolves.toBeUndefined();
+    expect(play).not.toHaveBeenCalled();
+  } else {
+    await expect(start).rejects.toThrow("load error");
+  }
+  expect(retire).toHaveBeenCalledExactlyOnceWith(url);
 });

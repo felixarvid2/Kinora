@@ -359,6 +359,7 @@ export const backend = {
       signal.removeEventListener("abort", cancel);
     }
   },
+  retireStreamTorrent: (url: string) => call<void>("retire_stream_torrent", { url }),
   streamPluginTorrent: (request: StreamTorrentRequest, location: string) => call<StreamTorrentStream>("stream_plugin_torrent", { request, location }),
   loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string }) =>
     call<string>("load_stream_subtitle", request),

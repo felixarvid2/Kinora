@@ -124,6 +124,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         plugins::stream_plugin_fetch,
         plugins::inspect_stream_torrent,
         plugins::stream_plugin_torrent,
+        plugins::retire_stream_torrent,
         plugins::preload_stream_torrent,
         plugins::load_stream_subtitle,
         stremio::stremio_list,

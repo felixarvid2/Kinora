@@ -87,7 +87,10 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
     let replay: StreamReplay | undefined;
     if (torrent) {
       const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode }, location);
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        void backend.retireStreamTorrent(opened.url).catch(() => {});
+        return;
+      }
       source = opened.url;
       filename = opened.filename;
       size = opened.size;
@@ -96,7 +99,12 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
     } else if (selection.kind === "direct" && permanentSource({kind: "direct", url: source}, false)) {
       replay = { kind: "direct", url: source };
     }
-    result = await backend.playStream(location, source, title, previous, replay);
+    try {
+      result = await backend.playStream(location, source, title, previous, replay);
+    } catch (error) {
+      if (torrent) void backend.retireStreamTorrent(source).catch(() => {});
+      throw error;
+    }
   }
   await rememberArtwork(location, title, images, torrent && !file && !selection.viaDebrid ? filename : undefined);
   rememberStream({
