@@ -97,8 +97,8 @@ pub async fn debrid_cached(
     provider: String,
     hashes: Vec<String>,
 ) -> CommandResult<Vec<String>> {
-    let setting = plus_setting(&state).await?;
-    let token = stored(&state).await?.ok_or_else(|| invalid("rd_auth"))?;
+    let (setting, token) = tokio::try_join!(plus_setting(&state), stored(&state))?;
+    let token = token.ok_or_else(|| invalid("rd_auth"))?;
     let lookup = match (provider.as_str(), setting.as_deref()) {
         ("dmm", Some(value)) => Availability::Dmm(
             value
@@ -233,8 +233,11 @@ pub async fn debrid_prepare(
     }
     let id = api.add(&request.source).await.map_err(invalid)?;
     let mut selected = None;
+    let mut just_selected = false;
     for attempt in 0..10 {
-        if attempt != 0 {
+        // Cached transfers can become playable immediately after selection.
+        // Skip exactly one sleep, retaining the retry and rate limits.
+        if attempt != 0 && !just_selected {
             let delay = match attempt {
                 1 => 400,
                 2 => 900,
@@ -242,6 +245,7 @@ pub async fn debrid_prepare(
             };
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
+        just_selected = false;
         let info = api.info(&id).await.map_err(invalid)?;
         match info.status.as_str() {
             "waiting_files_selection" | "downloaded" => {
@@ -262,6 +266,7 @@ pub async fn debrid_prepare(
                 if selected.is_none() {
                     api.select(&id, file_id).await.map_err(invalid)?;
                     selected = Some(file_id);
+                    just_selected = true;
                 }
             }
             "error" | "dead" | "virus" | "magnet_error" => return Err(invalid("rd_file")),

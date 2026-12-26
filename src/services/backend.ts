@@ -287,7 +287,7 @@ export const backend = {
   stremioInstall: (manifest: string | null) =>
     call<StremioAddon[]>("stremio_install", { manifest, torrentio: manifest === null }),
   stremioRemove: (id: string) => call<StremioAddon[]>("stremio_remove", { id }),
-  stremioStreams: (id: string, video: string) => call<StremioSource[]>("stremio_streams", { id, video }),
+  stremioStreams: (id: string, video: string, refresh = false) => call<StremioSource[]>("stremio_streams", { id, video, refresh }),
   stremioPlay: async (replay: StremioReplay, location: string, title: string, previous: string | undefined, signal: AbortSignal) => {
     signal.throwIfAborted();
     const requestId = ++debridRequest;

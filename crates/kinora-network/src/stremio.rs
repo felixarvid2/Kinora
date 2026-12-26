@@ -60,6 +60,8 @@ fn allowed(url: &Url) -> bool {
 }
 
 fn client(media: bool) -> Result<Client> {
+    static MEDIA: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    static JSON: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
     let redirects = if media {
         Policy::custom(|r| {
             if r.previous().len() < 6 && allowed(r.url()) {
@@ -71,17 +73,19 @@ fn client(media: bool) -> Result<Client> {
     } else {
         Policy::none()
     };
-    Client::builder()
-        .no_proxy()
-        .dns_resolver(Arc::new(PublicDns))
-        .https_only(true)
-        .redirect(redirects)
-        .referer(false)
-        .user_agent(concat!("Kinora/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(8))
-        .read_timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|_| "addon_network")
+    crate::pooled_client(if media { &MEDIA } else { &JSON }, || {
+        Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(PublicDns))
+            .https_only(true)
+            .redirect(redirects)
+            .referer(false)
+            .user_agent(concat!("Kinora/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(8))
+            .read_timeout(Duration::from_secs(25))
+            .build()
+    })
+    .map_err(|_| "addon_network")
 }
 
 async fn json(url: Url) -> Result<Value> {

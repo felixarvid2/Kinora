@@ -4,7 +4,7 @@ import type { DebridConnection } from "./RealDebrid";
 import { t } from "@/i18n";
 import { backend } from "@/services/backend";
 import type { AddonStream } from "@/services/openStreams";
-import { lookupError, providerName, sourceHashes, torrentHash } from "@/services/rdPlus";
+import { availability, lookupError, providerName, sourceHashes, torrentHash } from "@/services/rdPlus";
 import type { DebridProvider } from "@/types/api";
 import { Button, TextInput } from "./ui";
 
@@ -70,14 +70,12 @@ export function useRDPlus(streams: AddonStream[] | null, connection: DebridConne
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    const timer = setTimeout(() => {
-      backend.debridCached(provider, hashes).then((hits) => {
-        if (active) setResult({ hashes, connection, attempt, hits: new Set(hits) });
-      }).catch((e) => {
-        if (active) setResult({ hashes, connection, attempt, error: lookupError(e, provider) });
-      });
-    }, 250);
-    return () => { active = false; clearTimeout(timer); };
+    availability(connection, hashes).then((hits) => {
+      if (active) setResult({ hashes, connection, attempt, hits });
+    }).catch((e) => {
+      if (active) setResult({ hashes, connection, attempt, error: lookupError(e, provider) });
+    });
+    return () => { active = false; };
   }, [enabled, hashes, provider, attempt, connection]);
   const current = enabled && result?.hashes === hashes && result.connection === connection && result.attempt === attempt ? result : null;
   const cached = (stream: AddonStream) => current?.hits?.has(torrentHash(stream) ?? "") ?? false;

@@ -99,13 +99,16 @@ impl Debrid {
         let mut token =
             header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| "rd_auth")?;
         token.set_sensitive(true);
-        let client = Client::builder()
-            .user_agent(AGENT)
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(25))
-            .build()
-            .map_err(|_| "rd_request")?;
+        static POOL: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+        let client = crate::pooled_client(&POOL, || {
+            Client::builder()
+                .user_agent(AGENT)
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(25))
+                .build()
+        })
+        .map_err(|_| "rd_request")?;
         Ok(Self {
             client,
             token,

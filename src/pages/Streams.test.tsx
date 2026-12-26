@@ -1357,7 +1357,7 @@ describe("Stremio stream providers", () => {
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
     await user.click(await screen.findByRole("button", { name: /Stopover/ }));
-    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2"));
+    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2", false));
     await user.click(await screen.findByRole("button", { name: "RD+" }));
     await user.click(screen.getByRole("button", { name: "1080p" }));
     expect(screen.queryByText("series-s01e01-480.mp4")).toBeNull();
@@ -1379,9 +1379,11 @@ describe("Stremio stream providers", () => {
     renderPage();
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
-    await waitFor(() => expect(streams).toHaveBeenCalledWith("addon", "tt1234567:1:1"));
+    await waitFor(() => expect(streams).toHaveBeenCalledWith("addon", "tt1234567:1:1", false));
     await user.click(await screen.findByRole("button", { name: /Stopover/ }));
     await screen.findByText(/rate limiting requests/);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2", true));
     await act(async () => finish([hit]));
     expect(screen.queryByText(hit.filename)).toBeNull();
     expect(await screen.findByText("series-s01e01-480.mp4")).toBeInTheDocument();

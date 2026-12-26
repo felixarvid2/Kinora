@@ -51,7 +51,7 @@ it("resumes a cloud selection by identity and restricts autoplay to cached HTTPS
     { ...cached, cached: false }, { ...cached, key: "next" },
   ]);
   const next = await resolveNextEpisode({ ...replay!, meta: series, baseUrl: DEFAULT_ADDON_URL }, new AbortController().signal);
-  expect(lookup).toHaveBeenCalledWith("provider", "tt1234567:2:2");
+  expect(lookup).toHaveBeenCalledWith("provider", "tt1234567:2:2", false);
   expect(next?.choices).toHaveLength(1);
   expect(next?.choices[0]).toMatchObject({ torrent: false, stremio: { key: "next", cached: true } });
 });

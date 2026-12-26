@@ -77,3 +77,17 @@ pub fn is_dav_address(uri: &str) -> bool {
     let l = uri.trim_start().to_ascii_lowercase();
     l.starts_with("http://") || l.starts_with("https://")
 }
+
+// Share idle TLS connections only within one HTTP policy. Credentials belong
+// on requests, never in the pooled client's default headers. If TLS setup
+// fails, a later attempt can still create the client.
+fn pooled_client(
+    pool: &std::sync::OnceLock<reqwest::Client>,
+    build: impl FnOnce() -> reqwest::Result<reqwest::Client>,
+) -> reqwest::Result<reqwest::Client> {
+    if let Some(client) = pool.get() {
+        return Ok(client.clone());
+    }
+    let client = build()?;
+    Ok(pool.get_or_init(|| client).clone())
+}

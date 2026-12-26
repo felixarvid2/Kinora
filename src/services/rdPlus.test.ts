@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { backend } from "./backend";
 import { parseStreams } from "./openStreams";
-import { preferCached, sourceHashes, torrentHash } from "./rdPlus";
+import { availability, preferCached, sourceHashes, torrentHash } from "./rdPlus";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -41,4 +41,34 @@ it("skips disabled lookups and never sends an RD token to compensate for a DMM f
   expect(await preferCached(streams, signal)).toBe(streams);
   expect(cached).toHaveBeenCalledOnce();
   expect(cached).toHaveBeenCalledWith("dmm", [a, b, c]);
+});
+
+it("starts RD+ checks immediately and shares overlapping requests only on the same connection", async () => {
+  const connection = { provider: "dmm" as const };
+  const lookup = vi.spyOn(backend, "debridCached").mockResolvedValue([b]);
+  const first = availability(connection, [a, b]);
+  expect(lookup).toHaveBeenCalledWith("dmm", [a, b]);
+  const second = availability(connection, [b, c]);
+  expect(lookup).toHaveBeenLastCalledWith("dmm", [c]);
+  expect(await first).toEqual(new Set([b]));
+  expect(await second).toEqual(new Set([b]));
+  await availability(connection, [a, b, c]);
+  expect(lookup).toHaveBeenCalledTimes(2);
+  await availability({ ...connection }, [a, b]);
+  expect(lookup).toHaveBeenCalledTimes(3);
+});
+
+it("expires negative reports early and permits retry after errors", async () => {
+  const connection = { provider: "stremthru" as const };
+  const time = vi.spyOn(Date, "now").mockReturnValue(1000);
+  const lookup = vi.spyOn(backend, "debridCached").mockRejectedValueOnce(new Error("rd_plus_limit"))
+    .mockResolvedValueOnce([b]).mockResolvedValue([a, b]);
+  await expect(availability(connection, [a, b])).rejects.toThrow("rd_plus_limit");
+  expect(await availability(connection, [a, b])).toEqual(new Set([b]));
+  time.mockReturnValue(17000);
+  expect(await availability(connection, [a, b])).toEqual(new Set([a, b]));
+  expect(lookup).toHaveBeenLastCalledWith("stremthru", [a]);
+  time.mockReturnValue(90000);
+  await availability(connection, [a, b]);
+  expect(lookup).toHaveBeenLastCalledWith("stremthru", [a, b]);
 });

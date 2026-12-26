@@ -63,3 +63,43 @@ export async function preferCached(streams: AddonStream[], signal: AbortSignal) 
     return streams;
   }
 }
+
+// A detail page can receive primary and add-on sources in several waves.
+// Scope the short-lived reports to the active connection object. Reconnecting
+// or changing provider replaces it, so account changes never reuse reports.
+interface Report {
+  expires: number;
+  result: Promise<boolean>;
+}
+const reports = new WeakMap<object, Map<string, Report>>();
+
+export async function availability(connection: { provider: DebridProvider }, hashes: string[]) {
+  const { provider } = connection;
+  if (provider === "off" || !hashes.length) return new Set<string>();
+  let cache = reports.get(connection);
+  if (!cache) reports.set(connection, cache = new Map());
+  const now = Date.now();
+  for (const [hash, entry] of cache) if (entry.expires <= now) cache.delete(hash);
+  const missing = [...new Set(hashes)].filter((hash) => !cache.has(hash));
+  if (missing.length) {
+    const lookup = backend.debridCached(provider, missing).then((hits) => new Set(hits));
+    for (const hash of missing) {
+      const entry: Report = {
+        expires: now + 60_000,
+        result: lookup.then((hits) => {
+          const hit = hits.has(hash);
+          entry.expires = Date.now() + (hit ? 60_000 : 15_000);
+          return hit;
+        }, (error) => {
+          if (cache.get(hash) === entry) cache.delete(hash);
+          throw error;
+        }),
+      };
+      cache.set(hash, entry);
+    }
+  }
+  const results = Promise.all(hashes.map((hash) => cache.get(hash)!.result));
+  while (cache.size > 1500) cache.delete(cache.keys().next().value!);
+  const hits = await results;
+  return new Set(hashes.filter((_, i) => hits[i]));
+}

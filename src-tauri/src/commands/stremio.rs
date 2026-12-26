@@ -11,6 +11,7 @@ use kinora_network::{
 };
 use std::{
     collections::VecDeque,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Listener, State};
@@ -19,15 +20,31 @@ use tokio::sync::Mutex;
 fn invalid(code: &str) -> CommandError {
     CommandError::Invalid(code.into())
 }
+const PLAY_TTL: Duration = Duration::from_secs(180);
+const LIST_TTL: Duration = Duration::from_secs(30);
+
 struct Results {
+    user: i64,
+    generation: u64,
     addon: String,
     video: String,
     fetched: Instant,
     sources: Vec<Source>,
 }
 
+impl Results {
+    fn reusable(&self, user: i64, generation: u64, id: &str, video: &str, ttl: Duration) -> bool {
+        self.user == user
+            && self.generation == generation
+            && self.addon == id
+            && self.video == video
+            && self.fetched.elapsed() < ttl
+    }
+}
+
 #[derive(Default)]
 pub struct Stremio {
+    generation: AtomicU64,
     results: Mutex<VecDeque<Results>>,
     edit: Mutex<()>,
 }
@@ -96,11 +113,16 @@ pub async fn stremio_install(
     }
     list.push(addon);
     let list = write(&state, list).await?;
-    service.results.lock().await.clear();
+    service.invalidate().await;
     Ok(list)
 }
 
 impl Stremio {
+    async fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.results.lock().await.clear();
+    }
+
     pub(super) async fn remove(
         &self,
         state: &AppState,
@@ -114,7 +136,7 @@ impl Stremio {
             return Ok(list.into_iter().map(|a| a.info).collect());
         }
         let list = write(state, list).await?;
-        self.results.lock().await.clear();
+        self.invalidate().await;
         Ok(list)
     }
 
@@ -123,8 +145,10 @@ impl Stremio {
         state: &AppState,
         id: &str,
         video: &str,
-        refresh: bool,
+        ttl: Duration,
     ) -> CommandResult<Vec<Source>> {
+        let user = state.db.user_id();
+        let generation = self.generation.load(Ordering::Acquire);
         let addon = read(state)
             .await?
             .into_iter()
@@ -142,14 +166,14 @@ impl Stremio {
         if !addon.authorized(token.as_deref()) {
             return Err(invalid("rd_auth"));
         }
-        let same = |r: &Results| r.addon == id && r.video == video;
-        if !refresh
+        // Always check installation and credentials before reusing a signed link.
+        if !ttl.is_zero()
             && let Some(r) = self
                 .results
                 .lock()
                 .await
                 .iter()
-                .find(|r| same(r) && r.fetched.elapsed() < Duration::from_secs(180))
+                .find(|r| r.reusable(user, generation, id, video, ttl))
         {
             return Ok(r.sources.clone());
         }
@@ -158,9 +182,21 @@ impl Stremio {
             .await
             .map_err(invalid)?;
         let mut cache = self.results.lock().await;
-        cache.retain(|r| !same(r) && r.fetched.elapsed() < Duration::from_secs(180));
+        // An installation may have changed accounts during the request.
+        if generation != self.generation.load(Ordering::Acquire) {
+            return Err(invalid("addon_removed"));
+        }
+        cache.retain(|r| {
+            !(r.user == user && r.addon == id && r.video == video) && r.fetched.elapsed() < PLAY_TTL
+        });
+        // An empty answer can change as a transfer becomes available.
+        if sources.is_empty() {
+            return Ok(sources);
+        }
         cache.truncate(7);
         cache.push_front(Results {
+            user,
+            generation,
             addon: id.into(),
             video: video.into(),
             sources: sources.clone(),
@@ -185,8 +221,14 @@ pub async fn stremio_streams(
     service: State<'_, Stremio>,
     id: String,
     video: String,
+    refresh: Option<bool>,
 ) -> CommandResult<Vec<Source>> {
-    service.lookup(&state, &id, &video, true).await
+    let ttl = if refresh.unwrap_or(false) {
+        Duration::ZERO
+    } else {
+        LIST_TTL
+    };
+    service.lookup(&state, &id, &video, ttl).await
 }
 
 #[derive(serde::Deserialize)]
@@ -216,7 +258,8 @@ pub async fn stremio_play(
     let resolve = async {
         let mut refresh = false;
         loop {
-            let list = service.lookup(&state, addon, video, refresh).await?;
+            let ttl = if refresh { Duration::ZERO } else { PLAY_TTL };
+            let list = service.lookup(&state, addon, video, ttl).await?;
             let source = list
                 .iter()
                 .find(|s| &s.key == key && s.hash.is_none())
@@ -265,4 +308,33 @@ pub async fn stremio_play(
         request.previous,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_list_reuse_respects_account_episode_and_refresh() {
+        let mut results = Results {
+            user: 1,
+            generation: 3,
+            addon: "provider".into(),
+            video: "tt1234567:1:2".into(),
+            fetched: Instant::now(),
+            sources: Vec::new(),
+        };
+        let video = "tt1234567:1:2";
+        assert!(results.reusable(1, 3, "provider", video, LIST_TTL));
+        assert!(!results.reusable(2, 3, "provider", video, LIST_TTL));
+        assert!(!results.reusable(1, 4, "provider", video, LIST_TTL));
+        assert!(!results.reusable(1, 3, "another", video, LIST_TTL));
+        assert!(!results.reusable(1, 3, "provider", "tt1234567:1:3", LIST_TTL));
+        assert!(!results.reusable(1, 3, "provider", video, Duration::ZERO));
+        results.fetched -= LIST_TTL;
+        assert!(!results.reusable(1, 3, "provider", video, LIST_TTL));
+        assert!(results.reusable(1, 3, "provider", video, PLAY_TTL));
+        results.fetched -= PLAY_TTL;
+        assert!(!results.reusable(1, 3, "provider", video, PLAY_TTL));
+    }
 }

@@ -27,7 +27,7 @@ impl DebridStream {
     pub(crate) async fn from_addon(client: Client, url: Url, filename: &str) -> Result<Self> {
         let response = client
             .get(url)
-            .header(header::RANGE, "bytes=0-4095")
+            .header(header::RANGE, "bytes=0-")
             .header(header::ACCEPT_ENCODING, "identity")
             .send()
             .await
@@ -54,6 +54,7 @@ impl DebridStream {
             client,
             path: format!("/{}/video.{ext}", random_hex(16)),
             size,
+            initial: Mutex::default(),
             failure: Arc::default(),
         };
         media.validate(response).await?;
@@ -75,7 +76,15 @@ impl Drop for DebridStream {
     }
 }
 
+// Retain the validated start of the response, not a second download. Only
+// one loopback GET starting at byte zero can claim it. HEAD never consumes it.
+struct InitialRead {
+    prefix: Vec<u8>,
+    body: Response,
+}
+
 struct Media {
+    initial: Mutex<Option<InitialRead>>,
     client: Client,
     url: Url,
     path: String,
@@ -97,15 +106,18 @@ impl Debrid {
     pub async fn stream(&self, torrent: &str, file: usize) -> Result<DebridStream> {
         // Separate client. Only the API sees the bearer header. A read
         // timeout permits a long movie without a whole-request deadline.
-        let client = Client::builder()
-            .user_agent(super::AGENT)
-            .https_only(true)
-            .referer(false)
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .connect_timeout(Duration::from_secs(12))
-            .read_timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|_| "rd_network")?;
+        static POOL: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+        let client = crate::pooled_client(&POOL, || {
+            Client::builder()
+                .user_agent(super::AGENT)
+                .https_only(true)
+                .referer(false)
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .connect_timeout(Duration::from_secs(12))
+                .read_timeout(Duration::from_secs(30))
+                .build()
+        })
+        .map_err(|_| "rd_network")?;
         let info = self.info(torrent).await?;
         let link = info.link(file)?;
         let video = info.files.iter().find(|f| f.id == file).ok_or("rd_file")?;
@@ -120,6 +132,7 @@ impl Debrid {
             url: self.unrestrict(link).await?,
             path: format!("/{}/video.{ext}", random_hex(16)),
             size: video.bytes,
+            initial: Mutex::default(),
             failure: Arc::default(),
         };
         media.check_link(self.unrestrict(link)).await?;
@@ -190,7 +203,7 @@ impl Media {
         if self.size == 0 {
             return Err("rd_file");
         }
-        let response = self.fetch(Some((0, (self.size - 1).min(4095)))).await?;
+        let response = self.fetch(Some((0, self.size - 1))).await?;
         self.validate(response).await
     }
 
@@ -209,15 +222,48 @@ impl Media {
                 return Err("rd_content");
             }
         }
+        let full = match response.status() {
+            StatusCode::OK => true,
+            StatusCode::PARTIAL_CONTENT => {
+                let range = response
+                    .headers()
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or("rd_range")?;
+                let last = range
+                    .strip_prefix("bytes 0-")
+                    .and_then(|r| r.split_once('/'))
+                    .and_then(|(end, _)| end.parse::<u64>().ok())
+                    .filter(|&end| end < self.size)
+                    .ok_or("rd_range")?;
+                last == self.size - 1
+            }
+            _ => return Err("rd_content"),
+        };
+        if full
+            && response
+                .content_length()
+                .is_some_and(|len| len != self.size)
+        {
+            return Err("rd_content");
+        }
+        let mut complete_prefix = true;
         let mut prefix = Vec::new();
         while prefix.len() < 32 {
             let Some(chunk) = response.chunk().await.map_err(|_| "rd_network")? else {
                 break;
             };
-            prefix.extend_from_slice(&chunk[..chunk.len().min(64)]);
+            // Bound retained data even if the server sends a giant first frame.
+            if prefix.len() + chunk.len() > 256 * 1024 {
+                complete_prefix = false;
+                prefix.extend_from_slice(&chunk[..64]);
+                break;
+            }
+            prefix.extend_from_slice(&chunk);
         }
         let data = prefix.trim_ascii_start();
         if prefix.is_empty()
+            || (full && prefix.len() < self.size.min(32) as usize)
             || data.starts_with(b"#EXTM3U")
             || data.starts_with(b"<")
             || data.starts_with(b"{")
@@ -229,6 +275,12 @@ impl Media {
         // Keep the final HTTPS location after redirects; never forward a
         // redirect, cookie or the original signed path to the player.
         self.url = response.url().clone();
+        if full && complete_prefix {
+            *self.initial.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(InitialRead {
+                prefix,
+                body: response,
+            });
+        }
         Ok(())
     }
 
@@ -243,6 +295,18 @@ impl Media {
         );
         let failure = self.failure.clone();
         let media = Arc::new(self);
+        // A cancelled or superseded open may never send its first GET.
+        let weak = Arc::downgrade(&media);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            if let Some(media) = weak.upgrade() {
+                media
+                    .initial
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+            }
+        });
         let task = tokio::spawn(async move {
             let mut active = JoinSet::new();
             while let Ok((socket, peer)) = listener.accept().await {
@@ -278,8 +342,20 @@ impl Media {
         let Ok(range) = parse_range(head.range.as_deref(), size) else {
             return socket.write_all(format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
         };
+        let mut prefix = Vec::new();
+        let initial = if head.method == "GET" && range.is_none_or(|(start, _)| start == 0) {
+            self.initial
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+        } else {
+            None
+        };
         let mut body = if head.method == "HEAD" {
             None
+        } else if let Some(read) = initial {
+            prefix = read.prefix;
+            Some(read.body)
         } else {
             let result = self.fetch(range).await;
             *self.failure.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -302,6 +378,9 @@ impl Media {
         );
         socket.write_all(headers.as_bytes()).await?;
         if let Some(response) = body.as_mut() {
+            let n = remaining.min(prefix.len() as u64) as usize;
+            socket.write_all(&prefix[..n]).await?;
+            remaining -= n as u64;
             while remaining != 0 {
                 let Ok(Some(chunk)) = response.chunk().await else {
                     *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some("rd_network");
@@ -321,13 +400,17 @@ mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;
 
-    async fn media(replies: Vec<(&'static str, &'static str)>) -> (Media, JoinHandle<()>) {
+    async fn media(replies: Vec<(&'static str, &str)>) -> (Media, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Url::parse(&format!(
             "http://{}/signed?private",
             listener.local_addr().unwrap()
         ))
         .unwrap();
+        let replies: Vec<_> = replies
+            .into_iter()
+            .map(|(range, text)| (range, text.to_owned()))
+            .collect();
         let task = tokio::spawn(async move {
             for (range, reply) in replies {
                 let (mut socket, _) = timeout(Duration::from_secs(8), listener.accept())
@@ -353,6 +436,7 @@ mod tests {
                 url,
                 path: "/test/video.mkv".into(),
                 size: 10,
+                initial: Mutex::default(),
                 failure: Arc::default(),
             },
             task,
@@ -360,9 +444,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn addon_start_uses_one_media_request_for_validation_and_the_first_read() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/movie", listener.local_addr().unwrap())).unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let count = requests.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let request = read_head(&mut socket).await.unwrap().unwrap();
+                count.fetch_add(1, Ordering::Relaxed);
+                let size = 96 * 1024;
+                let (start, end) = parse_range(request.range.as_deref(), size)
+                    .unwrap()
+                    .unwrap_or((0, size - 1));
+                let len = end - start + 1;
+                // Simulate an upstream round trip, including a split first chunk.
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                let headers = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{size}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                socket.write_all(&[1; 8]).await.unwrap();
+                tokio::task::yield_now().await;
+                let _ = socket.write_all(&vec![2; len as usize - 8]).await;
+            }
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let start = std::time::Instant::now();
+        let stream = DebridStream::from_addon(client.clone(), url, "test.mkv")
+            .await
+            .unwrap();
+        let head = client.head(stream.url()).send().await.unwrap();
+        assert_eq!(head.content_length(), Some(0));
+        let response = client
+            .get(stream.url())
+            .header(header::RANGE, "bytes=0-")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        let data = response.bytes().await.unwrap();
+        assert_eq!(data.len(), 96 * 1024);
+        assert_eq!(&data[..8], &[1; 8]);
+        assert!(data[8..].iter().all(|n| *n == 2));
+        eprintln!(
+            "RD relay: {:?}, {} upstream requests",
+            start.elapsed(),
+            requests.load(Ordering::Relaxed)
+        );
+        assert_eq!(requests.load(Ordering::Relaxed), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn validation_body_can_be_claimed_once_by_a_short_range() {
+        let (mut video, server) = media(vec![
+            ("range: bytes=0-9", "206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\n\r\n0123456789"),
+            ("range: bytes=0-2", "206 Partial Content\r\nContent-Range: bytes 0-2/10\r\nContent-Length: 3\r\n\r\n012"),
+        ]).await;
+        video.probe().await.unwrap();
+        let client = video.client.clone();
+        let stream = video.listen().await.unwrap();
+        for (range, expected) in [("bytes=0-3", "0123"), ("bytes=0-2", "012")] {
+            let response = client
+                .get(stream.url())
+                .header(header::RANGE, range)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(response.text().await.unwrap(), expected);
+        }
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reject_an_invalid_initial_range() {
+        for range in ["bytes 1-9/10", "bytes 0-10/10", "bytes 0-x/10"] {
+            let reply = format!(
+                "206 Partial Content\r\nContent-Range: {range}\r\nContent-Length: 10\r\n\r\n0123456789"
+            );
+            let (source, server) = media(vec![("range: bytes=0-", &reply)]).await;
+            assert!(matches!(
+                DebridStream::from_addon(source.client, source.url, "a.mp4").await,
+                Err("rd_range")
+            ));
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn addon_playback_discovers_size_and_keeps_signed_urls_private() {
         let (source,task)=media(vec![
-            ("range: bytes=0-4095","206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\n\r\n0123456789"),
+            ("range: bytes=0-","206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\n\r\n0123456789"),
             ("range: bytes=3-5","206 Partial Content\r\nContent-Range: bytes 3-5/10\r\nContent-Length: 3\r\n\r\n345")
         ]).await;
         let proxy = DebridStream::from_addon(source.client.clone(), source.url, "episode.mkv")
