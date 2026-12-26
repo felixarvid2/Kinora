@@ -821,3 +821,52 @@ fn a_film_without_sound_waits_for_its_video() {
     });
     assert!(s.position < 5.0, "from where it was: {}", s.position);
 }
+
+#[test]
+fn restores_the_selected_external_subtitle_even_when_its_number_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let sub = dir.path().join("chosen.sv.srt");
+    std::fs::write(&sub, "1\n00:00:00,000 --> 00:00:05,000\nHej!\n").unwrap();
+    let path = sub.to_str().unwrap();
+    let (p, rx) = player(dir.path());
+    let key = "kinora-stream://v1/test/series/show/2/1";
+    let options = LoadOptions {
+        stream_url: Some(clip.display().to_string()),
+        paused: true,
+        start: Some(3.0),
+        ..Default::default()
+    };
+    p.load(key, options.clone()).unwrap();
+    wait_event(&rx, "loaded", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    p.add_subtitle(path).unwrap();
+    let selected = |s: &PlaybackSnapshot| {
+        s.tracks
+            .iter()
+            .any(|t| t.external_filename.as_deref() == Some(path) && Some(t.id) == s.subtitle_track)
+    };
+    let s = wait_state(&rx, "selected external track", selected);
+    let choice = kinora_playback::SubtitleChoice::current(&s).unwrap();
+    p.stop().unwrap();
+    wait_event(&rx, "stopped", |e| matches!(e, PlayerEvent::Ended { .. }));
+    let other = dir.path().join("alternative.sv.srt");
+    std::fs::copy(&sub, &other).unwrap();
+    p.load(
+        key,
+        LoadOptions {
+            external_subtitles: vec![other.display().to_string(), path.into()],
+            subtitle_choice: Some(choice),
+            ..options
+        },
+    )
+    .unwrap();
+    wait_event(&rx, "reopened", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    let resumed = wait_state(&rx, "same subtitle after resume", |s| {
+        selected(s) && s.position > 2.8
+    });
+    assert_ne!(resumed.subtitle_track, s.subtitle_track);
+}

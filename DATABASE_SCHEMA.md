@@ -80,6 +80,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 | --- | --- |
 | `user_item_data` | Watched flag, play count, last played time, favourite, watch later and user rating per user and item. `preferred_file_id` (migration 0003) is the version the user chose to play; it is set to NULL when that file row is deleted, and a missing file is skipped. Marking a show or season watched writes rows for the whole subtree with one recursive CTE. |
 | `playback_positions` | Resume points, keyed by `(user_id, location)`, where location is a canonical path or URL, **not** an item. Files opened directly, without a library, can therefore resume too. `file_id` links the point to a library file when there is one. The selected audio and subtitle tracks and the delays are stored and restored on resume. |
+| `stream_subtitles` | Manually chosen local subtitle paths for a stream, scoped to the current profile and episode. |
 | `downloaded_subtitles` | Subtitle files a subtitle plugin downloaded (in `cache/subtitles`), keyed by `(location, path)` with the same location as `playback_positions`, so they are loaded again whenever that plays. Not per user. |
 | `watch_history` | One row per playback session: start and end, final position, duration, `completed`, and the `file_id`/`item_id` when known. When a library file finishes past the watched threshold, its items are marked watched. |
 
@@ -132,7 +133,9 @@ A deep page does not skip the rows before it. `ItemQuery.after_id` is the id of 
 - `0018_stream_titles.sql` stores per-user links to film and series detail pages in `saved_stream_titles`. Episode progress comes from `playback_positions` and completed sessions in `watch_history`.
 - `0001_initial.sql` holds the full schema; `0002_aliases_and_queue.sql` adds `item_aliases` and `match_attempted_at`; `0003_preferred_version.sql` adds `user_item_data.preferred_file_id`; `0004_nfo.sql` adds `media_items.nfo_signature`.
 - `0019_stream_replay.sql` adds the last playable source identity to each stream checkpoint. It stores a torrent info hash and filename, a Real-Debrid torrent and file ID, or a stable public HTTPS URL.
-- New schema changes go into new files (`0020_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- `0020_stream_catalogue.sql` keeps episode lists and artwork for titles in progress.
+- `0021_subtitle_choice.sql` stores subtitle metadata alongside each user’s resume point so a different encode can be matched after reopening.
+- New schema changes go into new files (`0022_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

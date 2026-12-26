@@ -15,6 +15,8 @@ mod frame;
 mod player;
 mod queue;
 mod state;
+mod subtitles;
+pub use subtitles::SubtitleChoice;
 
 pub use config::{PlayerConfig, SubtitleStyle, VideoSurface};
 pub use error::{PlaybackError, PlaybackResult};

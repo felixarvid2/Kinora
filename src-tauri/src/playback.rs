@@ -15,7 +15,7 @@ use kinora_core::settings::VideoSurfaceMode;
 use kinora_db::{Database, PositionUpdate, StreamReplay};
 use kinora_playback::{
     EndReason, LoadOptions, PlaybackSnapshot, Player, PlayerConfig, PlayerEvent, Queue, QueueEntry,
-    RepeatMode, VideoSurface,
+    RepeatMode, SubtitleChoice, VideoSurface,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -69,6 +69,85 @@ struct Session {
     history_id: tokio::sync::oneshot::Receiver<i64>,
     last_saved: Instant,
     paused_at: Option<f64>,
+    // mpv clears track-list before the end event. Keep the last usable choice.
+    subtitle: Option<SubtitleState>,
+    pending_write: Option<tokio::sync::oneshot::Receiver<()>>,
+}
+
+impl Session {
+    fn checkpoint_due(&mut self, snapshot: &PlaybackSnapshot) -> bool {
+        let stream = self.location.starts_with("kinora-stream://");
+        let mut changed = false;
+        // Don't interpret disappearing tracks during shutdown as an explicit Off.
+        if stream
+            && !snapshot.idle
+            && self.subtitle.as_ref().is_none_or(|old| {
+                old.id != snapshot.subtitle_track || old.delay != snapshot.subtitle_delay
+            })
+            && snapshot
+                .tracks
+                .iter()
+                .any(|t| t.kind == kinora_playback::TrackKind::Subtitle)
+        {
+            let current = SubtitleState::capture(snapshot);
+            if current.id.is_none() || current.choice.is_some() {
+                changed = self.subtitle.is_some() || snapshot.paused;
+                self.subtitle = Some(current);
+            }
+        }
+        let due = changed
+            || if snapshot.paused {
+                // A seek while paused (including on Cast) is also a checkpoint.
+                stream
+                    && self
+                        .paused_at
+                        .is_none_or(|p| (p - snapshot.position).abs() >= 1.0)
+            } else {
+                self.last_saved.elapsed() >= SAVE_INTERVAL
+            };
+        if !snapshot.paused || due {
+            self.paused_at = snapshot.paused.then_some(snapshot.position);
+        }
+        if due {
+            self.last_saved = Instant::now();
+        }
+        due
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SubtitleState {
+    id: Option<i64>,
+    choice: Option<SubtitleChoice>,
+    delay: f64,
+}
+
+impl SubtitleState {
+    fn capture(s: &PlaybackSnapshot) -> Self {
+        Self {
+            id: s.subtitle_track,
+            choice: SubtitleChoice::current(s),
+            delay: s.subtitle_delay,
+        }
+    }
+
+    fn saved(id: i64, choice: Option<&str>, delay_ms: i64) -> Self {
+        Self {
+            id: (id >= 0).then_some(id),
+            choice: choice.and_then(|json| serde_json::from_str(json).ok()),
+            delay: delay_ms as f64 / 1000.0,
+        }
+    }
+
+    fn restore(&self, options: &mut LoadOptions, same_file: bool) {
+        options.subtitle_delay = self.delay;
+        options.subtitle_choice = self.choice.clone();
+        options.subtitle_track = match self.id {
+            None => Some(None),
+            Some(id) if same_file => Some(Some(id)),
+            _ => None,
+        };
+    }
 }
 
 #[derive(Default)]
@@ -354,9 +433,12 @@ impl PlaybackService {
         let stream_url = stream_url.or(document);
 
         let catalog_stream = location.starts_with("kinora-stream://");
-        let saved = state.db.get_position(&location).await?;
+        let (saved, subtitles) = tokio::try_join!(
+            state.db.resume_checkpoint(&location),
+            state.db.downloaded_subtitles(&location),
+        )?;
         let mut options = LoadOptions::default();
-        if let Some(p) = saved.as_ref().filter(|_| resume) {
+        if let Some((p, previous, choice)) = saved.as_ref().filter(|_| resume) {
             let position = p.position_ms as f64 / 1000.0;
             let percent = p
                 .duration_ms
@@ -374,8 +456,10 @@ impl PlaybackService {
                 options.audio_track = p.audio_track.map(Some);
                 options.subtitle_track =
                     p.subtitle_track.map(|t| if t < 0 { None } else { Some(t) });
-            } else if p.subtitle_track == Some(-1) {
-                options.subtitle_track = Some(None);
+            } else if let Some(id) = p.subtitle_track {
+                let same_file = matches!(&mode, OpenMode::Stream(source) if previous.is_some() && &source.replay() == previous);
+                SubtitleState::saved(id, choice.as_deref(), p.subtitle_delay_ms)
+                    .restore(&mut options, same_file);
             }
             options.subtitle_delay = p.subtitle_delay_ms as f64 / 1000.0;
             options.audio_delay = p.audio_delay_ms as f64 / 1000.0;
@@ -388,6 +472,9 @@ impl PlaybackService {
             && s.position > 0.0
         {
             options.start = Some(s.position);
+            if !s.tracks.is_empty() {
+                SubtitleState::capture(&s).restore(&mut options, false);
+            }
         }
         if let OpenMode::Seek(at) = mode {
             options.start = Some(at);
@@ -400,10 +487,7 @@ impl PlaybackService {
             }
         }
         // Subtitles a plugin downloaded for it before, if still there.
-        options.external_subtitles = state
-            .db
-            .downloaded_subtitles(&location)
-            .await?
+        options.external_subtitles = subtitles
             .into_iter()
             .filter(|p| std::path::Path::new(p).is_file())
             .collect();
@@ -556,31 +640,37 @@ fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapsho
             Some(s)
                 if snapshot.location.as_ref() == Some(&s.location) && snapshot.position > 0.0 =>
             {
-                let due = if snapshot.paused {
-                    // A seek while paused (including on Cast) is also a checkpoint.
-                    s.location.starts_with("kinora-stream://")
-                        && s.paused_at
-                            .is_none_or(|p| (p - snapshot.position).abs() >= 1.0)
-                } else {
-                    s.last_saved.elapsed() >= SAVE_INTERVAL
-                };
-                if !snapshot.paused || due {
-                    s.paused_at = snapshot.paused.then_some(snapshot.position);
-                }
-                if due {
-                    s.last_saved = Instant::now();
-                }
-                due.then(|| s.replay.clone())
+                s.checkpoint_due(&snapshot).then(|| {
+                    // Preserve ordering when pause, track selection and stop arrive together.
+                    let (done, pending) = tokio::sync::oneshot::channel();
+                    (
+                        s.replay.clone(),
+                        s.subtitle.clone(),
+                        s.pending_write.replace(pending),
+                        done,
+                    )
+                })
             }
             _ => None,
         }
     };
-    if let Some(replay) = checkpoint
+    if let Some((replay, subtitle, previous, done)) = checkpoint
         && let Some(location) = snapshot.location.clone()
     {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            save_position(&app, &location, &snapshot, replay.as_ref()).await;
+            if let Some(previous) = previous {
+                let _ = previous.await;
+            }
+            save_position(
+                &app,
+                &location,
+                &snapshot,
+                replay.as_ref(),
+                subtitle.as_ref(),
+                done,
+            )
+            .await;
         });
     }
 }
@@ -631,6 +721,8 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     history_id,
                     last_saved: Instant::now(),
                     paused_at: None,
+                    subtitle: None,
+                    pending_write: None,
                 });
                 title
             };
@@ -761,9 +853,12 @@ async fn finish(
     reason: EndReason,
     position: f64,
     duration: Option<f64>,
-    session: Option<Session>,
+    mut session: Option<Session>,
     snapshot: Option<PlaybackSnapshot>,
 ) {
+    if let Some(write) = session.as_mut().and_then(|s| s.pending_write.take()) {
+        let _ = write.await;
+    }
     let state = app.state::<AppState>();
     let watched_pct = state
         .settings
@@ -793,6 +888,7 @@ async fn finish(
             location,
             &snap,
             session.as_ref().and_then(|s| s.replay.as_ref()),
+            session.as_ref().and_then(|s| s.subtitle.as_ref()),
         )
         .await
     } else {
@@ -832,11 +928,14 @@ async fn save_position(
     location: &str,
     snapshot: &PlaybackSnapshot,
     replay: Option<&StreamReplay>,
+    subtitle: Option<&SubtitleState>,
+    done: tokio::sync::oneshot::Sender<()>,
 ) {
     let state = app.state::<AppState>();
-    if let Err(e) = save_position_with(&state.db, location, snapshot, replay).await {
+    if let Err(e) = save_position_with(&state.db, location, snapshot, replay, subtitle).await {
         tracing::warn!(error = %e, "could not save resume point");
     }
+    let _ = done.send(());
     app.state::<crate::remote::RemoteService>()
         .report(
             &state.db,
@@ -854,8 +953,13 @@ async fn save_position_with(
     location: &str,
     s: &PlaybackSnapshot,
     replay: Option<&StreamReplay>,
+    subtitle: Option<&SubtitleState>,
 ) -> kinora_db::DbResult<()> {
-    db.save_position_with_source(
+    let choice = subtitle
+        .and_then(|sub| sub.choice.as_ref())
+        .map(serde_json::to_string)
+        .transpose()?;
+    db.save_checkpoint(
         &PositionUpdate {
             location,
             file_id: None,
@@ -863,11 +967,16 @@ async fn save_position_with(
             duration_ms: s.duration.map(|d| (d * 1000.0) as i64),
             audio_track: s.audio_track,
             // -1 records "subtitles off" so it is restored as off.
-            subtitle_track: Some(s.subtitle_track.unwrap_or(-1)),
-            subtitle_delay_ms: (s.subtitle_delay * 1000.0) as i64,
+            subtitle_track: Some(
+                subtitle
+                    .map_or(s.subtitle_track, |sub| sub.id)
+                    .unwrap_or(-1),
+            ),
+            subtitle_delay_ms: (subtitle.map_or(s.subtitle_delay, |sub| sub.delay) * 1000.0) as i64,
             audio_delay_ms: (s.audio_delay * 1000.0) as i64,
         },
         replay,
+        choice.as_deref(),
     )
     .await
 }
@@ -919,6 +1028,105 @@ fn ensure_c_numeric_locale() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pause_then_switch_subtitle_and_resume_a_different_encode() {
+        use kinora_playback::{Track, TrackKind};
+        let track = |id, language: &str| Track {
+            id,
+            kind: TrackKind::Subtitle,
+            title: None,
+            language: Some(language.into()),
+            codec: Some("subrip".into()),
+            default: false,
+            forced: false,
+            external: false,
+            external_filename: None,
+            ff_index: None,
+            selected: false,
+            channels: None,
+            width: None,
+            height: None,
+        };
+        let db = Database::open_in_memory().await.unwrap();
+        let key = "kinora-stream://v1/test/series/title/1/1";
+        let mut session = Session {
+            location: key.into(),
+            replay: Some(StreamReplay::Torrent {
+                hash: "a".repeat(40),
+                filename: "episode.mkv".into(),
+            }),
+            history_id: tokio::sync::oneshot::channel().1,
+            last_saved: Instant::now(),
+            paused_at: None,
+            subtitle: None,
+            pending_write: None,
+        };
+        let mut snap = PlaybackSnapshot {
+            location: Some(key.into()),
+            position: 1740.0,
+            duration: Some(3600.0),
+            paused: true,
+            tracks: vec![track(1, "eng"), track(2, "swe")],
+            subtitle_track: Some(1),
+            ..Default::default()
+        };
+        assert!(session.checkpoint_due(&snap));
+        assert!(!session.checkpoint_due(&snap));
+        snap.subtitle_track = Some(2);
+        assert!(session.checkpoint_due(&snap));
+        snap.subtitle_delay = -0.25;
+        assert!(session.checkpoint_due(&snap));
+        // mpv can clear the tracks just before emitting the stop event.
+        snap.tracks.clear();
+        snap.subtitle_track = None;
+        assert!(!session.checkpoint_due(&snap));
+        save_position_with(
+            &db,
+            key,
+            &snap,
+            session.replay.as_ref(),
+            session.subtitle.as_ref(),
+        )
+        .await
+        .unwrap();
+        let (p, source, choice) = db.resume_checkpoint(key).await.unwrap().unwrap();
+        assert_eq!(p.position_ms, 1_740_000);
+        assert_eq!(source, session.replay);
+        let mut options = LoadOptions::default();
+        SubtitleState::saved(
+            p.subtitle_track.unwrap(),
+            choice.as_deref(),
+            p.subtitle_delay_ms,
+        )
+        .restore(&mut options, false);
+        assert_eq!(options.subtitle_delay, -0.25);
+        assert_eq!(options.subtitle_track, None);
+        snap.tracks = vec![track(1, "sv"), track(2, "en")];
+        assert_eq!(
+            options
+                .subtitle_choice
+                .as_ref()
+                .unwrap()
+                .resolve(&snap.tracks, None),
+            Some(1)
+        );
+        assert!(session.checkpoint_due(&snap));
+        session.subtitle.unwrap().restore(&mut options, false);
+        assert_eq!(options.subtitle_track, Some(None));
+    }
+
+    #[test]
+    fn legacy_ids_are_only_trusted_for_the_same_file() {
+        let mut options = LoadOptions::default();
+        let old = SubtitleState::saved(3, None, 0);
+        old.restore(&mut options, true);
+        assert_eq!(options.subtitle_track, Some(Some(3)));
+        old.restore(&mut options, false);
+        assert_eq!(options.subtitle_track, None);
+        SubtitleState::saved(-1, None, 0).restore(&mut options, false);
+        assert_eq!(options.subtitle_track, Some(None));
+    }
 
     #[test]
     fn recognises_urls() {
