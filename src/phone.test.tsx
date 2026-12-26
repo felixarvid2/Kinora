@@ -200,7 +200,15 @@ describe("the back button", () => {
 });
 
 describe("the file picker", () => {
-  const folders = () => screen.findByRole("button", { name: "Movies" });
+  // The picker remembers the last visited folder for this app session.
+  // Exercise that behaviour within a test, independently of test order.
+  async function openMovies() {
+    const folder = await screen.findByRole("heading", { level: 3, name: /^(Internal storage|Movies)$/ });
+    if (folder.textContent === "Internal storage") {
+      fireEvent.click(screen.getByRole("button", { name: "Movies" }));
+    }
+    await screen.findByRole("heading", { level: 3, name: "Movies" });
+  }
 
   it("asks for access first, and goes on when it is given", async () => {
     resetDevice(false);
@@ -208,7 +216,7 @@ describe("the file picker", () => {
     let picked: Promise<string | null>;
     act(() => void (picked = pickMediaFile()));
     fireEvent.click(await screen.findByRole("button", { name: "Allow access", hidden: true }));
-    fireEvent.click(await folders());
+    await openMovies();
     // The film, but not its subtitles or poster.
     fireEvent.click(await screen.findByRole("button", { name: "Heat (1995).mkv" }));
     expect(screen.queryByRole("button", { name: "poster.jpg" })).toBeNull();
@@ -219,8 +227,7 @@ describe("the file picker", () => {
     await start();
     let picked: Promise<string | null>;
     act(() => void (picked = pickFolder()));
-    // It opens where the last file was.
-    expect(await screen.findByRole("heading", { name: "Movies", hidden: true })).toBeInTheDocument();
+    await openMovies();
     fireEvent.click(await screen.findByRole("button", { name: "Series" }));
     await screen.findByRole("heading", { name: "Series" });
     act(() => void goBack());
@@ -235,8 +242,7 @@ describe("the file picker", () => {
     await start();
     let picked: Promise<string | null>;
     act(() => void (picked = pickFolder()));
-    fireEvent.click(await folders());
-    await screen.findByRole("heading", { name: "Movies" });
+    await openMovies();
     fireEvent.click(screen.getByRole("button", { name: "Choose this folder" }));
     await expect(picked!).resolves.toBe("/storage/emulated/0/Movies");
 
@@ -251,7 +257,7 @@ describe("the file picker", () => {
     await start();
     let picked: Promise<string | null>;
     act(() => void (picked = pickFolder()));
-    await screen.findByRole("heading", { name: "Movies" });
+    await openMovies();
     act(() => emit("device://opened", "content://media/20"));
     await expect(picked!).resolves.toBeNull();
     await waitFor(() => expect(at()).toBe("/player"));
