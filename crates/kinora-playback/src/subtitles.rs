@@ -153,6 +153,23 @@ mod tests {
     }
 
     #[test]
+    fn reopening_the_same_encode_preserves_the_second_identically_named_track() {
+        let tracks = parse_tracks(
+            r#"[
+                {"type":"sub","id":1,"lang":"sv","title":"Swedish"},
+                {"type":"sub","id":2,"lang":"sv","title":"Swedish"}
+            ]"#,
+        );
+        let saved = SubtitleChoice::current(&PlaybackSnapshot {
+            tracks: tracks.clone(),
+            subtitle_track: Some(2),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(saved.resolve(&tracks, Some(2)), Some(2));
+    }
+
+    #[test]
     fn unlabelled_tracks_require_the_original_source() {
         let saved = choice(r#"[{"type":"sub","id":1}]"#);
         let tracks = parse_tracks(r#"[{"type":"sub","id":1}]"#);

@@ -47,11 +47,15 @@ pub enum StreamSource {
 }
 
 impl StreamSource {
-    fn replay(&self) -> Option<StreamReplay> {
+    fn replay(&self) -> Option<&StreamReplay> {
         match self {
-            Self::Direct(_, replay) => replay.clone(),
-            Self::Debrid(_, replay) => Some(replay.clone()),
+            Self::Direct(_, replay) => replay.as_ref(),
+            Self::Debrid(_, replay) => Some(replay),
         }
+    }
+
+    fn same_file(&self, previous: Option<&StreamReplay>) -> bool {
+        previous.is_some() && self.replay() == previous
     }
 
     pub fn url(&self) -> &str {
@@ -84,16 +88,10 @@ impl Session {
             && self.subtitle.as_ref().is_none_or(|old| {
                 old.id != snapshot.subtitle_track || old.delay != snapshot.subtitle_delay
             })
-            && snapshot
-                .tracks
-                .iter()
-                .any(|t| t.kind == kinora_playback::TrackKind::Subtitle)
+            && let Some(current) = SubtitleState::capture(snapshot)
         {
-            let current = SubtitleState::capture(snapshot);
-            if current.id.is_none() || current.choice.is_some() {
-                changed = self.subtitle.is_some() || snapshot.paused;
-                self.subtitle = Some(current);
-            }
+            changed = self.subtitle.is_some() || snapshot.paused;
+            self.subtitle = Some(current);
         }
         let due = changed
             || if snapshot.paused {
@@ -123,12 +121,25 @@ struct SubtitleState {
 }
 
 impl SubtitleState {
-    fn capture(s: &PlaybackSnapshot) -> Self {
-        Self {
+    fn capture(s: &PlaybackSnapshot) -> Option<Self> {
+        // A selected ID may arrive before its track list. An empty list
+        // while switching sources is not the user's decision to turn off subs.
+        let choice = match s.subtitle_track {
+            Some(_) => Some(SubtitleChoice::current(s)?),
+            None if s
+                .tracks
+                .iter()
+                .any(|t| t.kind == kinora_playback::TrackKind::Subtitle) =>
+            {
+                None
+            }
+            None => return None,
+        };
+        Some(Self {
             id: s.subtitle_track,
-            choice: SubtitleChoice::current(s),
+            choice,
             delay: s.subtitle_delay,
-        }
+        })
     }
 
     fn saved(id: i64, choice: Option<&str>, delay_ms: i64) -> Self {
@@ -502,7 +513,7 @@ impl PlaybackService {
                 options.subtitle_track =
                     p.subtitle_track.map(|t| if t < 0 { None } else { Some(t) });
             } else if let Some(id) = p.subtitle_track {
-                let same_file = matches!(&mode, OpenMode::Stream(source) if previous.is_some() && &source.replay() == previous);
+                let same_file = matches!(&mode, OpenMode::Stream(source) if source.same_file(previous.as_ref()));
                 SubtitleState::saved(id, choice.as_deref(), p.subtitle_delay_ms)
                     .restore(&mut options, same_file);
             }
@@ -511,14 +522,17 @@ impl PlaybackService {
         }
         // A stalled stream can be replaced while still open. Its live
         // position is more precise than the last ten-second checkpoint.
-        if matches!(mode, OpenMode::Stream(_))
+        if let OpenMode::Stream(source) = &mode
             && let Some(s) = self.snapshot()
             && s.location.as_ref() == Some(&location)
             && s.position > 0.0
         {
             options.start = Some(s.position);
-            if !s.tracks.is_empty() {
-                SubtitleState::capture(&s).restore(&mut options, false);
+            if let Some(subtitle) = SubtitleState::capture(&s) {
+                let same_file = self.lock().session.as_ref().is_some_and(|session| {
+                    session.location == location && source.same_file(session.replay.as_ref())
+                });
+                subtitle.restore(&mut options, same_file);
             }
         }
         if let OpenMode::Seek(at) = mode {
@@ -771,7 +785,8 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     .source
                     .as_ref()
                     .filter(|(key, _)| key == &location)
-                    .and_then(|(_, source)| source.replay());
+                    .and_then(|(_, source)| source.replay())
+                    .cloned();
                 if restarted {
                     return;
                 }
@@ -1209,6 +1224,25 @@ mod tests {
         assert!(session.checkpoint_due(&snap));
         session.subtitle.unwrap().restore(&mut options, false);
         assert_eq!(options.subtitle_track, Some(None));
+    }
+
+    #[test]
+    fn a_new_loopback_url_can_still_refer_to_the_same_unlabelled_tracks() {
+        let replay = StreamReplay::Torrent {
+            hash: "a".repeat(40),
+            filename: "episode.mkv".into(),
+        };
+        let source = StreamSource::Direct("http://127.0.0.1:8000/new".into(), Some(replay.clone()));
+        assert!(source.same_file(Some(&replay)));
+        assert!(!source.same_file(Some(&StreamReplay::Torrent {
+            hash: "a".repeat(40),
+            filename: "other.mkv".into(),
+        })));
+        assert!(!StreamSource::Direct(source.url().to_owned(), None).same_file(None));
+        let mut partial = PlaybackSnapshot::default();
+        assert!(SubtitleState::capture(&partial).is_none());
+        partial.subtitle_track = Some(2);
+        assert!(SubtitleState::capture(&partial).is_none());
     }
 
     #[test]
