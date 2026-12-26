@@ -425,10 +425,14 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "stream_replay":
       return r(db.positions.some((p) => p.location === args.location) ? db.replays.get(String(args.location)) ?? null : null);
     case "debrid_play": {
-      const request = args.request as { location: string; title: string; id: string; fileId: number; filename?: string };
-      return mockCall<T>("play_stream", { ...request, replay: {
-        kind: "debrid", id: request.id, fileId: request.fileId, filename: request.filename ?? "",
+      const request = args.request as { location: string; title: string; id: string; fileId: number; torrent?: unknown };
+      if (request.torrent) throw new Error("rd_pending");
+      const replay = db.replays.get(request.location);
+      const filename = replay?.kind === "debrid" ? replay.filename : request.title;
+      const opened = await mockCall<object>("play_stream", { ...request, replay: {
+        kind: "debrid", id: request.id, fileId: request.fileId, filename,
       } });
+      return r({ ...opened, filename, size: 0 });
     }
     case "play_stream": {
       if (args.replay) db.replays.set(String(args.location), args.replay as StreamReplay);

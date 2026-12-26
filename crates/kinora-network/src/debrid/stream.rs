@@ -103,7 +103,9 @@ fn media_error(status: StatusCode) -> &'static str {
 }
 
 impl Debrid {
-    pub async fn stream(&self, torrent: &str, file: usize) -> Result<DebridStream> {
+    /// Use the exact transfer response that confirmed this file was ready.
+    /// Always unrestrict a fresh URL and keep host links on the native side.
+    pub async fn stream_file(&self, info: &super::Info, file: usize) -> Result<DebridStream> {
         // Separate client. Only the API sees the bearer header. A read
         // timeout permits a long movie without a whole-request deadline.
         static POOL: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
@@ -118,7 +120,6 @@ impl Debrid {
                 .build()
         })
         .map_err(|_| "rd_network")?;
-        let info = self.info(torrent).await?;
         let link = info.link(file)?;
         let video = info.files.iter().find(|f| f.id == file).ok_or("rd_file")?;
         let ext = video

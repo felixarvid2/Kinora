@@ -1,7 +1,7 @@
 import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { toast } from "@/stores/toasts";
-import type { SavedStream, StreamReplay } from "@/types/api";
+import type { OpenResult, SavedStream, StreamReplay } from "@/types/api";
 import { addonError } from "./stremio";
 import { debridError } from "./debrid";
 import { backend } from "./backend";
@@ -66,37 +66,39 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   if (!key) throw new Error(t("Invalid stream"));
   let { source, filename } = selection;
   let size: number | undefined;
-  let prepared = selection.debridFile;
-  let replay: StreamReplay | undefined;
-  if (!selection.stremio && selection.viaDebrid && !prepared) {
+  const file = selection.debridFile;
+  let result: OpenResult;
+  if (signal.aborted) return;
+  if (selection.stremio) {
+    result = await backend.stremioPlay(selection.stremio, location, title, previous, signal)
+      .catch((e) => { throw new Error(addonError(e)); });
+  } else if (selection.viaDebrid || file) {
     try {
-      const file = await backend.debridPrepare({ source, filename, ...key.episode });
-      prepared = file;
-      filename = file.filename;
-      size = file.size;
+      const opened = file
+        ? await backend.debridPlay(file.id, file.fileId, location, title, previous, signal)
+        : await backend.debridPlayTorrent({ source, filename, ...key.episode }, location, title, previous, signal);
+      result = opened;
+      filename = opened.filename || filename;
+      size = opened.size;
     } catch (e) {
       throw new Error(debridError(e));
     }
-  } else if (torrent && !prepared) {
-    const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode }, location);
-    if (signal.aborted) return;
-    source = opened.url;
-    filename = opened.filename;
-    size = opened.size;
-    const hash = opened.infoHash === undefined ? torrentHash({ kind: selection.kind, url: selection.source }) : opened.infoHash;
-    if (hash) replay = { kind: "torrent", hash, filename };
-  } else if (!prepared && selection.kind === "direct" && permanentSource({kind: "direct", url: source}, false)) {
-    replay = { kind: "direct", url: source };
+  } else {
+    let replay: StreamReplay | undefined;
+    if (torrent) {
+      const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode }, location);
+      if (signal.aborted) return;
+      source = opened.url;
+      filename = opened.filename;
+      size = opened.size;
+      const hash = opened.infoHash === undefined ? torrentHash({ kind: selection.kind, url: selection.source }) : opened.infoHash;
+      if (hash) replay = { kind: "torrent", hash, filename };
+    } else if (selection.kind === "direct" && permanentSource({kind: "direct", url: source}, false)) {
+      replay = { kind: "direct", url: source };
+    }
+    result = await backend.playStream(location, source, title, previous, replay);
   }
-  if (signal.aborted) return;
-  const result = selection.stremio
-    ? await backend.stremioPlay(selection.stremio, location, title, previous, signal)
-        .catch((e) => { throw new Error(addonError(e)); })
-    : prepared
-    ? await backend.debridPlay(prepared.id, prepared.fileId, location, title, previous, signal, filename)
-        .catch((e) => { throw new Error(debridError(e)); })
-    : await backend.playStream(location, source, title, previous, replay);
-  await rememberArtwork(location, title, images, torrent && !prepared ? filename : undefined);
+  await rememberArtwork(location, title, images, torrent && !file && !selection.viaDebrid ? filename : undefined);
   rememberStream({
     location, filename, size, title: key.episode ? title.split(" · ")[0]! : title,
     year: year ?? undefined, imdbId: /^tt\d{5,10}$/.test(key.itemId) ? key.itemId : undefined,

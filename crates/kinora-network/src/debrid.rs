@@ -188,7 +188,7 @@ impl Debrid {
         &self,
         hash: &str,
         pick: impl Fn(&Info) -> Option<usize>,
-    ) -> Option<(String, File)> {
+    ) -> Option<(String, usize, Info)> {
         if hash.len() != 40 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
             return None;
         }
@@ -204,9 +204,8 @@ impl Debrid {
             if let Ok(info) = self.info(&torrent.id).await
                 && let Some(id) = pick(&info)
                 && info.can_play(id)
-                && let Some(file) = info.files.into_iter().find(|f| f.id == id)
             {
-                return Some((torrent.id, file));
+                return Some((torrent.id, id, info));
             }
         }
         None
@@ -387,7 +386,7 @@ mod tests {
         });
         api.verify().await.unwrap();
         assert!(api.torrents(1).await.unwrap().is_empty());
-        let (ready, file) = api
+        let (ready, id, info) = api
             .ready_transfer(&"a".repeat(40), |info| {
                 info.files
                     .iter()
@@ -396,7 +395,9 @@ mod tests {
             })
             .await
             .unwrap();
+        let file = info.files.iter().find(|f| f.id == id).unwrap();
         assert_eq!((ready.as_str(), file.id, file.bytes), ("b", 6, 250000));
+        assert!(info.can_play(id));
         let torrent = api.add("magnet:?xt=urn:btih:test&dn=demo").await.unwrap();
         api.select(&torrent, 3).await.unwrap();
         assert_eq!(

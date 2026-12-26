@@ -12,11 +12,21 @@ import { playCatalogueStream, usePlayer } from "@/stores/player";
 import { useToasts } from "@/stores/toasts";
 import { streamCard } from "@/services/resumeArtwork";
 import { backend } from "@/services/backend";
-import { emit } from "@/services/mock";
+import { emit, mockCall } from "@/services/mock";
 import { useSettings } from "@/stores/settings";
 import { setMockStreamPlugin } from "@/services/mockPlugins";
 import { ADDON_URL_KEY, DEFAULT_ADDON_URL } from "@/services/openStreams";
 import type { BundledPlugin, PluginView } from "@/types/api";
+
+// Simulate the single native play command, including its durable replay identity.
+function playCloudFile(id: string, fileId: number, filename: string, size: number) {
+  return async (_torrent: unknown, location: string, title: string) => {
+    const opened = await mockCall<{ location: string; start: number }>("play_stream", {
+      location, title, replay: { kind: "debrid", id, fileId, filename },
+    });
+    return { ...opened, filename, size };
+  };
+}
 
 const MANIFEST = {
   id: "org.kinora.open-streams",
@@ -823,7 +833,7 @@ describe("streams page", () => {
     vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
     vi.spyOn(backend, "debridProvider").mockResolvedValue("dmm");
     const lookup = vi.spyOn(backend, "debridCached").mockResolvedValue([b]);
-    const prepare = vi.spyOn(backend, "debridPrepare").mockRejectedValue(new Error("rd_pending"));
+    const prepare = vi.spyOn(backend, "debridPlayTorrent").mockRejectedValue(new Error("rd_pending"));
     const user = userEvent.setup();
     renderApp("/streams");
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
@@ -839,7 +849,7 @@ describe("streams page", () => {
     await screen.findByText("No RD+ matches for this filter");
     await user.click(screen.getByRole("button", { name: "720p" }));
     await user.click(screen.getByRole("button", { name: "Play Show.S01E01.720p.mkv via Real-Debrid" }));
-    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ source: first.streams[1]!.url, episode: 1 }));
+    expect(prepare.mock.calls[0]?.[0]).toMatchObject({ source: first.streams[1]!.url, episode: 1 });
     expect(lookup).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "All" }));
     await screen.findByText("Other.mp4");
@@ -861,10 +871,10 @@ describe("streams page", () => {
         listSources: () => ({sources: []})
       }) };`);
     vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
-    const prepare = vi.spyOn(backend, "debridPrepare")
+    const prepare = vi.spyOn(backend, "debridPlayTorrent")
       .mockRejectedValueOnce(new Error("rd_pending"))
-      .mockResolvedValueOnce({ id: "T1", fileId: 7, filename: "Show.S01E01.mkv", size: 800 })
-      .mockResolvedValueOnce({ id: "T2", fileId: 9, filename: "Show.S01E02.mkv", size: 900 });
+      .mockImplementationOnce(playCloudFile("T1", 7, "Show.S01E01.mkv", 800))
+      .mockImplementationOnce(playCloudFile("T2", 9, "Show.S01E02.mkv", 900));
     const torrent = vi.spyOn(backend, "streamPluginTorrent");
     const direct = vi.spyOn(backend, "playStream");
     const play = vi.spyOn(backend, "debridPlay");
@@ -879,11 +889,13 @@ describe("streams page", () => {
     await user.click(button);
     const location = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 });
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(location));
-    expect(prepare).toHaveBeenLastCalledWith({ source, filename: "Show.S01E01.mkv", season: 1, episode: 1 });
+    expect(prepare.mock.calls.at(-1)?.[0]).toEqual({ source, filename: "Show.S01E01.mkv", season: 1, episode: 1 });
     act(() => emit("player://ended", { reason: "eof", location }));
-    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
-    expect(play).toHaveBeenLastCalledWith("T2", 9, streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 }),
-      "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal), "Show.S01E02.mkv");
+    const nextLocation = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(nextLocation));
+    expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ source: next.streams[1]!.url, episode: 2 }),
+      nextLocation, "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal));
+    expect(play).not.toHaveBeenCalled();
     expect(torrent).not.toHaveBeenCalled();
     expect(direct).not.toHaveBeenCalled();
   });
@@ -974,7 +986,7 @@ describe("streams page", () => {
     const hash = "b".repeat(40);
     const filename = "season/series-s01e01.mkv";
     const file = { filename, size: 800, infoHash: hash };
-    const prepare = vi.spyOn(backend, "debridPrepare").mockResolvedValue({ ...file, id: "T5", fileId: 7 });
+    const prepare = vi.spyOn(backend, "debridPlayTorrent").mockImplementation(playCloudFile("T5", 7, filename, 800));
     const rd = vi.spyOn(backend, "debridPlay");
     const torrent = vi.spyOn(backend, "streamPluginTorrent")
       .mockResolvedValueOnce({ ...file, url: "http://127.0.0.1:8000/t/expired" });
@@ -1005,8 +1017,8 @@ describe("streams page", () => {
     expect(usePlayer.getState().snapshot?.position).toBeCloseTo(1740, 0);
     if (mode === "debrid") {
       expect(prepare).toHaveBeenCalledTimes(1);
-      expect(rd).toHaveBeenCalledTimes(2);
-      expect(rd).toHaveBeenLastCalledWith("T5", 7, location, expect.any(String), undefined, expect.any(AbortSignal), filename);
+      expect(rd).toHaveBeenCalledTimes(1);
+      expect(rd).toHaveBeenLastCalledWith("T5", 7, location, expect.any(String), undefined, expect.any(AbortSignal));
       expect(torrent).not.toHaveBeenCalled();
       expect(direct).not.toHaveBeenCalled();
     } else {

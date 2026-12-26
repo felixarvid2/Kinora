@@ -153,6 +153,25 @@ export const OPENED_EVENT = "device://opened";
 let debridRequest = 0;
 let preloadRequest = 0;
 
+// Keep preparation and playback under one cancellation listener. Only a
+// new magnet needs preparation. A replay already names the exact cloud file.
+async function playDebrid(
+  target: { torrent: StreamTorrentRequest } | { id: string; fileId: number },
+  location: string, title: string, previous?: string, signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const requestId = ++debridRequest;
+  const cancel = () => { if (inTauri()) void emit(`debrid-cancel-${requestId}`).catch(() => {}); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    return await call<OpenResult & { filename: string; size: number }>("debrid_play", {
+      request: { requestId, ...target, location, title, previous },
+    });
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
 export const backend = {
   appUpdate: (action: "auto" | "check" | "install", version?: string) =>
     call<UpdateResult>("app_update", { action, version: version ?? null }),
@@ -314,19 +333,10 @@ export const backend = {
   debridTorrents: (page: number) => call<DebridTorrent[]>("debrid_torrents", { page }),
   debridInfo: (id: string) => call<DebridInfo>("debrid_info", { id }),
   debridSelect: (id: string, fileId: number) => call<void>("debrid_select", { id, fileId }),
-  debridPrepare: (request: StreamTorrentRequest) =>
-    call<{ id: string; fileId: number; filename: string; size: number }>("debrid_prepare", { request }),
-  debridPlay: async (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal, filename?: string) => {
-    signal?.throwIfAborted();
-    const requestId = ++debridRequest;
-    const cancel = () => { if (inTauri()) void emit(`debrid-cancel-${requestId}`).catch(() => {}); };
-    signal?.addEventListener("abort", cancel, { once: true });
-    try {
-      return await call<OpenResult>("debrid_play", { request: { requestId, id, fileId, location, title, previous, filename } });
-    } finally {
-      signal?.removeEventListener("abort", cancel);
-    }
-  },
+  debridPlayTorrent: (torrent: StreamTorrentRequest, location: string, title: string, previous?: string, signal?: AbortSignal) =>
+    playDebrid({ torrent }, location, title, previous, signal),
+  debridPlay: (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal) =>
+    playDebrid({ id, fileId }, location, title, previous, signal),
 
   streamPlugins: () => call<StreamPluginInfo[]>("stream_plugins"),
   streamPluginFactory: async (id: string, version: string): Promise<StreamPluginFactory> => {
