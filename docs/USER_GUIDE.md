@@ -165,8 +165,15 @@ Use a trusted network since the TV fetches the movie and selected WebVTT track
 over HTTP. Guest networks that isolate devices will prevent this.
 
 Pause, seek and adjust volume in Kinora. **Stop casting** leaves local playback
-paused at the TV's position. To change tracks, stop casting, select the track
-and cast again. Bitmap subtitles are unsupported.
+paused at the TV's position. To switch text tracks or turn subtitles off,
+choose **Subtitles**. Kinora reloads the movie on the TV at the current
+position. Bitmap subtitles are unsupported. For a different audio track,
+stop casting, select the track and cast again.
+
+When a streamed episode finishes, autoplay can send the next one to the
+same TV. Cancel during the last ten seconds to stop after this episode.
+Kinora remembers explicit audio and subtitle languages for the series on
+this device. Resuming an episode keeps its own subtitle and timing.
 
 Choose **Automatic** when streaming a video with embedded subtitles.
 Kinora sends the video and the selected text track in short segments
@@ -435,6 +442,11 @@ actions to the **Plugin actions** menu on a title's page. An action can show
 you a message or suggest a web page: Kinora shows the address first and
 opens it in your browser only if you choose **Open link**.
 
+Use **Source order** to put reported RD+ hits, likely Chromecast matches,
+direct links or smaller files first. The choice stays on this device.
+The quality filters still work, and a matching saved source takes priority
+on resume. A cache report can become stale.
+
 **Open Streams** comes with Kinora. Open **Streams** and choose **Install**.
 It runs inside the app, without a server,
 a computer or a terminal. It sends requests to the Internet Archive, torrent
@@ -454,7 +466,7 @@ playback it can also fetch the beginning of the next video and index data
 near the end. This uses extra data and peers can see your IP address.
 Pausing, buffering or seeking back outside that window cancels preloading.
 For HTTPS and Real-Debrid, Kinora prepares only the source choice.
-Preloading is inactive while casting. Turn the setting off to wait until
+During casting Kinora prepares only the source choice. Turn the setting off to wait until
 the episode ends.
 
 **Stremio add-ons**. In **Streams**, open **Stremio add-ons**. To use
@@ -508,6 +520,8 @@ at once.
 
 ### Interface
 
+Choose which rows to show under **Home sections**. Hiding a row keeps your history and saved items.
+
 - **Language:** English or Swedish (svenska). The whole interface changes
   at once; titles and descriptions of your media stay as they are.
 - **Theme:** dark, light, or following the system.
@@ -558,6 +572,12 @@ Where your data is, backups and the export of your watch history: see
 [Your data](#your-data).
 
 ### About
+
+Turn on **Measure stream and Cast startup** for local timing checks. Open
+a source or start casting, then return to this page to see how long it took
+for the player or TV to accept the request. Buffering can continue afterward.
+Only the last 20 successful measurements are held in memory. Turning the
+option off or closing the app clears them.
 
 The version, the licence and where the metadata comes from.
 

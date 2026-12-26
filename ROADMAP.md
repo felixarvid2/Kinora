@@ -1,5 +1,28 @@
 # Roadmap
 
+## Kinora 2.0
+
+The first target is a complete viewing session across phone, desktop and TV.
+Start a stream, change subtitles, interrupt the connection, resume on a
+different source and continue to the next episode. Keep the 1.0 library
+and settings intact. The milestones below are proposed checkpoints.
+Development builds have no release date yet.
+
+| Milestone | Implemented on the development branch | Acceptance work before release |
+| --- | --- | --- |
+| 1.1 • Casting | One reconnect on transport failure, format rejection fallback, subtitle changes and episode handoff to the same receiver | Test direct MP4, remux and conversion with two real receivers, Android MediaCodec and desktop FFmpeg. Verify the phone stays silent during handoff. |
+| 1.2 • Streams | Public page cache, shared concurrent add-on lookups, source ordering, opt-in local timings | Compare 20 cold and warm starts per transport and resume at 29 minutes. Record median, 95th percentile, time to first frame and failures separately. Verify no local torrent traffic for HTTPS or cloud playback. |
+| 1.3 • Episodes | Per-series audio and subtitle languages, explicit Off, cancellable countdown | Test multilingual season packs, missing language tags and reordered tracks. Check that the episode checkpoint wins on resume. |
+| 1.4 • Home | Configurable rows and horizontal resume cards | Verify focus, large text and touch on small screens. Add optional local suggestions and row reordering. |
+| 1.5 • Devices | Continue watching and Next up from the authenticated Kinora server account | Test two clients and account changes. Add isolated local profiles, opt-in catalogue progress sync with conflict handling and revocable QR pairing. Exclude credentials and playback URLs. |
+| 1.6 • TV | Initial focus on the stream detail Back button and a larger target | Test remote-only viewing from search through subtitles, cancellation and return to the poster on a physical Android TV. |
+| 1.7 • Linux | Standalone x86-64 Flatpak and a sandbox playback check | Test portal file access on GNOME and KDE, native Wayland video and hardware decoding. Review permissions and source builds before submitting to Flathub. |
+| 1.8 • Offline | Completed-only view, device storage summary and space checks for known-size Unix downloads | Add Windows space checks and optional Wi-Fi scheduling. Test interrupted downloads, out-of-space recovery and subtitle availability in airplane mode. |
+| 1.9 • Release quality | Stable release selection and preview exclusion in Android and Linux update checks | Exercise preview and stable upgrades with signed packages. Verify rollback from a backup of a populated 1.0 library. |
+| 2.0 • Stable | Pending validation | Publish after the device matrix, migration and release checks pass. Include checksums, installation instructions and known limitations. |
+
+## Original implementation phases
+
 Kinora is built in eight phases. Each phase ends with something usable, and each has acceptance criteria that are checked by tests or by running the real app. A box is ticked only when the feature has been verified.
 
 Status key:

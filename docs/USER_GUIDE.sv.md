@@ -170,8 +170,15 @@ i brandväggen. Använd ett nätverk du litar på. Videon och texten går över
 HTTP. Gästnät som isolerar enheter fungerar inte.
 
 Pausa, spola och ändra volymen i Kinora. **Sluta casta** lämnar filmen pausad
-vid tv:ns position. För att byta undertext, sluta casta, välj spår och casta
-igen. Bildbaserade undertexter stöds inte.
+vid tv:ns position. Välj **Undertexter** för att byta spår eller stänga
+av texten. Kinora laddar om filmen på tv:n vid samma position. Bildbaserade
+undertexter stöds inte. För att byta ljudspår behöver du avbryta castingen,
+välja spår och casta igen.
+
+Med automatisk uppspelning kan nästa strömmade avsnitt starta på samma tv.
+Du kan avbryta under de sista tio sekunderna. Kinora minns dina val av språk
+för ljud och undertexter per serie på enheten. Ett påbörjat avsnitt behåller
+sina egna inställningar för undertext och tidsförskjutning.
 
 Välj **Automatisk** när du strömmar en video med inbyggda undertexter.
 Kinora skickar då videon och det valda textspåret i korta delar från
@@ -449,6 +456,11 @@ igen nästa gång filen spelas. *Åtgärdstillägg* lägger till åtgärder i me
 föreslå en webbsida. Kinora visar adressen först och öppnar den i webbläsaren
 bara om du väljer **Öppna länk**.
 
+Använd **Sortera källor** för att visa RD+-träffar, troliga Chromecast-träffar,
+direktlänkar eller mindre filer först. Ditt val sparas på enheten. Du kan
+fortfarande filtrera på kvalitet. En sparad källa har förtur när du fortsätter
+titta. En RD+-träff kan ha blivit inaktuell.
+
 **Open Streams** följer med Kinora. Öppna **Strömmar** och välj
 **Installera**. Det körs inuti appen, utan server,
 dator eller terminal. Det skickar förfrågningar till Internet Archive,
@@ -468,8 +480,7 @@ en liknande källa. Vid lokal BitTorrent-uppspelning kan appen också
 börja hämta början av nästa video och indexdata nära slutet. Det använder
 extra surf och andra fildelare kan se din IP-adress. Paus, buffring eller
 ett hopp tillbaka utanför tidsintervallet avbryter förladdningen.
-Med HTTPS och Real-Debrid förbereds bara källvalet. Förladdningen är
-avstängd under casting. Stäng av reglaget för att vänta med allt detta
+Med HTTPS, Real-Debrid och vid casting förbereds bara källvalet. Stäng av reglaget för att vänta med allt detta
 tills avsnittet är slut.
 
 **Stremio-tillägg**. Öppna **Stremio-tillägg** under **Strömmar**. För att
@@ -525,6 +536,8 @@ direkt.
 
 ### Gränssnitt
 
+Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och sparade titlar finns kvar när du döljer en rad.
+
 - **Språk:** engelska eller svenska. Hela gränssnittet byter på en gång, men
   titlar och beskrivningar av dina medier ändras inte.
 - **Tema:** mörkt, ljust eller som systemet.
@@ -575,6 +588,12 @@ Var dina data finns, säkerhetskopior och export av visningshistoriken: se
 [Dina data](#dina-data).
 
 ### Om
+
+Slå på **Mät starttider för strömmar och casting**. Öppna en källa eller
+starta casting och gå tillbaka hit för att se tiden det tog för spelaren
+eller tv:n att ta emot begäran. Buffringen kan fortsätta efteråt. Bara de
+senaste 20 lyckade mätningarna finns i minnet. De rensas när du stänger av
+mätningen eller avslutar appen.
 
 Versionen, licensen och varifrån metadata kommer.
 
