@@ -470,6 +470,18 @@ async fn partial_size(file: &Path) -> Result<u64, String> {
     Ok(have)
 }
 
+#[cfg(unix)]
+fn check_space(available: u64, have: u64, total: u64) -> Result<(), String> {
+    let required = total.saturating_sub(have);
+    if required > available {
+        let missing = (required - available).div_ceil(1024 * 1024);
+        return Err(format!(
+            "Not enough free space. Free at least {missing} MiB and resume the download."
+        ));
+    }
+    Ok(())
+}
+
 async fn write_transfer(
     db: &Database,
     id: i64,
@@ -478,6 +490,17 @@ async fn write_transfer(
     mut t: Transfer,
 ) -> Result<(), String> {
     let part = part_of(file);
+    // Check before truncating a partial file if the source ignores Range.
+    // Unknown totals and unsupported filesystems still use normal write errors.
+    #[cfg(unix)]
+    if let Some(total) = t.total
+        && let Some(parent) = file.parent()
+        && let Ok(fs) = rustix::fs::statvfs(parent)
+        && fs.f_frsize != 0
+        && fs.f_blocks != 0
+    {
+        check_space(fs.f_bavail.saturating_mul(fs.f_frsize), have, total)?;
+    }
     let mut received = if t.resumed { have } else { 0 };
     let mut out = tokio::fs::OpenOptions::new()
         .create(true)
@@ -697,6 +720,19 @@ impl Job {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn download_space_counts_the_existing_partial_file_once() {
+        assert!(super::check_space(100, 400, 500).is_ok());
+        assert!(super::check_space(0, 500, 300).is_ok());
+        assert!(
+            super::check_space(99, 400, 500)
+                .unwrap_err()
+                .contains("1 MiB")
+        );
+        assert!(super::check_space(0, 0, u64::MAX).is_err());
+    }
+
     use super::*;
 
     /// A real server with one 3 MB "film"; returns the server's address,

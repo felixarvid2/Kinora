@@ -44,6 +44,7 @@ kinora-server.workspace = true
 sqlx.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Already in the tree through Tauri; the app's own calls to and from Kotlin.

@@ -49,6 +49,10 @@ function asItem(d: Download): ItemSummary {
 
 export function DownloadsPage() {
   const { data: downloads, error, reload: load } = useDownloads();
+  const [offlineOnly, setOfflineOnly] = useState(false);
+  const completed = downloads?.filter((d) => d.status === "done") ?? [];
+  const stored = downloads?.reduce((bytes, d) =>
+    bytes + (d.status === "done" ? d.sizeBytes ?? d.receivedBytes : d.receivedBytes), 0);
   const [servers, setServers] = useState<RemoteServer[]>([]);
   const navigate = useNavigate();
 
@@ -79,6 +83,20 @@ export function DownloadsPage() {
   return (
     <>
       <PageHeader title={t("Downloads")} subtitle={t("Offline copies from Streams and Kinora servers.")} />
+      {!!downloads?.length && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm text-muted" role="status">
+            {t("{ready} of {total} ready offline · {size} stored", {
+              ready: completed.length, total: downloads.length, size: formatBytes(stored ?? 0),
+            })}
+          </span>
+          <Button aria-pressed={offlineOnly} variant={offlineOnly ? "primary" : "secondary"}
+            onClick={() => setOfflineOnly(!offlineOnly)}>{t("Available offline")}</Button>
+        </div>
+      )}
+      {offlineOnly && !!downloads?.length && !completed.length && (
+        <p className="text-sm text-muted">{t("No downloads are ready yet.")}</p>
+      )}
       {error && <ErrorState error={error} onRetry={load} />}
       {downloads && downloads.length === 0 ? (
         <EmptyState
@@ -97,7 +115,7 @@ export function DownloadsPage() {
         </EmptyState>
       ) : (
         downloads && <ul className="space-y-3" aria-label={t("Downloads")}>
-          {downloads.map((d) => {
+          {(offlineOnly ? completed : downloads).map((d) => {
             const progress = progressOfDownload(d);
             return (
               <li key={d.id} className="flex items-center gap-4 rounded-2xl border border-line bg-surface p-3 pr-4">
