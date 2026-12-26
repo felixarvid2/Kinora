@@ -37,3 +37,16 @@ it("keeps off scoped to the current provider and series", () => {
     expect(seriesTracks({ ...state(2), location }, 0)).toEqual([]);
   }
 });
+
+it("chooses a main audio track by title and regional alias without disturbing a resumed subtitle", () => {
+  const next = state(2);
+  next.tracks = [
+    { kind: "audio", id: 1, language: "deu" },
+    { kind: "audio", id: 2, language: "swe", title: "Director commentary" },
+    { kind: "audio", id: 5, language: "und", title: "Svenska 5.1" },
+    { kind: "subtitle", id: 6, language: "sv" },
+  ] as Track[];
+  rememberTrack(state(1), { type: "set_subtitle_track", id: null });
+  expect(seriesTracks(next, 800, "sv-se")).toEqual([{ type: "set_audio_track", id: 5 }]);
+  expect(seriesTracks(next, 800, "ja")).toEqual([]);
+});

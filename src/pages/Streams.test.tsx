@@ -890,7 +890,7 @@ describe("streams page", () => {
     await act(async () => { await backend.player({ type: "seek_to", seconds: 5832 }); });
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second), { timeout: 5000 });
     expect(play).toHaveBeenLastCalledWith(second, "https://archive.org/series-s01e02-480p.mp4",
-      "A Sample Series · S01E02 · Stopover", undefined, { kind: "direct", url: "https://archive.org/series-s01e02-480p.mp4" }, false);
+      "A Sample Series · S01E02 · Stopover", undefined, { kind: "direct", url: "https://archive.org/series-s01e02-480p.mp4" }, true);
     await act(async () => { emit("player://ended", { reason: "eof", location: second }); });
     expect(usePlayer.getState().upcoming).toBeNull();
     expect(play).toHaveBeenCalledTimes(2);
@@ -1052,7 +1052,7 @@ describe("streams page", () => {
     const nextLocation = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(nextLocation));
     expect(prepare).toHaveBeenLastCalledWith(expect.objectContaining({ source: next.streams[1]!.url, episode: 2 }),
-      nextLocation, "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal), false);
+      nextLocation, "A Sample Series · S01E02 · Stopover", undefined, expect.any(AbortSignal), true);
     expect(play).not.toHaveBeenCalled();
     expect(torrent).not.toHaveBeenCalled();
     expect(direct).not.toHaveBeenCalled();

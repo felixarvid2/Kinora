@@ -117,7 +117,7 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
     ...key.episode,
   });
   if (!signal.aborted && result.start > 1) toast.info(t("Resuming at {time}", { time: formatTime(result.start) }));
-  return result;
+  return { ...result, filename };
 }
 
 // Reopen the exact file, leaving other encodes for the viewer to choose.

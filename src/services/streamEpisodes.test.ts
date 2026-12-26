@@ -33,3 +33,21 @@ describe("stream episode order", () => {
     expect(similarSources(source("torrent", "2160p"), [same, higher])).toEqual([higher, same]);
   });
 });
+
+it("ranks the playing audio above the release, quality and file language", () => {
+  const previous = { ...source("torrent", "1080p", "SWE.AAC"), audioLanguage: "en-us" };
+  const wrong = source("torrent", "1080p", "Swedish.ENG.Sub.AAC");
+  const unknown = source("torrent", "1080p");
+  const multi = source("torrent", "1080p", "Dual.Audio");
+  const right = source("torrent", "720p", "ENG.AAC");
+  expect(similarSources(previous, [wrong, unknown, multi, right])).toEqual([right, multi, unknown, wrong]);
+});
+
+it("uses the previous filename only for a single clear audio hint", () => {
+  const sv = source("direct", "720p", "svenska");
+  const en = source("direct", "1080p", "ENG");
+  const previous = source("direct", "1080p", "SWE.English.Subs");
+  expect(similarSources(previous, [en, sv])).toEqual([sv, en]);
+  expect(similarSources({ ...previous, filename: "English.Teacher.S01E01.SWE.ENG.mkv" }, [sv, en])).toEqual([en, sv]);
+  expect(similarSources({ ...previous, filename: "Swedish.Show.S01E01.1080p.ENG.SUBS.mkv" }, [sv, en])).toEqual([en, sv]);
+});

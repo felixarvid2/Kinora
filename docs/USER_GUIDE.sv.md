@@ -510,6 +510,13 @@ Resultaten visas i två grupper. Välj en flik för att söka enbart bland filme
 eller serier i flikens eget fält. Rensa den gemensamma sökningen med krysset
 för att återgå till den senaste fliksökningen.
 
+Vid automatisk uppspelning försöker Kinora behålla det ljudspråk du
+lyssnade på, även när du castar. Appen använder filnamnet som ledtråd
+och kontrollerar ljudspåren innan nästa avsnitt börjar. Om alla spår är
+språkmärkta och inget matchar provar Kinora en annan källa när det går.
+Saknas språket även i sista filen förblir den pausad.
+Du kan trycka på Spela eller välja en annan källa.
+
 **Förladda nästa avsnitt** är på som standard under **Inställningar →
 Uppspelning** när automatisk uppspelning är aktiverad. Under de sista
 90 sekunderna (högst sista femtedelen av avsnittet) letar Kinora efter
@@ -553,7 +560,9 @@ avsnitt. En källa utan träff kan fortfarande fungera. Kontrollen lägger inte
 till något på kontot. **Spela via Real-Debrid** söker först bland de 50 senaste
 överföringarna. Finns rätt fil med en egen länk återanvänder Kinora den.
 Annars lägger Kinora till magnetlänken och väljer filen för uppspelning.
-Vid automatisk uppspelning via Real-Debrid prioriteras träffar för nästa avsnitt.
+Vid automatisk uppspelning via Real-Debrid prioriteras cacheträffar bland
+källor som matchar ljudspråket lika bra. Kinora väljer högst en magnetlänk
+per avsnitt via Real-Debrid.
 
 För att installera ett annat tillägg öppnar du **Tillägg → Installera tillägg…** och
 väljer dess mapp. Dialogrutan visar vad tillägget är och vilka webbadresser det

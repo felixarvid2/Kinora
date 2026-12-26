@@ -493,6 +493,13 @@ shows together. Results appear in two groups. Select a tab to search just
 movies or just shows with its own search box. Clear the combined search
 with the cross to return to the last search in that tab.
 
+Autoplay tries to keep the audio language you were listening to, including
+when casting. Kinora uses filenames as clues and checks the actual audio
+tracks before playback. If every track has a language label and none match,
+Kinora tries another source when possible. If the last file also lacks the
+language, it stays paused. Press Play to use the available audio or choose
+another source.
+
 **Preload the next episode** is on by default under **Settings → Playback**
 when autoplay is enabled. During the last 90 seconds (at most the last fifth
 of an episode), Kinora looks for a similar source. During local BitTorrent
@@ -534,7 +541,8 @@ episode. Unmarked sources may still work. Checking leaves your account unchanged
 **Play via Real-Debrid** checks the 50 most recent transfers and reuses a
 matching file with its own link. Otherwise Kinora adds the magnet to your
 account and selects the file for playback. Real-Debrid autoplay
-prioritizes reported hits for the next episode.
+prioritizes reported hits among equally good audio language matches and
+tries at most one magnet per episode.
 
 To install another plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants

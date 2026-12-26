@@ -3,6 +3,7 @@ import {
   parseAddonMeta, parseAddonStreams, PLUGIN_ADDON_URL, storedAddonUrl,
   type AddonStream, type SeriesVideo,
 } from "./openStreams";
+import { audioHints, sameAudioLanguage } from "./episodeAudio";
 import { backend } from "./backend";
 import { addonSources, videoIdFor } from "./stremio";
 import { preferCached } from "./rdPlus";
@@ -14,7 +15,7 @@ import { parseStreamLocation, streamLocation } from "./streamResume";
 // An expiring link or a torrent's loopback address cannot play the next file.
 export type EpisodeContext = Pick<Selection,
   "location" | "stremio" | "addonId" | "viaDebrid" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs" | "torrent"
->;
+> & { audioLanguage?: string };
 
 export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "season" | "episode">) {
   const ordered = videos.filter((v) => Number.isInteger(v.season) && Number.isInteger(v.episode)
@@ -28,7 +29,7 @@ export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "s
   ));
 }
 
-type Hints = Pick<EpisodeContext, "kind" | "quality" | "filename" | "container" | "codecs">;
+type Hints = Pick<EpisodeContext, "audioLanguage" | "kind" | "quality" | "filename" | "container" | "codecs">;
 
 function format(source: Hints) {
   const text = [source.quality, source.filename, source.codecs].join(" ").toLowerCase();
@@ -42,8 +43,23 @@ function format(source: Hints) {
   };
 }
 
+export function episodeLanguage(previous: Hints) {
+  if (previous.audioLanguage) return previous.audioLanguage;
+  const hints = audioHints(previous.filename);
+  return hints.length === 1 ? hints[0] : undefined;
+}
+
+function languageRank(stream: AddonStream, language?: string) {
+  if (!language) return 0;
+  const hints = audioHints([stream.filename, stream.title, stream.name, stream.codecs].join(" "));
+  if (hints.some((hint) => sameAudioLanguage(hint, language))) return 2;
+  if (/\b(?:multi|dual)(?:[ ._-]?audio)?\b/i.test([stream.filename, stream.title, stream.name].join(" "))) return 1;
+  return hints.length ? -1 : 0;
+}
+
 export function similarSources(previous: Hints, streams: AddonStream[]) {
   const wanted = format(previous);
+  const language = episodeLanguage(previous);
   return streams.map((stream) => {
     const candidate = format(stream);
     const distance = Math.abs(wanted.height - candidate.height);
@@ -51,11 +67,11 @@ export function similarSources(previous: Hints, streams: AddonStream[]) {
     const matches = (["video", "audio", "container", "release"] as const)
       .filter((key) => wanted[key] && wanted[key] === candidate[key]).length;
     return {
-      stream, sameKind: stream.kind === previous.kind,
+      stream, language: languageRank(stream, language), sameKind: stream.kind === previous.kind,
       distance: Number.isFinite(distance) ? distance : sameQuality ? 0 : 10000,
       matches,
     };
-  }).sort((a, b) => Number(b.sameKind) - Number(a.sameKind)
+  }).sort((a, b) => b.language - a.language || Number(b.sameKind) - Number(a.sameKind)
     || a.distance - b.distance || b.matches - a.matches).map((s) => s.stream);
 }
 
@@ -116,6 +132,12 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
     : streams.filter((s) => current.torrent || s.kind !== "torrent");
   const ordered = similarSources(current, candidates);
   const preferred = current.viaDebrid ? await preferCached(ordered, signal) : ordered;
+  // A cache hit for a different dub should not outrank a language match.
+  const language = episodeLanguage(current);
+  if (current.viaDebrid && language) {
+    const rank = new Map(preferred.map((stream) => [stream, languageRank(stream, language)]));
+    preferred.sort((a, b) => rank.get(b)! - rank.get(a)!);
+  }
   signal.throwIfAborted();
   const choices: Selection[] = preferred.map((s) => ({
     viaDebrid: current.viaDebrid,
