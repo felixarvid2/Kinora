@@ -63,7 +63,7 @@ describe("navigation", () => {
     const main = screen.getByRole("main");
     expect(within(main).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/collections", "/playlists", "/music", "/network", "/downloads", "/plugins", "/settings"]);
     fireEvent.click(within(main).getByRole("link", { name: "Settings" }));
-    expect(at()).toBe("/settings");
+    await waitFor(() => expect(at()).toBe("/settings"));
     expect(within(nav).getByRole("link", { name: "More" })).toHaveAttribute("aria-current", "page");
   });
 });

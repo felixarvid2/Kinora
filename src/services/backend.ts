@@ -73,8 +73,12 @@ import type {
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
 import { pickOnDevice } from "@/stores/devicePicker";
-import { mockCall, mockListen } from "./mock";
-import { mockPluginFactory } from "./mockPlugins";
+// Keep the browser demo and its sample libraries out of the native startup path.
+let preview: typeof import("./mock") | undefined;
+async function loadPreview() {
+  preview = await import("./mock");
+  return preview;
+}
 
 export type UpdateResult =
   | { status: "ready"; version: string; path?: string }
@@ -112,7 +116,7 @@ async function loadPluginScript(id: string, version: string): Promise<StreamPlug
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return inTauri() ? await invoke<T>(command, args) : await mockCall<T>(command, args);
+    return inTauri() ? await invoke<T>(command, args) : await (preview ?? await loadPreview()).mockCall<T>(command, args);
   } catch (e) {
     throw toError(e);
   }
@@ -133,7 +137,7 @@ export function toError(e: unknown): Error {
 /** Subscribe to a backend event; returns an unsubscribe function. */
 export async function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
   if (inTauri()) return listen<T>(event, (e) => handler(e.payload));
-  return mockListen(event, handler as (p: unknown) => void);
+  return (preview ?? await loadPreview()).mockListen(event, handler as (p: unknown) => void);
 }
 
 export const PLAYER_STATE_EVENT = "player://state";
@@ -325,8 +329,11 @@ export const backend = {
   },
 
   streamPlugins: () => call<StreamPluginInfo[]>("stream_plugins"),
-  streamPluginFactory: async (id: string, version: string): Promise<StreamPluginFactory> =>
-    inTauri() ? loadPluginScript(id, version) : mockPluginFactory(await mockCall<string>("stream_plugin_script", { id })),
+  streamPluginFactory: async (id: string, version: string): Promise<StreamPluginFactory> => {
+    if (inTauri()) return loadPluginScript(id, version);
+    const { mockCall, mockPluginFactory } = preview ?? await loadPreview();
+    return mockPluginFactory(await mockCall<string>("stream_plugin_script", { id }));
+  },
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
     call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
   inspectStreamTorrent: (request: StreamTorrentRequest) => call<string>("inspect_stream_torrent", { request }),

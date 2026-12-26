@@ -1450,13 +1450,16 @@ function StreamDetail({
   const extraQualities = [...availableQualities].filter((q) => q && q !== CHROMECAST && !(FIXED_QUALITIES as readonly string[]).includes(q));
   const qualityOptions = [...FIXED_QUALITIES, ...extraQualities];
   const castFilter = quality === CHROMECAST;
-  const castSources: AddonStream[] = [];
-  const checkable: AddonStream[] = [];
-  for (const stream of streams ?? []) {
-    const support = chromecastSupport(stream);
-    if (support === "likely") castSources.push(stream);
-    if (support === "unknown" && (pluginId || stream.addonId) && stream.kind === "torrent") checkable.push(stream);
-  }
+  const { castSources, checkable } = useMemo(() => {
+    const castSources: AddonStream[] = [];
+    const checkable: AddonStream[] = [];
+    for (const stream of streams ?? []) {
+      const support = chromecastSupport(stream);
+      if (support === "likely") castSources.push(stream);
+      if (support === "unknown" && (pluginId || stream.addonId) && stream.kind === "torrent") checkable.push(stream);
+    }
+    return { castSources, checkable };
+  }, [streams, pluginId]);
   const rd = useRDPlus(streams, debrid);
   const [onlyCached, setOnlyCached] = useState(false);
   const hasAddonHits = !!extra?.some((s) => s.stremio?.cached);

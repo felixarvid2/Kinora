@@ -10,6 +10,8 @@ import { deviceCommand, resetDevice } from "./mockDevice";
 import { pluginCommand } from "./mockPlugins";
 import { downloadCommand, downloadLocation, remoteCommand, remoteLocations, resetRemote } from "./mockRemote";
 
+export { mockPluginFactory } from "./mockPlugins";
+
 /** A restore staged in the browser preview (lost on reload). */
 let mockRestorePending = false;
 

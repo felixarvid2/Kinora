@@ -165,7 +165,7 @@ describe("a page with nothing to show", () => {
       await given?.();
       setLanguage(language);
       renderApp(path);
-      const main = screen.getByRole("main");
+      const main = await screen.findByRole("main");
       const heading = await within(main).findByRole("heading", { name: t(title) });
       const shown = () => heading.parentElement!.textContent!.replace(/\s+/g, " ");
       const parts = t(text).split(/\{\w+\}/);
