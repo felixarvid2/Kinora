@@ -143,7 +143,7 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function mockAddon(): ReturnType<typeof vi.fn> {
+function mockAddon(movieSources: unknown = STREAMS): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === `${DEFAULT_ADDON_URL}/manifest.json`) return json(MANIFEST);
@@ -159,7 +159,7 @@ function mockAddon(): ReturnType<typeof vi.fn> {
     if (url === `${DEFAULT_ADDON_URL}/catalog/series/series-popular.json`) return json(SERIES_CATALOG);
     if (url === `${DEFAULT_ADDON_URL}/catalog/series/series-newest.json`) return json(SERIES_CATALOG);
     if (url === `${DEFAULT_ADDON_URL}/meta/movie/ia%3Asample.json`) return json(META);
-    if (url === `${DEFAULT_ADDON_URL}/stream/movie/ia%3Asample.json`) return json(STREAMS);
+    if (url === `${DEFAULT_ADDON_URL}/stream/movie/ia%3Asample.json`) return json(movieSources);
     if (url === `${DEFAULT_ADDON_URL}/meta/series/ia%3Aseries.json`) return json(SERIES_META);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A1.json`) return json(SERIES_EPISODE_ONE);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A2.json`) {
@@ -356,6 +356,37 @@ describe("streams page", () => {
     expect(screen.getByRole("tab", { name: "Movies" })).toHaveAttribute("aria-selected", "false");
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/series/series-popular.json"))).toBe(true);
     expect(screen.getByRole("searchbox", { name: "Search series" })).toHaveAttribute("placeholder", "Search series");
+  });
+
+  it("renders sources in batches but filters the entire list before paging", async () => {
+    mockAddon({ streams: Array.from({ length: 35 }, (_, i) => ({
+      url: `https://archive.org/download/sample/source-${i}.mp4`,
+      title: `source-${i}.mp4`,
+      "x-kinora": { kind: "direct", filename: `source-${i}.mp4`, quality: i === 34 ? "4K" : "1080p" },
+    })) });
+    let scrollToEnd: () => void;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        scrollToEnd = () => notify([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await screen.findByText("source-0.mp4");
+    expect(screen.queryByText("source-16.mp4")).toBeNull();
+    act(() => scrollToEnd());
+    expect(screen.getByText("source-16.mp4")).toBeVisible();
+    expect(screen.queryByText("source-34.mp4")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "4K" }));
+    expect(screen.getByText("source-34.mp4")).toBeVisible();
+    expect(screen.queryByText("source-0.mp4")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.queryByText("source-16.mp4")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(screen.getByText("source-16.mp4")).toBeVisible();
   });
 
   it("shows episodes for a series, filters sources by quality and plays the chosen episode", async () => {

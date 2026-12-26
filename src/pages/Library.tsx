@@ -1,3 +1,4 @@
+import { MorePages } from "@/components/MorePages";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
@@ -366,27 +367,6 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
 }
 
 const PAGE = 200;
-
-/** The end of a partly loaded grid: more load as it scrolls into view, or
- *  with the button (keyboard users, or no IntersectionObserver). */
-function MorePages({ shown, total, loading, onMore }: { shown: number; total: number; loading: boolean; onMore: () => void }) {
-  const marker = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = marker.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const seen = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && onMore(), { rootMargin: "800px" });
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, [onMore]);
-  return (
-    <div ref={marker} className="mt-8 flex flex-col items-center gap-3 text-sm text-muted">
-      <span>{t("Showing {n} of {total}", { n: shown, total })}</span>
-      <Button onClick={onMore} disabled={loading} icon={loading ? LoaderCircle : undefined}>
-        {t("Load more")}
-      </Button>
-    </div>
-  );
-}
 
 function SkeletonGrid() {
   return (

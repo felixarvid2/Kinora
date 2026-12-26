@@ -17,6 +17,7 @@ import { formatTime } from "@/lib/format";
 import { parseStreamTitle, streamLocation, type StreamResume } from "@/services/streamResume";
 import { useStreamSearch } from "@/hooks/useStreamSearch";
 import { StreamSearchResults } from "@/components/StreamSearchResults";
+import { MorePages } from "@/components/MorePages";
 import { StreamGrid } from "@/components/StreamGrid";
 import { StreamPoster } from "@/components/StreamPoster";
 import { useDownloads } from "@/hooks/useDownloads";
@@ -1831,8 +1832,8 @@ function StreamDetail({
         )}
 
         {!sourcesBusy && !streamsError && filteredStreams.length > 0 && (
-          <ul className="space-y-3">
-            {filteredStreams.map((stream, index) => {
+          <SourceList key={JSON.stringify([location, quality, rdFilter])} streams={filteredStreams}>
+            {(stream, index) => {
               const cached = cachedSource(stream);
               const busy = starting?.url === stream.url && !starting.viaDebrid;
               const cloudBusy = starting?.url === stream.url && starting.viaDebrid;
@@ -1926,10 +1927,32 @@ function StreamDetail({
                   </div>
                 </li>
               );
-            })}
-          </ul>
+            }}
+          </SourceList>
         )}
       </section>
+    </>
+  );
+}
+
+// Apply filters and promote a saved source before paging. Add-on responses can
+// contain hundreds of results, each with several buttons and icons.
+const SOURCE_PAGE = 16;
+
+function SourceList({ streams, children }: {
+  streams: AddonStream[];
+  children: (stream: AddonStream, index: number) => React.ReactNode;
+}) {
+  const [shown, setShown] = useState(SOURCE_PAGE);
+  const more = useCallback(() => setShown((n) => n + SOURCE_PAGE), []);
+  return (
+    <>
+      <ul className="space-y-3">
+        {streams.slice(0, shown).map(children)}
+      </ul>
+      {shown < streams.length && (
+        <MorePages shown={shown} total={streams.length} loading={false} onMore={more} />
+      )}
     </>
   );
 }
