@@ -1,13 +1,6 @@
-//! Embedded video on Linux under X11: a native child window of the main
-//! window, placed over the player page's video area, which mpv draws into
-//! (`wid`). The webview cannot hold native video itself (TD-3), so the
-//! page reports where its video area is, in CSS pixels, and the child
-//! window follows it; it is hidden whenever the page has no visible area
-//! (another page, a menu or dialog over it, nothing playing).
-//!
-//! Wayland has no equivalent (mpv cannot draw into another client's
-//! surface), so there, and on other platforms, nothing is created and the
-//! player uses its own window.
+//! On Linux the webview reports the visible video rectangle. X11 uses an
+//! mpv child window and Wayland paints into Kinora's own GTK overlay.
+//! Both disappear on navigation or while the user opens a menu or dialog.
 
 // Elsewhere only the placement is worked out, and nothing reads it.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -16,7 +9,7 @@ use std::sync::Mutex;
 
 use serde::Deserialize;
 
-/// From the webview’s top-left, in CSS pixels on X11 or device pixels on Android.
+/// From the webview’s top-left, in CSS pixels on Linux or device pixels on Android.
 #[cfg_attr(target_os = "android", derive(serde::Serialize))]
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 pub struct Area {
@@ -64,6 +57,8 @@ pub fn place(area: Area, scale: f64, inner: (u32, u32)) -> Option<Placement> {
 struct State {
     #[cfg(target_os = "linux")]
     child: Option<x11::Child>,
+    #[cfg(target_os = "linux")]
+    wayland: Option<wayland::Overlay>,
     /// The last placement asked for, applied when the child is created.
     wanted: Option<Placement>,
 }
@@ -84,10 +79,27 @@ impl VideoArea {
         let mut state = self.lock();
         state.wanted = placement;
         #[cfg(target_os = "linux")]
+        if let Some(overlay) = &state.wayland {
+            overlay.place(placement);
+        }
+        #[cfg(target_os = "linux")]
         if let Some(child) = state.child.as_mut()
             && let Err(e) = child.place(placement)
         {
             tracing::warn!("could not move the video window: {e}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn is_wayland(&self) -> bool {
+        self.lock().wayland.is_some()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn connect_player(&self, player: &kinora_playback::Player) {
+        let state = self.lock();
+        if let Some(overlay) = &state.wayland {
+            overlay.connect(player.renderer(), state.wanted);
         }
     }
 
@@ -113,6 +125,9 @@ impl VideoArea {
         state.child.as_ref().map(|c| c.id())
     }
 }
+
+#[cfg(target_os = "linux")]
+mod wayland;
 
 #[cfg(target_os = "linux")]
 mod x11 {

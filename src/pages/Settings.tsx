@@ -232,7 +232,7 @@ function PlaybackTab({ s }: { s: AppSettings }) {
           />
         </Field>
         {/* Android has one place for the film: the app itself. */}
-        {!isAndroid() && <Field label={t("Video display")} description={t("Embedded playback inside the main window is experimental: on Windows, and on Linux under X11, where the video shows on the Now playing page. Elsewhere (Wayland, macOS) the player window is used.")}>
+        {!isAndroid() && <Field label={t("Video display")} description={t("Embedded playback is experimental on Windows and Linux. On Wayland and X11, video appears on the Now playing page. macOS uses a separate window.")}>
           <Select
             label={t("Video display")}
             value={p.video_surface}

@@ -34,7 +34,7 @@ Status key:
 | Phase | Status |
 | --- | --- |
 | 1. Foundation | ✅ |
-| 2. Playback | ✅ (embedded video is experimental: Linux X11 tested, Windows untested, Wayland and macOS use the player window) |
+| 2. Playback | ✅ (embedded video is experimental: Linux X11 and Wayland tested, Windows untested, macOS uses the player window) |
 | 3. Local library | ✅ (remaining items listed below) |
 | 4. Metadata and organisation | 🟡 (every item built; 100 % of 115 films and 98.6 % of 72 shows matched against local mocks, the real services not measured) |
 | 5. Network sources | 🟡 (SMB, WebDAV and DLNA built; not yet tried against a Windows share) |
@@ -154,7 +154,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 
 ## Phase 8: Polish and release 🟡
 
-- [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware: **Linux under X11 done** another way (a child window mpv draws into, kept over the Now playing page's video area and hidden under menus and on other pages; checked in the real app under Xvfb, `e2e/embedded.mjs`). Still open: Wayland and macOS (render API), and Windows hardware
+- [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware: **Linux under X11 done** another way (a child window mpv draws into, kept over the Now playing page's video area and hidden under menus and on other pages; checked in the real app under Xvfb, `e2e/embedded.mjs`). Wayland uses the libmpv software render API in a GTK overlay. Remaining work includes macOS and testing on Windows hardware.
 - [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion): **started**, see TD-18: axe-core finds nothing on the main pages in either theme and every Tab stop has a visible focus and a name (both checked in the real-app E2E run); reduced motion follows the setting and the system; Orca reads the controls, landmarks and page changes (checked by `e2e/screen-reader/check.sh` under xvfb); NVDA, VoiceOver, a person using Orca on a desktop, and the primary buttons' contrast are still to do
 - [x] Localisation (English and Swedish first): the whole interface in Swedish, chosen in Settings → Interface; kept complete by a test (TD-17)
 - [ ] Performance with large libraries (50k+ items: virtualised grids, query plans): **started**: library grids load 200 items at a time as you scroll, with the real count (they used to stop silently at 2000 per library); a test with 50 000 films checks pages and counts (45 ms for the first page, 90 ms for the last, in a debug build); pages pick their ids first and a single library's grid reads every sort off an index, in both directions, without sorting (all libraries, the movies view's two kinds, the home rows and the last-played order still sort; checked with `EXPLAIN QUERY PLAN` over 5 100 items); smart lists count every match and say when they are capped; library, collection and server grids are windowed (only the rows near the view are in the page, checked in the real app with 556 and 1056 films); a deep page of a library grid continues after the last item (`after_id`) instead of `OFFSET`, with one index read (checked by a test with 50 000 films: every film once for all six sorts, the last page as fast as the first, TD-19; the app's grid uses it, but the real-app E2E run was not run here)

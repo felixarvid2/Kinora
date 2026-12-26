@@ -112,8 +112,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
   const surface = useSettings((x) => x.settings?.playback.video_surface ?? "window");
   const embeddable = useVideoAreaAvailable();
-  // Embedded video shows on this page under X11; elsewhere (and on Wayland,
-  // where embedding is not possible) the player has its own window.
+  // Linux reports whether the current display supports the native video area.
   const embedded = surface === "embedded" && embeddable;
   const ownWindow = surface === "window" || (surface === "embedded" && !embeddable && !isWindows());
   const entry = usePlayer((p) => (p.queue?.current != null ? p.queue.entries[p.queue.current] : undefined));

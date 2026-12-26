@@ -41,6 +41,15 @@ pub fn run() {
         .ok();
     tracing::info!(version = kinora_core::APP_VERSION, data = %paths.root().display(), "starting Kinora");
 
+    // GTK uses the program name for xdg_toplevel.app_id. Match the desktop
+    // file so compositors group Kinora's windows and find its icon.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && let Ok(id) = std::env::var("FLATPAK_ID")
+    {
+        gtk::glib::set_prgname(Some(id));
+    }
+
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("kinora-plugin", |ctx, request| {
@@ -93,7 +102,12 @@ pub fn run() {
                     "window.__KINORA_DEB__ = {};",
                     linux_updates::supported()
                 ));
-                window.build()?;
+                let _window = window.build()?;
+                #[cfg(target_os = "linux")]
+                if _window.label() == "main" {
+                    app.state::<video_area::VideoArea>()
+                        .install_wayland(&_window)?;
+                }
             }
             start_plugins(app.handle().clone());
             start_library(app.handle().clone());

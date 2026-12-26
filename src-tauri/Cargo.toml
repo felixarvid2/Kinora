@@ -58,6 +58,7 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls"
 semver = { version = "1", features = ["serde"] }
 sha2 = "0.10"
 tempfile.workspace = true
+gtk = "0.19"
 # Embedded video under X11 (a child window mpv draws into); pure Rust, so
 # X errors come back as values instead of Xlib's process-wide handler.
 x11rb = { version = "0.14", default-features = false }

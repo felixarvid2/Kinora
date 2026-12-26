@@ -6,8 +6,8 @@ command: kinora
 build-options:
   no-debuginfo: true
 finish-args:
-  # Embedded mpv uses an X11 child window, including on XWayland.
-  - --socket=x11
+  - --socket=wayland
+  - --socket=fallback-x11
   - --share=ipc
   - --device=dri
   - --socket=pulseaudio
@@ -63,6 +63,7 @@ modules:
       - -Dbuild-date=false
       - -Dalsa=disabled
       - -Dpulse=enabled
+      - -Dwayland=enabled
       - -Dx11=enabled
     sources:
       - type: archive

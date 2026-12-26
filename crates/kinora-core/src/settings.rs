@@ -286,7 +286,7 @@ impl HwDecode {
 pub enum VideoSurfaceMode {
     /// A dedicated player window managed by mpv (works on every platform).
     Window,
-    /// Render inside the main window (experimental; Windows only for now).
+    /// Render inside the main window (experimental on Windows and Linux).
     Embedded,
 }
 

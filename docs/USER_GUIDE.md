@@ -61,7 +61,7 @@ downloads or find the downloaded file. If your desktop opens an archive
 manager, open the file with a package installer or run
 `sudo apt install ./Kinora_amd64.deb` in the folder shown there.
 
-**Linux with Flatpak (x86-64)** requires Flatpak and X11 or XWayland. Run these commands in the folder containing the downloaded bundle.
+**Linux with Flatpak (x86-64)** supports Wayland and X11 in builds after v1.0.0. The v1.0.0 download requires X11 or XWayland. Run these commands in the folder containing the downloaded bundle.
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -96,9 +96,11 @@ and start it.
 - **A stream:** paste an `http(s)://` or HLS address into **Stream URL** on the
   **Network** page.
 
-Video plays in its own player window (mpv). On Linux under X11 you can show
+Video plays in its own player window (mpv). On Linux under Wayland or X11 you can show
 it inside Kinora instead, on the **Now playing** page (Settings → Playback →
-Video display → Embedded, experimental). The **Now playing** page and the bar at
+Video display → Embedded, experimental). On Wayland, embedded playback uses
+software rendering at up to 1920 × 1080. Choose a separate window for higher
+resolutions or if playback stutters. The **Now playing** page and the bar at
 the bottom of the main window control it. The controls cover:
 
 - **Basics:** pause, seek, frame steps, speed (0.1–8×) and volume (up to 150 %).

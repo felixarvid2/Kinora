@@ -14,6 +14,10 @@ mod events;
 mod frame;
 mod player;
 mod queue;
+#[cfg(target_os = "linux")]
+mod render;
+#[cfg(target_os = "linux")]
+pub use render::Renderer;
 mod state;
 mod subtitles;
 pub use subtitles::SubtitleChoice;
