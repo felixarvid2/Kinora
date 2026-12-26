@@ -179,6 +179,12 @@ function InterfaceTab({ s }: { s: AppSettings }) {
         />
       </Field>
       <Toggle
+        label={t("Separate movie and TV tabs in Streams")}
+        description={t("Turn off to browse movies and TV shows together. Anime keeps its own tab.")}
+        checked={s.interface.separate_stream_tabs}
+        onChange={(v) => update((d) => void (d.interface.separate_stream_tabs = v))}
+      />
+      <Toggle
         label={t("Reduce motion")}
         description={t("Turn off transitions and animations.")}
         checked={s.interface.reduce_motion}

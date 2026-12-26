@@ -42,6 +42,7 @@ export const defaultSettings = (): AppSettings => ({
     ],
     poster_size: "medium",
     reduce_motion: false,
+    separate_stream_tabs: true,
     language: "en",
   },
   playback: {

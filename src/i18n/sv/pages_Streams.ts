@@ -1,4 +1,9 @@
 export default {
+  "Movies & TV": "Filmer och serier",
+  "Filter loaded anime": "Filtrera inlästa animetitlar",
+  "No loaded anime titles match “{query}”.": "Ingen av de inlästa animetitlarna matchar ”{query}”.",
+  "No anime catalog in this add-on": "Tillägget saknar en animekatalog",
+  "Loading titles…": "Laddar titlar…",
   "RD+ marks torrents reported cached on Real-Debrid. A report can be out of date.": "RD+ visar torrenter som rapporterats finnas på Real-Debrid. Uppgifterna kan vara inaktuella.",
   "Debrid Media Manager API key (optional)": "API-nyckel för Debrid Media Manager (valfritt)",
   "With a DMM sponsor key, Kinora sends torrent hashes and that key to Debrid Media Manager. Saving without a key sends hashes and your Real-Debrid token to stremthru.13377001.xyz.": "Med en sponsornyckel för DMM skickar Kinora torrenternas hashvärden och nyckeln till Debrid Media Manager. Om du sparar utan nyckel skickas hashvärden och din API-kod för Real-Debrid till stremthru.13377001.xyz.",
