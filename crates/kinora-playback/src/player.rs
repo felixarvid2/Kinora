@@ -112,6 +112,8 @@ struct Step {
 
 /// A libmpv player instance. All methods are thread-safe.
 pub struct Player {
+    #[cfg(target_os = "linux")]
+    renderer: Option<Arc<Mutex<crate::Renderer>>>,
     mpv: Arc<Mpv>,
     shared: Arc<Shared>,
     surface: VideoSurface,
@@ -121,6 +123,12 @@ pub struct Player {
 }
 
 impl Player {
+    /// The UI must not keep an old player running after a surface change.
+    #[cfg(target_os = "linux")]
+    pub fn renderer(&self) -> Option<std::sync::Weak<Mutex<crate::Renderer>>> {
+        self.renderer.as_ref().map(Arc::downgrade)
+    }
+
     /// Create a player. `sink` receives every [`PlayerEvent`] on the
     /// player's event thread; it must not block for long.
     pub fn new(
@@ -158,6 +166,12 @@ impl Player {
         }
 
         let mpv = Arc::new(mpv);
+        #[cfg(target_os = "linux")]
+        let renderer = if config.surface == VideoSurface::Wayland {
+            Some(Arc::new(Mutex::new(crate::Renderer::new(mpv.clone())?)))
+        } else {
+            None
+        };
         let shared = Arc::new(Shared {
             stream_length: Mutex::new(None),
             stop: AtomicBool::new(false),
@@ -185,6 +199,8 @@ impl Player {
 
         tracing::info!(surface = ?config.surface, hwdec = hwdec_option(&config.surface, config.hwdec), "mpv player created");
         Ok(Self {
+            #[cfg(target_os = "linux")]
+            renderer,
             mpv,
             shared,
             surface: config.surface,

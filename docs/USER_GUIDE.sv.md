@@ -64,7 +64,7 @@ söka manuellt, stänga av automatisk hämtning och se var filen ligger. Om en
 arkivhanterare öppnas kan du öppna filen med en pakethanterare eller köra
 `sudo apt install ./Kinora_amd64.deb` i den angivna mappen.
 
-**Linux med Flatpak (x86-64)** kräver Flatpak och X11 eller XWayland. Kör följande i mappen med den nedladdade filen.
+**Linux med Flatpak (x86-64)** stöder Wayland och X11 från och med byggen efter v1.0.0. Paketet för v1.0.0 kräver X11 eller XWayland. Kör följande i mappen med den nedladdade filen.
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -99,9 +99,11 @@ att bygga och starta programmet.
 - **En ström:** klistra in en `http(s)://`- eller HLS-adress under
   **Strömadress** på sidan **Nätverk**.
 
-Videon visas i ett eget spelarfönster (mpv). På Linux med X11 kan du i stället
+Videon visas i ett eget spelarfönster (mpv). På Linux med Wayland eller X11 kan du i stället
 visa den inne i Kinora, på sidan **Spelas nu** (Inställningar → Uppspelning →
-Videovisning → Inbäddad, experimentell). Sidan **Spelas nu** och raden längst
+Videovisning → Inbäddad, experimentell). På Wayland ritas den inbäddade
+bilden med processorn i högst 1920 × 1080 pixlar. Välj separat fönster för
+högre upplösning eller om uppspelningen hackar. Sidan **Spelas nu** och raden längst
 ner i huvudfönstret styr uppspelningen. Där finns:
 
 - **Grunder:** paus, spolning, stegning bild för bild, hastighet (0,1–8×) och

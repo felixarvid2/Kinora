@@ -665,12 +665,15 @@ impl PlaybackService {
             }),
         };
         let config = PlayerConfig::from_settings(settings, surface, shots.to_path_buf());
-        let app = app.clone();
+        let event_app = app.clone();
         let inner = Arc::clone(&self.inner);
-        let player = Player::new(config, move |event| handle_event(&app, &inner, event))
+        let player = Player::new(config, move |event| handle_event(&event_app, &inner, event))
             .map_err(|e| CommandError::Playback(e.to_string()))?;
         #[cfg(target_os = "android")]
         crate::android::give_surface(&player);
+        #[cfg(target_os = "linux")]
+        app.state::<crate::video_area::VideoArea>()
+            .connect_player(&player);
         Ok(player)
     }
 }
@@ -1063,11 +1066,18 @@ async fn save_position_with(
 
 #[cfg(not(target_os = "android"))]
 /// The native window mpv should render into, when embedding works here:
-/// the main window on Windows; under X11 a child window that follows the
-/// player page's video area (`video_area`). Wayland has no `wid` support.
+/// the main window on Windows or a child window on X11.
+/// Wayland draws into the main window using the render API.
 fn embedded_surface(app: &AppHandle) -> Option<VideoSurface> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let window = app.get_webview_window("main")?;
+    #[cfg(target_os = "linux")]
+    {
+        let area = app.state::<crate::video_area::VideoArea>();
+        if area.is_wayland() {
+            return Some(VideoSurface::Wayland);
+        }
+    }
     #[cfg(target_os = "linux")]
     if let Some(parent) = x11_parent(&window) {
         let area = app.state::<crate::video_area::VideoArea>();

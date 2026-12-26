@@ -283,7 +283,7 @@ mod tests {
     }
 }
 
-/// X11 embeds a child window in CSS coordinates. Android moves its existing
+/// Linux positions its video area in CSS coordinates. Android moves its existing
 /// surface in physical pixels relative to the WebView, or restores full size.
 #[cfg(target_os = "android")]
 #[tauri::command]
@@ -306,9 +306,16 @@ pub fn set_video_area(
     video.set(placement);
 }
 
-/// Whether embedded video can show inside this window (Linux under X11).
+/// Whether embedded video can show inside this window on Linux.
 #[tauri::command]
 pub fn video_area_available(window: tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::Manager;
+        if window.state::<crate::video_area::VideoArea>().is_wayland() {
+            return true;
+        }
+    }
     crate::playback::x11_parent(&window).is_some()
 }
 

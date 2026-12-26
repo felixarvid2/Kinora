@@ -1,15 +1,49 @@
 #!/usr/bin/env bash
-# Run in CI's disposable X11 session, with the freshly installed user bundle.
+# Use the caller's X11 display or start an isolated Wayland compositor.
 set -euo pipefail
 id=io.github.felixarvid2.Kinora
 work=$(mktemp -d)
+weston_pid=
 cleanup() {
   if [[ -s "$work/instance" ]]; then
     flatpak kill "$(cat "$work/instance")" 2>/dev/null || true
   fi
+  if [[ -n "$weston_pid" ]]; then
+    kill "$weston_pid" 2>/dev/null || true
+    wait "$weston_pid" 2>/dev/null || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
+
+display_args=()
+if [[ ${1:-} == --wayland ]]; then
+  unset DISPLAY
+  export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-"$work/runtime"}
+  if [[ ! -d "$XDG_RUNTIME_DIR" ]]; then mkdir -m700 "$XDG_RUNTIME_DIR"; fi
+  export WAYLAND_DISPLAY="wayland-kinora-$$"
+  weston --no-config --backend=headless-backend.so --shell=kiosk-shell.so \
+    --socket="$WAYLAND_DISPLAY" --idle-time=0 --width=1440 --height=960 >"$work/weston.log" 2>&1 &
+  weston_pid=$!
+  for _ in {1..100}; do
+    [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
+    kill -0 "$weston_pid" 2>/dev/null || { cat "$work/weston.log"; exit 1; }
+    sleep 0.1
+  done
+  [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] || { cat "$work/weston.log"; exit 1; }
+  display_args=(--nosocket=x11 --env=GDK_BACKEND=wayland --env=WAYLAND_DEBUG=client)
+fi
+
+window_visible() {
+  if [[ -n "$weston_pid" ]]; then
+    grep -qs 'native Wayland video area ready' "$work"/logs/* &&
+      [[ $(grep -Fc "set_app_id(\"$id\")" "$work/output") -ge 2 ]] &&
+      grep -Fq 'set_title("Kinora")' "$work/output" &&
+      grep -q 'xdg_toplevel.*set_title(.*test.mkv' "$work/output"
+  else
+    xwininfo -root -tree | grep -i 'Kinora'
+  fi
+}
 
 # Exercise both the bundled player and the runtime's command-line tools.
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=320x180:rate=15 -f lavfi -i sine \
@@ -19,7 +53,7 @@ flatpak run --user --filesystem="$work:ro" --command=sh "$id" -ec '
   ffmpeg -v error -xerror -i "$1" -map 0:v -map 0:a -f null -
 ' sh "$work/test.mkv"
 
-flatpak run --user --instance-id-fd=3 --env=RUST_LOG=info --filesystem="$work" --env=KINORA_DATA_DIR="$work" \
+flatpak run --user --instance-id-fd=3 "${display_args[@]}" --env=RUST_LOG=info --filesystem="$work" --env=KINORA_DATA_DIR="$work" \
   "$id" "$work/test.mkv" 3>"$work/instance" >"$work/output" 2>&1 &
 pid=$!
 # Verify completed playback in the isolated test library.
@@ -42,11 +76,11 @@ PYTHON
 for i in {1..75}; do
   kill -0 "$pid" 2>/dev/null || break
   if grep -qs 'library database ready' "$work"/logs/* &&
-     played && xwininfo -root -tree | grep -i 'Kinora'; then
+     played && window_visible; then
     echo 'Kinora opened the library and finished playing the test clip.'
     exit 0
   fi
   sleep 1
 done
-cat "$work/output" "$work"/logs/* || true
+tail -n 100 "$work/output" "$work"/logs/* || true
 exit 1

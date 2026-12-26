@@ -24,14 +24,42 @@ argument. Verify the file against the release checksums first. No system
 installation of the Debian package is needed. The build downloads source
 archives and Git submodules and caches them under `target/flatpak-builder`.
 
-CI runs `scripts/test-flatpak.sh` in a disposable session. It decodes a
+CI runs `scripts/test-flatpak.sh` under Xvfb and `scripts/test-flatpak.sh --wayland`
+under headless Weston with X11 access removed. It decodes a
 generated H.264/AAC clip inside the sandbox and checks for a Kinora window,
 a working library database and a completed playback entry in the history.
 It closes the test instance when finished.
 
+## Installation and updates
+
+The GitHub bundle is installed manually. It uses Flathub for the runtime.
+The application itself is not listed there yet. The local packaging files here
+are for Kinora's GitHub builds only. They contain AI-assisted changes and must
+not be submitted as a Flathub manifest. The upstream maintainer needs to follow
+[Flathub's submission process](https://docs.flathub.org/docs/for-app-authors/submission)
+and [its AI policy](https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy).
+
+To check availability, run `flatpak remote-info --user flathub io.github.felixarvid2.Kinora`.
+Only after publication, install and update the app through the desktop software
+manager or run the following commands.
+
+```sh
+flatpak install --user flathub io.github.felixarvid2.Kinora
+flatpak update --user io.github.felixarvid2.Kinora
+```
+
+For an existing GitHub installation, close Kinora and use
+`flatpak install --user --reinstall flathub io.github.felixarvid2.Kinora`
+after publication. Verify the origin with
+`flatpak info --user --show-origin io.github.felixarvid2.Kinora`.
+The same app ID preserves the data directory. Keep a backup of the library
+before switching builds.
+
 ## Permissions
 
-Kinora uses X11 or XWayland for embedded video, DRI for graphics, PulseAudio
+Kinora uses native Wayland where available, with X11 as a fallback.
+Both the default mpv window and the embedded player work without XWayland.
+Kinora uses DRI for graphics, PulseAudio
 for sound, the session keyring for credentials and the network for streaming
 and casting. Videos and Music are read-only. Downloads is writable.
 Grant extra folders individually in Flatseal or with a user override.

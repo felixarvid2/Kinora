@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { backend, inTauri } from "@/services/backend";
 
 /**
- * Where embedded video shows (Linux under X11). A native window that mpv
- * draws into follows this box; it sits above the page, so it is clipped to
+ * Where embedded video shows on Linux. The native video surface
+ * follows this box; it sits above the page, so it is clipped to
  * the scrolling content (never over the sidebar) and hidden while a menu,
  * popover or dialog is open, which it would otherwise cover.
  */

@@ -231,7 +231,7 @@ jobs:
       - name: Install Flatpak build tools and GNOME runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder appstream-compose ffmpeg xvfb xauth x11-utils dbus-daemon
+          sudo apt-get install -y flatpak flatpak-builder appstream-compose ffmpeg xvfb xauth x11-utils dbus-daemon weston
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50
       - name: Build, install and start Kinora in Flatpak
@@ -239,6 +239,7 @@ jobs:
           scripts/build-flatpak.sh deb/*.deb
           flatpak install --user --noninteractive --bundle target/release/bundle/flatpak/*.flatpak
           xvfb-run -a dbus-run-session -- scripts/test-flatpak.sh
+          dbus-run-session -- scripts/test-flatpak.sh --wayland
       - uses: actions/upload-artifact@v4
         with:
           name: kinora-linux-x86_64-flatpak
