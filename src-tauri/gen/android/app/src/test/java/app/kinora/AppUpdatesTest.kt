@@ -17,12 +17,12 @@ class AppUpdatesTest {
         .put("browser_download_url", "https://example.invalid/other.apk"))
     }
     return JSONObject().put("tag_name", "v$version").put("draft", draft)
-      .put("prerelease", true).put("assets", assets)
+      .put("prerelease", false).put("assets", assets)
   }
 
   @Test fun picksHighestNumericPublicReleaseForInstalledArchitecture() {
     val feed = JSONArray().put(release("0.10.0")).put(release("0.9.9")).put(release("1.0.0", true))
-      .put(release("1.0.0-rc.2")).put(release("../other"))
+      .put(release("2.0.0").put("prerelease", true)).put(release("1.0.0-rc.2")).put(release("../other"))
     for ((arch, abi) in mapOf("arm" to "arm32", "aarch64" to "arm64", "x86_64" to "x86_64")) {
       val chosen = requireNotNull(AppUpdates.select(feed, "0.9.0", arch))
       assertEquals("0.10.0", chosen.version)
