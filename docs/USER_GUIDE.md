@@ -544,8 +544,7 @@ You can turn a plugin off or remove it on the same page.
 
 ## Settings
 
-**Settings**, at the bottom of the sidebar, has eight tabs. A change is saved
-at once.
+Open **Settings** at the bottom of the sidebar.
 
 ### Interface
 
@@ -575,6 +574,13 @@ Choose which rows to show under **Home sections**. Hiding a row keeps your histo
   languages. Use the arrow to move a language up or the cross to remove it.
   Automatic selection tries the languages in order.
 - **Size**, **Font** and **Colours**. They apply from the next file you open.
+
+### Pages you add
+
+Connect to Open Streams under **Streams**, then open **Settings → Pages you add**.
+Use **Add page** to enter a name and address. Test the page and save it.
+You can also edit or delete saved pages here. Select a saved page by name in
+**Streams** to browse its films.
 
 ### Libraries
 

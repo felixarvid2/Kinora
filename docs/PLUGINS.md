@@ -107,7 +107,7 @@ which returns an object with:
 - `catalog(type, id, search, skip)`, `meta(type, id)` and `streams(type, id)`;
 - `subtitles(query)` for "Find subtitles…" in the player;
 - `listSources`, `addSource`, `updateSource`, `deleteSource`,
-  `previewSource` for the Streams page's "Pages you add".
+  `previewSource` for "Pages you add" in Settings.
 
 `host.fetch(url, { headers })` sends a GET through Kinora, following up to
 five redirects with every hop checked against the plugin's granted hosts

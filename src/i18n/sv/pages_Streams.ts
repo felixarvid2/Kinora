@@ -136,7 +136,7 @@ export default {
   "Pages you add": "Sidor du lägger till",
   "Point the add-on at a page you have the right to use and choose what to pick from it. Each page becomes its own catalog under Streams.":
     "Peka tillägget mot en sida du har rätt att använda och välj vad som ska plockas ut. Varje sida blir en egen katalog under Streams.",
-  "Manage pages": "Hantera sidor",
+  "Connect to Open Streams to manage pages.": "Anslut till Open Streams för att hantera sidor.",
   "Add page": "Lägg till sida",
   "Looking for saved pages…": "Letar efter sparade sidor…",
   "Could not read the saved pages: {error}": "Kunde inte läsa de sparade sidorna: {error}",

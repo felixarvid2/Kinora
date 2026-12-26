@@ -7,6 +7,7 @@ import { PlayerPage } from "./Player";
 import { streamLocation, streamResume } from "@/services/streamResume";
 import { renderApp, resetStores } from "@/test/app";
 import { goBack } from "@/lib/back";
+import { SettingsPage } from "./Settings";
 import { StreamsPage } from "./Streams";
 import { playCatalogueStream, usePlayer } from "@/stores/player";
 import { useToasts } from "@/stores/toasts";
@@ -1392,7 +1393,47 @@ describe("streams page", () => {
     expect(await screen.findByRole("textbox", { name: "Add-on address" })).toHaveValue("http://192.168.1.20:8787");
   });
 
-  it("adds a page, tests it and browses it as its own catalog", async () => {
+  it("only requests saved pages from Open Streams and can retry the connection", async () => {
+    await useSettings.getState().load();
+    const fetchMock = vi.fn(async () => json({ ...MANIFEST, id: "another.addon" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={["/settings/pages"]}>
+      <Routes><Route path="/settings/:tab" element={<SettingsPage />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByText("Connect to Open Streams to manage pages.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Add page" })).not.toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(json(MANIFEST)).mockResolvedValueOnce(json({ sources: [] }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Add page" })).toBeVisible();
+  });
+
+  it("edits and deletes an installed plugin's pages directly from Settings", async () => {
+    await useSettings.getState().load();
+    setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.1.0", description: "" },
+      `var KinoraOpenStreamsPlugin = { create: () => ({
+        manifest: () => (${JSON.stringify(MANIFEST)}),
+        listSources: () => ({ sources: [{ id: "saved", name: "Saved films", type: "movie", url: "https://pages.test/films" }] }),
+        updateSource: (id, body) => ({ source: { ...body, id, type: "movie" } }),
+        deleteSource: (id) => ({ ok: id === "saved" })
+      }) };`);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={["/settings/pages"]}>
+      <Routes><Route path="/settings/:tab" element={<SettingsPage />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByText("Saved films");
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const name = screen.getByLabelText("Page name");
+    await user.clear(name);
+    await user.type(name, "Renamed films");
+    await user.click(screen.getByRole("button", { name: "Save page" }));
+    await screen.findByText("Renamed films");
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText("Renamed films")).not.toBeInTheDocument());
+  });
+
+  it("adds and tests a page in Settings and browses its catalog in Streams", async () => {
     const sources: Array<Record<string, unknown>> = [];
     const customManifest = {
       ...MANIFEST,
@@ -1459,10 +1500,12 @@ describe("streams page", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
-
-    await user.click(screen.getByRole("button", { name: "Add page" }));
+    await useSettings.getState().load();
+    const settings = render(<MemoryRouter initialEntries={["/settings/interface"]}>
+      <Routes><Route path="/settings/:tab" element={<SettingsPage />} /></Routes>
+    </MemoryRouter>);
+    await user.click(screen.getByRole("link", { name: "Pages you add" }));
+    await user.click(await screen.findByRole("button", { name: "Add page" }));
     expect(await screen.findByRole("heading", { level: 3, name: "Add a page to scrape" })).toBeInTheDocument();
     await user.type(screen.getByLabelText("Page name"), "Open Films");
     await user.type(screen.getByLabelText("Page address"), "https://pages.test/films");
@@ -1472,10 +1515,17 @@ describe("streams page", () => {
     expect(screen.getByText(/Found 1 video link: film\.mp4/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Save page" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Open Films" })).toBeInTheDocument());
+    await screen.findByText("Open Films");
     expect(sources).toHaveLength(1);
     expect(sources[0]).toMatchObject({ name: "Open Films", url: "https://pages.test/films", itemSelector: "article" });
 
+    settings.unmount();
+    fetchMock.mockClear();
+    renderPage();
+    await screen.findByText("A Sample Film");
+    expect(screen.queryByText("Pages you add")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add page" })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/sources"))).toBe(false);
     await user.click(screen.getByRole("button", { name: "Open Films" }));
     expect(await screen.findByRole("button", { name: "Open Scraped Film" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Search this page" })).toBeInTheDocument();

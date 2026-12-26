@@ -563,8 +563,7 @@ Du kan stänga av eller ta bort ett tillägg på samma sida.
 
 ## Inställningar
 
-**Inställningar**, längst ner i sidofältet, har åtta flikar. En ändring sparas
-direkt.
+Öppna **Inställningar** längst ner i sidofältet.
 
 ### Gränssnitt
 
@@ -593,6 +592,13 @@ Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och spara
   eller flera språk. Flytta upp ett språk med pilen eller ta bort det med
   krysset. Vid automatiskt val provar Kinora språken uppifrån och ner.
 - **Storlek**, **Typsnitt** och **Färger**. De gäller från nästa fil du öppnar.
+
+### Sidor du lägger till
+
+Anslut till Open Streams under **Strömmar** och öppna sedan **Inställningar → Sidor du lägger till**.
+Välj **Lägg till sida** och ange namn och adress. Testa sidan och spara den.
+Här kan du också redigera och ta bort sparade sidor. Välj sidans namn i
+**Strömmar** för att bläddra bland filmerna.
 
 ### Bibliotek
 

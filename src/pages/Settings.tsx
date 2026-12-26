@@ -1,3 +1,4 @@
+import { CustomPages } from "@/components/CustomPages";
 import { Profiles } from "@/components/Profiles";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
@@ -25,6 +26,7 @@ export const SETTINGS_TABS = [
   { id: "interface", label: msg("Interface") },
   { id: "playback", label: msg("Playback") },
   { id: "subtitles", label: msg("Subtitles") },
+  { id: "pages", label: msg("Pages you add") },
   { id: "libraries", label: msg("Libraries") },
   { id: "metadata", label: msg("Metadata") },
   { id: "shortcuts", label: msg("Shortcuts") },
@@ -99,6 +101,8 @@ export function SettingsPage() {
             <PlaybackTab s={settings} />
           ) : tab === "subtitles" ? (
             <SubtitlesTab s={settings} />
+          ) : tab === "pages" ? (
+            <CustomPages />
           ) : tab === "libraries" ? (
             <LibrariesTab />
           ) : tab === "metadata" ? (
