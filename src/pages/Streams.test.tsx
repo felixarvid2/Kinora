@@ -1117,6 +1117,27 @@ describe("streams page", () => {
     expect((await backend.savedStreams()).length).toBe(1);
   });
 
+  it("cancels a slow TV source and restores the exact poster on the next Back", async () => {
+    window.__KINORA_TV__ = true;
+    try {
+      mockAddon();
+      const user = userEvent.setup();
+      const play = vi.spyOn(backend, "playStream").mockImplementation(() => new Promise(() => {}));
+      renderPage();
+      await user.click(await screen.findByRole("tab", {name: "TV Shows"}));
+      const poster = await screen.findByRole("button", {name:"Open A Sample Series"});
+      await user.click(poster);
+      const source = await screen.findByRole("button", {name:"Play series-s01e01-480.mp4"});
+      await user.click(source);
+      await waitFor(() => expect(play).toHaveBeenCalled());
+      expect(screen.getByText("Cancel")).toBeInTheDocument();
+      act(() => { expect(goBack()).toBe(true); });
+      await waitFor(() => expect(source).toHaveFocus());
+      act(() => { expect(goBack()).toBe(true); });
+      expect(poster).toHaveFocus();
+    } finally { delete window.__KINORA_TV__; }
+  });
+
   it("restores the series grid, focus and scroll with Android Back", async () => {
     const fetch = mockAddon();
     const user = userEvent.setup();

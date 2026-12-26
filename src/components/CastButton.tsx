@@ -1,3 +1,4 @@
+import { profileKey } from "@/lib/profile";
 import { useEffect, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
 import { backend, on } from "@/services/backend";
@@ -10,7 +11,7 @@ import { Dialog } from "./Dialog";
 import { Button, IconButton, Select, TextInput } from "./ui";
 
 type Quality = Parameters<typeof backend.castStart>[2];
-const preference = "kinora.cast.quality";
+const preference = profileKey("kinora.cast.quality");
 function savedQuality(): Quality {
   try {
     const value = localStorage.getItem(preference);

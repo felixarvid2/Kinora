@@ -1,3 +1,4 @@
+import { Profiles } from "@/components/Profiles";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
@@ -145,6 +146,7 @@ function InterfaceTab({ s }: { s: AppSettings }) {
   return (
     <>
     <Group title={t("Appearance")}>
+      <Profiles />
       <Field label={t("Language")} description={t("The language of menus, buttons and messages. Titles and descriptions come from your files and metadata providers.")}>
         <Select
           label={t("Language")}

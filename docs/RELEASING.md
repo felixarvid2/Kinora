@@ -57,3 +57,18 @@ scripts/release-files.py prepare vX.Y.Z <number of the CI run> kinora-release.jk
 
 It writes `docs/releases/vX.Y.Z/`: the run, the checksums and the signatures. Commit the folder with the
 notes. The workflow then uses those and asks for no approval.
+
+## Upgrade and rollback checks
+
+Run `scripts/check-android-upgrade.py preview1.apk preview2.apk stable.apk`
+with two or more official packages of the same ABI, oldest first. This
+requires Android build tools (`aapt` and `apksigner`). The check validates
+each signature against the pinned signer, package ID, ABI and increasing
+version codes. Add `--emulator emulator-5554` with the actual serial of a
+fresh disposable AVD to also install and start each build via adb. Static
+checks alone cannot establish that the upgraded app runs.
+
+Run `cargo test -p kinora-db rollback_populated_v1` for the populated
+library restore check. Before release also back up a test installation,
+upgrade it, check playback and restore the original backup. Repeat for
+Linux packages on the supported distributions.

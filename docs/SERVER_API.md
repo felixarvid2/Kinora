@@ -48,8 +48,7 @@ header naming the methods it does serve.
 
 ## Signing in
 
-All routes except `GET /api/health` and `POST /api/auth/login` need a session
-token in the header:
+All routes except `GET /api/health`, `POST /api/auth/login` and `POST /api/auth/pair` require this header.
 
 ```
 Authorization: Bearer <token>
@@ -113,6 +112,11 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | --- | --- | --- |
 | `GET` | `/api/health` | none |
 | `POST` | `/api/auth/login` | none |
+| `POST` | `/api/auth/pair` | one-time code |
+| `POST` or `DELETE` | `/api/me/invite` | account |
+| `GET` | `/api/me/devices` | account |
+| `DELETE` | `/api/me/devices/{id}` | account |
+| `POST` | `/api/me/catalogue` | account |
 | `POST` | `/api/auth/logout` | account |
 | `GET` | `/api/me` | account |
 | `POST` | `/api/me/password` | account |
@@ -181,6 +185,27 @@ Sign-in: any account. No body. Deletes the session the token belongs to.
 
 Sign-in: any account. Answers the signed-in [user](#user). `401` without a
 valid token.
+
+### Device pairing and catalogue sync
+
+`POST /api/me/invite` returns a JSON object with a `code` string. Keep it
+private. Only the latest code per issuing session is valid. It expires
+after 120 seconds or when the issuer signs out, cancels with
+`DELETE /api/me/invite` or the server restarts. Exchange the code once at
+`POST /api/auth/pair` in a JSON object with the same field to receive the
+normal login reply. Treat the new token as a full account session.
+
+`GET /api/me/devices` lists other active sessions for this account as
+`[id, client, lastUsedAt]` tuples (Unix seconds). Revoke one with
+`DELETE /api/me/devices/{id}`. Revocation and cancellation return 204.
+
+`POST /api/me/catalogue` merges up to 150 progress records and returns up
+to 150 recent records. An empty array pulls without uploading. Each record
+has a `location` (built-in Open Streams movie or episode key with IMDb
+or Internet Archive identifier), `positionMs`, nullable `durationMs`,
+`updatedAt` (Unix seconds) and `completed` (boolean). A completed record has
+a zero position. A later timestamp wins, then completion, then the greater
+position. Other fields, playback URLs and unknown providers are rejected.
 
 ### `POST /api/me/password`
 

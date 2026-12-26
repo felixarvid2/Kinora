@@ -444,6 +444,36 @@ TMDB-nyckel) och körs som en tjänst. Med `--hw-encoder auto` kodar servern med
 grafikhårdvaran där det fungerar, annars med processorn.
 [RASPBERRY_PI.md](RASPBERRY_PI.md) går igenom det steg för steg.
 
+### Profiler, parkoppling och tittarhistorik i utvecklingsversionen
+
+Under **Inställningar → Gränssnitt → Lokal profil** kan du skapa en profil
+eller välja en befintlig. Kinora startar om vid bytet. Huvudprofilen behåller
+ditt bibliotek. Varje profil har egna inställningar, hämtningar och historik.
+Alla som använder appen kan byta profil.
+
+1. Öppna **Nätverk** på en redan inloggad enhet. Välj nyckeln vid din
+   Kinora-server och sedan **Parkoppla en enhet**. Håll dialogrutan öppen.
+2. Välj **Lägg till en Kinora-server** på den andra enheten, ange samma
+   serveradress och välj **Använd parkopplingskod**. Läs in en QR-bild
+   eller skriv in engångskoden inom två minuter. Den ger tillgång till
+   samma konto. Använd en betrodd server och helst HTTPS.
+3. Under **Enheter och synkronisering** kan du återkalla andra enheters
+   inloggningar. Slå på **Synkronisera tittandet i Strömmar** på båda
+   enheterna om du vill fortsätta där du slutade. Det kräver en server
+   som också har den nya funktionen.
+
+Synkronisering är avstängd från början. En profil kan synkronisera med
+ett konto i taget. Kinora jämför upp till 150 senaste stödda filmer och
+avsnitt ungefär en gång i minuten när appen är öppen. Senaste ändringen
+gäller. Vid exakt samma tid prioriteras färdigtittat, därefter längst sedd
+tid. Servern får titelns id, tidsuppgifter och tittarstatus. Länkar till
+uppspelning och uppgifter för strömningstjänster stannar på enheten.
+Du kan behöva välja en källa på den andra enheten.
+
+På Android finns **Hämta bara via wifi** under **Hämtningar**. När wifi
+försvinner köas hämtningen och fortsätter när wifi återkommer medan appen
+är öppen. Efter omstart kan du behöva starta om en pausad hämtning manuellt.
+
 ## Tillägg
 
 Tillägg ger nya funktioner utan att Kinora självt ändras. I dag kan de vara

@@ -1,6 +1,7 @@
+import { profileKey } from "@/lib/profile";
 import { chromecastSupport, type AddonStream } from "./openStreams";
 
-const key = "kinora.streams.order";
+const key = profileKey("kinora.streams.order");
 export type SourceOrder = "default" | "cached" | "cast" | "size" | "https";
 
 export function savedOrder(): SourceOrder {

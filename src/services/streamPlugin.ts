@@ -1,3 +1,4 @@
+import { profileKey } from "@/lib/profile";
 // Loads an installed stream-provider plugin and exposes it as an in-process
 // add-on, so the Streams page works without an HTTP server.
 
@@ -64,7 +65,7 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
   const plugins = await backend.streamPlugins();
   const info = plugins[0];
   if (!info) return null;
-  const key = `kinora.streamPlugin.${info.id}.`;
+  const key = profileKey(`kinora.streamPlugin.${info.id}.`);
   const storage = {
     getItem(name: string): string | null {
       try {

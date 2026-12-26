@@ -2,9 +2,10 @@
 // play, remove.
 
 import { useEffect, useState } from "react";
+import { isAndroid } from "@/lib/device";
 import { Link, useNavigate } from "react-router";
 import { Download as DownloadIcon, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
-import { Button, EmptyState, ErrorState, IconButton, PageHeader } from "@/components/ui";
+import { Button, EmptyState, ErrorState, IconButton, PageHeader, Toggle } from "@/components/ui";
 import { Artwork } from "@/components/Media";
 import { backend } from "@/services/backend";
 import { useDownloads } from "@/hooks/useDownloads";
@@ -21,7 +22,7 @@ export function progressOfDownload(d: Pick<Download, "receivedBytes" | "sizeByte
   return Math.min(1, d.receivedBytes / d.sizeBytes);
 }
 
-export function describeDownload(d: Download): string {
+export function describeDownload(d: Download, wifiOnly = false): string {
   const received =
     d.sizeBytes && d.maxHeight == null
       ? t("{received} of {size}", { received: formatBytes(d.receivedBytes), size: formatBytes(d.sizeBytes) })
@@ -30,8 +31,8 @@ export function describeDownload(d: Download): string {
   switch (d.status) {
     case "done":
       return `${quality}${d.sizeBytes ? formatBytes(d.sizeBytes) : t("Downloaded")}`;
+    case "queued": return wifiOnly ? t("Waiting for Wi-Fi") : t("Queued");
     case "downloading":
-    case "queued":
       return d.maxHeight != null
         ? `${quality}${t("The server is converting it")} · ${Math.round((d.progress ?? 0) * 100)} %`
         : `${t("Downloading")} · ${received}`;
@@ -49,6 +50,8 @@ function asItem(d: Download): ItemSummary {
 
 export function DownloadsPage() {
   const { data: downloads, error, reload: load } = useDownloads();
+  const [wifi, setWifi] = useState<boolean | null>(null);
+  useEffect(() => { if (isAndroid()) void backend.wifiDownloads().then(setWifi).catch(() => {}); }, []);
   const [offlineOnly, setOfflineOnly] = useState(false);
   const completed = downloads?.filter((d) => d.status === "done") ?? [];
   const stored = downloads?.reduce((bytes, d) =>
@@ -83,6 +86,11 @@ export function DownloadsPage() {
   return (
     <>
       <PageHeader title={t("Downloads")} subtitle={t("Offline copies from Streams and Kinora servers.")} />
+      {wifi !== null && <div className="mb-5">
+        <Toggle label={t("Download on Wi-Fi only")} checked={wifi}
+          description={t("Pause transfers when Wi-Fi disconnects and resume when it returns while Kinora is open.")}
+          onChange={v => void act(async () => setWifi(await backend.wifiDownloads(v)))} />
+      </div>}
       {!!downloads?.length && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm text-muted" role="status">
@@ -123,7 +131,7 @@ export function DownloadsPage() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{d.title}</div>
                   <div className="truncate text-xs text-muted">{[d.subtitle, d.streamLocation ? (d.streamKind === "torrent" ? "BitTorrent" : "HTTPS") : serverName(d.serverId)].filter(Boolean).join(" · ")}</div>
-                  <div className={d.status === "failed" ? "mt-1 truncate text-xs text-danger" : "mt-1 truncate text-xs text-faint"}>{describeDownload(d)}</div>
+                  <div className={d.status === "failed" ? "mt-1 truncate text-xs text-danger" : "mt-1 truncate text-xs text-faint"}>{describeDownload(d, wifi === true)}</div>
                   {d.status !== "done" && (
                     <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)} aria-label={t("{title} progress", { title: d.title })}>
                       <div className="accent-gradient h-full transition-[width]" style={{ width: `${(progress ?? 0) * 100}%` }} />

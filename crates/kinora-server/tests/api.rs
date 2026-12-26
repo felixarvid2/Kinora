@@ -828,3 +828,126 @@ async fn every_kind_of_range_on_a_local_file() {
     let url = format!("{}/api/items/{}/stream", f.base, f.item);
     ranges::check(&f.http, &url, &token, &f.movie).await;
 }
+
+#[tokio::test]
+async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
+    use reqwest::Method;
+    let f = start().await;
+    let a = f.token("Ada", "ada password").await;
+    let b = f.token("Bea", "bea password").await;
+    let invite = || f.send(Method::POST, &a, "/api/me/invite", json!({}));
+    let redeem = |body: Value| f.http.post(format!("{}/api/auth/pair", f.base)).json(&body);
+    let code = invite()
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    f.send(Method::DELETE, &a, "/api/me/invite", json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        redeem(code).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let code = invite()
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let client = kinora_network::ServerClient::new();
+    let paired = client
+        .pair(&f.base, code["code"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        redeem(code).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let point = json!({"location":"kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/2","positionMs":1740000,"durationMs":2800000,"updatedAt":1000,"completed":false});
+    let path = "/api/me/catalogue";
+    let sync = |token: &str, data: Value| f.send(Method::POST, token, path, data);
+    assert_eq!(
+        sync(&a, json!([point])).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+    let mut stale = point.clone();
+    stale["updatedAt"] = json!(900);
+    stale["positionMs"] = json!(2300000);
+    assert_eq!(
+        sync(&paired.token, json!([stale]))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([point])
+    );
+    assert_eq!(
+        sync(&b, json!([]))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    let mut bad = point.clone();
+    bad["location"] = json!("https://example.org/media?token=private");
+    assert_eq!(
+        sync(&a, json!([bad])).send().await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut finished = point;
+    finished["completed"] = json!(true);
+    finished["positionMs"] = json!(0);
+    assert_eq!(
+        sync(&a, json!([finished]))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([finished])
+    );
+    let list = f
+        .get(&a, "/api/me/devices")
+        .send()
+        .await
+        .unwrap()
+        .json::<Vec<(i64, String, i64)>>()
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 1, "exclude own session and other users");
+    let id = list
+        .iter()
+        .find(|row| row.1 == "Kinora paired device")
+        .unwrap()
+        .0;
+    for (who, status) in [(&b, StatusCode::OK), (&a, StatusCode::UNAUTHORIZED)] {
+        f.send(
+            Method::DELETE,
+            who,
+            &format!("/api/me/devices/{id}"),
+            json!({}),
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(
+            f.get(&paired.token, "/api/me")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            status
+        );
+    }
+}

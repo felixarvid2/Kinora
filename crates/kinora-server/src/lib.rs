@@ -6,7 +6,7 @@
 //! - It listens on `127.0.0.1` by default. Another address is accepted only
 //!   with `--allow-lan` **and** once an administrator with a password exists
 //!   ([`check_bind`]). It is never meant to be reachable from the internet.
-//! - Every endpoint except `/api/health` and `/api/auth/login` needs a
+//! - Every endpoint except `/api/health` and the sign-in and pairing exchanges needs a
 //!   session token (`Authorization: Bearer …`). Tokens are not accepted in
 //!   URLs, so they do not end up in logs or browser history.
 //! - Accounts: see [`auth`]. Per-user state (watched, resume points,
@@ -15,6 +15,7 @@
 //! - Non-administrators never see paths on the server's disk.
 
 pub mod auth;
+mod devices;
 pub mod hwenc;
 pub mod libraries;
 mod range;
@@ -65,6 +66,7 @@ pub struct AppState {
     /// What each signed-in device is playing, by session (token hash), from
     /// its progress reports.
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
+    invitations: devices::Invitations,
 }
 
 /// An item a device reported progress for.
@@ -112,6 +114,7 @@ impl AppState {
             allowed_hosts: Vec::new(),
             max_transcode_height: None,
             playing: std::sync::Mutex::new(HashMap::new()),
+            invitations: Default::default(),
         }
     }
 
@@ -1021,6 +1024,14 @@ pub fn router(state: Shared) -> Router {
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
         .route("/api/me", get(me))
+        .route("/api/me/devices", get(devices::list))
+        .route("/api/me/devices/{id}", delete(devices::revoke))
+        .route(
+            "/api/me/invite",
+            post(devices::invite).delete(devices::cancel),
+        )
+        .route("/api/auth/pair", post(devices::redeem))
+        .route("/api/me/catalogue", post(devices::sync))
         .route("/api/me/password", post(change_password))
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/users/{id}", delete(delete_user))

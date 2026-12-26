@@ -1,3 +1,4 @@
+import { profileKey } from "@/lib/profile";
 import { languageKey } from "@/lib/languages";
 import type { PlaybackSnapshot, PlayerCommand, Track } from "@/types/api";
 import { parseStreamLocation } from "./streamResume";
@@ -8,7 +9,7 @@ type Preferences = { audio?: Choice | null; subtitle?: Choice | null };
 function preferenceKey(location: string | null) {
   const item = location && parseStreamLocation(location);
   if (!item || !item.episode) return;
-  return "kinora.seriesTracks.v1." + JSON.stringify([item.provider, item.itemId]);
+  return profileKey("kinora.seriesTracks.v1.") + JSON.stringify([item.provider, item.itemId]);
 }
 
 function choice(track: Track): Choice | undefined {

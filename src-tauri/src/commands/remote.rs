@@ -257,3 +257,25 @@ pub async fn play_download(
     }
     super::queue::play_locations(app, playback, vec![location], Some(0), Some(vec![title])).await
 }
+
+#[tauri::command]
+pub async fn paired_login(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    address: String,
+    name: String,
+    code: String,
+) -> CommandResult<RemoteServer> {
+    remote.pair(&state.db, &name, &address, &code).await
+}
+
+#[tauri::command]
+pub async fn device_action(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    action: String,
+    device: Option<i64>,
+) -> CommandResult<Value> {
+    remote.device_action(&state.db, id, &action, device).await
+}

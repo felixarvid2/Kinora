@@ -6,6 +6,7 @@
 
 mod backup;
 mod browse;
+mod catalogue_sync;
 mod downloads;
 mod error;
 mod libraries;
@@ -17,6 +18,7 @@ mod network;
 mod organise;
 mod people;
 mod playback;
+pub use catalogue_sync::CataloguePoint;
 mod plugins;
 #[cfg(test)]
 mod query_plans;

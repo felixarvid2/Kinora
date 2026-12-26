@@ -430,6 +430,33 @@ shows through TVmaze, films only with your own TMDB key) and runs as a
 service. `--hw-encoder auto` lets a server encode with the graphics hardware
 where it works (it falls back to the processor otherwise). [RASPBERRY_PI.md](RASPBERRY_PI.md) walks through it.
 
+### Profiles and devices in development builds
+
+Use **Settings → Interface → Local profile** to create or switch profiles.
+Kinora restarts on a switch. Your existing library stays in the main profile.
+Each profile keeps its own settings, downloads and history. Anyone using the
+app can switch profiles.
+
+1. On a signed-in device, open **Network**, select the key beside your Kinora
+   server and choose **Pair a device**. Leave the dialog open.
+2. On the other device choose **Add a Kinora server**, enter the same trusted
+   address and select **Use pairing code**. Read a QR image or enter the
+   single-use code within two minutes. It signs you into the same account.
+   Prefer HTTPS.
+3. In **Devices and sync**, revoke other sessions or enable **Sync Streams
+   progress** on both devices. These features require an updated server.
+
+Sync is off by default. Each profile can select one account. While open,
+Kinora checks up to 150 recent supported movies and episodes about once
+a minute. The latest update wins. Ties favour completion, then the furthest
+position. Only catalogue identifiers, timing and completion are exchanged.
+Playback URLs and provider credentials remain local. You may need to pick
+a source on the second device.
+
+On Android, enable **Download on Wi-Fi only** under **Downloads**. Transfers
+queue when Wi-Fi disconnects and resume when it returns while Kinora is open.
+After restarting Kinora you may need to resume a paused transfer manually.
+
 ## Plugins
 
 Plugins add features without changing Kinora itself. Today they can be

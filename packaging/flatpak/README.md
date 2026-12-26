@@ -69,3 +69,12 @@ flatpak override --user --filesystem=/mnt/Films:ro io.github.felixarvid2.Kinora
 ```
 
 To remove the override, run `flatpak override --user --nofilesystem=/mnt/Films io.github.felixarvid2.Kinora`.
+
+### Desktop portal check
+
+Run `scripts/test-flatpak.sh --portal` inside a logged-in GNOME session
+and repeat inside KDE Plasma. This requires a working Documents portal.
+The test forwards a temporary file outside the test library, plays it to
+completion and verifies the portal path in watch history. The headless
+`--wayland` mode separately tests playback without X11. Check hardware
+decoding on a machine with a supported GPU and driver.

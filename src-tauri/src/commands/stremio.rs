@@ -60,7 +60,10 @@ pub struct Stremio {
 }
 
 async fn read(state: &AppState) -> CommandResult<Vec<Addon>> {
-    let name = format!("stremio-{}", state.db.user_id());
+    let name = crate::profiles::credential(
+        state.paths.root(),
+        format!("stremio-{}", state.db.user_id()),
+    );
     tokio::task::spawn_blocking(move || {
         match KeyringStore.get(&name).map_err(|_| invalid("rd_store"))? {
             Some(data) => serde_json::from_str(&data).map_err(|_| invalid("rd_store")),
@@ -72,7 +75,10 @@ async fn read(state: &AppState) -> CommandResult<Vec<Addon>> {
 }
 
 async fn write(state: &AppState, addons: Vec<Addon>) -> CommandResult<Vec<Installed>> {
-    let name = format!("stremio-{}", state.db.user_id());
+    let name = crate::profiles::credential(
+        state.paths.root(),
+        format!("stremio-{}", state.db.user_id()),
+    );
     tokio::task::spawn_blocking(move || {
         if addons.is_empty() {
             KeyringStore.delete(&name)

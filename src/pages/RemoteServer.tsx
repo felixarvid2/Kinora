@@ -1,3 +1,5 @@
+import { scanPairingImage } from "@/services/pairing";
+import { ServerDevices } from "@/components/ServerDevices";
 // Kinora servers this app is signed in to: the section on the Network page
 // (add, sign in again, remove) and a page that browses a server's
 // libraries and plays from it.
@@ -142,6 +144,8 @@ function Labelled({ label, children }: { label: string; children: React.ReactNod
 export function AddServerDialog({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (s: RemoteServer) => void }) {
   const [address, setAddress] = useState("");
   const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [pairing, setPairing] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -151,20 +155,22 @@ export function AddServerDialog({ open, onClose, onAdded }: { open: boolean; onC
     if (open) {
       setAddress("");
       setName("");
+      setPairing(false);
+      setCode("");
       setUsername("");
       setPassword("");
       setError(null);
     }
   }, [open]);
 
-  const valid = address.trim() !== "" && username.trim() !== "" && password !== "";
+  const valid = address.trim() !== "" && (pairing ? /^[A-Za-z0-9_-]{20}$/.test(code.trim()) : username.trim() !== "" && password !== "");
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
     if (!valid) return;
     setBusy(true);
     setError(null);
     try {
-      const s = await backend.addRemoteServer(name.trim(), address.trim(), username.trim(), password);
+      const s = pairing ? await backend.pairServer(address.trim(), name.trim(), code.trim()) : await backend.addRemoteServer(name.trim(), address.trim(), username.trim(), password);
       toast.success(t("Signed in to {name}", { name: s.name }));
       onAdded(s);
     } catch (err) {
@@ -192,6 +198,25 @@ export function AddServerDialog({ open, onClose, onAdded }: { open: boolean; onC
         <Labelled label={t("Name (optional)")}>
           <TextInput aria-label={t("Server name")} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("Studio server")} className="w-full" />
         </Labelled>
+        <Button type="button" onClick={() => { setPairing(!pairing); setPassword(""); setCode(""); setError(null); }}>
+          {pairing ? t("Use password") : t("Use pairing code")}
+        </Button>
+        {pairing ? <div className="space-y-3">
+          <Labelled label={t("Pairing code")}>
+            <TextInput aria-label={t("Pairing code")} value={code} autoComplete="off" autoCapitalize="none" onChange={e => setCode(e.target.value)} className="w-full" />
+          </Labelled>
+          <Labelled label={t("Read QR image")}>
+            <input type="file" className="block w-full text-sm" accept="image/png,image/jpeg,image/webp" onChange={async e => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              e.target.value = "";
+              setCode("");
+              setError(null);
+              try { setCode(await scanPairingImage(file)); }
+              catch { setError(t("Could not read the pairing code. Enter it manually.")); }
+            }} />
+          </Labelled>
+        </div> :
         <div className="grid gap-4 sm:grid-cols-2">
           <Labelled label={t("User name")}>
             <TextInput aria-label={t("User name")} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" className="w-full" />
@@ -199,7 +224,7 @@ export function AddServerDialog({ open, onClose, onAdded }: { open: boolean; onC
           <Labelled label={t("Password")}>
             <TextInput aria-label={t("Password")} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="w-full" />
           </Labelled>
-        </div>
+        </div>}
         <button type="submit" hidden />
         {error && (
           <p role="alert" className="rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger">
@@ -271,6 +296,7 @@ function SignInDialog({ server, onClose, onDone }: { server: RemoteServer | null
 
 /** The "Kinora servers" section of the Network page. */
 export function RemoteServersSection() {
+  const [devices,setDevices] = useState<RemoteServer | null>(null);
   const { data: servers, error, reload } = useLoad(backend.remoteServers, []);
   const load = () => void reload();
   const [adding, setAdding] = useState(false);
@@ -324,11 +350,13 @@ export function RemoteServersSection() {
                   </span>
                 </span>
               </Link>
+              <IconButton icon={KeyRound} label={t("Devices and sync")} onClick={() => setDevices(s)} />
               <IconButton icon={Trash2} label={t("Remove {name}", { name: s.name })} onClick={() => void remove(s)} />
             </li>
           ))}
         </ul>
       )}
+      {devices && <ServerDevices server={devices} close={() => setDevices(null)} />}
       <AddServerDialog
         open={adding}
         onClose={() => setAdding(false)}

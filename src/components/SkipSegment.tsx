@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isTv } from "@/lib/device";
 import { FastForward } from "lucide-react";
 import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
@@ -41,7 +42,7 @@ export function SkipSegment({ s, className = "", controls = true }: {
     && (!episode.meta || (key?.episode && nextEpisode(episode.meta.videos ?? [], key.episode)))
     && queue?.repeat === "off" && !queue.hasNext && !s.idle && !s.buffering && !s.paused) {
     return (
-      <button type="button" className={`inline-flex min-h-11 items-center gap-2 rounded-xl bg-black/90 px-4 text-sm text-white shadow-lg ${className}`}
+      <button key="cancel" data-cancel-autoplay autoFocus={isTv() && !document.querySelector('[role="dialog"],dialog[open]')} type="button" className={`inline-flex min-h-11 items-center gap-2 rounded-xl bg-black/90 px-4 text-sm text-white shadow-lg ${className}`}
         onClick={() => { cancelAutoplay(); usePlayer.setState({ episode: null }); }}>
         {t("Autoplay in {seconds} s · Cancel", { seconds: remaining })}
       </button>

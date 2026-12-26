@@ -1,3 +1,4 @@
+import { profileKey } from "@/lib/profile";
 // Client for the Stremio-protocol add-on that powers the Streams page.
 //
 // The add-on is a small local HTTP server (plugins/open-streams in
@@ -6,7 +7,7 @@
 // the page cannot be pointed at an arbitrary host.
 
 export const DEFAULT_ADDON_URL = "http://127.0.0.1:8787";
-export const ADDON_URL_KEY = "kinora.openStreams.addonUrl";
+export const ADDON_URL_KEY = profileKey("kinora.openStreams.addonUrl");
 /** Virtual base address used when a stream-provider plugin runs inside Kinora. */
 export const PLUGIN_ADDON_URL = "http://open-streams.plugin";
 

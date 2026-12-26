@@ -99,6 +99,7 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
     if (!tv) return;
     return onRemote((key) => {
       const step = key === "ArrowLeft" ? -10 : key === "ArrowRight" ? 10 : null;
+      if (!shown && key === "Enter" && document.activeElement?.hasAttribute("data-cancel-autoplay")) return false;
       if (!shown) {
         if (step) skip(step);
         else setShown(true);

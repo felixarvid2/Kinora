@@ -78,7 +78,7 @@ export function PlayerPage() {
         <EmptyState page icon={Film} title={upcoming.title ?? t("Next episode")}
           action={upcoming.failed && upcoming.location
             ? <ChangeStreamSource location={upcoming.location} title={upcoming.title ?? ""} />
-            : <Button onClick={cancelAutoplay}>{t("Cancel")}</Button>}>
+            : <Button autoFocus onClick={cancelAutoplay}>{t("Cancel")}</Button>}>
           {upcoming.failed ? t("Could not start the next episode.") : t("Loading the next episode…")}
         </EmptyState>
       );

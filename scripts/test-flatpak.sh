@@ -4,6 +4,7 @@ set -euo pipefail
 id=io.github.felixarvid2.Kinora
 work=$(mktemp -d)
 weston_pid=
+media=
 cleanup() {
   if [[ -s "$work/instance" ]]; then
     flatpak kill "$(cat "$work/instance")" 2>/dev/null || true
@@ -13,6 +14,7 @@ cleanup() {
     wait "$weston_pid" 2>/dev/null || true
   fi
   rm -rf "$work"
+  if [[ -n "${media:-}" ]]; then rm -rf "$media"; fi
 }
 trap cleanup EXIT
 
@@ -40,6 +42,9 @@ window_visible() {
       [[ $(grep -Fc "set_app_id(\"$id\")" "$work/output") -ge 2 ]] &&
       grep -Fq 'set_title("Kinora")' "$work/output" &&
       grep -q 'xdg_toplevel.*set_title(.*test.mkv' "$work/output"
+  elif [[ ${portal:-} == yes ]]; then
+    # The portal path is checked in the playback database below.
+    return 0
   else
     xwininfo -root -tree | grep -i 'Kinora'
   fi
@@ -53,22 +58,38 @@ flatpak run --user --filesystem="$work:ro" --command=sh "$id" -ec '
   ffmpeg -v error -xerror -i "$1" -map 0:v -map 0:a -f null -
 ' sh "$work/test.mkv"
 
+portal=no
+input=("$work/test.mkv")
+if [[ ${1:-} == --portal ]]; then
+  # Exercise the desktop's real Documents portal. Keep the media outside
+  # both the disposable data directory and all permanent filesystem grants.
+  media=$(mktemp -d)
+  mv "$work/test.mkv" "$media/"
+  portal=yes
+  display_args+=(--file-forwarding)
+  input=(@@ "$media/test.mkv" @@)
+fi
 flatpak run --user --instance-id-fd=3 "${display_args[@]}" --env=RUST_LOG=info --filesystem="$work" --env=KINORA_DATA_DIR="$work" \
-  "$id" "$work/test.mkv" 3>"$work/instance" >"$work/output" 2>&1 &
+  "$id" "${input[@]}" 3>"$work/instance" >"$work/output" 2>&1 &
 pid=$!
 # Verify completed playback in the isolated test library.
 played() {
-  python3 - "$work" <<'PYTHON'
+  python3 - "$work" "$portal" <<'PYTHON'
 import sqlite3
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
 db = sqlite3.connect((root / "library.db").as_uri() + "?mode=ro", uri=True)
-played = db.execute(
-    "SELECT 1 FROM watch_history WHERE location = ? AND position_ms >= 9000 AND completed = 1",
-    (str(root / "test.mkv"),),
-).fetchone()
+if sys.argv[2] == "yes":
+    played = db.execute(
+        "SELECT 1 FROM watch_history WHERE location GLOB '/run/user/*/doc/*/test.mkv' AND position_ms >= 9000 AND completed = 1"
+    ).fetchone()
+else:
+    played = db.execute(
+        "SELECT 1 FROM watch_history WHERE location = ? AND position_ms >= 9000 AND completed = 1",
+        (str(root / "test.mkv"),),
+    ).fetchone()
 sys.exit(0 if played else 1)
 PYTHON
 }

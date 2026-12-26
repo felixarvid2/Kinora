@@ -1,3 +1,4 @@
+import { Dialog } from "@/components/Dialog";
 // Streams: browse the catalogs of Open Streams, public-domain and openly
 // licensed films and series from the Internet Archive, pick an episode and a
 // quality, and play over BitTorrent or HTTPS. Open Streams comes with Kinora
@@ -1378,8 +1379,18 @@ function StreamDetail({
   const sources = useRef<HTMLElement>(null);
   const scrolled = useRef(false);
   const opening = useRef<AbortController | null>(null);
+  const playOrigin = useRef<HTMLElement | null>(null);
+  const cancelStart = () => {
+    opening.current?.abort();
+    opening.current = null;
+    setStarting(null);
+    requestAnimationFrame(() => playOrigin.current?.focus({ preventScroll: true }));
+  };
   // A slow torrent can finish resolving after Back or a change of episode.
-  useEffect(() => () => opening.current?.abort(), [videoId]);
+  useEffect(() => {
+    setStarting(null);
+    return () => { opening.current?.abort(); opening.current = null; };
+  }, [videoId]);
 
   // Metadata and the episode list come first for a series; a film can play
   // even when its detail request fails, so that error is not fatal there.
@@ -1564,6 +1575,8 @@ function StreamDetail({
   const play = async (stream: AddonStream, viaDebrid = false) => {
     const previous = usePlayer.getState().snapshot;
     const request = new AbortController();
+    playOrigin.current = document.activeElement as HTMLElement | null;
+    opening.current?.abort();
     opening.current = request;
     setStarting({ url: stream.url, viaDebrid });
     try {
@@ -1584,7 +1597,10 @@ function StreamDetail({
     } catch (e) {
       if (!request.signal.aborted) toast.error(errorText(e));
     } finally {
-      setStarting(null);
+      if (opening.current === request) {
+        opening.current = null;
+        setStarting(null);
+      }
     }
   };
 
@@ -1595,6 +1611,9 @@ function StreamDetail({
 
   return (
     <>
+      {starting && <Dialog open title={t("Starting…")} onClose={cancelStart}>
+        <Button autoFocus onClick={cancelStart}>{t("Cancel")}</Button>
+      </Dialog>}
       <button
         type="button"
         autoFocus={isTv()}

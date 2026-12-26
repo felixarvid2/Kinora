@@ -291,6 +291,15 @@ export const backend = {
   mediaServers: (refresh = false) => call<MediaServer[]>("media_servers", { refresh }),
   browseMediaServer: (location: string, id = "0") => call<MediaServerListing>("browse_media_server", { location, id }),
   /** Kinora servers this app is signed in to. */
+  wifiDownloads: (enabled?:boolean) => call<boolean>("wifi_downloads",{enabled}),
+  profiles: () => call<{id:string;name:string}[]>("local_profiles"),
+  switchProfile: (id:string|null,name:string) => call<void>("switch_profile",{id,name}),
+  pairServer: (address:string,name:string,code:string) => call<RemoteServer>("paired_login",{address,name,code}),
+  serverDevices: (id:number) => call<[number,string,number][]>("device_action",{id,action:"list"}),
+  deviceInvite: (id:number) => call<{code:string}>("device_action",{id,action:"invite"}),
+  cancelInvite: (id:number) => call<void>("device_action",{id,action:"cancel"}),
+  revokeDevice: (id:number,device:number) => call<void>("device_action",{id,action:"revoke",device}),
+  syncCatalogue: (id:number) => call<number>("device_action",{id,action:"sync"}),
   remoteServers: () => call<RemoteServer[]>("remote_servers"),
   addRemoteServer: (name: string, address: string, username: string, password: string) =>
     call<RemoteServer>("add_remote_server", { name, address, username, password }),

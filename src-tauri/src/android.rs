@@ -350,6 +350,13 @@ pub fn app_update(action: String, version: Option<String>) -> CommandResult<Valu
     )
 }
 
+pub fn wifi_connected() -> bool {
+    call("wifi_connected", json!({}))
+        .ok()
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
 pub fn storage_allowed() -> CommandResult<bool> {
     Ok(call("storage_allowed", json!({}))?.as_bool() == Some(true))
 }
