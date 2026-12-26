@@ -213,6 +213,39 @@ jobs:
           path: target/release/bundle/deb/*.deb
           retention-days: 14
 
+  linux-flatpak:
+    needs: linux-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out (SHA-256 repository)
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: kinora-linux-amd64-deb
+          path: deb
+      - name: Install Flatpak build tools and GNOME runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream-compose ffmpeg xvfb xauth x11-utils dbus-daemon
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50
+      - name: Build, install and start Kinora in Flatpak
+        run: |
+          scripts/build-flatpak.sh deb/*.deb
+          flatpak install --user --noninteractive --bundle target/release/bundle/flatpak/*.flatpak
+          xvfb-run -a dbus-run-session -- scripts/test-flatpak.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinora-linux-x86_64-flatpak
+          path: target/release/bundle/flatpak/*.flatpak
+          if-no-files-found: error
+          retention-days: 14
+
   windows-package:
     runs-on: windows-latest
     timeout-minutes: 60

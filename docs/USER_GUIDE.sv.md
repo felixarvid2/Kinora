@@ -64,6 +64,21 @@ söka manuellt, stänga av automatisk hämtning och se var filen ligger. Om en
 arkivhanterare öppnas kan du öppna filen med en pakethanterare eller köra
 `sudo apt install ./Kinora_amd64.deb` i den angivna mappen.
 
+**Linux med Flatpak (x86-64)** kräver Flatpak och X11 eller XWayland. Kör följande i mappen med den nedladdade filen.
+
+```bash
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user --bundle ./Kinora_*_x86_64.flatpak
+flatpak run io.github.felixarvid2.Kinora
+```
+
+Flatpak hämtar GNOME:s körtid från Flathub. Kinora har ett separat bibliotek
+och kan läsa mapparna Videor och Musik samt skriva i Hämtningar. Ge åtkomst
+till andra mappar med [Flatseal eller ett kommando](../packaging/flatpak/README.md#permissions).
+För att uppdatera Kinora stänger du appen, hämtar nästa `.flatpak` och kör
+installationskommandot igen. Appens automatiska Debian-uppdatering är avstängd
+i Flatpak.
+
 På andra system bygger du Kinora från källkoden.
 [README](../README.md#1-install-the-dependencies) listar vad varje system
 behöver (libmpv och ffmpeg samt de vanliga byggverktygen) och kommandona för
@@ -571,6 +586,7 @@ Allt Kinora vet finns i en enda mapp, som du kan flytta med miljövariabeln
 | System | Mapp från början |
 | --- | --- |
 | Linux | `~/.local/share/kinora` |
+| Linux (Flatpak) | `~/.var/app/io.github.felixarvid2.Kinora/data/kinora` |
 | macOS | `~/Library/Application Support/app.Kinora.Kinora` |
 | Windows | `%APPDATA%\Kinora\Kinora\data` |
 

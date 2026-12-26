@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kinora
+Comment=Play and organize movies, shows and music
+Comment[sv]=Spela och organisera filmer, serier och musik
+Exec=kinora %f
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;audio/mpeg;audio/flac;audio/ogg;audio/mp4;
+Icon=io.github.felixarvid2.Kinora
+Terminal=false
+StartupWMClass=kinora
+Categories=AudioVideo;Video;Player;
