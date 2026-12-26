@@ -1,0 +1,74 @@
+name: Flatpak for the published Kinora 1.0.0
+on:
+  push:
+    branches: ['release/flatpak-1.0.0']
+    paths: ['.github/workflows/flatpak-1.0.0.yml']
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      digest: ${{ steps.bundle.outputs.digest }}
+    steps:
+      - name: Fetch the merged packaging scripts and the original Linux release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin c7258a559bb9d41203ef5e52136341263c04a830a26d23c612ed39bb931afa27
+          git checkout --detach FETCH_HEAD
+          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" -p Kinora_1.0.0_amd64.deb
+          echo 'e61e3be6808335f35d2500ef094e2e200439742344d8571ffa6211137a22cdd1  Kinora_1.0.0_amd64.deb' | sha256sum --check
+      - name: Install Flatpak build tools and GNOME runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream-compose ffmpeg xvfb xauth x11-utils dbus-daemon
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50
+      - name: Package Kinora, verify the installed executable and test playback
+        id: bundle
+        run: |
+          scripts/build-flatpak.sh Kinora_1.0.0_amd64.deb
+          package=target/release/bundle/flatpak/Kinora_1.0.0_x86_64.flatpak
+          flatpak install --user --noninteractive --bundle "$package"
+          root=$(flatpak info --user --show-location io.github.felixarvid2.Kinora)
+          echo "dcf61a513d17ab60b0199709dea30011472dd1c8d3e73dc60def54b4a27f7959  $root/files/bin/kinora" | sha256sum --check
+          echo "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8  $root/files/lib/gstreamer-1.0/libgsttauriasset.so" | sha256sum --check
+          xvfb-run -a dbus-run-session -- scripts/test-flatpak.sh
+          echo "digest=$(sha256sum "$package" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-flatpak
+          path: target/release/bundle/flatpak/Kinora_1.0.0_x86_64.flatpak
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-flatpak
+      - name: Append the verified bundle and its checksum to the existing stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.package.outputs.digest }}
+        run: |
+          file=Kinora_1.0.0_x86_64.flatpak
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          echo "$DIGEST  $file" > "$file.sha256"
+          sha256sum --check "$file.sha256"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v1.0.0" |
+            jq -e '.id == 498343988 and .draft == false and .prerelease == false'
+          gh release upload v1.0.0 --repo "$GITHUB_REPOSITORY" "$file" "$file.sha256"
