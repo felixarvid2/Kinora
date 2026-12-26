@@ -8,6 +8,7 @@ mod cast;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 use kinora_core::AppSettings;
 #[cfg(not(target_os = "android"))]
@@ -71,7 +72,6 @@ struct Session {
     paused_at: Option<f64>,
     // mpv clears track-list before the end event. Keep the last usable choice.
     subtitle: Option<SubtitleState>,
-    pending_write: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 
 impl Session {
@@ -150,8 +150,49 @@ impl SubtitleState {
     }
 }
 
+// Enqueue at event time, before spawning the async database task. A stop
+// removes the session immediately, but a quick reopen of that episode must
+// still be able to wait for its final local write. Other episodes never wait.
+#[derive(Default)]
+struct Checkpoints(std::collections::HashMap<String, watch::Receiver<()>>);
+
+struct WriteTurn {
+    previous: Option<watch::Receiver<()>>,
+    done: watch::Sender<()>,
+}
+
+impl Checkpoints {
+    fn enqueue(&mut self, location: &str) -> WriteTurn {
+        self.0.retain(|_, rx| rx.has_changed().is_ok());
+        let (done, rx) = watch::channel(());
+        WriteTurn {
+            previous: self.0.insert(location.to_owned(), rx),
+            done,
+        }
+    }
+
+    fn pending(&self, location: &str) -> Option<watch::Receiver<()>> {
+        self.0.get(location).cloned()
+    }
+}
+
+async fn wait_for_checkpoint(pending: Option<watch::Receiver<()>>) {
+    if let Some(mut pending) = pending {
+        // Dropping the sender also releases waiters if the write failed.
+        let _ = pending.changed().await;
+    }
+}
+
+impl WriteTurn {
+    async fn ready(self) -> watch::Sender<()> {
+        wait_for_checkpoint(self.previous).await;
+        self.done
+    }
+}
+
 #[derive(Default)]
 struct Inner {
+    checkpoints: Checkpoints,
     player: Option<Player>,
     session: Option<Session>,
     queue: Queue,
@@ -433,8 +474,12 @@ impl PlaybackService {
         let stream_url = stream_url.or(document);
 
         let catalog_stream = location.starts_with("kinora-stream://");
+        let pending = self.lock().checkpoints.pending(&location);
         let (saved, subtitles) = tokio::try_join!(
-            state.db.resume_checkpoint(&location),
+            async {
+                wait_for_checkpoint(pending).await;
+                state.db.resume_checkpoint(&location).await
+            },
             state.db.downloaded_subtitles(&location),
         )?;
         let mut options = LoadOptions::default();
@@ -636,32 +681,32 @@ fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapsho
     crate::android::show_playing(app, &snapshot);
     let checkpoint = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.session.as_mut() {
+        let Inner {
+            session,
+            checkpoints,
+            ..
+        } = &mut *guard;
+        match session.as_mut() {
             Some(s)
                 if snapshot.location.as_ref() == Some(&s.location) && snapshot.position > 0.0 =>
             {
                 s.checkpoint_due(&snapshot).then(|| {
-                    // Preserve ordering when pause, track selection and stop arrive together.
-                    let (done, pending) = tokio::sync::oneshot::channel();
                     (
                         s.replay.clone(),
                         s.subtitle.clone(),
-                        s.pending_write.replace(pending),
-                        done,
+                        checkpoints.enqueue(&s.location),
                     )
                 })
             }
             _ => None,
         }
     };
-    if let Some((replay, subtitle, previous, done)) = checkpoint
+    if let Some((replay, subtitle, turn)) = checkpoint
         && let Some(location) = snapshot.location.clone()
     {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Some(previous) = previous {
-                let _ = previous.await;
-            }
+            let done = turn.ready().await;
             save_position(
                 &app,
                 &location,
@@ -722,7 +767,6 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     last_saved: Instant::now(),
                     paused_at: None,
                     subtitle: None,
-                    pending_write: None,
                 });
                 title
             };
@@ -744,7 +788,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             duration,
             error,
         } => {
-            let session = {
+            let (session, turn, snapshot) = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(r) = guard.restarting.as_ref().filter(|r| r.location == location) {
                     if !(r.loaded && reason == EndReason::Error) {
@@ -770,9 +814,9 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     .map(|c| c.snapshot)
                     .or_else(|| guard.player.as_ref().map(Player::snapshot));
                 let session = guard.session.take_if(|s| s.location == location);
-                (session, snapshot)
+                let turn = guard.checkpoints.enqueue(&location);
+                (session, turn, snapshot)
             };
-            let (session, snapshot) = session;
             let position = snapshot
                 .as_ref()
                 .filter(|s| s.cast_device.is_some())
@@ -802,7 +846,13 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 finish(
-                    &app, &location, reason, position, duration, session, snapshot,
+                    &app,
+                    &location,
+                    reason,
+                    position,
+                    duration,
+                    (session, turn),
+                    snapshot,
                 )
                 .await;
                 if location.starts_with("kinora-stream://v1/") {
@@ -853,12 +903,11 @@ async fn finish(
     reason: EndReason,
     position: f64,
     duration: Option<f64>,
-    mut session: Option<Session>,
+    closing: (Option<Session>, WriteTurn),
     snapshot: Option<PlaybackSnapshot>,
 ) {
-    if let Some(write) = session.as_mut().and_then(|s| s.pending_write.take()) {
-        let _ = write.await;
-    }
+    let (session, turn) = closing;
+    let done = turn.ready().await;
     let state = app.state::<AppState>();
     let watched_pct = state
         .settings
@@ -897,6 +946,7 @@ async fn finish(
     if let Err(e) = result {
         tracing::warn!(error = %e, "could not update resume point");
     }
+    drop(done);
     // A Kinora server's item: the server keeps its own resume point.
     if completed || (reason != EndReason::Error && position > 0.0) {
         app.state::<crate::remote::RemoteService>()
@@ -929,13 +979,13 @@ async fn save_position(
     snapshot: &PlaybackSnapshot,
     replay: Option<&StreamReplay>,
     subtitle: Option<&SubtitleState>,
-    done: tokio::sync::oneshot::Sender<()>,
+    done: watch::Sender<()>,
 ) {
     let state = app.state::<AppState>();
     if let Err(e) = save_position_with(&state.db, location, snapshot, replay, subtitle).await {
         tracing::warn!(error = %e, "could not save resume point");
     }
-    let _ = done.send(());
+    drop(done);
     app.state::<crate::remote::RemoteService>()
         .report(
             &state.db,
@@ -1030,6 +1080,37 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn rapid_reopen_waits_for_the_latest_local_write_only() {
+        let mut writes = Checkpoints::default();
+        let pause = writes.enqueue("episode").ready().await;
+        let change = writes.enqueue("episode");
+        let stop = writes.enqueue("episode");
+        let resume = wait_for_checkpoint(writes.pending("episode"));
+        let other = writes.enqueue("next").ready().await;
+        tokio::pin!(resume);
+        let next_write = change.ready();
+        tokio::pin!(next_write);
+        tokio::select! {
+            biased;
+            _ = &mut resume => panic!("read overtook stop"),
+            _ = &mut next_write => panic!("change overtook pause"),
+            _ = tokio::task::yield_now() => {}
+        }
+        drop(pause);
+        let changed = next_write.await;
+        drop(changed);
+        let stopped = stop.ready().await;
+        tokio::select! {
+            biased;
+            _ = &mut resume => panic!("read overtook stop"),
+            _ = tokio::task::yield_now() => {}
+        }
+        drop(stopped);
+        resume.await;
+        drop(other);
+    }
+
+    #[tokio::test]
     async fn pause_then_switch_subtitle_and_resume_a_different_encode() {
         use kinora_playback::{Track, TrackKind};
         let track = |id, language: &str| Track {
@@ -1060,7 +1141,6 @@ mod tests {
             last_saved: Instant::now(),
             paused_at: None,
             subtitle: None,
-            pending_write: None,
         };
         let mut snap = PlaybackSnapshot {
             location: Some(key.into()),
