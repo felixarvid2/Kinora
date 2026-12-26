@@ -13,6 +13,7 @@ import { useScans } from "@/stores/scans";
 import { useLoad } from "@/hooks/useLoad";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { usePlayer } from "@/stores/player";
+import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { openFileDialog } from "@/hooks/usePlayerShortcuts";
 import { t } from "@/i18n";
@@ -23,6 +24,8 @@ function greeting(): string {
 }
 
 export function HomePage() {
+  const sections = useSettings((s) => s.settings?.interface.home_sections);
+  const show = (key: string) => !sections || sections.includes(key);
   const revision = useScans((s) => s.revision);
   const playItem = usePlayItem();
   const location = usePlayer((p) => p.snapshot?.location);
@@ -42,7 +45,7 @@ export function HomePage() {
 
   // Library files show up in the library rows; this row is for loose files and streams.
   const looseResume = (inProgress.data ?? []).filter((p) => p.fileId == null);
-  const hasLibraryResume = !!rows?.continueWatching.length;
+  const hasLibraryResume = show("continue_watching") && !!rows?.continueWatching.length;
 
   const open = useOpenHistory();
   const [opening, setOpening] = useState<string | null>(null);
@@ -70,16 +73,16 @@ export function HomePage() {
           <MediaRow items={rows!.continueWatching} shape="wide" onPlay={(i) => void playItem(i)} />
         </Section>
       )}
-      {!!rows?.nextUp.length && (
+      {show("continue_watching") && !!rows?.nextUp.length && (
         <Section title={t("Next up")}>
           <MediaRow items={rows.nextUp} shape="wide" onPlay={(i) => void playItem(i)} />
         </Section>
       )}
 
-      {(looseResume.length > 0 || (inProgress.data && rows && !hasLibraryResume)) && (
+      {show("continue_watching") && (looseResume.length > 0 || (inProgress.data && rows && !hasLibraryResume)) && (
       <Section title={hasLibraryResume ? t("Other files in progress") : t("Continue watching")}>
         {looseResume.length ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
+          <div className="flex snap-x snap-proximity gap-4 overflow-x-auto py-2 [&>*]:w-[min(90%,22rem)] [&>*]:shrink-0 [&>*]:snap-start [&>*:only-child]:w-full">
             {looseResume.map((p) => (
               <ResumeCard key={p.location} position={p} busy={opening === p.location}
                 onPlay={(choose) => {
@@ -97,18 +100,18 @@ export function HomePage() {
       </Section>
       )}
 
-      <SavedStreams items={saved.data ?? []} reload={saved.reload} row />
-      {!!rows?.recentlyAddedMovies.length && (
+      {show("recently_added") && <SavedStreams items={saved.data ?? []} reload={saved.reload} row />}
+      {show("recently_added_movies") && !!rows?.recentlyAddedMovies.length && (
         <Section title={t("Recently added movies")} action={<Button variant="ghost" onClick={() => navigate("/movies")}>{t("See all")}</Button>}>
           <MediaRow items={rows.recentlyAddedMovies} onPlay={(i) => void playItem(i)} />
         </Section>
       )}
-      {!!rows?.recentlyAddedShows.length && (
+      {show("recently_added_shows") && !!rows?.recentlyAddedShows.length && (
         <Section title={t("Recently added shows")} action={<Button variant="ghost" onClick={() => navigate("/tv")}>{t("See all")}</Button>}>
           <MediaRow items={rows.recentlyAddedShows} />
         </Section>
       )}
-      {!!rows?.favorites.length && (
+      {show("favorites") && !!rows?.favorites.length && (
         <Section title={t("Favourites")}>
           <MediaRow items={rows.favorites} />
         </Section>
@@ -126,7 +129,7 @@ export function HomePage() {
         </Section>
       )}
 
-      {history && <Section title={t("Recently played")}>
+      {show("recently_watched") && history && <Section title={t("Recently played")}>
         {history.length ? (
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
             {history.map((h) => (

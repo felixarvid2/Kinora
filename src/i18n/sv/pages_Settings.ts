@@ -1,4 +1,7 @@
 export default {
+  "Measure stream and Cast startup": "Mät starttider för strömmar och casting",
+  "Keep the last 20 successful requests in memory, from Play to player or TV acceptance. First frame may come later. Turning this off clears all times.": "Spara de senaste 20 lyckade starttiderna i minnet, från start till att spelaren eller tv:n tar emot videon. Första bilden kan komma senare. Stäng av för att rensa alla tider.",
+  "Home sections": "Avsnitt på startsidan",
   "Separate tabs in Streams": "Separata flikar i Streams",
   "Turn off to browse movies, TV shows and anime in one list.": "Stäng av för att visa filmer, serier och anime i samma lista.",
   "Open the downloaded .deb with your package installer.": "Öppna den hämtade .deb-filen med ditt paketinstallationsprogram.",

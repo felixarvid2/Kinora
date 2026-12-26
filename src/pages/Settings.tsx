@@ -3,6 +3,7 @@ import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
+import { setMeasuring, startupTimes } from "@/services/startupTimes";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { useSettings } from "@/stores/settings";
@@ -142,6 +143,7 @@ function LazyInput({ value, onCommit, label, ...rest }: { value: string; onCommi
 function InterfaceTab({ s }: { s: AppSettings }) {
   const update = useSettings((x) => x.update);
   return (
+    <>
     <Group title={t("Appearance")}>
       <Field label={t("Language")} description={t("The language of menus, buttons and messages. Titles and descriptions come from your files and metadata providers.")}>
         <Select
@@ -191,6 +193,23 @@ function InterfaceTab({ s }: { s: AppSettings }) {
         onChange={(v) => update((d) => void (d.interface.reduce_motion = v))}
       />
     </Group>
+    <Group title={t("Home sections")}>
+      {([
+        ["continue_watching", t("Continue watching") + " / " + t("Next up")],
+        ["recently_added", t("Saved streams")],
+        ["recently_added_movies", t("Recently added movies")],
+        ["recently_added_shows", t("Recently added shows")],
+        ["favorites", t("Favourites")],
+        ["recently_watched", t("Recently played")],
+      ] as const).map(([key, label]) => (
+        <Toggle key={key} label={label} checked={s.interface.home_sections.includes(key)}
+          onChange={(on) => update((d) => {
+            const sections = d.interface.home_sections.filter((id) => id !== key);
+            d.interface.home_sections = on ? [...sections, key] : sections;
+          })} />
+      ))}
+    </Group>
+    </>
   );
 }
 
@@ -595,6 +614,26 @@ function RestoreField() {
   );
 }
 
+function SessionTimings() {
+  const [timings, setTimings] = useState(startupTimes);
+  return (
+    <div className="mb-5">
+      <Toggle label={t("Measure stream and Cast startup")}
+        description={t("Keep the last 20 successful requests in memory, from Play to player or TV acceptance. First frame may come later. Turning this off clears all times.")}
+        checked={timings.active} onChange={(on) => { setMeasuring(on); setTimings(startupTimes()); }} />
+      {timings.active && (
+        <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
+          {timings.samples.map(({ category, ms }, i) => (
+            <li className="flex justify-between border-t border-line py-2" key={i}>
+              <span>{category}</span><span>{ms} ms</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function AboutTab() {
   const { data: info, error, reload } = useLoad(backend.appInfo, []);
   return (
@@ -615,6 +654,7 @@ function AboutTab() {
         </div>
       </div>
       {hasAppUpdates() && <UpdateSettings />}
+      <SessionTimings />
       <p className="text-sm leading-relaxed text-muted">
         {t("A local-first media center. Playback by libmpv, media analysis by FFmpeg. Licensed under the GNU GPL v3 or later.")}
       </p>
