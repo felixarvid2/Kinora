@@ -6,7 +6,46 @@ use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 use tokio::sync::OnceCell;
 
-type Listing = Arc<OnceCell<Arc<ListOnlyResponse>>>;
+type Listing = Arc<OnceCell<Metadata>>;
+
+// File eligibility is constant for a given torrent. Selection (including a
+// Stremio file index) belongs to one open, never to the shared metadata.
+pub(super) struct Metadata {
+    pub listed: Arc<ListOnlyResponse>,
+    pub videos: Vec<(usize, String, u64)>,
+}
+
+impl Metadata {
+    pub fn new(listed: ListOnlyResponse) -> Self {
+        let videos = listed
+            .info
+            .iter_file_details()
+            .enumerate()
+            .filter_map(|(i, file)| {
+                let name = file.filename.to_pathbuf().to_string_lossy().into_owned();
+                is_video(&name, file.len).then_some((i, name, file.len))
+            })
+            .collect();
+        Self {
+            listed: Arc::new(listed),
+            videos,
+        }
+    }
+}
+
+// Drop only the per-episode magnet selector. Retain the exact source for
+// HTTP URLs (including signed query strings) and distinct tracker sets.
+pub(super) fn metadata_source(source: &str) -> std::borrow::Cow<'_, str> {
+    if selected_index(source).is_none() {
+        return source.into();
+    }
+    let query = source["magnet:?".len()..]
+        .split('&')
+        .filter(|part| !part.starts_with("so="))
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("magnet:?{query}").into()
+}
 
 #[derive(Default)]
 pub(super) struct Startup {
@@ -73,63 +112,70 @@ impl TorrentService {
         play: Option<usize>,
     ) -> Result<Arc<ManagedTorrent>, TorrentError> {
         let error = |e: anyhow::Error| TorrentError::Add(format!("{e:#}"));
-        // Metadata cached on disk deliberately excludes tracker URLs. Restore
-        // only those from the magnet the user is currently opening.
-        let trackers = librqbit::Magnet::parse(request.source.trim())
-            .ok()
-            .filter(|_| listed.seen_peers.is_empty() && !listed.info.info().private)
-            .map(|m| m.trackers);
-        // Two unrelated torrents may both call their video "episode.mp4".
-        // A speculative write must never touch the file being watched.
-        let folder = format!("preload-{}", listed.info_hash.as_string());
-        let sub_folder = (play.is_none()
-            || tokio::fs::try_exists(self.cache_dir.join(&folder))
+        // A preloaded or previously played torrent already has a verified
+        // identity and a handle. Avoid parsing the torrent a second time.
+        let handle = if let Some(handle) = session.get(listed.info_hash.into()) {
+            handle
+        } else {
+            // Metadata cached on disk deliberately excludes tracker URLs. Restore
+            // only those from the magnet the user is currently opening.
+            let trackers = librqbit::Magnet::parse(request.source.trim())
+                .ok()
+                .filter(|_| listed.seen_peers.is_empty() && !listed.info.info().private)
+                .map(|m| m.trackers);
+            // Two unrelated torrents may both call their video "episode.mp4".
+            // A speculative write must never touch the file being watched.
+            let folder = format!("preload-{}", listed.info_hash.as_string());
+            let sub_folder = (play.is_none()
+                || tokio::fs::try_exists(self.cache_dir.join(&folder))
+                    .await
+                    .unwrap_or(false))
+            .then_some(folder);
+            let response = session
+                .add_torrent(
+                    AddTorrent::from_bytes(listed.torrent_bytes.clone()),
+                    Some(AddTorrentOptions {
+                        // With no selection rqbit downloads only for active readers.
+                        only_files: Some(play.into_iter().collect()),
+                        initial_peers: Some(listed.seen_peers.clone()),
+                        trackers,
+                        sub_folder,
+                        overwrite: true,
+                        ..Default::default()
+                    }),
+                )
                 .await
-                .unwrap_or(false))
-        .then_some(folder);
-        let response = session
-            .add_torrent(
-                AddTorrent::from_bytes(listed.torrent_bytes.clone()),
-                Some(AddTorrentOptions {
-                    // With no selection rqbit downloads only for active readers.
-                    only_files: Some(play.into_iter().collect()),
-                    initial_peers: Some(listed.seen_peers.clone()),
-                    trackers,
-                    sub_folder,
-                    overwrite: true,
-                    ..Default::default()
-                }),
-            )
-            .await
-            .map_err(error)?;
-        match response {
-            AddTorrentResponse::Added(_, handle) => Ok(handle),
-            AddTorrentResponse::AlreadyManaged(_, handle) => {
-                // Reopening the same file can also use verified early reads.
-                if let Some(index) = play
-                    && handle.only_files().as_deref() == Some(&[index][..])
-                    && handle
-                        .with_state(|s| matches!(s, librqbit::ManagedTorrentState::Initializing(_)))
-                {
-                    return Ok(handle);
+                .map_err(error)?;
+            match response {
+                AddTorrentResponse::Added(_, handle) => return Ok(handle),
+                // Two concurrent opens can both miss the lookup above.
+                AddTorrentResponse::AlreadyManaged(_, handle) => handle,
+                AddTorrentResponse::ListOnly(_) => {
+                    return Err(TorrentError::Add("the torrent returned no handle".into()));
                 }
-                handle.wait_until_initialized().await.map_err(error)?;
-                let _guard = self.startup.promotion.lock().await;
-                if let Some(index) = play {
-                    session
-                        .update_only_files(&handle, &HashSet::from([index]))
-                        .await
-                        .map_err(error)?;
-                }
-                if handle.is_paused() {
-                    session.unpause(&handle).await.map_err(error)?;
-                }
-                Ok(handle)
             }
-            AddTorrentResponse::ListOnly(_) => {
-                Err(TorrentError::Add("the torrent returned no handle".into()))
-            }
+        };
+        // Reopening the same file can also use verified early reads.
+        if let Some(index) = play
+            && handle.only_files().as_deref() == Some(&[index][..])
+            && handle.with_state(|s| matches!(s, librqbit::ManagedTorrentState::Initializing(_)))
+        {
+            return Ok(handle);
         }
+        handle.wait_until_initialized().await.map_err(error)?;
+        let _guard = self.startup.promotion.lock().await;
+        if let Some(index) = play
+            && handle.only_files().as_deref() != Some(&[index][..])
+        {
+            session
+                .update_only_files(&handle, &HashSet::from([index]))
+                .await
+                .map_err(error)?;
+        }
+        if handle.is_paused() {
+            session.unpause(&handle).await.map_err(error)?;
+        }
+        Ok(handle)
     }
 
     /// Never change the current file selection when preparing a season pack.
