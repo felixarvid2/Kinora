@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { backend } from "./backend";
 import { setMockStreamPlugin } from "./mockPlugins";
 import { loadStreamPlugin, makeVirtualAddon } from "./streamPlugin";
 
@@ -24,7 +25,10 @@ var KinoraOpenStreamsPlugin = {
 };
 `;
 
-afterEach(() => setMockStreamPlugin(null));
+afterEach(() => {
+  setMockStreamPlugin(null);
+  vi.restoreAllMocks();
+});
 
 describe("in-process stream plugin", () => {
   it("loads the installed plugin and answers the add-on routes", async () => {
@@ -42,4 +46,45 @@ describe("in-process stream plugin", () => {
   it("returns null when no stream plugin is installed", async () => {
     expect(await loadStreamPlugin()).toBeNull();
   });
+});
+
+async function pluginHost() {
+  setMockStreamPlugin({ id: "org.kinora.test.stream", name: "Test streams", version: "0.1.0", description: "Test" }, SCRIPT);
+  const plugin = await loadStreamPlugin();
+  return (plugin!.api as unknown as { host: { fetch: (url: string, init?: { headers: Record<string, string> }) => Promise<unknown> } }).host;
+}
+
+it("shares public title details between the page and episode lookups without caching errors or private responses", async () => {
+  const host = await pluginHost();
+  const url = "https://v3-cinemeta.strem.io/meta/series/tt1234567.json";
+  const page = { url, status: 200, contentType: "application/json", body: JSON.stringify({ meta: { type: "series", name: "Sample", id: "tt1234567" } }) };
+  const time = vi.spyOn(Date, "now").mockReturnValue(1000);
+  const fetch = vi.spyOn(backend, "streamPluginFetch")
+    .mockResolvedValueOnce({ ...page, status: 429 })
+    .mockResolvedValueOnce({ ...page, body: "bad json" })
+    .mockResolvedValue(page);
+  await host.fetch(url);
+  await host.fetch(url);
+  await Promise.all([host.fetch(url), host.fetch(url)]);
+  await host.fetch(url);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  await host.fetch(url, { headers: { Authorization: "private" } });
+  expect(fetch).toHaveBeenCalledTimes(4);
+  time.mockReturnValue(62000);
+  await host.fetch(url);
+  expect(fetch).toHaveBeenCalledTimes(5);
+  await (await pluginHost()).fetch(url);
+  expect(fetch).toHaveBeenCalledTimes(6);
+});
+
+it("shares simultaneous Internet Archive metadata requests, keeping headers and sources separate", async () => {
+  const host = await pluginHost();
+  const url = "https://archive.org/metadata/demo";
+  const headers = { "User-Agent": "Kinora", Accept: "*/*" };
+  const fetch = vi.spyOn(backend, "streamPluginFetch").mockResolvedValue({ url, status: 200, contentType: null, body: "{}" });
+  await Promise.all([host.fetch(url, { headers }), host.fetch(url, { headers }), host.fetch(url)]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const stream = "https://archive.org/download/demo/demo.mp4";
+  await Promise.all([host.fetch(stream), host.fetch(stream)]);
+  expect(fetch).toHaveBeenCalledTimes(4);
 });

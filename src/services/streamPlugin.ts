@@ -88,19 +88,36 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
       }
     },
   };
-  // The quick and combined catalogues use the same Cinemeta GET.
-  // Share the in-flight response within this plugin instance only.
+  // The details and sources panes can request the same title together.
+  // Episode sources also ask for the show's title again on every selection.
+  // Share only public metadata within this plugin instance, never stream URLs.
   const pending = new Map<string, Promise<HostResponse>>();
+  let lastTitle: { url: string; expires: number; response: HostResponse } | undefined;
   const host = {
     fetch: async (url: string, init?: { headers?: Record<string, string> }): Promise<HostResponse> => {
       const headers = init?.headers ?? {};
-      if (!url.startsWith("https://v3-cinemeta.strem.io/catalog/") || Object.keys(headers).length) {
-        return backend.streamPluginFetch(info.id, { url, headers });
-      }
-      const running = pending.get(url);
+      const anonymous = !Object.keys(headers).length;
+      const title = anonymous && /^https:\/\/v3-cinemeta\.strem\.io\/meta\/(movie|series)\/(tt\d{5,10})\.json$/.exec(url);
+      const catalog = anonymous && url.startsWith("https://v3-cinemeta.strem.io/catalog/");
+      const archive = /^https:\/\/archive\.org\/metadata\/[a-zA-Z0-9._-]+$/.test(url)
+        && Object.keys(headers).every((h) => ["accept", "user-agent"].includes(h.toLowerCase()));
+      if (!title && !catalog && !archive) return backend.streamPluginFetch(info.id, { url, headers });
+      if (title && lastTitle?.url === url && lastTitle.expires > Date.now()) return { ...lastTitle.response };
+      const key = archive ? JSON.stringify([url, headers]) : url;
+      const running = pending.get(key);
       if (running) return running;
-      const request = backend.streamPluginFetch(info.id, { url, headers }).finally(() => pending.delete(url));
-      pending.set(url, request);
+      const request = backend.streamPluginFetch(info.id, { url, headers }).then((response) => {
+        if (title && response.status === 200 && response.body.length <= 512 * 1024) {
+          try {
+            const meta = JSON.parse(response.body)?.meta;
+            if (meta?.id === title[2] && meta.type === title[1] && typeof meta.name === "string" && meta.name.trim()) {
+              lastTitle = { url, expires: Date.now() + 60_000, response: { ...response } };
+            }
+          } catch { /* Let the plugin handle the bad response. A retry must fetch again. */ }
+        }
+        return response;
+      }).finally(() => pending.delete(key));
+      pending.set(key, request);
       return request;
     },
     storage,
