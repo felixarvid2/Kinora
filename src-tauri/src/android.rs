@@ -139,21 +139,30 @@ extern "system" fn Java_app_kinora_Bridge_surface<'a>(
     }
 }
 
-fn change_surface(new: Option<Surface>) {
-    let old = std::mem::replace(&mut *lock(&SURFACE), new);
-    let Some(app) = APP.get() else { return };
-    let Some(env) = JAVA
+fn change_surface(mut new: Option<Surface>) {
+    let env = JAVA
         .get()
-        .and_then(|j| j.vm.attach_current_thread_permanently().ok())
-    else {
-        return;
+        .and_then(|j| j.vm.attach_current_thread_permanently().ok());
+    let old = {
+        let mut current = lock(&SURFACE);
+        // A resize creates a new JNI global reference to the same Java
+        // Surface. mpv keeps the original raw handle in wid until detach.
+        // Keep that exact reference alive across rotation and mini-player moves.
+        if let (Some(env), Some(active), Some(next)) =
+            (env.as_ref(), current.as_ref(), new.as_mut())
+            && env
+                .is_same_object(&active.window, &next.window)
+                .unwrap_or(false)
+        {
+            next.window = active.window.clone();
+        }
+        std::mem::replace(&mut *current, new)
     };
+    let Some(app) = APP.get() else { return };
     let result = app.state::<PlaybackService>().with_player(|p| {
         let now = lock(&SURFACE);
         match (&old, &*now) {
-            (Some(o), Some(n)) if env.is_same_object(&o.window, &n.window).unwrap_or(false) => {
-                p.resize_surface(n.width, n.height)
-            }
+            (Some(o), Some(n)) if pointer(o) == pointer(n) => p.resize_surface(n.width, n.height),
             (_, Some(n)) => p.attach_surface(pointer(n), n.width, n.height),
             (_, None) => p.detach_surface(),
         }

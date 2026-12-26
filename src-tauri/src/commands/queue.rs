@@ -119,12 +119,12 @@ pub async fn play_items(
 #[tauri::command]
 pub async fn play_stream(
     app: AppHandle,
-    playback: State<'_, PlaybackService>,
     location: String,
     source: String,
     title: String,
     previous: Option<String>,
     replay: Option<kinora_db::StreamReplay>,
+    start_paused: Option<bool>,
 ) -> CommandResult<OpenResult> {
     let replay = replay.filter(|r| match r {
         kinora_db::StreamReplay::Torrent { .. } => source.starts_with("http://127.0.0.1:"),
@@ -133,12 +133,12 @@ pub async fn play_stream(
     });
     play_catalogue(
         &app,
-        &playback,
-        &app.state::<AppState>(),
+        &app.state::<PlaybackService>(),
         location,
         StreamSource::Direct(source, replay),
         title,
         previous,
+        start_paused.unwrap_or_default(),
     )
     .await
 }
@@ -146,23 +146,26 @@ pub async fn play_stream(
 pub(super) async fn play_catalogue(
     app: &AppHandle,
     playback: &PlaybackService,
-    state: &AppState,
     location: String,
     source: StreamSource,
     title: String,
     previous: Option<String>,
+    start_paused: bool,
 ) -> CommandResult<OpenResult> {
     let http = |url: &str| url.starts_with("http://") || url.starts_with("https://");
     if !location.starts_with("kinora-stream://v1/") || !http(source.url()) {
         return Err(CommandError::Invalid("invalid stream".into()));
     }
     if let Some(old) = previous.filter(|s| http(s)) {
-        state.db.adopt_stream_position(&old, &location).await?;
+        app.state::<AppState>()
+            .db
+            .adopt_stream_position(&old, &location)
+            .await?;
     }
     let mut entry = QueueEntry::for_location(&location);
     entry.title = title.chars().take(500).collect();
     entry.named = true;
-    playback.play_stream(app, entry, source).await
+    playback.play_stream(app, entry, source, start_paused).await
 }
 
 /// Play files or URLs in this order (a folder on a network share).

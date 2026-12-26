@@ -146,7 +146,11 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
           </div>
           <SkipSegment s={s} />
           <TransportButtons s={s} size="lg" />
-          <VolumeControl s={s} />
+          <div className="flex items-center gap-3">
+            <VolumeControl s={s} />
+            <SubtitleMenu s={s} />
+          </div>
+          {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}
           <Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
         </div>
       </Card>

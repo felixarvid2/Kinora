@@ -9,7 +9,7 @@ export async function catalogPage(
   signal: AbortSignal, preview: (page: CatalogResponse) => void,
 ): Promise<CatalogResponse> {
   const { search, skip, genre } = options;
-  if (!search || base !== PLUGIN_ADDON_URL || manifest.id !== "org.kinora.open-streams" || catalog.id.startsWith("custom-")) {
+  if (base !== PLUGIN_ADDON_URL || manifest.id !== "org.kinora.open-streams" || catalog.id.startsWith("custom-")) {
     return fetchAddonCatalog(base, catalog, options, signal);
   }
   const key = JSON.stringify([manifest.version, catalog.type, catalog.id, search.trim(), skip, genre || ""]);
@@ -17,7 +17,7 @@ export async function catalogPage(
   if (cached && cached.expires > Date.now()) return cached.page;
   // The combined catalogue waits for the Archive whenever Cinemeta
   // returns fewer than 24 hits. Show that first batch as soon as it arrives.
-  const fast = !skip && !genre && catalog.id.endsWith("-popular")
+  const fast = !!search && !skip && !genre && catalog.id.endsWith("-popular")
     && manifest.catalogs.find((c) => c.type === catalog.type && c.id === (catalog.type === "series" ? "cinema-series" : "cinema-movies"));
   let complete = false;
   if (fast) {

@@ -27,9 +27,17 @@ pub async fn cast_start(
     name: String,
     location: String,
     quality: Option<kinora_cast::Quality>,
+    autoplay: Option<bool>,
 ) -> CommandResult<()> {
     playback
-        .cast(app, address, name, location, quality.unwrap_or_default())
+        .cast(
+            app,
+            address,
+            name,
+            location,
+            quality.unwrap_or_default(),
+            autoplay.unwrap_or_default(),
+        )
         .await
 }
 
@@ -104,6 +112,7 @@ pub async fn player_command(
             C::SeekBy { seconds } => Control::Seek(s.position + seconds),
             C::SetVolume { volume } => Control::Volume(volume),
             C::SetMuted { muted } => Control::Mute(muted),
+            C::SetSubtitleTrack { id } => return playback.cast_subtitle(id),
             _ => {
                 return Err(crate::CommandError::Playback(
                     "Stop casting before changing this setting".into(),

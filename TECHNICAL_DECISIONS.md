@@ -1109,3 +1109,17 @@ room and maybe a paid connection. The list of files is read first, and the
 torrent is then added for the chosen one alone. Another film of the same torrent
 replaces it as the chosen one; what is already there stays. The others get at
 most the part of a piece they share with it.
+
+## TD-44 Cast handoff and playback identity
+
+The receiver owns the playhead while casting. Only its FINISHED message for the
+current media session signals natural completion. Kinora stops the paused local
+decoder and uses its normal end handler to save history once. Explicit Stop,
+connection loss and a different receiver session must leave autoplay disarmed.
+A new episode starts paused locally until the receiver accepts it.
+
+The sender reloads a subtitle selection at the current position. This also
+works for embedded text that FFmpeg must extract while generating HLS.
+A preference across episodes stores language and track flags, because IDs can
+change between files. Existing checkpoints take priority. Neither the local
+startup measurements nor the preferences need a media URL.

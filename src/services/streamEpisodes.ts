@@ -113,7 +113,7 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
   // Real-Debrid playback must never silently open a local BitTorrent session.
   const candidates = current.viaDebrid
     ? streams.filter((s) => s.kind === "torrent" && s.url.startsWith("magnet:?"))
-    : streams;
+    : streams.filter((s) => current.torrent || s.kind !== "torrent");
   const ordered = similarSources(current, candidates);
   const preferred = current.viaDebrid ? await preferCached(ordered, signal) : ordered;
   signal.throwIfAborted();

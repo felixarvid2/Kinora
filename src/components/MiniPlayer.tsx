@@ -80,11 +80,23 @@ function MiniPlayer({ page, aspect }: { page: Page; aspect: number }) {
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(content);
-    window.addEventListener("resize", measure);
+    observer?.observe(shell.querySelector("main")!);
+    // The WebView and the SurfaceView may settle in different frames
+    // when leaving landscape or Android's picture-in-picture window.
+    let settled: ReturnType<typeof setTimeout>;
+    const resize = () => {
+      measure();
+      clearTimeout(settled);
+      settled = setTimeout(measure, 250);
+    };
+    window.addEventListener("resize", resize);
+    window.visualViewport?.addEventListener("resize", resize);
     document.documentElement.classList.add("mini-video");
     return () => {
       observer?.disconnect();
-      window.removeEventListener("resize", measure);
+      clearTimeout(settled);
+      window.removeEventListener("resize", resize);
+      window.visualViewport?.removeEventListener("resize", resize);
       shell.style.removeProperty("--mini-clip");
       document.documentElement.classList.remove("mini-video");
       void backend.setVideoArea(null).catch(() => {});

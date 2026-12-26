@@ -4,6 +4,7 @@
 // and runs inside it once installed here; an add-on on the network works too.
 
 import { browsePage, browseSources, mergeTitles, type BrowseKind, type BrowseSort, type BrowseSource } from "@/services/streamBrowse";
+import { orderedSources, savedOrder, saveOrder, type SourceOrder } from "@/services/sourceOrder";
 import { useSettings } from "@/stores/settings";
 import { SaveStreamTitle } from "@/components/StreamTitles";
 import { StreamWatch, useStreamProgress } from "@/components/StreamWatch";
@@ -23,7 +24,7 @@ import { StreamGrid } from "@/components/StreamGrid";
 import { StreamPoster } from "@/components/StreamPoster";
 import { useDownloads } from "@/hooks/useDownloads";
 import { useLoad } from "@/hooks/useLoad";
-import { isAndroid } from "@/lib/device";
+import { isAndroid, isTv } from "@/lib/device";
 import { isActive, playCatalogueStream, usePlayer } from "@/stores/player";
 import { canDownload, permanentSource, sameSource } from "@/services/savedStreams";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -59,7 +60,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { Button, Card, EmptyState, ErrorState, IconButton, PageHeader, TextInput } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorState, IconButton, PageHeader, Select, TextInput } from "@/components/ui";
 import { TorrentFormatCheck } from "@/components/TorrentFormatCheck";
 import { backend } from "@/services/backend";
 import {
@@ -1485,13 +1486,14 @@ function StreamDetail({
     return { castSources, checkable };
   }, [streams, pluginId]);
   const rd = useRDPlus(streams, debrid);
+  const [order, setOrder] = useState<SourceOrder>(savedOrder);
   const [onlyCached, setOnlyCached] = useState(false);
   const hasAddonHits = !!extra?.some((s) => s.stremio?.cached);
   const showRD = rd.enabled || hasAddonHits;
   const rdFilter = showRD && onlyCached;
   const cachedSource = (s: AddonStream) => s.stremio?.cached || rd.cached(s);
   const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
-  const filteredStreams = rdFilter ? byQuality.filter(cachedSource) : byQuality;
+  const filteredStreams = orderedSources(rdFilter ? byQuality.filter(cachedSource) : byQuality, order, cachedSource);
 
   const title = meta?.name ?? item.name;
   const description = meta?.description ?? item.description;
@@ -1595,8 +1597,9 @@ function StreamDetail({
     <>
       <button
         type="button"
+        autoFocus={isTv()}
         onClick={onBack}
-        className="mb-6 inline-flex items-center gap-2 rounded-lg text-sm font-medium text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="mb-6 inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
         <ArrowLeft size={16} aria-hidden />
         {fromLibrary ? t("Back") : t("Back to films")}
@@ -1773,6 +1776,20 @@ function StreamDetail({
           </div>
         )}
 
+        {!!streams && streams.length > 1 && (
+          <label className="mb-4 flex flex-wrap items-center gap-3 text-sm text-muted">
+            {t("Source order")}
+            <Select<SourceOrder> label={t("Source order")} value={order}
+              onChange={(value) => { setOrder(value); saveOrder(value); }}
+              options={[
+                { value: "default", label: t("Default order") },
+                { value: "cached", label: t("RD+ first") },
+                { value: "cast", label: t("Chromecast first") },
+                { value: "https", label: t("Direct links first") },
+                { value: "size", label: t("Smallest file first") },
+              ]} />
+          </label>
+        )}
         {remote.supported && !imdbVideo && !metaLoading && streamItemId && (
           <p className="mb-3 text-xs text-muted">{t("Stremio add-ons need an IMDb ID for this title.")}</p>
         )}
@@ -1855,7 +1872,7 @@ function StreamDetail({
         )}
 
         {!sourcesBusy && !streamsError && filteredStreams.length > 0 && (
-          <SourceList key={JSON.stringify([location, quality, rdFilter])} streams={filteredStreams}>
+          <SourceList key={JSON.stringify([location, quality, rdFilter, order])} streams={filteredStreams}>
             {(stream, index) => {
               const cached = cachedSource(stream);
               const busy = starting?.url === stream.url && !starting.viaDebrid;

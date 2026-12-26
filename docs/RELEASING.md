@@ -2,7 +2,12 @@
 
 A release is a file: when `docs/releases/vX.Y.Z.md` reaches the default branch,
 [`release.yml`](../.github/workflows/release.yml) publishes `vX.Y.Z` with that file as its text.
-Changing the file later updates the release.
+Changing the file later updates only the notes.
+
+From v1.0.0 onward, new releases are stable by default. To publish a test build, put
+`<!-- prerelease -->` on a line of its own in the notes before the first publication.
+Use a distinct numeric patch version for every build. Android and Linux updaters
+that support channels skip GitHub prereleases. Older clients may still see them.
 
 The workflow builds nothing. It publishes the packages of the newest CI run of the same code, the ones
 that were installed and used there, and refuses if

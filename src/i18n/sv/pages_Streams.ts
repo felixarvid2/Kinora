@@ -1,4 +1,10 @@
 export default {
+  "Source order": "Sortera källor",
+  "Default order": "Standardordning",
+  "RD+ first": "RD+ först",
+  "Chromecast first": "Chromecast först",
+  "Direct links first": "Direktlänkar först",
+  "Smallest file first": "Minsta fil först",
   "Movies, TV shows and anime": "Filmer, serier och anime",
   "Search movies, TV shows and anime": "Sök bland filmer, serier och anime",
   "Filter loaded anime": "Filtrera inlästa animetitlar",

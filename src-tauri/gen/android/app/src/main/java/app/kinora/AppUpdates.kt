@@ -20,7 +20,7 @@ import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
-/** GitHub calls Kinora releases prereleases, so /releases/latest would miss them. */
+/** Look for the newest public stable build for the installed ABI. */
 internal object AppUpdates {
   private const val REPO = "felixarvid2/Kinora"
   private const val FEED = "https://api.github.com/repos/$REPO/releases?per_page=20"
@@ -56,7 +56,7 @@ internal object AppUpdates {
       val item = feed.getJSONObject(i)
       val tag = item.getString("tag_name")
       val version = tag.removePrefix("v")
-      if (!tag.startsWith("v") || item.getBoolean("draft") || !newer(version, best?.version ?: current)) continue
+      if (!tag.startsWith("v") || item.getBoolean("draft") || item.optBoolean("prerelease", true) || !newer(version, best?.version ?: current)) continue
       val name = "Kinora_${version}_android-$abi.apk"
       val assets = item.getJSONArray("assets")
       for (j in 0 until assets.length()) {

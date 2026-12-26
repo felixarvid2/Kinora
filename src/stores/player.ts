@@ -1,3 +1,4 @@
+import { rememberTrack, seriesTracks } from "@/services/seriesTracks";
 import { debridError } from "@/services/debrid";
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
@@ -8,6 +9,8 @@ import { useSettings } from "./settings";
 import { parseStreamLocation } from "@/services/streamResume";
 import { toast } from "./toasts";
 import { t, tn } from "@/i18n";
+
+type CastTarget = Parameters<typeof backend.castStart>[0] & { quality: Parameters<typeof backend.castStart>[2] };
 
 interface Upcoming {
   title?: string;
@@ -78,18 +81,18 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         const message = e.message.startsWith("rd_") ? debridError(new Error(e.message)) : e.message;
         toast.error(t("Could not play {name}: {message}", { name, message }));
       }),
-      on<{ reason: string; location: string }>(PLAYER_ENDED_EVENT, ({ reason, location }) => {
+      on<{ reason: string; location: string; cast?: CastTarget }>(PLAYER_ENDED_EVENT, ({ reason, location, cast }) => {
         const { episode, queue } = get();
         if (!episode || episode.location !== location) return;
         // Consume once, even if the player sends another end notification.
         set({ episode: null });
-        if (reason === "eof" && canAdvance(queue, location)) void advance(episode);
+        if (reason === "eof" && canAdvance(queue, location)) void advance(episode, cast);
         else cancelPreload();
       }),
       on<QueueView>(QUEUE_EVENT, (queue) => {
         const { episode, upcoming } = get();
         const openingNext = upcoming?.location && current(queue) === upcoming.location;
-        if (pending && !openingNext && !canAdvance(queue, pending.from)) cancelAutoplay();
+        if (pending && !openingNext && !(pending.to && pending.to === current(queue)) && !canAdvance(queue, pending.from)) cancelAutoplay();
         if (upcoming?.failed && current(queue) !== current(get().queue)) cancelAutoplay();
         if (preload && !canAdvance(queue, preload.episode.location)) cancelPreload();
         if (episode && current(queue) !== episode.location) set({ episode: null });
@@ -147,7 +150,9 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
   send: async (command) => {
     if (command.type === "stop") cancelAutoplay();
     try {
+      const { snapshot } = get();
       await backend.player(command);
+      if (snapshot) rememberTrack(snapshot, command);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -189,7 +194,7 @@ function canAdvance(queue: QueueView | null, location: string) {
     && useSettings.getState().settings?.playback.autoplay_stream_episodes !== false;
 }
 
-let pending: { from: string; controller: AbortController } | null = null;
+let pending: { from: string; to?: string; controller: AbortController } | null = null;
 
 // This job holds only a source lookup and a cancellable read. It must not
 // change the player, queue, visible "Next episode" state or viewing history.
@@ -209,7 +214,7 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   // mpv can report the final timestamp just before the separate EOF event.
   if (s.location === episode.location && s.duration && remaining <= 0) return;
   if (!s.duration || remaining > Math.min(90, s.duration * 0.2)
-      || s.idle || s.paused || s.buffering || s.castDevice || s.location !== episode.location
+      || s.idle || s.paused || s.buffering || s.location !== episode.location
       || !useSettings.getState().settings?.playback.preload_stream_episodes
       || !canAdvance(queue, episode.location)) {
     cancelPreload();
@@ -218,7 +223,7 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   // Give the current stream priority. A small remaining buffer is fine if
   // it already reaches the end of the episode.
   const reserve = preload?.episode === episode ? 8 : 15;
-  if (s.cacheSeconds != null && s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
+  if (!s.castDevice && s.cacheSeconds != null && s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
     cancelPreload();
     return;
   }
@@ -231,7 +236,7 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   void lookup.then((next) => {
     const first = next?.choices[0];
     // Never initiate P2P on behalf of an HTTPS or Real-Debrid viewer.
-    if (signal.aborted || preload?.controller !== controller || !episode.torrent || episode.viaDebrid
+    if (signal.aborted || preload?.controller !== controller || s.castDevice || !episode.torrent || episode.viaDebrid
         || !first?.torrent || first.viaDebrid) return;
     const key = parseStreamLocation(first.location);
     if (!key?.episode) return;
@@ -248,14 +253,37 @@ export function cancelAutoplay() {
   if (usePlayer.getState().upcoming) usePlayer.setState({ upcoming: null });
 }
 
+// Some backends return from open before mpv publishes its tracks.
+function applySeriesTracks(location: string, start: number) {
+  function ready({ snapshot: s, queue }: PlayerStore) {
+    if (current(queue) !== location) return true;
+    if (!s || s.location !== location || s.idle || !s.tracks.length || s.buffering) return false;
+    if (!s.castDevice) {
+      for (const command of seriesTracks(s, start)) {
+        void backend.player(command).catch(() => { /* Keep the native default. */ });
+      }
+    }
+    return true;
+  }
+  if (start > 0 || ready(usePlayer.getState())) return;
+  const unsubscribe = usePlayer.subscribe((state) => {
+    if (ready(state)) {
+      clearTimeout(timeout);
+      unsubscribe();
+    }
+  });
+  const timeout = setTimeout(unsubscribe, 30_000);
+}
+
 /** All episode starts, including those from saved sources, arm the same end handler. */
-export async function playCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string) {
+export async function playCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string, startPaused = false) {
   if (pending?.controller.signal !== signal) cancelAutoplay();
-  const result = await openCatalogueStream(selection, signal, previous);
+  const result = await openCatalogueStream(selection, signal, previous, startPaused);
   if (!result) return;
   await usePlayer.getState().refresh();
   const { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId } = selection;
-  if (current(usePlayer.getState().queue) === location) {
+  if (!signal.aborted && current(usePlayer.getState().queue) === location) {
+    if (parseStreamLocation(location)?.episode) applySeriesTracks(location, result.start);
     usePlayer.setState({
       episode: parseStreamLocation(location)?.episode
         ? { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId, torrent: selection.torrent }
@@ -266,7 +294,23 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   return result;
 }
 
-async function advance(episode: EpisodeContext) {
+// Wait for mpv to identify the new file before handing it to the same receiver.
+// Failed handoff must never make the next source open over the playing file.
+async function continueCast(cast: CastTarget, location: string, signal: AbortSignal) {
+  const { address, name, quality } = cast;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (signal.aborted || current(usePlayer.getState().queue) !== location) return;
+    const s = usePlayer.getState().snapshot;
+    if (s?.location === location && !s.idle && s.hasVideo && !s.buffering) {
+      if (!s.castDevice) await backend.castStart({ address, name }, location, quality, true);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(t("Could not resume casting."));
+}
+
+async function advance(episode: EpisodeContext, cast?: CastTarget) {
   const prepared = preload?.episode === episode ? preload : null;
   if (prepared) preload = null;
   cancelAutoplay();
@@ -281,12 +325,16 @@ async function advance(episode: EpisodeContext) {
       ? await resolveNextEpisode(episode, signal) : ready;
     if (!next || signal.aborted) return;
     const { title, location, choices } = next;
+    if (pending?.controller === controller) pending.to = location;
     usePlayer.setState({ upcoming: { title, location } });
     // Limit automatic attempts: a dead magnet can take a long time to resolve.
     for (const choice of choices.slice(0, episode.viaDebrid ? 1 : 3)) {
       if (signal.aborted || !canAdvance(usePlayer.getState().queue, episode.location)) return;
       try {
-        if (await playCatalogueStream(choice, signal)) return;
+        if (await playCatalogueStream(choice, signal, undefined, !!cast)) {
+          if (cast) await continueCast(cast, location, signal).catch(() => toast.error(t("Could not resume casting.")));
+          return;
+        }
       } catch {
         // Try the next closest source for this very same episode.
       }

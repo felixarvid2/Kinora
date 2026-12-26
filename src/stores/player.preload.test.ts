@@ -114,3 +114,19 @@ it("hands an in-flight lookup to autoplay when playback ends early", async () =>
   expect(lookup).toHaveBeenCalledOnce();
   expect(warm).not.toHaveBeenCalled();
 });
+
+it("prepares Cast metadata without opening a second torrent and hands the next episode to the TV", async () => {
+  const { lookup, warm, tick } = await setup();
+  const cast = { address: "192.168.10.5", name: "TV", quality: "auto" };
+  const local = vi.spyOn(backend, "playStream");
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  tick({ castDevice: "TV", cacheSeconds: 0 });
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+  expect(warm).not.toHaveBeenCalled();
+  emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
+  await vi.waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second));
+  emit(PLAYER_STATE_EVENT, { ...usePlayer.getState().snapshot, location: second, hasVideo: true, paused: false, idle: false, buffering: false });
+  await vi.waitFor(() => expect(start).toHaveBeenCalledWith({ name: "TV", address: cast.address }, second, "auto", true));
+  expect(local.mock.calls.at(-1)?.[5]).toBe(true);
+  expect(lookup).toHaveBeenCalledOnce();
+});

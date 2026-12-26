@@ -8,7 +8,7 @@ use tokio::process::{Child, Command};
 pub(crate) const HLS: &str = "application/x-mpegURL";
 pub(crate) const INDEX: &str = "index.m3u8";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
     #[default]
@@ -40,6 +40,28 @@ pub struct Media {
 pub(crate) struct Plan {
     pub height: Option<u32>,
     pub encode_audio: bool,
+}
+
+// Cache the installed codec list, never the transient availability of a hardware slot.
+async fn encoder_available() -> bool {
+    static AVAILABLE: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+    *AVAILABLE
+        .get_or_init(|| async {
+            let name = if cfg!(target_os = "android") {
+                "h264_mediacodec"
+            } else {
+                "libx264"
+            };
+            let mut cmd = Command::new(kinora_media::tool_path("ffmpeg"));
+            cmd.args(["-hide_banner", "-encoders"]).kill_on_drop(true);
+            cmd.output().await.is_ok_and(|o| {
+                o.status.success()
+                    && String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .any(|line| line.split_whitespace().nth(1) == Some(name))
+            })
+        })
+        .await
 }
 
 impl Media {
@@ -94,6 +116,12 @@ impl Job {
         offset: f64,
         planar: bool,
     ) -> Result<Self> {
+        if plan.height.is_some() {
+            ensure!(
+                encoder_available().await,
+                "H.264 encoding unavailable. Choose a Chromecast-compatible H.264 source or Original quality."
+            );
+        }
         let source = &movie.source;
         let embedded = movie.embedded();
         std::fs::create_dir_all(&media.cache)?;

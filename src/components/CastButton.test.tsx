@@ -49,6 +49,9 @@ it("shows the remote controls instead of local track settings while casting", as
   expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Play" }));
   expect(control).toHaveBeenCalledWith({ type: "toggle_pause" });
+  fireEvent.click(screen.getByRole("button", { name: "Subtitles" }));
+  fireEvent.click(await screen.findByText("Off"));
+  expect(control).toHaveBeenCalledWith({ type: "set_subtitle_track", id: null });
   fireEvent.click(screen.getByRole("button", { name: "Stop casting" }));
   expect(control).toHaveBeenCalledWith({ type: "stop" });
 });

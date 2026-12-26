@@ -144,6 +144,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         debrid::debrid_select,
         debrid::debrid_play,
         remote::remote_libraries,
+        remote::remote_resume_row,
         remote::remote_items,
         remote::remote_item,
         remote::play_remote,

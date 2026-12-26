@@ -10,8 +10,9 @@ use kinora_network::{
     stremio::{Addon, Installed, Source},
 };
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::atomic::{AtomicU64, Ordering},
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Listener, State};
@@ -42,8 +43,17 @@ impl Results {
     }
 }
 
+#[derive(PartialEq, Eq, Hash)]
+struct Lookup {
+    user: i64,
+    generation: u64,
+    addon: String,
+    video: String,
+}
+
 #[derive(Default)]
 pub struct Stremio {
+    pending: Mutex<HashMap<Lookup, Weak<Mutex<()>>>>,
     generation: AtomicU64,
     results: Mutex<VecDeque<Results>>,
     edit: Mutex<()>,
@@ -140,6 +150,19 @@ impl Stremio {
         Ok(list)
     }
 
+    // The source picker, autoplay and resume can need the same results.
+    // Wait only on that episode. A cancelled request releases its guard.
+    async fn gate(&self, key: Lookup) -> Arc<Mutex<()>> {
+        let mut pending = self.pending.lock().await;
+        pending.retain(|_, gate| gate.strong_count() > 0);
+        if let Some(active) = pending.get(&key).and_then(Weak::upgrade) {
+            return active;
+        }
+        let gate = Arc::new(Mutex::new(()));
+        pending.insert(key, Arc::downgrade(&gate));
+        gate
+    }
+
     async fn lookup(
         &self,
         state: &AppState,
@@ -149,6 +172,19 @@ impl Stremio {
     ) -> CommandResult<Vec<Source>> {
         let user = state.db.user_id();
         let generation = self.generation.load(Ordering::Acquire);
+        let _guard = self
+            .gate(Lookup {
+                user,
+                generation,
+                addon: id.to_owned(),
+                video: video.to_owned(),
+            })
+            .await
+            .lock_owned()
+            .await;
+        if generation != self.generation.load(Ordering::Acquire) {
+            return Err(invalid("addon_removed"));
+        }
         let addon = read(state)
             .await?
             .into_iter()
@@ -239,6 +275,8 @@ pub struct Request {
     location: String,
     title: String,
     previous: Option<String>,
+    #[serde(default)]
+    start_paused: bool,
 }
 
 #[tauri::command]
@@ -301,11 +339,11 @@ pub async fn stremio_play(
     super::queue::play_catalogue(
         &app,
         &playback,
-        &state,
         request.location,
         result?,
         request.title,
         request.previous,
+        request.start_paused,
     )
     .await
 }
@@ -313,6 +351,28 @@ pub async fn stremio_play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_identical_lookups_share_the_same_wait() {
+        let service = Stremio::default();
+        let key = |user, generation, video: &str| Lookup {
+            user,
+            generation,
+            addon: "addon".to_string(),
+            video: video.to_string(),
+        };
+        let first = service.gate(key(1, 2, "ep1")).await.lock_owned().await;
+        let same = service.gate(key(1, 2, "ep1")).await;
+        assert!(same.try_lock().is_err());
+        for independent in [key(1, 2, "ep2"), key(2, 2, "ep1"), key(1, 3, "ep1")] {
+            assert!(service.gate(independent).await.try_lock().is_ok());
+        }
+        drop(first);
+        assert!(same.try_lock().is_ok());
+        drop(same);
+        let _another = service.gate(key(1, 2, "ep3")).await;
+        assert_eq!(service.pending.lock().await.len(), 1);
+    }
 
     #[test]
     fn source_list_reuse_respects_account_episode_and_refresh() {
