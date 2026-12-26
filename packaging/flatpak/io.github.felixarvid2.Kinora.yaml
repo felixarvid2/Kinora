@@ -35,7 +35,7 @@ modules:
 
   - name: libplacebo
     buildsystem: meson
-    config-opts: [--buildtype=release, -Ddemos=false, -Dtests=false]
+    config-opts: [--libdir=lib, --buildtype=release, -Ddemos=false, -Dtests=false]
     sources:
       - type: git
         url: https://github.com/haasn/libplacebo.git
@@ -56,6 +56,7 @@ modules:
   - name: libmpv
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - --buildtype=release
       - -Dlibmpv=true
       - -Dcplayer=false
