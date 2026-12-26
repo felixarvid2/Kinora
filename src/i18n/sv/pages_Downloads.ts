@@ -1,5 +1,7 @@
 // Strings of src/pages/Downloads.tsx.
 export default {
+  "{ready} of {total} ready offline · {size} stored": "{ready} av {total} redo offline · {size} lagrat",
+  "No downloads are ready yet.": "Inga nedladdningar är klara än.",
   "{received} of {size}": "{received} av {size}",
   Downloaded: "Nedladdad",
   "The server is converting it": "Servern kodar om den",

@@ -165,6 +165,44 @@ impl RemoteService {
             .map_err(|e| self.failed(server, e))
     }
 
+    pub async fn device_action(
+        &self,
+        db: &Database,
+        id: i64,
+        action: &str,
+        device: Option<i64>,
+    ) -> CommandResult<Value> {
+        let server = db.get_remote_server(id).await?;
+        match action {
+            "invite" => self.post(&server, "/api/me/invite", &json!({})).await,
+            "list" => self.get(&server, "/api/me/devices").await,
+            "cancel" | "revoke" => {
+                let path = if action == "cancel" {
+                    "/api/me/invite".to_string()
+                } else {
+                    format!(
+                        "/api/me/devices/{}",
+                        device.ok_or_else(|| CommandError::Invalid("missing device".into()))?
+                    )
+                };
+                self.client
+                    .delete(&server.url, &self.token(&server)?, &path)
+                    .await
+                    .map_err(|e| self.failed(&server, e))
+            }
+            "sync" => {
+                let points = db.catalogue_points().await?;
+                let response = self
+                    .post(&server, "/api/me/catalogue", &json!(points))
+                    .await?;
+                let points: Vec<kinora_db::CataloguePoint> = serde_json::from_value(response)
+                    .map_err(|_| CommandError::Invalid("invalid catalogue progress".into()))?;
+                Ok(json!(db.merge_catalogue(&points).await?))
+            }
+            _ => Err(CommandError::Invalid("unknown device action".into())),
+        }
+    }
+
     pub async fn list(&self, db: &Database) -> CommandResult<Vec<RemoteServer>> {
         Ok(db.list_remote_servers().await?)
     }
@@ -189,6 +227,31 @@ impl RemoteService {
             return Err(CommandError::Invalid(format!("{url} is already added")));
         }
         let signed = self.client.sign_in(&url, username, password).await?;
+        self.save_login(db, name, url, signed).await
+    }
+
+    pub async fn pair(
+        &self,
+        db: &Database,
+        name: &str,
+        address: &str,
+        code: &str,
+    ) -> CommandResult<RemoteServer> {
+        let url = normalize_url(address)?;
+        if db.list_remote_servers().await?.iter().any(|s| s.url == url) {
+            return Err(CommandError::Invalid(format!("{url} is already added")));
+        }
+        let signed = self.client.pair(&url, code.trim()).await?;
+        self.save_login(db, name, url, signed).await
+    }
+
+    async fn save_login(
+        &self,
+        db: &Database,
+        name: &str,
+        url: String,
+        signed: kinora_network::SignedIn,
+    ) -> CommandResult<RemoteServer> {
         let reference = new_reference();
         self.creds.set(&reference, &signed.token)?;
         let name = if name.trim().is_empty() {
@@ -332,6 +395,29 @@ impl RemoteService {
     pub async fn libraries(&self, db: &Database, id: i64) -> CommandResult<Value> {
         let server = db.get_remote_server(id).await?;
         self.get(&server, "/api/libraries").await
+    }
+
+    /// Fetch account-specific rows separately from the paged library.
+    pub async fn resume_row(
+        &self,
+        db: &Database,
+        paths: &AppPaths,
+        id: i64,
+        next: bool,
+    ) -> CommandResult<Vec<Value>> {
+        let server = db.get_remote_server(id).await?;
+        let endpoint = if next {
+            "/api/items/next-up?limit=12"
+        } else {
+            "/api/items/continue?limit=12"
+        };
+        let Value::Array(mut items) = self.get(&server, endpoint).await? else {
+            return Err(CommandError::Invalid("the server sent no item list".into()));
+        };
+        items.truncate(12);
+        self.localise_images(&server, paths, &mut items, &["poster"])
+            .await;
+        Ok(items)
     }
 
     /// Items matching `query` (the server's `ItemQuery`, passed through).
@@ -839,6 +925,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(heat["positionMs"], 30_000);
+        let row = service
+            .resume_row(&db, &paths, server.id, false)
+            .await
+            .unwrap();
+        assert!(
+            row.iter()
+                .any(|item| item["id"] == items[0] && item["positionMs"] == 30_000)
+        );
+        service
+            .resume_row(&db, &paths, server.id, true)
+            .await
+            .unwrap();
         assert!(
             heat["poster"]
                 .as_str()

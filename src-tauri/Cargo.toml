@@ -44,6 +44,7 @@ kinora-server.workspace = true
 sqlx.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Already in the tree through Tauri; the app's own calls to and from Kotlin.
@@ -57,6 +58,7 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls"
 semver = { version = "1", features = ["serde"] }
 sha2 = "0.10"
 tempfile.workspace = true
+gtk = "0.19"
 # Embedded video under X11 (a child window mpv draws into); pure Rust, so
 # X errors come back as values instead of Xlib's process-wide handler.
 x11rb = { version = "0.14", default-features = false }

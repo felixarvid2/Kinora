@@ -53,15 +53,15 @@ The webview itself cannot host a native video surface. Options (b) and (c) mean 
 | --- | --- | --- | --- |
 | Windows | Works | mpv supports `wid` with an HWND. Kinora creates a child HWND (`embedded_surface` in `src-tauri/src/playback.rs`) | Possible with a GL context in a child window |
 | Linux X11 | Works | Supported for X11 window ids: Kinora creates a child window over the page's video area (`video_area.rs`) | GtkGLArea in a GtkOverlay under a transparent webview |
-| Linux Wayland | Works | **Not supported** by mpv on Wayland | Same as X11 (GLArea) |
+| Linux Wayland | Works | No foreign window IDs | libmpv software rendering in a GTK overlay |
 | macOS | Works | Limited | NSOpenGLView/CAOpenGLLayer below the WKWebView |
 
 **Choice.**
 
 - **Default: (a) on every platform** (`video_surface = "window"`). It always works, and it is what the real-app tests exercise.
 - **Experimental: (b) on Windows** (`video_surface = "embedded"`). It compiles (cross-checked for `x86_64-pc-windows-gnu`) but has not been run on Windows hardware, so the settings screen labels it experimental.
-- **Experimental: (b) on Linux under X11.** `src-tauri/src/video_area.rs` creates a child X window of the main window (with `x11rb` on its own connection, so X errors are values rather than Xlib's process-wide handler) and gives its id to mpv as `wid`. The Now playing page shows a video box and reports its rectangle (CSS pixels; scaled by the window's scale factor, clipped to the scrolling content so the window never covers the sidebar) on resize, scroll and DOM changes; the child window follows it, and mpv's own window inside it is resized with it (mpv sizes it once, when it starts). A native window sits above the webview and would hide HTML, so it is unmapped while a menu, popover or dialog is open, on every other page and when nothing plays. Tested in the real app under Xvfb (`e2e/embedded.mjs`): the X display shows mpv's picture in the box and matches the webview with a menu open and on another page. On Wayland (no `wid`) and macOS the player window is used, and the Now playing page says so.
-- **Planned: (c)** as the long-term embedded path for Wayland and macOS (phase 8). The render API is the only route that also works on Wayland.
+- **Experimental: (b) on Linux under X11.** `src-tauri/src/video_area.rs` creates a child X window of the main window (with `x11rb` on its own connection, so X errors are values rather than Xlib's process-wide handler) and gives its id to mpv as `wid`. The Now playing page shows a video box and reports its rectangle (CSS pixels; scaled by the window's scale factor, clipped to the scrolling content so the window never covers the sidebar) on resize, scroll and DOM changes; the child window follows it, and mpv's own window inside it is resized with it (mpv sizes it once, when it starts). A native window sits above the webview and would hide HTML, so it is unmapped while a menu, popover or dialog is open, on every other page and when nothing plays. Tested in the real app under Xvfb (`e2e/embedded.mjs`): the X display shows mpv's picture in the box and matches the webview with a menu open and on another page. macOS uses the player window.
+- **Experimental Wayland embedding.** GTK reports the active display backend. On Wayland, a pass-through GTK overlay follows the same page rectangle. The display frame clock checks libmpv for updates while the area is visible. The software renderer paints video and subtitles into a reusable Cairo surface capped at 1920 × 1080. GTK scales it to the displayed size. The default mpv window remains available for full resolution and GPU presentation. The overlay holds a weak reference so switching players releases the old render context before its mpv handle.
 
 **Revisit** when Tauri exposes a supported way to compose native layers with the webview.
 
@@ -1109,3 +1109,17 @@ room and maybe a paid connection. The list of files is read first, and the
 torrent is then added for the chosen one alone. Another film of the same torrent
 replaces it as the chosen one; what is already there stays. The others get at
 most the part of a piece they share with it.
+
+## TD-44 Cast handoff and playback identity
+
+The receiver owns the playhead while casting. Only its FINISHED message for the
+current media session signals natural completion. Kinora stops the paused local
+decoder and uses its normal end handler to save history once. Explicit Stop,
+connection loss and a different receiver session must leave autoplay disarmed.
+A new episode starts paused locally until the receiver accepts it.
+
+The sender reloads a subtitle selection at the current position. This also
+works for embedded text that FFmpeg must extract while generating HLS.
+A preference across episodes stores language and track flags, because IDs can
+change between files. Existing checkpoints take priority. Neither the local
+startup measurements nor the preferences need a media URL.

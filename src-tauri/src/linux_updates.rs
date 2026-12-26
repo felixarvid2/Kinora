@@ -36,6 +36,7 @@ pub fn supported() -> bool {
 struct Release {
     tag_name: String,
     draft: bool,
+    prerelease: bool,
     assets: Vec<Asset>,
 }
 
@@ -114,12 +115,12 @@ impl Package {
     }
 }
 
-// GitHub marks Kinora's normal vX.Y.Z releases as prereleases. The /latest
-// endpoint skips them. Never accept a URL or local path from the feed.
+// The latest release may lack this architecture. Only stable public
+// packages qualify. Never accept a URL or local path from the feed.
 fn select(releases: Vec<Release>, current: &Version) -> Result<Option<Package>> {
     let candidate = releases
         .into_iter()
-        .filter(|r| !r.draft)
+        .filter(|r| !r.draft && !r.prerelease)
         .filter_map(|r| {
             let v = Version::parse(r.tag_name.strip_prefix('v')?).ok()?;
             if &v <= current || !v.pre.is_empty() || !v.build.is_empty() {
@@ -326,7 +327,7 @@ mod tests {
 
     fn release(version: &str, name: &str) -> Value {
         json!({
-            "tag_name": format!("v{version}"), "draft": false, "prerelease": true,
+            "tag_name": format!("v{version}"), "draft": false, "prerelease": false,
             "assets": [{
                 "name": format!("Kinora_{version}_{name}"), "state": "uploaded",
                 "size": 20, "digest": format!("sha256:{}", "ab".repeat(32)),
@@ -339,7 +340,10 @@ mod tests {
     fn only_a_newer_public_desktop_package_from_kinora() {
         let mut draft = release("1.0.0", "amd64.deb");
         draft["draft"] = json!(true);
+        let mut preview = release("2.0.0", "amd64.deb");
+        preview["prerelease"] = json!(true);
         let feed = json!([
+            preview,
             release("0.10.0", "amd64.deb"),
             release("0.9.9", "amd64.deb"),
             release("0.11.0", "arm64.deb"),

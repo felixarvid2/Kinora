@@ -1,3 +1,4 @@
+import { useCatalogueSync } from "@/services/catalogueSync";
 import { useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { Sidebar } from "@/components/Sidebar";
@@ -44,6 +45,7 @@ function useFilmOnScreen() {
 export function AppLayout() {
   usePlayerShortcuts();
   useRemote();
+  useCatalogueSync();
   const phone = usePhone();
   const page = useRef<HTMLDivElement>(null);
   const watching = useFilmOnScreen();

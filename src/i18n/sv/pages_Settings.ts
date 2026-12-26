@@ -1,4 +1,7 @@
 export default {
+  "Measure stream and Cast startup": "Mät starttider för strömmar och casting",
+  "Keep the last 20 successful requests in memory, from Play to player or TV acceptance. First frame may come later. Turning this off clears all times.": "Spara de senaste 20 lyckade starttiderna i minnet, från start till att spelaren eller tv:n tar emot videon. Första bilden kan komma senare. Stäng av för att rensa alla tider.",
+  "Home sections": "Avsnitt på startsidan",
   "Separate tabs in Streams": "Separata flikar i Streams",
   "Turn off to browse movies, TV shows and anime in one list.": "Stäng av för att visa filmer, serier och anime i samma lista.",
   "Open the downloaded .deb with your package installer.": "Öppna den hämtade .deb-filen med ditt paketinstallationsprogram.",
@@ -69,8 +72,8 @@ export default {
   "Automatic, all decoders": "Automatisk, alla avkodare",
   "Off (software)": "Av (mjukvara)",
   "Video display": "Videovisning",
-  "Embedded playback inside the main window is experimental: on Windows, and on Linux under X11, where the video shows on the Now playing page. Elsewhere (Wayland, macOS) the player window is used.":
-    "Inbäddad uppspelning i huvudfönstret är experimentell: på Windows, och på Linux under X11, där videon visas på sidan Spelas nu. I övriga fall (Wayland, macOS) används spelarfönstret.",
+  "Embedded playback is experimental on Windows and Linux. On Wayland and X11, video appears on the Now playing page. macOS uses a separate window.":
+    "Inbäddad uppspelning är experimentell i Windows och Linux. Med Wayland och X11 visas videon på sidan Spelas nu. macOS använder ett separat fönster.",
   "Player window": "Spelarfönster",
   "Embedded (experimental)": "Inbäddad (experimentell)",
   Defaults: "Standardvärden",

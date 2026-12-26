@@ -27,9 +27,17 @@ pub async fn cast_start(
     name: String,
     location: String,
     quality: Option<kinora_cast::Quality>,
+    autoplay: Option<bool>,
 ) -> CommandResult<()> {
     playback
-        .cast(app, address, name, location, quality.unwrap_or_default())
+        .cast(
+            app,
+            address,
+            name,
+            location,
+            quality.unwrap_or_default(),
+            autoplay.unwrap_or_default(),
+        )
         .await
 }
 
@@ -104,6 +112,7 @@ pub async fn player_command(
             C::SeekBy { seconds } => Control::Seek(s.position + seconds),
             C::SetVolume { volume } => Control::Volume(volume),
             C::SetMuted { muted } => Control::Mute(muted),
+            C::SetSubtitleTrack { id } => return playback.cast_subtitle(id),
             _ => {
                 return Err(crate::CommandError::Playback(
                     "Stop casting before changing this setting".into(),
@@ -283,7 +292,7 @@ mod tests {
     }
 }
 
-/// X11 embeds a child window in CSS coordinates. Android moves its existing
+/// Linux positions its video area in CSS coordinates. Android moves its existing
 /// surface in physical pixels relative to the WebView, or restores full size.
 #[cfg(target_os = "android")]
 #[tauri::command]
@@ -306,9 +315,16 @@ pub fn set_video_area(
     video.set(placement);
 }
 
-/// Whether embedded video can show inside this window (Linux under X11).
+/// Whether embedded video can show inside this window on Linux.
 #[tauri::command]
 pub fn video_area_available(window: tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::Manager;
+        if window.state::<crate::video_area::VideoArea>().is_wayland() {
+            return true;
+        }
+    }
     crate::playback::x11_parent(&window).is_some()
 }
 

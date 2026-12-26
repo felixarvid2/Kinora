@@ -15,6 +15,7 @@ mod metadata;
 mod network;
 mod playback;
 mod plugins;
+mod profiles;
 mod remote;
 mod state;
 mod video_area;
@@ -35,11 +36,31 @@ pub fn run() {
             std::process::exit(1);
         }
     };
+    let (profiles, paths) = match profiles::Profiles::open(&paths) {
+        Ok(pair) => pair,
+        Err(e) => {
+            eprintln!("Cannot open Kinora profile: {e}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = paths.ensure() {
+        eprintln!("Cannot open Kinora data: {e}");
+        std::process::exit(1)
+    }
     // Keep the guard alive for the whole run so buffered log lines are flushed.
     let _log_guard = logging::init(&paths.logs())
         .map_err(|e| eprintln!("logging disabled: {e}"))
         .ok();
     tracing::info!(version = kinora_core::APP_VERSION, data = %paths.root().display(), "starting Kinora");
+
+    // GTK uses the program name for xdg_toplevel.app_id. Match the desktop
+    // file so compositors group Kinora's windows and find its icon.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && let Ok(id) = std::env::var("FLATPAK_ID")
+    {
+        gtk::glib::set_prgname(Some(id));
+    }
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -62,12 +83,18 @@ pub fn run() {
             let plugins = std::sync::Arc::new(plugins::PluginService::default());
             metadata.set_extras(plugins.clone());
             let network = tauri::async_runtime::block_on(network::NetworkService::start())?;
+            let profile_id = profiles.active.clone();
+            if profile_id.is_empty() {
+                app.asset_protocol_scope()
+                    .forbid_directory(paths.root().join("profiles"), true)?;
+            }
+            app.manage(profiles);
             app.manage(state);
             app.manage(metadata);
             app.manage(network);
             app.manage(dlna::MediaServers::default());
             app.manage(remote::RemoteService::default());
-            app.manage(downloads::DownloadService::default());
+            app.manage(downloads::DownloadService::for_profile(&paths));
             app.manage(kinora_torrent::TorrentService::new(
                 paths.root().join("cache").join("torrents"),
             ));
@@ -81,6 +108,8 @@ pub fn run() {
             // for what is not there yet.
             for window in app.config().app.windows.clone() {
                 let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?;
+                let window = window
+                    .initialization_script(format!("window.__KINORA_PROFILE__ = '{profile_id}';"));
                 // The page needs to know from the start: it is used with a
                 // remote control. Set by `Bridge.kt`.
                 #[cfg(target_os = "android")]
@@ -93,7 +122,12 @@ pub fn run() {
                     "window.__KINORA_DEB__ = {};",
                     linux_updates::supported()
                 ));
-                window.build()?;
+                let _window = window.build()?;
+                #[cfg(target_os = "linux")]
+                if _window.label() == "main" {
+                    app.state::<video_area::VideoArea>()
+                        .install_wayland(&_window)?;
+                }
             }
             start_plugins(app.handle().clone());
             start_library(app.handle().clone());

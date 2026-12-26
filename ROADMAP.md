@@ -1,5 +1,28 @@
 # Roadmap
 
+## Kinora 2.0
+
+The first target is a complete viewing session across phone, desktop and TV.
+Start a stream, change subtitles, interrupt the connection, resume on a
+different source and continue to the next episode. Keep the 1.0 library
+and settings intact. The milestones below are proposed checkpoints.
+Development builds have no release date yet.
+
+| Milestone | Implemented on the development branch | Acceptance work before release |
+| --- | --- | --- |
+| 1.1 • Casting | One reconnect on transport failure, format rejection fallback, subtitle changes and episode handoff to the same receiver | Test direct MP4, remux and conversion with two real receivers, Android MediaCodec and desktop FFmpeg. Verify the phone stays silent during handoff. |
+| 1.2 • Streams | Public page cache, shared concurrent add-on lookups, source ordering, opt-in local timings | Compare 20 cold and warm starts per transport and resume at 29 minutes. Record median, 95th percentile, time to first frame and failures separately. Verify no local torrent traffic for HTTPS or cloud playback. |
+| 1.3 • Episodes | Per-series audio and subtitle languages, explicit Off, cancellable countdown | Test multilingual season packs, missing language tags and reordered tracks. Check that the episode checkpoint wins on resume. |
+| 1.4 • Home | Configurable rows and horizontal resume cards | Verify focus, large text and touch on small screens. Add optional local suggestions and row reordering. |
+| 1.5 • Devices | Separate local profiles, opt-in Streams history sync, conflict handling and revocable QR pairing. Two-client API tests cover separate accounts and replay. | Verify cross-device resume and restart with real devices and clock drift. |
+| 1.6 • TV | Remote focus for opening, cancelling and leaving a title, including the next episode countdown. Tests cover returning to the same poster. | Complete a physical Android TV session using only the remote, including search and subtitles. |
+| 1.7 • Linux | Native Wayland playback, X11 fallback and Flatpak test modes for Weston and the Documents portal. | Run the portal check on GNOME and KDE, verify hardware decoding and review source packaging for Flathub. |
+| 1.8 • Offline | Android Wi-Fi queue, free-space checks on Unix and Windows, automated disconnect recovery and offline subtitle checks. | Verify Windows disk exhaustion and recovery, mobile data switching and airplane mode on hardware. |
+| 1.9 • Release quality | Signed APK upgrade checker with optional emulator installs, stable update selection and populated 1.0 database rollback test. | Run upgrade installs on a clean emulator and test Linux package upgrades before tagging. |
+| 2.0 • Stable | Pending validation | Publish after the device matrix, migration and release checks pass. Include checksums, installation instructions and known limitations. |
+
+## Original implementation phases
+
 Kinora is built in eight phases. Each phase ends with something usable, and each has acceptance criteria that are checked by tests or by running the real app. A box is ticked only when the feature has been verified.
 
 Status key:
@@ -11,7 +34,7 @@ Status key:
 | Phase | Status |
 | --- | --- |
 | 1. Foundation | ✅ |
-| 2. Playback | ✅ (embedded video is experimental: Linux X11 tested, Windows untested, Wayland and macOS use the player window) |
+| 2. Playback | ✅ (embedded video is experimental: Linux X11 and Wayland tested, Windows untested, macOS uses the player window) |
 | 3. Local library | ✅ (remaining items listed below) |
 | 4. Metadata and organisation | 🟡 (every item built; 100 % of 115 films and 98.6 % of 72 shows matched against local mocks, the real services not measured) |
 | 5. Network sources | 🟡 (SMB, WebDAV and DLNA built; not yet tried against a Windows share) |
@@ -131,7 +154,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 
 ## Phase 8: Polish and release 🟡
 
-- [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware: **Linux under X11 done** another way (a child window mpv draws into, kept over the Now playing page's video area and hidden under menus and on other pages; checked in the real app under Xvfb, `e2e/embedded.mjs`). Still open: Wayland and macOS (render API), and Windows hardware
+- [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware: **Linux under X11 done** another way (a child window mpv draws into, kept over the Now playing page's video area and hidden under menus and on other pages; checked in the real app under Xvfb, `e2e/embedded.mjs`). Wayland uses the libmpv software render API in a GTK overlay. Remaining work includes macOS and testing on Windows hardware.
 - [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion): **started**, see TD-18: axe-core finds nothing on the main pages in either theme and every Tab stop has a visible focus and a name (both checked in the real-app E2E run); reduced motion follows the setting and the system; Orca reads the controls, landmarks and page changes (checked by `e2e/screen-reader/check.sh` under xvfb); NVDA, VoiceOver, a person using Orca on a desktop, and the primary buttons' contrast are still to do
 - [x] Localisation (English and Swedish first): the whole interface in Swedish, chosen in Settings → Interface; kept complete by a test (TD-17)
 - [ ] Performance with large libraries (50k+ items: virtualised grids, query plans): **started**: library grids load 200 items at a time as you scroll, with the real count (they used to stop silently at 2000 per library); a test with 50 000 films checks pages and counts (45 ms for the first page, 90 ms for the last, in a debug build); pages pick their ids first and a single library's grid reads every sort off an index, in both directions, without sorting (all libraries, the movies view's two kinds, the home rows and the last-played order still sort; checked with `EXPLAIN QUERY PLAN` over 5 100 items); smart lists count every match and say when they are capped; library, collection and server grids are windowed (only the rows near the view are in the page, checked in the real app with 556 and 1056 films); a deep page of a library grid continues after the last item (`after_id`) instead of `OFFSET`, with one index read (checked by a test with 50 000 films: every film once for all six sorts, the last page as fast as the first, TD-19; the app's grid uses it, but the real-app E2E run was not run here)

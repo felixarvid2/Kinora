@@ -378,6 +378,20 @@ impl ServerClient {
 
     /// Check that `base` is a Kinora server and sign in.
     pub async fn sign_in(&self, base: &str, name: &str, password: &str) -> Result<SignedIn> {
+        self.authenticate(base, name, password, false).await
+    }
+
+    pub async fn pair(&self, base: &str, code: &str) -> Result<SignedIn> {
+        self.authenticate(base, "", code, true).await
+    }
+
+    async fn authenticate(
+        &self,
+        base: &str,
+        name: &str,
+        password: &str,
+        pair: bool,
+    ) -> Result<SignedIn> {
         let health = self
             .http
             .get(Self::url(base, "/api/health"))
@@ -393,10 +407,18 @@ impl ServerClient {
                 "this address is not a Kinora server".into(),
             ));
         }
+        let (endpoint, body) = if pair {
+            ("/api/auth/pair", json!({"code":password}))
+        } else {
+            (
+                "/api/auth/login",
+                json!({ "name": name, "password": password, "client": "Kinora desktop" }),
+            )
+        };
         let r = self
             .http
-            .post(Self::url(base, "/api/auth/login"))
-            .json(&json!({ "name": name, "password": password, "client": "Kinora desktop" }))
+            .post(Self::url(base, endpoint))
+            .json(&body)
             .send()
             .await
             .map_err(unreachable)?;

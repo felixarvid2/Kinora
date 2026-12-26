@@ -64,7 +64,7 @@ söka manuellt, stänga av automatisk hämtning och se var filen ligger. Om en
 arkivhanterare öppnas kan du öppna filen med en pakethanterare eller köra
 `sudo apt install ./Kinora_amd64.deb` i den angivna mappen.
 
-**Linux med Flatpak (x86-64)** kräver Flatpak och X11 eller XWayland. Kör följande i mappen med den nedladdade filen.
+**Linux med Flatpak (x86-64)** stöder Wayland och X11 från och med byggen efter v1.0.0. Paketet för v1.0.0 kräver X11 eller XWayland. Kör följande i mappen med den nedladdade filen.
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -99,9 +99,11 @@ att bygga och starta programmet.
 - **En ström:** klistra in en `http(s)://`- eller HLS-adress under
   **Strömadress** på sidan **Nätverk**.
 
-Videon visas i ett eget spelarfönster (mpv). På Linux med X11 kan du i stället
+Videon visas i ett eget spelarfönster (mpv). På Linux med Wayland eller X11 kan du i stället
 visa den inne i Kinora, på sidan **Spelas nu** (Inställningar → Uppspelning →
-Videovisning → Inbäddad, experimentell). Sidan **Spelas nu** och raden längst
+Videovisning → Inbäddad, experimentell). På Wayland ritas den inbäddade
+bilden med processorn i högst 1920 × 1080 pixlar. Välj separat fönster för
+högre upplösning eller om uppspelningen hackar. Sidan **Spelas nu** och raden längst
 ner i huvudfönstret styr uppspelningen. Där finns:
 
 - **Grunder:** paus, spolning, stegning bild för bild, hastighet (0,1–8×) och
@@ -170,8 +172,15 @@ i brandväggen. Använd ett nätverk du litar på. Videon och texten går över
 HTTP. Gästnät som isolerar enheter fungerar inte.
 
 Pausa, spola och ändra volymen i Kinora. **Sluta casta** lämnar filmen pausad
-vid tv:ns position. För att byta undertext, sluta casta, välj spår och casta
-igen. Bildbaserade undertexter stöds inte.
+vid tv:ns position. Välj **Undertexter** för att byta spår eller stänga
+av texten. Kinora laddar om filmen på tv:n vid samma position. Bildbaserade
+undertexter stöds inte. För att byta ljudspår behöver du avbryta castingen,
+välja spår och casta igen.
+
+Med automatisk uppspelning kan nästa strömmade avsnitt starta på samma tv.
+Du kan avbryta under de sista tio sekunderna. Kinora minns dina val av språk
+för ljud och undertexter per serie på enheten. Ett påbörjat avsnitt behåller
+sina egna inställningar för undertext och tidsförskjutning.
 
 Välj **Automatisk** när du strömmar en video med inbyggda undertexter.
 Kinora skickar då videon och det valda textspåret i korta delar från
@@ -435,6 +444,36 @@ TMDB-nyckel) och körs som en tjänst. Med `--hw-encoder auto` kodar servern med
 grafikhårdvaran där det fungerar, annars med processorn.
 [RASPBERRY_PI.md](RASPBERRY_PI.md) går igenom det steg för steg.
 
+### Profiler, parkoppling och tittarhistorik i utvecklingsversionen
+
+Under **Inställningar → Gränssnitt → Lokal profil** kan du skapa en profil
+eller välja en befintlig. Kinora startar om vid bytet. Huvudprofilen behåller
+ditt bibliotek. Varje profil har egna inställningar, hämtningar och historik.
+Alla som använder appen kan byta profil.
+
+1. Öppna **Nätverk** på en redan inloggad enhet. Välj nyckeln vid din
+   Kinora-server och sedan **Parkoppla en enhet**. Håll dialogrutan öppen.
+2. Välj **Lägg till en Kinora-server** på den andra enheten, ange samma
+   serveradress och välj **Använd parkopplingskod**. Läs in en QR-bild
+   eller skriv in engångskoden inom två minuter. Den ger tillgång till
+   samma konto. Använd en betrodd server och helst HTTPS.
+3. Under **Enheter och synkronisering** kan du återkalla andra enheters
+   inloggningar. Slå på **Synkronisera tittandet i Strömmar** på båda
+   enheterna om du vill fortsätta där du slutade. Det kräver en server
+   som också har den nya funktionen.
+
+Synkronisering är avstängd från början. En profil kan synkronisera med
+ett konto i taget. Kinora jämför upp till 150 senaste stödda filmer och
+avsnitt ungefär en gång i minuten när appen är öppen. Senaste ändringen
+gäller. Vid exakt samma tid prioriteras färdigtittat, därefter längst sedd
+tid. Servern får titelns id, tidsuppgifter och tittarstatus. Länkar till
+uppspelning och uppgifter för strömningstjänster stannar på enheten.
+Du kan behöva välja en källa på den andra enheten.
+
+På Android finns **Hämta bara via wifi** under **Hämtningar**. När wifi
+försvinner köas hämtningen och fortsätter när wifi återkommer medan appen
+är öppen. Efter omstart kan du behöva starta om en pausad hämtning manuellt.
+
 ## Tillägg
 
 Tillägg ger nya funktioner utan att Kinora självt ändras. I dag kan de vara
@@ -448,6 +487,11 @@ igen nästa gång filen spelas. *Åtgärdstillägg* lägger till åtgärder i me
 **Tilläggsåtgärder** på en titels sida. En åtgärd kan visa ett meddelande eller
 föreslå en webbsida. Kinora visar adressen först och öppnar den i webbläsaren
 bara om du väljer **Öppna länk**.
+
+Använd **Sortera källor** för att visa RD+-träffar, troliga Chromecast-träffar,
+direktlänkar eller mindre filer först. Ditt val sparas på enheten. Du kan
+fortfarande filtrera på kvalitet. En sparad källa har förtur när du fortsätter
+titta. En RD+-träff kan ha blivit inaktuell.
 
 **Open Streams** följer med Kinora. Öppna **Strömmar** och välj
 **Installera**. Det körs inuti appen, utan server,
@@ -468,8 +512,7 @@ en liknande källa. Vid lokal BitTorrent-uppspelning kan appen också
 börja hämta början av nästa video och indexdata nära slutet. Det använder
 extra surf och andra fildelare kan se din IP-adress. Paus, buffring eller
 ett hopp tillbaka utanför tidsintervallet avbryter förladdningen.
-Med HTTPS och Real-Debrid förbereds bara källvalet. Förladdningen är
-avstängd under casting. Stäng av reglaget för att vänta med allt detta
+Med HTTPS, Real-Debrid och vid casting förbereds bara källvalet. Stäng av reglaget för att vänta med allt detta
 tills avsnittet är slut.
 
 **Stremio-tillägg**. Öppna **Stremio-tillägg** under **Strömmar**. För att
@@ -525,6 +568,8 @@ direkt.
 
 ### Gränssnitt
 
+Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och sparade titlar finns kvar när du döljer en rad.
+
 - **Språk:** engelska eller svenska. Hela gränssnittet byter på en gång, men
   titlar och beskrivningar av dina medier ändras inte.
 - **Tema:** mörkt, ljust eller som systemet.
@@ -575,6 +620,12 @@ Var dina data finns, säkerhetskopior och export av visningshistoriken: se
 [Dina data](#dina-data).
 
 ### Om
+
+Slå på **Mät starttider för strömmar och casting**. Öppna en källa eller
+starta casting och gå tillbaka hit för att se tiden det tog för spelaren
+eller tv:n att ta emot begäran. Buffringen kan fortsätta efteråt. Bara de
+senaste 20 lyckade mätningarna finns i minnet. De rensas när du stänger av
+mätningen eller avslutar appen.
 
 Versionen, licensen och varifrån metadata kommer.
 

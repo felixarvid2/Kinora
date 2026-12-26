@@ -175,6 +175,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rollback_populated_v1_library_and_recover_later_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("library.db");
+        let backup = dir.path().join("v1.db");
+        let db = Database::open(&live).await.unwrap();
+        // 1.0.0 ships migrations 1 through 21. Keep the fixture on that
+        // schema when adding a future migration.
+        assert_eq!(db.schema_version().await.unwrap(), 21);
+        db.create_library("Films", kinora_core::LibraryKind::Movies)
+            .await
+            .unwrap();
+        let key = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567";
+        let episode = format!("{key}/1/2");
+        db.set_stream_title(
+            &crate::StreamTitle {
+                location: key.into(),
+                title: "Series".into(),
+                year: None,
+                poster: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        let point = crate::PositionUpdate {
+            location: &episode,
+            file_id: None,
+            position_ms: 1740000,
+            duration_ms: Some(3600000),
+            audio_track: Some(1),
+            subtitle_track: Some(3),
+            subtitle_delay_ms: 120,
+            audio_delay_ms: 0,
+        };
+        db.save_checkpoint(&point, None, Some("sv")).await.unwrap();
+        db.start_history(&episode, Some("Episode 2")).await.unwrap();
+        let mut settings = db.load_settings().await.unwrap();
+        settings.subtitles.languages = vec!["sv".into()];
+        db.save_settings(&settings).await.unwrap();
+        db.backup_to(&backup).await.unwrap();
+        db.clear_position(&episode).await.unwrap();
+        db.save_settings(&Default::default()).await.unwrap();
+        db.close().await;
+        Database::stage_restore(&backup, &live).await.unwrap();
+        let kept = Database::apply_pending_restore(&live, &dir.path().join("keep"))
+            .await
+            .unwrap()
+            .unwrap();
+        let restored = Database::open(&live).await.unwrap();
+        let (position, _, choice) = restored.resume_checkpoint(&episode).await.unwrap().unwrap();
+        assert_eq!(
+            (position.position_ms, position.subtitle_delay_ms),
+            (1740000, 120)
+        );
+        assert_eq!(choice.as_deref(), Some("sv"));
+        assert_eq!(restored.load_settings().await.unwrap(), settings);
+        assert_eq!(restored.list_libraries().await.unwrap().len(), 1);
+        assert_eq!(restored.stream_titles(None).await.unwrap().len(), 1);
+        assert_eq!(restored.all_history().await.unwrap().len(), 1);
+        let later = Database::open(&kept).await.unwrap();
+        assert!(later.get_position(&episode).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn a_staged_restore_replaces_the_database_at_the_next_start() {
         let dir = tempfile::tempdir().unwrap();
         let live = dir.path().join("library.db");

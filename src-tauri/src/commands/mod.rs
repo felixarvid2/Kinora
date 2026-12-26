@@ -18,6 +18,10 @@ pub(crate) mod stremio;
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         app::app_info,
+        crate::profiles::local_profiles,
+        crate::profiles::switch_profile,
+        remote::paired_login,
+        remote::device_action,
         crate::device::app_update,
         crate::device::storage_access,
         crate::device::ask_for_storage_access,
@@ -144,9 +148,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         debrid::debrid_select,
         debrid::debrid_play,
         remote::remote_libraries,
+        remote::remote_resume_row,
         remote::remote_items,
         remote::remote_item,
         remote::play_remote,
+        crate::downloads::wifi_downloads,
         remote::downloads,
         remote::download_item,
         remote::download_stream,

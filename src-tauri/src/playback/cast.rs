@@ -1,6 +1,6 @@
 use std::net::Ipv4Addr;
 
-use kinora_cast::{Control, Movie, Status, Subtitles};
+use kinora_cast::{Control, Movie, SessionEnd, Status, Subtitles};
 use kinora_playback::TrackKind;
 use tokio::sync::mpsc;
 
@@ -9,6 +9,15 @@ use super::*;
 pub(super) struct Casting {
     pub snapshot: PlaybackSnapshot,
     tx: mpsc::Sender<Control>,
+    cancel_load: tokio::sync::watch::Sender<bool>,
+    pub finished: Option<CastTarget>,
+}
+
+#[derive(Serialize)]
+pub(super) struct CastTarget {
+    address: Ipv4Addr,
+    name: String,
+    quality: kinora_cast::Quality,
 }
 
 fn invalid(message: &str) -> CommandError {
@@ -57,8 +66,30 @@ impl PlaybackService {
             .cast
             .as_ref()
             .ok_or_else(|| invalid("No active Chromecast"))?;
+        if matches!(control, Control::Stop) {
+            // During LOAD the session is not consuming commands. Only Stop
+            // or dropping the player may cancel it. Leave other controls queued.
+            cast.cancel_load.send_replace(true);
+        }
         cast.tx
             .try_send(control)
+            .map_err(|_| invalid("Chromecast is busy"))
+    }
+
+    pub fn cast_subtitle(&self, id: Option<i64>) -> CommandResult<()> {
+        let inner = self.lock();
+        let cast = inner
+            .cast
+            .as_ref()
+            .ok_or_else(|| invalid("No active Chromecast"))?;
+        if cast.snapshot.subtitle_track == id {
+            return Ok(());
+        }
+        let mut next = cast.snapshot.clone();
+        next.subtitle_track = id;
+        selected_subtitles(&next, "")?;
+        cast.tx
+            .try_send(Control::Subtitle(id))
             .map_err(|_| invalid("Chromecast is busy"))
     }
 
@@ -69,10 +100,12 @@ impl PlaybackService {
         name: String,
         location: String,
         quality: kinora_cast::Quality,
+        autoplay: bool,
     ) -> CommandResult<()> {
         let (tx, mut rx) = mpsc::channel(32);
         let token = tx.downgrade();
-        let (movie, media) = {
+        let (cancel_load, mut cancelled) = tokio::sync::watch::channel(false);
+        let (mut movie, media) = {
             let mut inner = self.lock();
             if inner.cast.is_some() || inner.transcoded.is_some() {
                 return Err(invalid("Cannot cast this session"));
@@ -132,17 +165,22 @@ impl PlaybackService {
                     .or_else(|| snapshot.media_title.clone().filter(|t| !is_url(t)))
                     .unwrap_or_else(|| "Kinora".into()),
                 position: snapshot.position,
-                paused: snapshot.paused,
+                paused: snapshot.paused && !autoplay,
             };
             player.pause().map_err(|e| invalid(&e.to_string()))?;
-            snapshot.cast_device = Some(name);
+            snapshot.cast_device = Some(name.clone());
             snapshot.buffering = true;
-            inner.cast = Some(Casting { snapshot, tx });
+            inner.cast = Some(Casting {
+                snapshot,
+                tx,
+                cancel_load,
+                finished: None,
+            });
             (movie, media)
         };
         let session = tokio::select! {
-            result = movie.cast_with_progress(address, media, |phase| { let _ = app.emit("cast-progress", phase); }) => result.map_err(|e| invalid(&e.to_string())),
-            _ = rx.recv() => Err(invalid("Casting cancelled")),
+            result = movie.cast_with_progress(address, media.clone(), |phase| { let _ = app.emit("cast-progress", phase); }) => result.map_err(|e| invalid(&e.to_string())),
+            _ = cancelled.changed() => Err(invalid("Casting cancelled")),
         };
         let session = match session {
             Ok(session) => session,
@@ -154,15 +192,100 @@ impl PlaybackService {
         self.cast_status(&app, &token, session.status);
         tauri::async_runtime::spawn(async move {
             let service = app.state::<PlaybackService>();
-            let result = session
-                .run(rx, |s| service.cast_status(&app, &token, s))
-                .await;
+            let mut session = session;
+            let mut retried = false;
+            let error =
+                loop {
+                    let outcome = session
+                        .run(&mut rx, |s| service.cast_status(&app, &token, s))
+                        .await;
+                    let selection = match outcome {
+                        Ok(SessionEnd::Stopped) => break None,
+                        Ok(SessionEnd::Finished) => {
+                            let mut inner = service.lock();
+                            let Some(cast) = inner.cast.as_mut().filter(|c| {
+                                token.upgrade().is_some_and(|tx| tx.same_channel(&c.tx))
+                            }) else {
+                                return;
+                            };
+                            cast.finished = Some(CastTarget {
+                                address,
+                                name,
+                                quality,
+                            });
+                            cast.snapshot.position =
+                                cast.snapshot.duration.unwrap_or(cast.snapshot.position);
+                            // Let mpv end the local session exactly once, including its history write.
+                            if inner.player.as_ref().is_some_and(|p| p.stop().is_ok()) {
+                                return;
+                            }
+                            break None;
+                        }
+                        Ok(SessionEnd::Subtitle(id)) => Some(id),
+                        Err(e)
+                            if !retried
+                                && (e.is::<std::io::Error>()
+                                    || e.to_string().contains("stopped responding")) =>
+                        {
+                            retried = true;
+                            None
+                        }
+                        Err(e) => break Some(e.to_string()),
+                    };
+                    let snapshot =
+                        {
+                            let mut inner = service.lock();
+                            let Some(cast) = inner.cast.as_mut().filter(|c| {
+                                token.upgrade().is_some_and(|tx| tx.same_channel(&c.tx))
+                            }) else {
+                                return;
+                            };
+                            cast.snapshot.buffering = true;
+                            cast.snapshot.clone()
+                        };
+                    movie.position = snapshot.position;
+                    movie.paused = snapshot.paused;
+                    let mut next = snapshot.clone();
+                    if let Some(id) = selection {
+                        next.subtitle_track = id;
+                        match selected_subtitles(&next, &movie.source) {
+                            Ok(sub) => movie.subtitles = sub,
+                            Err(e) => break Some(e.to_string()),
+                        }
+                    }
+                    publish(&app, &service.inner, snapshot);
+                    let restart = movie.cast_with_progress(address, media.clone(), |phase| {
+                        let _ = app.emit("cast-progress", phase);
+                    });
+                    session = tokio::select! {
+                        result = restart => match result {
+                            Ok(s) => s,
+                            Err(e) => break Some(e.to_string()),
+                        },
+                        _ = cancelled.changed() => break None,
+                    };
+                    if let Some(id) = selection {
+                        let mut inner = service.lock();
+                        let Some(cast) = inner
+                            .cast
+                            .as_mut()
+                            .filter(|c| token.upgrade().is_some_and(|tx| tx.same_channel(&c.tx)))
+                        else {
+                            return;
+                        };
+                        cast.snapshot.subtitle_track = id;
+                        if let Some(p) = &inner.player {
+                            let _ = p.set_subtitle_track(id);
+                        }
+                    }
+                    service.cast_status(&app, &token, session.status);
+                };
             if service.end_cast(&app, &token, false)
-                && let Err(error) = result
+                && let Some(message) = error
             {
                 let _ = app.emit(
                     ERROR_EVENT,
-                    serde_json::json!({"location":location,"message":error.to_string()}),
+                    serde_json::json!({"location":location,"message":message}),
                 );
             }
         });

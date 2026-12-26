@@ -78,7 +78,7 @@ export function PlayerPage() {
         <EmptyState page icon={Film} title={upcoming.title ?? t("Next episode")}
           action={upcoming.failed && upcoming.location
             ? <ChangeStreamSource location={upcoming.location} title={upcoming.title ?? ""} />
-            : <Button onClick={cancelAutoplay}>{t("Cancel")}</Button>}>
+            : <Button autoFocus onClick={cancelAutoplay}>{t("Cancel")}</Button>}>
           {upcoming.failed ? t("Could not start the next episode.") : t("Loading the next episode…")}
         </EmptyState>
       );
@@ -112,8 +112,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
   const surface = useSettings((x) => x.settings?.playback.video_surface ?? "window");
   const embeddable = useVideoAreaAvailable();
-  // Embedded video shows on this page under X11; elsewhere (and on Wayland,
-  // where embedding is not possible) the player has its own window.
+  // Linux reports whether the current display supports the native video area.
   const embedded = surface === "embedded" && embeddable;
   const ownWindow = surface === "window" || (surface === "embedded" && !embeddable && !isWindows());
   const entry = usePlayer((p) => (p.queue?.current != null ? p.queue.entries[p.queue.current] : undefined));
@@ -146,7 +145,11 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
           </div>
           <SkipSegment s={s} />
           <TransportButtons s={s} size="lg" />
-          <VolumeControl s={s} />
+          <div className="flex items-center gap-3">
+            <VolumeControl s={s} />
+            <SubtitleMenu s={s} />
+          </div>
+          {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}
           <Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
         </div>
       </Card>

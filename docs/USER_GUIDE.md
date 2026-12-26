@@ -61,7 +61,7 @@ downloads or find the downloaded file. If your desktop opens an archive
 manager, open the file with a package installer or run
 `sudo apt install ./Kinora_amd64.deb` in the folder shown there.
 
-**Linux with Flatpak (x86-64)** requires Flatpak and X11 or XWayland. Run these commands in the folder containing the downloaded bundle.
+**Linux with Flatpak (x86-64)** supports Wayland and X11 in builds after v1.0.0. The v1.0.0 download requires X11 or XWayland. Run these commands in the folder containing the downloaded bundle.
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -96,9 +96,11 @@ and start it.
 - **A stream:** paste an `http(s)://` or HLS address into **Stream URL** on the
   **Network** page.
 
-Video plays in its own player window (mpv). On Linux under X11 you can show
+Video plays in its own player window (mpv). On Linux under Wayland or X11 you can show
 it inside Kinora instead, on the **Now playing** page (Settings → Playback →
-Video display → Embedded, experimental). The **Now playing** page and the bar at
+Video display → Embedded, experimental). On Wayland, embedded playback uses
+software rendering at up to 1920 × 1080. Choose a separate window for higher
+resolutions or if playback stutters. The **Now playing** page and the bar at
 the bottom of the main window control it. The controls cover:
 
 - **Basics:** pause, seek, frame steps, speed (0.1–8×) and volume (up to 150 %).
@@ -165,8 +167,15 @@ Use a trusted network since the TV fetches the movie and selected WebVTT track
 over HTTP. Guest networks that isolate devices will prevent this.
 
 Pause, seek and adjust volume in Kinora. **Stop casting** leaves local playback
-paused at the TV's position. To change tracks, stop casting, select the track
-and cast again. Bitmap subtitles are unsupported.
+paused at the TV's position. To switch text tracks or turn subtitles off,
+choose **Subtitles**. Kinora reloads the movie on the TV at the current
+position. Bitmap subtitles are unsupported. For a different audio track,
+stop casting, select the track and cast again.
+
+When a streamed episode finishes, autoplay can send the next one to the
+same TV. Cancel during the last ten seconds to stop after this episode.
+Kinora remembers explicit audio and subtitle languages for the series on
+this device. Resuming an episode keeps its own subtitle and timing.
 
 Choose **Automatic** when streaming a video with embedded subtitles.
 Kinora sends the video and the selected text track in short segments
@@ -421,6 +430,33 @@ shows through TVmaze, films only with your own TMDB key) and runs as a
 service. `--hw-encoder auto` lets a server encode with the graphics hardware
 where it works (it falls back to the processor otherwise). [RASPBERRY_PI.md](RASPBERRY_PI.md) walks through it.
 
+### Profiles and devices in development builds
+
+Use **Settings → Interface → Local profile** to create or switch profiles.
+Kinora restarts on a switch. Your existing library stays in the main profile.
+Each profile keeps its own settings, downloads and history. Anyone using the
+app can switch profiles.
+
+1. On a signed-in device, open **Network**, select the key beside your Kinora
+   server and choose **Pair a device**. Leave the dialog open.
+2. On the other device choose **Add a Kinora server**, enter the same trusted
+   address and select **Use pairing code**. Read a QR image or enter the
+   single-use code within two minutes. It signs you into the same account.
+   Prefer HTTPS.
+3. In **Devices and sync**, revoke other sessions or enable **Sync Streams
+   progress** on both devices. These features require an updated server.
+
+Sync is off by default. Each profile can select one account. While open,
+Kinora checks up to 150 recent supported movies and episodes about once
+a minute. The latest update wins. Ties favour completion, then the furthest
+position. Only catalogue identifiers, timing and completion are exchanged.
+Playback URLs and provider credentials remain local. You may need to pick
+a source on the second device.
+
+On Android, enable **Download on Wi-Fi only** under **Downloads**. Transfers
+queue when Wi-Fi disconnects and resume when it returns while Kinora is open.
+After restarting Kinora you may need to resume a paused transfer manually.
+
 ## Plugins
 
 Plugins add features without changing Kinora itself. Today they can be
@@ -434,6 +470,11 @@ loaded again the next time that file plays. *Item action plugins* add
 actions to the **Plugin actions** menu on a title's page. An action can show
 you a message or suggest a web page: Kinora shows the address first and
 opens it in your browser only if you choose **Open link**.
+
+Use **Source order** to put reported RD+ hits, likely Chromecast matches,
+direct links or smaller files first. The choice stays on this device.
+The quality filters still work, and a matching saved source takes priority
+on resume. A cache report can become stale.
 
 **Open Streams** comes with Kinora. Open **Streams** and choose **Install**.
 It runs inside the app, without a server,
@@ -454,7 +495,7 @@ playback it can also fetch the beginning of the next video and index data
 near the end. This uses extra data and peers can see your IP address.
 Pausing, buffering or seeking back outside that window cancels preloading.
 For HTTPS and Real-Debrid, Kinora prepares only the source choice.
-Preloading is inactive while casting. Turn the setting off to wait until
+During casting Kinora prepares only the source choice. Turn the setting off to wait until
 the episode ends.
 
 **Stremio add-ons**. In **Streams**, open **Stremio add-ons**. To use
@@ -508,6 +549,8 @@ at once.
 
 ### Interface
 
+Choose which rows to show under **Home sections**. Hiding a row keeps your history and saved items.
+
 - **Language:** English or Swedish (svenska). The whole interface changes
   at once; titles and descriptions of your media stay as they are.
 - **Theme:** dark, light, or following the system.
@@ -558,6 +601,12 @@ Where your data is, backups and the export of your watch history: see
 [Your data](#your-data).
 
 ### About
+
+Turn on **Measure stream and Cast startup** for local timing checks. Open
+a source or start casting, then return to this page to see how long it took
+for the player or TV to accept the request. Buffering can continue afterward.
+Only the last 20 successful measurements are held in memory. Turning the
+option off or closing the app clears them.
 
 The version, the licence and where the metadata comes from.
 

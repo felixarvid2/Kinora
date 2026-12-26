@@ -116,6 +116,12 @@ object Bridge {
           true
         }
         "app_update" -> AppUpdates.run(context, activity.get(), args)
+        "wifi_connected" -> {
+          val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+          val net = cm.activeNetwork
+          val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+          caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
         "storage_allowed" -> storageAllowed()
         "storage_ask" -> onMain { askForStorage() }
         "storage_roots" -> storageRoots()

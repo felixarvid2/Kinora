@@ -247,3 +247,30 @@ impl Database {
         )
     }
 }
+
+impl Database {
+    /// Public device identifiers are separate from session tokens.
+    pub async fn devices(&self, current: &[u8]) -> DbResult<Vec<(i64, String, i64)>> {
+        let time = now();
+        Ok(sqlx::query_as(
+            "SELECT id, COALESCE(client,'Kinora'), last_used_at FROM sessions
+             WHERE user_id=? AND token_hash<>? AND expires_at>? AND last_used_at>?
+             ORDER BY last_used_at DESC",
+        )
+        .bind(self.user_id())
+        .bind(current)
+        .bind(time)
+        .bind(time - SESSION_IDLE_SECS)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+    pub async fn revoke_device(&self, id: i64, current: &[u8]) -> DbResult<()> {
+        sqlx::query("DELETE FROM sessions WHERE user_id=? AND id=? AND token_hash<>?")
+            .bind(self.user_id())
+            .bind(id)
+            .bind(current)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}

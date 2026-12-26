@@ -2,7 +2,12 @@
 
 A release is a file: when `docs/releases/vX.Y.Z.md` reaches the default branch,
 [`release.yml`](../.github/workflows/release.yml) publishes `vX.Y.Z` with that file as its text.
-Changing the file later updates the release.
+Changing the file later updates only the notes.
+
+From v1.0.0 onward, new releases are stable by default. To publish a test build, put
+`<!-- prerelease -->` on a line of its own in the notes before the first publication.
+Use a distinct numeric patch version for every build. Android and Linux updaters
+that support channels skip GitHub prereleases. Older clients may still see them.
 
 The workflow builds nothing. It publishes the packages of the newest CI run of the same code, the ones
 that were installed and used there, and refuses if
@@ -52,3 +57,18 @@ scripts/release-files.py prepare vX.Y.Z <number of the CI run> kinora-release.jk
 
 It writes `docs/releases/vX.Y.Z/`: the run, the checksums and the signatures. Commit the folder with the
 notes. The workflow then uses those and asks for no approval.
+
+## Upgrade and rollback checks
+
+Run `scripts/check-android-upgrade.py preview1.apk preview2.apk stable.apk`
+with two or more official packages of the same ABI, oldest first. This
+requires Android build tools (`aapt` and `apksigner`). The check validates
+each signature against the pinned signer, package ID, ABI and increasing
+version codes. Add `--emulator emulator-5554` with the actual serial of a
+fresh disposable AVD to also install and start each build via adb. Static
+checks alone cannot establish that the upgraded app runs.
+
+Run `cargo test -p kinora-db rollback_populated_v1` for the populated
+library restore check. Before release also back up a test installation,
+upgrade it, check playback and restore the original backup. Repeat for
+Linux packages on the supported distributions.

@@ -162,7 +162,7 @@ jobs:
           fi
           gh release upload "$TAG" files/* --clobber
           flags=(--prerelease)
-          if [[ "$TAG" == v1.0.0 ]]; then
+          if [[ "$TAG" != v0.* ]] && ! grep -Fxq '<!-- prerelease -->' "docs/releases/$TAG.md"; then
             flags=(--prerelease=false --latest)
           fi
           gh release edit "$TAG" --notes-file "docs/releases/$TAG.md" --draft=false "${flags[@]}"

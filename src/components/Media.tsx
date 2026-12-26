@@ -228,14 +228,14 @@ export function VirtualMediaGrid({ items, shape, onPlay, linkFor }: { items: Ite
 }
 
 /** A horizontally scrolling row of cards. */
-export function MediaRow({ items, shape, onPlay }: { items: ItemSummary[]; shape?: ArtShape; onPlay?: (item: ItemSummary) => void }) {
+export function MediaRow({ items, shape, onPlay, linkFor }: { linkFor?: LinkFor; items: ItemSummary[]; shape?: ArtShape; onPlay?: (item: ItemSummary) => void }) {
   const s = shape ?? (items[0] ? artShape(items[0].kind) : "poster");
   const width = s === "wide" ? "w-64" : s === "square" ? "w-40" : "w-36";
   return (
     <div className="-mx-2 flex snap-x gap-4 overflow-x-auto px-2 pb-3 [scrollbar-width:thin]">
       {items.map((i) => (
         <div key={i.id} className={clsx("shrink-0 snap-start", width)}>
-          <PosterCard item={i} shape={s} onPlay={onPlay} />
+          <PosterCard item={i} shape={s} onPlay={onPlay} linkFor={linkFor} />
         </div>
       ))}
     </div>

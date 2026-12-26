@@ -4,7 +4,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use kinora_core::AppPaths;
@@ -23,6 +26,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub struct DownloadService {
+    wifi_only: Arc<AtomicBool>,
     running: Arc<Mutex<HashMap<i64, JoinHandle<()>>>>,
     // Session-bound links (e.g. signed URLs) must never be persisted.
     temporary: Arc<Mutex<HashMap<i64, String>>>,
@@ -85,7 +89,39 @@ fn part_of(file: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
+#[tauri::command]
+pub fn wifi_downloads(
+    state: tauri::State<'_, crate::AppState>,
+    downloads: tauri::State<'_, DownloadService>,
+    enabled: Option<bool>,
+) -> CommandResult<bool> {
+    if let Some(value) = enabled {
+        std::fs::write(
+            state.paths.root().join("wifi-downloads"),
+            if value { "1" } else { "0" },
+        )
+        .map_err(|e| CommandError::Internal(e.to_string()))?;
+        downloads.wifi_only.store(value, Ordering::Relaxed);
+    }
+    Ok(downloads.wifi_only.load(Ordering::Relaxed))
+}
+
+fn connected() -> bool {
+    #[cfg(target_os = "android")]
+    return crate::android::wifi_connected();
+    #[cfg(not(target_os = "android"))]
+    true
+}
+
 impl DownloadService {
+    pub fn for_profile(paths: &AppPaths) -> Self {
+        let saved =
+            std::fs::read_to_string(paths.root().join("wifi-downloads")).is_ok_and(|s| s == "1");
+        Self {
+            wifi_only: Arc::new(AtomicBool::new(saved)),
+            ..Self::default()
+        }
+    }
     fn running(&self) -> std::sync::MutexGuard<'_, HashMap<i64, JoinHandle<()>>> {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -183,7 +219,11 @@ impl DownloadService {
             id,
             max_height: d.max_height,
         };
-        self.launch(db, id, async move { job.run().await });
+        let job = Arc::new(job);
+        self.launch(db, id, move || {
+            let job = job.clone();
+            async move { job.run().await }
+        });
         Ok(db.get_download(id).await?)
     }
 
@@ -213,53 +253,72 @@ impl DownloadService {
         let file = paths.root().join(&d.path);
         let database = db.clone();
         db.set_download_status(id, "downloading", None).await?;
-        self.launch(db, id, async move {
-            // The local add-on exposes a ready-to-read HTTP video, while
-            // native torrents are fetched directly into the staging folder.
-            if torrent && (source.starts_with("magnet:?") || source.starts_with("https://")) {
-                let mut parts = d.stream_location.as_deref().unwrap_or_default().rsplit('/');
-                let (episode, season) = if d.kind == "episode" {
-                    (
-                        parts.next().and_then(|n| n.parse().ok()),
-                        parts.next().and_then(|n| n.parse().ok()),
-                    )
-                } else {
-                    (None, None)
-                };
-                let request = TorrentRequest {
-                    source,
-                    filename: d.stream_filename,
-                    season,
-                    episode,
-                };
-                let part = part_of(&file);
-                let ready = TorrentService::download(&request, &part, |received, size| {
-                    database.set_download_progress(id, received as i64, Some(size as i64))
-                })
-                .await
-                .map_err(|_| "Could not download the torrent".to_owned())?;
-                tokio::fs::rename(ready, file)
+        self.launch(db, id, move || {
+            let (database, source, file) = (database.clone(), source.clone(), file.clone());
+            let (location, kind, filename) = (
+                d.stream_location.clone(),
+                d.kind.clone(),
+                d.stream_filename.clone(),
+            );
+            async move {
+                // The local add-on exposes a ready-to-read HTTP video, while
+                // native torrents are fetched directly into the staging folder.
+                if torrent && (source.starts_with("magnet:?") || source.starts_with("https://")) {
+                    let mut parts = location.as_deref().unwrap_or_default().rsplit('/');
+                    let (episode, season) = if kind == "episode" {
+                        (
+                            parts.next().and_then(|n| n.parse().ok()),
+                            parts.next().and_then(|n| n.parse().ok()),
+                        )
+                    } else {
+                        (None, None)
+                    };
+                    let request = TorrentRequest {
+                        source,
+                        filename,
+                        season,
+                        episode,
+                    };
+                    let part = part_of(&file);
+                    let ready = TorrentService::download(&request, &part, |received, size| {
+                        database.set_download_progress(id, received as i64, Some(size as i64))
+                    })
+                    .await
+                    .map_err(|_| "Could not download the torrent".to_owned())?;
+                    tokio::fs::rename(ready, file)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let _ = tokio::fs::remove_dir_all(part).await;
+                    return Ok(());
+                }
+                let have = partial_size(&file).await?;
+                let transfer = ServerClient::stream_transfer(&source, have, torrent)
                     .await
                     .map_err(|e| e.to_string())?;
-                let _ = tokio::fs::remove_dir_all(part).await;
-                return Ok(());
+                write_transfer(&database, id, &file, have, transfer).await
             }
-            let have = partial_size(&file).await?;
-            let transfer = ServerClient::stream_transfer(&source, have, torrent)
-                .await
-                .map_err(|e| e.to_string())?;
-            write_transfer(&database, id, &file, have, transfer).await
         });
         Ok(db.get_download(id).await?)
     }
 
-    fn launch(
+    fn launch<F: Future<Output = Result<(), String>> + Send + 'static>(
         &self,
         db: &Database,
         id: i64,
-        task: impl Future<Output = Result<(), String>> + Send + 'static,
+        task: impl Fn() -> F + Send + 'static,
+    ) {
+        self.launch_on(db, id, task, connected);
+    }
+
+    fn launch_on<F: Future<Output = Result<(), String>> + Send + 'static>(
+        &self,
+        db: &Database,
+        id: i64,
+        task: impl Fn() -> F + Send + 'static,
+        connected: impl Fn() -> bool + Send + Sync + 'static,
     ) {
         let db = db.clone();
+        let wifi_only = self.wifi_only.clone();
         let temporary = self.temporary.clone();
         let running = self.running.clone();
         // Hold the lock while spawning, so the task cannot finish and
@@ -270,7 +329,31 @@ impl DownloadService {
                 return;
             }
             let handle = tokio::spawn(async move {
-                let result = task.await;
+                let wait = || wifi_only.load(Ordering::Relaxed) && !connected();
+                let result = loop {
+                    if wait() {
+                        let _ = db.set_download_status(id, "queued", None).await;
+                        while wait() {
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                        }
+                        let _ = db.set_download_status(id, "downloading", None).await;
+                    }
+                    // Dropping a transfer leaves its partial file intact. The
+                    // next attempt reopens it at the actual byte offset.
+                    let disconnected = async {
+                        loop {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            if wait() {
+                                break;
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        biased;
+                        result=task()=>if result.is_ok() || !wait(){break result},
+                        ()=disconnected=>{}
+                    }
+                };
                 match &result {
                     Ok(()) => {
                         temporary
@@ -470,6 +553,43 @@ async fn partial_size(file: &Path) -> Result<u64, String> {
     Ok(have)
 }
 
+#[cfg(windows)]
+fn windows_available(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            dir: *const u16,
+            available: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
+    }
+    let dir: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut available = 0;
+    // SAFETY: NUL-terminated native path, writable u64 and two optional outputs.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            dir.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(available)
+}
+
+fn check_space(available: u64, have: u64, total: u64) -> Result<(), String> {
+    let required = total.saturating_sub(have);
+    if required > available {
+        let missing = (required - available).div_ceil(1024 * 1024);
+        return Err(format!(
+            "Not enough free space. Free at least {missing} MiB and resume the download."
+        ));
+    }
+    Ok(())
+}
+
 async fn write_transfer(
     db: &Database,
     id: i64,
@@ -478,6 +598,23 @@ async fn write_transfer(
     mut t: Transfer,
 ) -> Result<(), String> {
     let part = part_of(file);
+    // Check before truncating a partial file if the source ignores Range.
+    // Unknown totals and unsupported filesystems still use normal write errors.
+    #[cfg(unix)]
+    if let Some(total) = t.total
+        && let Some(parent) = file.parent()
+        && let Ok(fs) = rustix::fs::statvfs(parent)
+        && fs.f_frsize != 0
+        && fs.f_blocks != 0
+    {
+        check_space(fs.f_bavail.saturating_mul(fs.f_frsize), have, total)?;
+    }
+    #[cfg(windows)]
+    if let Some(total) = t.total
+        && let Some(available) = file.parent().and_then(windows_available)
+    {
+        check_space(available, have, total)?;
+    }
     let mut received = if t.resumed { have } else { 0 };
     let mut out = tokio::fs::OpenOptions::new()
         .create(true)
@@ -697,6 +834,27 @@ impl Job {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_available_space_in_a_unicode_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Hämtade filmer");
+        std::fs::create_dir(&path).unwrap();
+        assert!(super::windows_available(&path).is_some());
+    }
+
+    #[test]
+    fn download_space_counts_the_existing_partial_file_once() {
+        assert!(super::check_space(100, 400, 500).is_ok());
+        assert!(super::check_space(0, 500, 300).is_ok());
+        assert!(
+            super::check_space(99, 400, 500)
+                .unwrap_err()
+                .contains("1 MiB")
+        );
+        assert!(super::check_space(0, 0, u64::MAX).is_err());
+    }
+
     use super::*;
 
     /// A real server with one 3 MB "film"; returns the server's address,
@@ -861,6 +1019,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wifi_queue_waits_and_recovers_after_a_disconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, paths, _, d) = download_of(dir.path(), "https://example.test", None).await;
+        std::fs::write(paths.root().join("wifi-downloads"), "1").unwrap();
+        let service = DownloadService::for_profile(&paths);
+        let wifi = Arc::new(AtomicBool::new(false));
+        let network = wifi.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let first = AtomicBool::new(true);
+        service.launch_on(
+            &db,
+            d.id,
+            move || {
+                let tx = tx.clone();
+                let block = first.swap(false, Ordering::Relaxed);
+                async move {
+                    tx.send(block).unwrap();
+                    if block {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(())
+                }
+            },
+            move || network.load(Ordering::Relaxed),
+        );
+        let wait_for = |status: &'static str| {
+            let db = db.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(8), async {
+                    while db.get_download(d.id).await.unwrap().status != status {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                })
+                .await
+                .unwrap()
+            }
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        wait_for("queued").await;
+        assert!(rx.try_recv().is_err());
+        wifi.store(true, Ordering::Relaxed);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(7), rx.recv())
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        wifi.store(false, Ordering::Relaxed);
+        wait_for("queued").await;
+        wifi.store(true, Ordering::Relaxed);
+        wait_for("done").await;
+        assert!(!rx.try_recv().unwrap());
+    }
+
+    #[tokio::test]
     async fn stream_copy_resumes_and_plays_after_proxy_shutdown() {
         let dir = tempfile::tempdir().unwrap();
         let (url, ranges) = answers(vec![(
@@ -880,6 +1093,12 @@ mod tests {
         };
         let d = db.add_stream_download(&stream).await.unwrap();
         let id = d.id;
+        let subtitle = paths.subtitle_cache().join("episode.sv.srt");
+        std::fs::create_dir_all(paths.subtitle_cache()).unwrap();
+        std::fs::write(&subtitle, "1\n00:00:00,000 --> 00:00:01,000\nHej!").unwrap();
+        db.remember_stream_subtitle(&stream.location, subtitle.to_str().unwrap())
+            .await
+            .unwrap();
         let file = paths.root().join(&d.path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(part_of(&file), b"abc").unwrap();
@@ -898,6 +1117,14 @@ mod tests {
         let (path, title) = service.playable(&db, &paths, &remote, id).await.unwrap();
         assert_eq!(title, stream.title);
         assert_eq!(std::fs::read(path).unwrap(), b"abcdef");
+        let offline_key = done.stream_location.as_deref().unwrap();
+        let tracks = db.downloaded_subtitles(offline_key).await.unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert!(
+            std::fs::read_to_string(&tracks[0])
+                .unwrap()
+                .ends_with("Hej!")
+        );
         assert!(!part_of(&file).exists());
         service.remove(&db, &paths, id).await.unwrap();
         assert!(!file.exists());

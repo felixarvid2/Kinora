@@ -1,3 +1,4 @@
+import { profileKey } from "@/lib/profile";
 import { displayName } from "@/lib/format";
 
 interface StreamCard {
@@ -6,7 +7,7 @@ interface StreamCard {
   images: string[];
 }
 
-const storageKey = "kinora.resumeArtwork.v1";
+const storageKey = profileKey("kinora.resumeArtwork.v1");
 const maxCards = 48;
 const recent = new Map<string, StreamCard>();
 

@@ -11,6 +11,9 @@ pub enum VideoSurface {
     /// mpv renders into an existing native window (HWND on Windows, X11
     /// window id on Linux) via the `wid` option.
     Embedded(i64),
+    /// Render to a native GTK overlay. Wayland has no foreign window IDs.
+    #[cfg(target_os = "linux")]
+    Wayland,
     /// Android: the video waits for a surface, which comes and goes with the
     /// app ([`crate::Player::attach_surface`]).
     Attached,
@@ -121,6 +124,8 @@ pub fn gpu_context_for(
     let set = |v: Option<&str>| v.is_some_and(|v| !v.is_empty());
     match surface {
         VideoSurface::Headless | VideoSurface::Attached => None,
+        #[cfg(target_os = "linux")]
+        VideoSurface::Wayland => None,
         // A window id is an X11 window.
         VideoSurface::Embedded(_) => Some("x11egl"),
         VideoSurface::OwnWindow if set(wayland_display) => Some("wayland"),
@@ -219,8 +224,10 @@ impl PlayerConfig {
         if let Some(ao) = &self.audio_output {
             o.push(("ao", ao.clone()));
         }
-        if !matches!(self.surface, VideoSurface::Headless)
-            && let Some(vo) = default_video_outputs()
+        if matches!(
+            self.surface,
+            VideoSurface::OwnWindow | VideoSurface::Embedded(_) | VideoSurface::Attached
+        ) && let Some(vo) = default_video_outputs()
         {
             o.push(("vo", vo.into()));
         }
@@ -231,6 +238,12 @@ impl PlayerConfig {
         }
         match self.surface {
             VideoSurface::OwnWindow => {
+                #[cfg(target_os = "linux")]
+                if wayland.is_some()
+                    && let Ok(id) = std::env::var("FLATPAK_ID")
+                {
+                    o.push(("wayland-app-id", id));
+                }
                 o.extend([
                     ("osc", "yes".into()),
                     ("input-default-bindings", "yes".into()),
@@ -248,6 +261,10 @@ impl PlayerConfig {
                     ("input-cursor", "no".into()),
                     ("cursor-autohide", "no".into()),
                 ]);
+            }
+            #[cfg(target_os = "linux")]
+            VideoSurface::Wayland => {
+                o.extend([("vo", "libmpv".into()), ("osc", "no".into())]);
             }
             VideoSurface::Attached => {
                 o.extend(ANDROID.iter().map(|(k, v)| (*k, v.to_string())));

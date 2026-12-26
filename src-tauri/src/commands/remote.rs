@@ -88,6 +88,16 @@ pub async fn remote_libraries(
     remote.libraries(&state.db, id).await
 }
 
+#[tauri::command]
+pub async fn remote_resume_row(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    next: bool,
+) -> CommandResult<Vec<Value>> {
+    remote.resume_row(&state.db, &state.paths, id, next).await
+}
+
 /// Items on a server; `query` is the server's item query (library,
 /// parent, kinds, sort, search, limit, offset).
 #[tauri::command]
@@ -243,7 +253,29 @@ pub async fn play_download(
             .ok()
             .flatten();
         let source = crate::playback::StreamSource::Direct(location, replay);
-        return playback.play_stream(&app, entry, source).await;
+        return playback.play_stream(&app, entry, source, false).await;
     }
     super::queue::play_locations(app, playback, vec![location], Some(0), Some(vec![title])).await
+}
+
+#[tauri::command]
+pub async fn paired_login(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    address: String,
+    name: String,
+    code: String,
+) -> CommandResult<RemoteServer> {
+    remote.pair(&state.db, &name, &address, &code).await
+}
+
+#[tauri::command]
+pub async fn device_action(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    action: String,
+    device: Option<i64>,
+) -> CommandResult<Value> {
+    remote.device_action(&state.db, id, &action, device).await
 }

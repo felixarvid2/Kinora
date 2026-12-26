@@ -157,7 +157,7 @@ let preloadRequest = 0;
 // new magnet needs preparation. A replay already names the exact cloud file.
 async function playDebrid(
   target: { torrent: StreamTorrentRequest } | { id: string; fileId: number },
-  location: string, title: string, previous?: string, signal?: AbortSignal,
+  location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean,
 ) {
   signal?.throwIfAborted();
   const requestId = ++debridRequest;
@@ -165,7 +165,7 @@ async function playDebrid(
   signal?.addEventListener("abort", cancel, { once: true });
   try {
     return await call<OpenResult & { filename: string; size: number }>("debrid_play", {
-      request: { requestId, ...target, location, title, previous },
+      request: { requestId, ...target, location, title, previous, startPaused },
     });
   } finally {
     signal?.removeEventListener("abort", cancel);
@@ -224,8 +224,8 @@ export const backend = {
   streamReplay: (location: string) => call<StreamReplay | null>("stream_replay", { location }),
   streamSegments: (imdb: string, episode?: [number, number]) =>
     call<StreamSegments | null>("stream_segments", { imdb, episode }),
-  playStream: (location: string, source: string, title: string, previous?: string, replay?: StreamReplay) =>
-    call<OpenResult>("play_stream", { location, source, title, previous, replay }),
+  playStream: (location: string, source: string, title: string, previous?: string, replay?: StreamReplay, startPaused?: boolean) =>
+    call<OpenResult>("play_stream", { location, source, title, previous, replay, startPaused }),
   playLocations: (locations: string[], start = 0, titles?: string[]) => call<OpenResult>("play_locations", { locations, start, titles }),
   queueState: () => call<QueueView>("queue_state"),
   queueAdd: (ids: number[], next: boolean) => call<number>("queue_add", { ids, next }),
@@ -291,6 +291,15 @@ export const backend = {
   mediaServers: (refresh = false) => call<MediaServer[]>("media_servers", { refresh }),
   browseMediaServer: (location: string, id = "0") => call<MediaServerListing>("browse_media_server", { location, id }),
   /** Kinora servers this app is signed in to. */
+  wifiDownloads: (enabled?:boolean) => call<boolean>("wifi_downloads",{enabled}),
+  profiles: () => call<{id:string;name:string}[]>("local_profiles"),
+  switchProfile: (id:string|null,name:string) => call<void>("switch_profile",{id,name}),
+  pairServer: (address:string,name:string,code:string) => call<RemoteServer>("paired_login",{address,name,code}),
+  serverDevices: (id:number) => call<[number,string,number][]>("device_action",{id,action:"list"}),
+  deviceInvite: (id:number) => call<{code:string}>("device_action",{id,action:"invite"}),
+  cancelInvite: (id:number) => call<void>("device_action",{id,action:"cancel"}),
+  revokeDevice: (id:number,device:number) => call<void>("device_action",{id,action:"revoke",device}),
+  syncCatalogue: (id:number) => call<number>("device_action",{id,action:"sync"}),
   remoteServers: () => call<RemoteServer[]>("remote_servers"),
   addRemoteServer: (name: string, address: string, username: string, password: string) =>
     call<RemoteServer>("add_remote_server", { name, address, username, password }),
@@ -311,13 +320,13 @@ export const backend = {
     call<StremioAddon[]>("stremio_install", { manifest, torrentio: manifest === null }),
   stremioRemove: (id: string) => call<StremioAddon[]>("stremio_remove", { id }),
   stremioStreams: (id: string, video: string, refresh = false) => call<StremioSource[]>("stremio_streams", { id, video, refresh }),
-  stremioPlay: async (replay: StremioReplay, location: string, title: string, previous: string | undefined, signal: AbortSignal) => {
+  stremioPlay: async (replay: StremioReplay, location: string, title: string, previous: string | undefined, signal: AbortSignal, startPaused?: boolean) => {
     signal.throwIfAborted();
     const requestId = ++debridRequest;
     const cancel = () => { if (inTauri()) void emit(`stremio-cancel-${requestId}`).catch(() => {}); };
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      return await call<OpenResult>("stremio_play", { request: { requestId, replay, location, title, previous } });
+      return await call<OpenResult>("stremio_play", { request: { requestId, replay, location, title, previous, startPaused } });
     } finally {
       signal.removeEventListener("abort", cancel);
     }
@@ -333,10 +342,10 @@ export const backend = {
   debridTorrents: (page: number) => call<DebridTorrent[]>("debrid_torrents", { page }),
   debridInfo: (id: string) => call<DebridInfo>("debrid_info", { id }),
   debridSelect: (id: string, fileId: number) => call<void>("debrid_select", { id, fileId }),
-  debridPlayTorrent: (torrent: StreamTorrentRequest, location: string, title: string, previous?: string, signal?: AbortSignal) =>
-    playDebrid({ torrent }, location, title, previous, signal),
-  debridPlay: (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal) =>
-    playDebrid({ id, fileId }, location, title, previous, signal),
+  debridPlayTorrent: (torrent: StreamTorrentRequest, location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean) =>
+    playDebrid({ torrent }, location, title, previous, signal, startPaused),
+  debridPlay: (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean) =>
+    playDebrid({ id, fileId }, location, title, previous, signal, startPaused),
 
   streamPlugins: () => call<StreamPluginInfo[]>("stream_plugins"),
   streamPluginFactory: async (id: string, version: string): Promise<StreamPluginFactory> => {
@@ -366,6 +375,7 @@ export const backend = {
   setRemoteStreamQuality: (id: number, maxHeight: number | null) =>
     call<RemoteServer>("set_remote_stream_quality", { id, maxHeight }),
   remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),
+  remoteResumeRow: (id: number, next: boolean) => call<ItemSummary[]>("remote_resume_row", { id, next }),
   remoteItems: (id: number, query: ItemQuery) => call<RemoteListing>("remote_items", { id, query }),
   remoteItem: (id: number, item: number) => call<ItemSummary>("remote_item", { id, item }),
   playRemote: (id: number, items: number[], start = 0, titles?: string[]) => call<OpenResult>("play_remote", { id, items, start, titles }),
@@ -381,8 +391,8 @@ export const backend = {
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),
-  castStart: (device: { name: string; address: string }, location: string, quality: "auto" | "original" | "1080p" | "720p") =>
-    call<void>("cast_start", { ...device, location, quality }),
+  castStart: (device: { name: string; address: string }, location: string, quality: "auto" | "original" | "1080p" | "720p", autoplay?: boolean) =>
+    call<void>("cast_start", { ...device, location, quality, autoplay }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),

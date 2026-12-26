@@ -10,8 +10,28 @@
   <description>
     <p>Browse a local media library, play files and network streams, and resume movies and episodes with your preferred subtitles. Kinora uses mpv and FFmpeg for playback.</p>
   </description>
+  <content_rating type="oars-1.1"/>
+  <screenshots>
+    <screenshot type="default">
+      <image type="source" width="2560" height="1600">https://raw.githubusercontent.com/felixarvid2/Kinora/v1.0.0/docs/images/home.webp</image>
+      <caption>Continue watching from the home screen</caption>
+      <caption xml:lang="sv">Fortsätt titta från startsidan</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source" width="2560" height="1600">https://raw.githubusercontent.com/felixarvid2/Kinora/v1.0.0/docs/images/movies.webp</image>
+      <caption>Browse your movie library</caption>
+      <caption xml:lang="sv">Bläddra i filmbiblioteket</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source" width="2560" height="1600">https://raw.githubusercontent.com/felixarvid2/Kinora/v1.0.0/docs/images/film.webp</image>
+      <caption>View details about a movie</caption>
+      <caption xml:lang="sv">Visa information om en film</caption>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">io.github.felixarvid2.Kinora.desktop</launchable>
   <url type="homepage">https://github.com/felixarvid2/Kinora</url>
+  <url type="vcs-browser">https://github.com/felixarvid2/Kinora</url>
+  <url type="help">https://github.com/felixarvid2/Kinora/blob/HEAD/docs/USER_GUIDE.md</url>
   <url type="bugtracker">https://github.com/felixarvid2/Kinora/issues</url>
   <releases>
     <release version="@VERSION@" date="@DATE@"/>

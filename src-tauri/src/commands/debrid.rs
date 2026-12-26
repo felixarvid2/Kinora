@@ -19,7 +19,10 @@ fn invalid(code: &str) -> CommandError {
     CommandError::Invalid(code.into())
 }
 fn reference(state: &AppState) -> String {
-    format!("real-debrid-{}", state.db.user_id())
+    crate::profiles::credential(
+        state.paths.root(),
+        format!("real-debrid-{}", state.db.user_id()),
+    )
 }
 pub(super) async fn stored(state: &AppState) -> CommandResult<Option<String>> {
     let name = reference(state);
@@ -34,7 +37,10 @@ async fn client(state: &AppState) -> CommandResult<Debrid> {
 }
 
 fn plus_reference(state: &AppState) -> String {
-    format!("rd-plus-{}", state.db.user_id())
+    crate::profiles::credential(
+        state.paths.root(),
+        format!("rd-plus-{}", state.db.user_id()),
+    )
 }
 
 // One keychain entry represents either explicit StremThru consent or the DMM
@@ -275,6 +281,8 @@ pub struct PlayRequest {
     location: String,
     title: String,
     previous: Option<String>,
+    #[serde(default)]
+    start_paused: bool,
 }
 
 #[derive(Serialize)]
@@ -330,7 +338,6 @@ pub async fn debrid_play(
     let result = super::queue::play_catalogue(
         &app,
         &playback,
-        &state,
         request.location,
         StreamSource::Debrid(
             stream.into(),
@@ -342,6 +349,7 @@ pub async fn debrid_play(
         ),
         request.title,
         request.previous,
+        request.start_paused,
     )
     .await?;
     Ok(Played {

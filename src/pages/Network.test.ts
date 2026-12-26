@@ -127,6 +127,8 @@ describe("downloads", () => {
     expect(describeDownload({ ...base, sizeBytes: 2 * 1024 ** 3, receivedBytes: 1024 ** 3, status: "paused" })).toMatch(/^Paused · 1(\.0)? GB of 2(\.0)? GB$/);
     expect(describeDownload({ ...base, sizeBytes: null, receivedBytes: 0, status: "failed", error: "the server answered 502" })).toBe("Failed · the server answered 502");
     const small = { ...base, maxHeight: 720, progress: 0.4, sizeBytes: null, receivedBytes: 9_000_000, status: "downloading" as const };
+    expect(describeDownload({ ...small, status: "queued" })).toBe("Queued");
+    expect(describeDownload({ ...small, status: "queued" }, true)).toBe("Waiting for Wi-Fi");
     expect(progressOfDownload(small)).toBe(0.4);
     expect(describeDownload(small)).toBe("720p · The server is converting it · 40 %");
     expect(describeDownload({ ...small, status: "paused" })).toBe("720p · Paused · starts over when resumed");
