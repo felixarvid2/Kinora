@@ -60,6 +60,7 @@ def files(version):
         f"Kinora_{version}_android-x86_64.apk": ("kinora-android-x86_64-unsigned", True),
         f"Kinora_{version}_x64-setup.exe": ("kinora-windows-x64-setup", False),
         f"Kinora_{version}_amd64.deb": ("kinora-linux-amd64-deb", False),
+        f"Kinora_{version}_x86_64.flatpak": ("kinora-linux-x86_64-flatpak", False),
         f"kinora-server_{version}_linux-arm64": ("kinora-server-linux-arm64", False),
     }
 

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.felixarvid2.Kinora</id>
+  <name>Kinora</name>
+  <summary>Play and organize movies, shows and music</summary>
+  <summary xml:lang="sv">Spela och organisera filmer, serier och musik</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.felixarvid2"><name>Kinora contributors</name></developer>
+  <description>
+    <p>Browse a local media library, play files and network streams, and resume movies and episodes with your preferred subtitles. Kinora uses mpv and FFmpeg for playback.</p>
+  </description>
+  <launchable type="desktop-id">io.github.felixarvid2.Kinora.desktop</launchable>
+  <url type="homepage">https://github.com/felixarvid2/Kinora</url>
+  <url type="bugtracker">https://github.com/felixarvid2/Kinora/issues</url>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
