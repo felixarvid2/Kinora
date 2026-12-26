@@ -43,8 +43,10 @@ other devices. No account, no subscription, no cloud.
 
 - The video plays in a **separate mpv window** by default. Showing it inside the Kinora window is
   experimental and only tested on Linux with X11.
-- **There are no automatic updates yet,** and the Windows installer is not signed, so Windows warns
-  before it runs.
+- **Android and Debian-based Linux (amd64)** check GitHub for updates and download the matching package
+  automatically. Kinora checks the SHA-256 digest on both platforms and the signing certificate on Android.
+  The Linux package is unsigned. You approve installation. Manage updates under **Settings → About**.
+- **Windows updates are manual.** Windows warns before running the unsigned installer.
 - **The Android app has only been run in emulators,** not yet on a real phone or TV.
 - **Movies need a TMDB API key** (free, under Settings → Metadata). TV and music need no key.
 - Network shares are tested against Samba, WsgiDAV and minidlna on Linux, **not yet against a
@@ -63,7 +65,7 @@ From the [latest release](https://github.com/felixarvid2/Kinora/releases):
 | Android 8+ | `…_android-arm64.apk` | Open it on the phone and allow the browser to install it. |
 | Android TV, 32-bit | `…_android-arm32.apk` | For TVs and boxes that refuse the file above: [how to install it](docs/USER_GUIDE.md#on-a-tv). |
 | Windows (64-bit) | `…_x64-setup.exe` | Run it. Everything it needs is inside. |
-| Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_0.10.0_amd64.deb` |
+| Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_0.11.0_amd64.deb` |
 | Raspberry Pi (64-bit) | `kinora-server_…_linux-arm64` | The media server: [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). |
 
 CI also builds them on every push (**Actions → the latest green `ci` run → Artifacts**; the Android

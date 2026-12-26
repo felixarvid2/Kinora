@@ -31,24 +31,35 @@ libmpv and ffmpeg inside. Open the
 download the file that ends in `arm64.apk` (`x86_64.apk` is for Chromebooks and
 emulators with an Intel or AMD processor). Android asks whether the browser may
 install apps, because this one does not come from a store. Install a new version
-over the old one, and the library stays; there is no automatic update yet. What
-is different on a phone is under [Kinora on Android](#kinora-on-android), and
+over the old one to keep your library. Official Android builds check GitHub
+on startup and every six hours while Kinora is open. They download the APK
+for your device, including over mobile data, and verify its checksum and
+Kinora signature. Tap **Install** to open Android's installer. If Android
+asks for permission, allow Kinora to install apps, return and tap **Install**
+again. You can postpone installation, check manually or turn automatic
+downloads off under **Settings → About**. See [Kinora on Android](#kinora-on-android), and
 how to install it on a TV under [On a TV](#on-a-tv).
 
-**Ubuntu 24.04 and other Debian-based systems:** a `.deb` package. Build it
-from the source folder, then install it with apt, which also installs libmpv
-and ffmpeg:
+**Ubuntu 24.04 and other Debian-based systems (amd64)** use a `.deb` package.
+Get the file ending in `_amd64.deb` from the
+[releases](https://github.com/felixarvid2/Kinora/releases) and open it with
+your package installer. To build and install from source instead, run these
+commands in the project folder.
 
 ```bash
 npm install
 npx tauri build --bundles deb
-sudo apt install ./target/release/bundle/deb/Kinora_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Kinora_*_amd64.deb
 ```
 
-Kinora then appears in the application menu (or run `kinora`). Every build
-of the repository also makes this package (Actions → the run → Artifacts →
-`kinora-linux-amd64-deb`); unzip it and install the `.deb` the same way. The
-package is not signed, and there is no automatic update yet.
+Kinora checks GitHub at startup and every six hours while open, reusing
+recent results. It downloads the newer package, verifies GitHub's SHA-256
+checksum and checks the package name, architecture and version. The package
+is unsigned. Click **Install**, confirm in your package installer and restart
+Kinora. Under **Settings → About** you can check manually, disable automatic
+downloads or find the downloaded file. If your desktop opens an archive
+manager, open the file with a package installer or run
+`sudo apt install ./Kinora_amd64.deb` in the folder shown there.
 
 Elsewhere Kinora is built from source: the
 [README](../README.md#1-install-the-dependencies) lists what each system needs
@@ -193,7 +204,14 @@ bar and **Music** under **More**.
   it.
 - **Watching:** a film fills the screen and turns it to the side. Touch the film
   for the controls; touch twice on the left or right side to skip 10 seconds.
-  The film pauses when you leave the app or turn off the screen.
+- **Mini player** opens when you press **Back** on a phone or tablet.
+  Drag it to move it, tap it for full screen or tap the X to stop. Use the
+  playback bar to pause and resume.
+- **Picture-in-picture** starts automatically when you go Home or switch apps
+  while a video is playing on the device, including in the mini player.
+  If your device lacks support or picture-in-picture is disabled for Kinora
+  in Android settings, the video pauses when the app is hidden. Music, paused
+  films and Chromecast playback do not open a picture-in-picture window.
 - **Music** goes on with the app away and the screen off. The notification, the
   lock screen and the buttons of a headset control it. It gives way to calls.
 - **From other apps:** choose Kinora under *Open with* for a film or a song in a

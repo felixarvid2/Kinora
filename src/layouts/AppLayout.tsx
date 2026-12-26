@@ -1,12 +1,14 @@
 import { useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { Sidebar } from "@/components/Sidebar";
+import { UpdateNotice } from "@/components/AppUpdates";
+import { AndroidVideo } from "@/components/MiniPlayer";
 import { NowPlayingBar } from "@/components/NowPlayingBar";
 import { BottomNav, TopBar } from "@/components/BottomNav";
 import { DevicePicker } from "@/components/DevicePicker";
 import { Toasts } from "@/components/Toasts";
 import { isActive, usePlayer } from "@/stores/player";
-import { isAndroid, usePhone } from "@/lib/device";
+import { hasAppUpdates, isAndroid, usePhone } from "@/lib/device";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
@@ -43,6 +45,7 @@ export function AppLayout() {
   usePlayerShortcuts();
   useRemote();
   const phone = usePhone();
+  const page = useRef<HTMLDivElement>(null);
   const watching = useFilmOnScreen();
   const pageName = useRouteFocus();
   const { pathname } = useLocation();
@@ -66,18 +69,22 @@ export function AppLayout() {
   }, []);
 
   return (
-    <div className="flex h-full flex-col">
-      {phone && !watching && <TopBar />}
-      <div className="flex min-h-0 flex-1">
-        {!phone && !watching && <Sidebar />}
-        <main key={pageKey(pathname)} className="min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[1400px] px-10 pt-9 pb-12 phone:px-4 phone:pt-5 phone:pb-8">
-            <Outlet />
-          </div>
-        </main>
+    <>
+      <div ref={page} data-app-page className="flex h-full flex-col">
+        {phone && !watching && <TopBar />}
+        <div className="flex min-h-0 flex-1">
+          {!phone && !watching && <Sidebar />}
+          <main key={pageKey(pathname)} className="min-w-0 flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-[1400px] px-10 pt-9 pb-12 phone:px-4 phone:pt-5 phone:pb-8">
+              <Outlet />
+            </div>
+          </main>
+        </div>
+        {hasAppUpdates() && <UpdateNotice />}
+        <NowPlayingBar />
+        {phone && !watching && <BottomNav />}
       </div>
-      <NowPlayingBar />
-      {phone && !watching && <BottomNav />}
+      {isAndroid() && <AndroidVideo page={page} fullscreen={pathname === "/player"} />}
       <DevicePicker />
       <Toasts />
       {/* A new element for each page: WebKitGTK reports an added element in a
@@ -85,6 +92,6 @@ export function AppLayout() {
       <div role="status" aria-live="polite" className="sr-only">
         {pageName && <p key={pageName}>{pageName}</p>}
       </div>
-    </div>
+    </>
   );
 }

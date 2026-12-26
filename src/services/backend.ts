@@ -76,6 +76,11 @@ import { pickOnDevice } from "@/stores/devicePicker";
 import { mockCall, mockListen } from "./mock";
 import { mockPluginFactory } from "./mockPlugins";
 
+export type UpdateResult =
+  | { status: "ready"; version: string; path?: string }
+  | { status: "manual"; path: string }
+  | { status: "current" | "unofficial" | "permission" | "opened" };
+
 export const inTauri = (): boolean => isTauri();
 
 /** Runs a stream plugin's script with its `host` and gives what it defines. */
@@ -145,6 +150,8 @@ let debridRequest = 0;
 let preloadRequest = 0;
 
 export const backend = {
+  appUpdate: (action: "auto" | "check" | "install", version?: string) =>
+    call<UpdateResult>("app_update", { action, version: version ?? null }),
   appInfo: () => call<AppInfo>("app_info"),
   backupDatabase: (destination?: string) => call<string>("backup_database", { destination }),
   restoreStatus: () => call<RestoreStatus>("restore_status"),

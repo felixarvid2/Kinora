@@ -9,6 +9,8 @@ mod dlna;
 mod downloads;
 mod error;
 mod library;
+#[cfg(target_os = "linux")]
+mod linux_updates;
 mod metadata;
 mod network;
 mod playback;
@@ -85,6 +87,11 @@ pub fn run() {
                 let window = window.initialization_script(format!(
                     "window.__KINORA_TV__ = {};",
                     std::env::var("KINORA_TV").is_ok_and(|v| v == "1")
+                ));
+                #[cfg(target_os = "linux")]
+                let window = window.initialization_script(format!(
+                    "window.__KINORA_DEB__ = {};",
+                    linux_updates::supported()
                 ));
                 window.build()?;
             }

@@ -52,6 +52,11 @@ jni = "0.21"
 native-tls = { version = "0.2", features = ["vendored"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# GitHub releases for the Linux .deb package.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.10"
+tempfile.workspace = true
 # Embedded video under X11 (a child window mpv draws into); pure Rust, so
 # X errors come back as values instead of Xlib's process-wide handler.
 x11rb = { version = "0.14", default-features = false }

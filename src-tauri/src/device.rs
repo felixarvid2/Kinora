@@ -113,6 +113,29 @@ fn only_android<T>() -> CommandResult<T> {
     Err(CommandError::Invalid("only on Android".into()))
 }
 
+/// Native code selects and verifies the package. The page never gives the
+/// installer a URL or file path.
+#[tauri::command]
+pub async fn app_update(
+    state: tauri::State<'_, crate::AppState>,
+    action: String,
+    version: Option<String>,
+) -> CommandResult<serde_json::Value> {
+    #[cfg(target_os = "linux")]
+    return crate::linux_updates::run(&state.paths, &action, version.as_deref()).await;
+    #[cfg(not(target_os = "linux"))]
+    let _ = state;
+    #[cfg(target_os = "android")]
+    return tokio::task::spawn_blocking(move || crate::android::app_update(action, version))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))?;
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
+    {
+        let _ = (action, version);
+        Err(CommandError::Invalid("updates unavailable".into()))
+    }
+}
+
 /// Whether Kinora may read the files on the phone.
 #[tauri::command]
 pub async fn storage_access() -> CommandResult<bool> {
@@ -148,9 +171,10 @@ pub async fn browse_device(path: Option<PathBuf>) -> CommandResult<DeviceFolder>
     }
 }
 
-/// A film of this size fills the screen (`on`), or no longer does.
+/// Full screen (`on`) and active playback (`keep_awake`) are independent.
+/// Dispatch in order with set_video_area when switching between the two views.
 #[tauri::command]
-pub async fn watching(on: bool, width: i32, height: i32, keep_awake: bool) -> CommandResult<()> {
+pub fn watching(on: bool, width: i32, height: i32, keep_awake: bool) -> CommandResult<()> {
     #[cfg(target_os = "android")]
     return crate::android::watching(on, width, height, keep_awake);
     #[cfg(not(target_os = "android"))]

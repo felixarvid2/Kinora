@@ -32,26 +32,37 @@ ingen automatisk uppdatering än.
 ladda ner filen som slutar på `arm64.apk` (`x86_64.apk` är för Chromebook och
 emulatorer med Intel- eller AMD-processor). Android frågar om webbläsaren får
 installera appar, eftersom den här inte kommer från en butik. Installera en ny
-version ovanpå den gamla, så finns biblioteket kvar. Det finns ingen automatisk
-uppdatering än. Vad som är annorlunda på en telefon står under
+version ovanpå den gamla så finns biblioteket kvar. Officiella Androidversioner av
+Kinora söker efter uppdateringar på GitHub vid start och var sjätte timme
+när appen är öppen. Kinora hämtar rätt APK för enheten, även via mobildata,
+och kontrollerar filens kontrollsumma och Kinoras signatur. Tryck på
+**Installera** för att öppna Androids installationsprogram. Om Android ber
+om tillstånd, tillåt Kinora att installera appar, gå tillbaka och tryck på
+**Installera** igen. Du kan skjuta upp installationen, söka manuellt eller
+stänga av automatisk hämtning under **Inställningar → Om**. Läs mer under
 [Kinora på Android](#kinora-på-android), och hur du installerar den på en tv
 under [På en tv](#på-en-tv).
 
-**Ubuntu 24.04 och andra Debianbaserade system:** ett `.deb`-paket. Bygg det
-från källkodsmappen och installera det sedan med apt, som också installerar
-libmpv och ffmpeg:
+**Ubuntu 24.04 och andra Debianbaserade system (amd64)** använder ett
+`.deb`-paket. Hämta filen som slutar på `_amd64.deb` från
+[utgåvorna](https://github.com/felixarvid2/Kinora/releases) och öppna den i
+pakethanteraren. Om du vill bygga och installera från källkod kan du köra
+följande kommandon i projektmappen.
 
 ```bash
 npm install
 npx tauri build --bundles deb
-sudo apt install ./target/release/bundle/deb/Kinora_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Kinora_*_amd64.deb
 ```
 
-Kinora syns sedan i programmenyn (eller kör `kinora`). Varje bygge av
-projektet på GitHub gör också paketet (Actions → körningen → Artifacts →
-`kinora-linux-amd64-deb`). Packa upp zip-filen och installera `.deb`-filen på
-samma sätt. Paketet är inte signerat, och det finns ingen automatisk
-uppdatering än.
+Kinora söker på GitHub vid start och var sjätte timme medan appen är öppen.
+Nyligen hämtade resultat återanvänds. Appen hämtar det nya paketet och
+kontrollerar GitHubs SHA-256-kontrollsumma, paketnamn, processorarkitektur
+och version. Paketet är osignerat. Klicka på **Installera**, bekräfta i
+pakethanteraren och starta om Kinora. Under **Inställningar → Om** kan du
+söka manuellt, stänga av automatisk hämtning och se var filen ligger. Om en
+arkivhanterare öppnas kan du öppna filen med en pakethanterare eller köra
+`sudo apt install ./Kinora_amd64.deb` i den angivna mappen.
 
 På andra system bygger du Kinora från källkoden.
 [README](../README.md#1-install-the-dependencies) listar vad varje system
@@ -200,7 +211,15 @@ desamma som på datorn. Du hittar **Strömmar** i raden längst ner och
   från andra appar fungerar utan.
 - **Titta:** en film fyller skärmen och vänder den på sidan. Tryck på filmen för
   att visa reglagen, och tryck två gånger till vänster eller höger för att hoppa
-  10 sekunder. Filmen pausas när du lämnar appen eller släcker skärmen.
+  10 sekunder.
+- **Minispelaren** visas när du går tillbaka från en film på telefonen eller
+  surfplattan. Dra rutan dit du vill, tryck på den för helskärm eller tryck
+  på krysset för att stoppa filmen. Pausa och fortsätt med knappen under rutan.
+- **Bild-i-bild** startar automatiskt när du går till hemskärmen eller byter
+  app medan en video spelas på enheten. Det fungerar även från minispelaren.
+  Om enheten saknar stöd eller om bild-i-bild är avstängt för Kinora i
+  Androids inställningar pausas videon när appen lämnar skärmen. Musik,
+  pausade filmer och uppspelning via Chromecast öppnar ingen ruta.
 - **Musik** fortsätter när du lämnar appen och med släckt skärm. Du styr den från
   aviseringen, låsskärmen och knapparna på ett headset. Den ger plats åt samtal.
 - **Från andra appar:** välj Kinora under *Öppna med* för en film eller låt i en

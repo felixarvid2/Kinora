@@ -18,6 +18,7 @@ pub(crate) mod stremio;
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         app::app_info,
+        crate::device::app_update,
         crate::device::storage_access,
         crate::device::ask_for_storage_access,
         crate::device::browse_device,

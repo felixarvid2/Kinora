@@ -333,6 +333,14 @@ impl Drop for Multicast {
     }
 }
 
+pub fn app_update(action: String, version: Option<String>) -> CommandResult<Value> {
+    // Match the installed ABI even on devices supporting multiple variants.
+    call(
+        "app_update",
+        json!({ "action": action, "version": version, "arch": std::env::consts::ARCH }),
+    )
+}
+
 pub fn storage_allowed() -> CommandResult<bool> {
     Ok(call("storage_allowed", json!({}))?.as_bool() == Some(true))
 }
@@ -344,6 +352,10 @@ pub fn ask_for_storage() -> CommandResult<()> {
 pub fn storage_roots() -> CommandResult<Vec<Root>> {
     serde_json::from_value(call("storage_roots", json!({}))?)
         .map_err(|e| CommandError::Internal(e.to_string()))
+}
+
+pub fn set_video_area(area: Option<crate::video_area::Area>) -> CommandResult<()> {
+    call("video_area", json!({ "area": area })).map(|_| ())
 }
 
 pub fn watching(on: bool, width: i32, height: i32, keep_awake: bool) -> CommandResult<()> {

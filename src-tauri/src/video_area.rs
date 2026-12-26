@@ -16,7 +16,8 @@ use std::sync::Mutex;
 
 use serde::Deserialize;
 
-/// Where the video area is, in CSS pixels from the webview's top-left.
+/// From the webview’s top-left, in CSS pixels on X11 or device pixels on Android.
+#[cfg_attr(target_os = "android", derive(serde::Serialize))]
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 pub struct Area {
     pub x: f64,

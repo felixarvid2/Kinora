@@ -1,8 +1,14 @@
 package app.kinora
 
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import android.util.Rational
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -16,6 +22,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /**
  * The one activity: Kinora's page in a WebView, and under it the surface mpv
@@ -26,10 +33,70 @@ class MainActivity : TauriActivity() {
   private var videoView: SurfaceView? = null
   private var started = false
   private var videoPlaying = false
+  private var mini: Rect? = null
+  private val supportsPip by lazy {
+    !Bridge.isTv(this) && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+  }
+  private var pipAspect = Rational(16, 9)
 
-  fun keepVideoAwake(playing: Boolean) {
+  fun videoState(playing: Boolean, width: Int, height: Int) {
     videoPlaying = playing
     updateScreenOn()
+    if (!supportsPip || isFinishing || isDestroyed) return
+    // Android rejects ratios beyond 2.39:1 in either direction.
+    pipAspect = if (width > 0 && height > 0) {
+      val ratio = (width.toDouble() / height).coerceIn(1 / 2.38, 2.38)
+      Rational((ratio * 1000).roundToInt(), 1000)
+    } else Rational(16, 9)
+    try {
+      setPictureInPictureParams(pipParams())
+    } catch (e: RuntimeException) {
+      Log.w("Kinora", "Cannot configure picture-in-picture", e)
+    }
+  }
+
+  private fun pipParams(): PictureInPictureParams {
+    val params = PictureInPictureParams.Builder().setAspectRatio(pipAspect)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      params.setAutoEnterEnabled(videoPlaying)
+    }
+    return params.build()
+  }
+
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    // From Android 12 the system starts PiP as part of the Home gesture.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || !videoPlaying || !supportsPip ||
+      isInPictureInPictureMode || isFinishing || !started) return
+    try {
+      enterPictureInPictureMode(pipParams())
+    } catch (e: RuntimeException) {
+      // If PiP is disabled or unavailable, onStop pauses video as usual.
+      Log.w("Kinora", "Cannot enter picture-in-picture", e)
+    }
+  }
+
+  fun placeVideo(box: Rect?) {
+    mini = box
+    layoutVideo()
+  }
+
+  // Moving the existing surface keeps mpv's decoder and subtitle renderer.
+  // Change its size only on a resize, never on every drag event.
+  private fun layoutVideo() {
+    val web = page ?: return
+    val surface = videoView ?: return
+    val box = mini?.takeUnless { isInPictureInPictureMode || it.isEmpty }
+    val width = box?.width()?.coerceAtMost(web.width.coerceAtLeast(1)) ?: ViewGroup.LayoutParams.MATCH_PARENT
+    val height = box?.height()?.coerceAtMost(web.height.coerceAtLeast(1)) ?: ViewGroup.LayoutParams.MATCH_PARENT
+    surface.translationX = if (box == null) 0f else (web.left + box.left).toFloat()
+    surface.translationY = if (box == null) 0f else (web.top + box.top).toFloat()
+    val params = surface.layoutParams
+    if (params.width != width || params.height != height) {
+      params.width = width
+      params.height = height
+      surface.layoutParams = params
+    }
   }
 
   // mpv draws into the SurfaceView underneath the WebView. Keep the
@@ -52,6 +119,11 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     place = savedInstanceState?.getString(PLACE)
     super.onCreate(savedInstanceState)
+    addOnPictureInPictureModeChangedListener { info ->
+      // Leave the page and its navigation alive behind Android's own controls.
+      page?.alpha = if (info.isInPictureInPictureMode) 0f else 1f
+      layoutVideo()
+    }
     if (savedInstanceState == null) open(intent)
   }
 
@@ -80,6 +152,8 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     page = webView
+    webView.alpha = if (isInPictureInPictureMode) 0f else 1f
+    webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutVideo() }
     // Stays so only while tauri.android.conf.json gives the window no colour.
     webView.setBackgroundColor(Color.TRANSPARENT)
     webView.post {
@@ -140,6 +214,7 @@ class MainActivity : TauriActivity() {
       0,
       FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
     )
+    layoutVideo()
   }
 
   override fun onNewIntent(intent: Intent) {

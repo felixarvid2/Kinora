@@ -69,7 +69,9 @@ describe("navigation", () => {
 });
 
 describe("a film", () => {
-  it("fills the screen when it starts, and gives it back", async () => {
+  it("minimises on Back, stays above other pages and restores without reopening", async () => {
+    const area = vi.spyOn(backend, "setVideoArea").mockResolvedValue();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 54, 394, 654));
     const watching = vi.spyOn(backend, "watching").mockResolvedValue();
     await start("/movies");
     await act(async () => void (await mockCall("player_open", { location: FILM })));
@@ -82,7 +84,48 @@ describe("a film", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(at()).toBe("/movies"));
     expect(document.documentElement).not.toHaveClass("watching");
-    await waitFor(() => expect(watching).toHaveBeenLastCalledWith(false, 0, 0, false), { timeout: 2000 });
+    expect(document.documentElement).toHaveClass("mini-video");
+    expect(watching).toHaveBeenLastCalledWith(false, 1920, 1080, true);
+    expect(area).toHaveBeenLastCalledWith({ x: 64, y: 517, width: 318, height: 179 });
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(watching).toHaveBeenLastCalledWith(false, 1920, 1080, false));
+    fireEvent.click(screen.getByRole("link", { name: "Streams" }));
+    expect(at()).toBe("/streams");
+    fireEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    await waitFor(() => expect(at()).toBe("/player"));
+    expect(watching).toHaveBeenLastCalledWith(true, 1920, 1080, false);
+    expect(area).toHaveBeenLastCalledWith(null);
+    expect(document.documentElement).not.toHaveClass("mini-video");
+    expect(document.documentElement).toHaveClass("watching");
+    expect(usePlayer.getState().snapshot?.location).toBe(FILM);
+    await act(async () => { await router.navigate(-1); });
+    fireEvent.click(screen.getByRole("button", { name: "Stop video" }));
+    await waitFor(() => expect(watching).toHaveBeenLastCalledWith(false, 0, 0, false));
+    expect(document.documentElement).not.toHaveClass("mini-video");
+    expect(area).toHaveBeenLastCalledWith(null);
+  });
+
+  it("drags within the content without opening the film and adjusts to rotation", async () => {
+    const area = vi.spyOn(backend, "setVideoArea").mockResolvedValue();
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 54, 394, 654));
+    vi.stubGlobal("devicePixelRatio", 2);
+    await start("/movies");
+    await act(async () => void (await mockCall("player_open", { location: FILM })));
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    const mini = await screen.findByRole("button", { name: "Open full screen" });
+    mini.setPointerCapture = vi.fn();
+    mini.hasPointerCapture = () => true;
+    fireEvent.pointerDown(mini, { pointerId: 1, isPrimary: true, clientX: 240, clientY: 600, button: 0 });
+    fireEvent.pointerMove(mini, { pointerId: 1, clientX: 40, clientY: 10 });
+    fireEvent.pointerUp(mini, { pointerId: 1 });
+    fireEvent.click(mini, { detail: 1 });
+    expect(at()).toBe("/movies");
+    expect(area).toHaveBeenLastCalledWith({ x: 24, y: 132, width: 636, height: 358 });
+    bounds.mockReturnValue(new DOMRect(0, 54, 800, 220));
+    fireEvent(window, new Event("resize"));
+    expect(area).toHaveBeenLastCalledWith({ x: 24, y: 132, width: 307, height: 172 });
+    fireEvent.click(mini);
+    await waitFor(() => expect(at()).toBe("/player"));
   });
 
   it("keeps a stream awake before video dimensions arrive, releases on pause and hands off to Cast", async () => {
@@ -105,8 +148,12 @@ describe("a film", () => {
     expect(watching).toHaveBeenLastCalledWith(true, 1280, 720, false);
     act(() => usePlayer.setState({ snapshot: { ...playing, buffering: true } }));
     expect(watching).toHaveBeenLastCalledWith(true, 1280, 720, true);
+    await act(async () => { await router.navigate(-1); });
+    expect(document.documentElement).toHaveClass("mini-video");
+    expect(watching).toHaveBeenLastCalledWith(false, 1280, 720, true);
     act(() => usePlayer.setState({ snapshot: { ...playing, castDevice: "TV" } }));
-    await waitFor(() => expect(watching).toHaveBeenLastCalledWith(false, 0, 0, false), { timeout: 2000 });
+    expect(watching).toHaveBeenLastCalledWith(false, 0, 0, false);
+    expect(document.documentElement).not.toHaveClass("mini-video");
   });
 
   it("shows and hides the controls with a tap, and skips with a double tap", async () => {
@@ -135,6 +182,7 @@ describe("a film", () => {
     await act(async () => void (await mockCall("player_open", { location: "/storage/emulated/0/Music/song.flac" })));
     expect(await screen.findByRole("link", { name: "Now playing" })).toBeVisible();
     expect(at()).toBe("/music");
+    expect(screen.queryByRole("button", { name: "Open full screen" })).toBeNull();
   });
 });
 
