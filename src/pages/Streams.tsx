@@ -775,7 +775,7 @@ export function StreamsPage() {
   const [manifestRun, setManifestRun] = useState(0);
   const separate = useSettings((s) => s.settings?.interface.separate_stream_tabs ?? true);
   const [tab, setTab] = useState<Exclude<BrowseKind, "all">>(resume?.episode || link?.type === "series" ? "series" : "movie");
-  const kind = tab === "anime" ? "anime" : separate ? tab : "all";
+  const kind = separate ? tab : "all";
   const [genre, setGenre] = useState("");
   const [sort, setSort] = useState<BrowseSort>("popular");
   const [customCatalogId, setCustomCatalogId] = useState<string | null>(null);
@@ -795,14 +795,16 @@ export function StreamsPage() {
   const activeCustomCatalog = customCatalogId ? (customCatalogs.find((c) => c.id === customCatalogId) ?? null) : null;
   const anime = !activeCustomCatalog && kind === "anime";
   const merged = !activeCustomCatalog && kind === "all";
-  const catalogs = useMemo<BrowseSource[]>(() => {
+  const sources = useMemo<BrowseSource[]>(() => {
     if (!manifest) return [];
     if (activeCustomCatalog) return [{ catalog: activeCustomCatalog }];
     return browseSources(manifest, plugin?.info.id, kind, sort);
   }, [manifest, plugin, activeCustomCatalog, kind, sort]);
-  const options = catalogs.map(({ catalog }) => catalog.extra?.find(e => e.name === "genre")?.options ?? []);
+  const options = sources.filter((s) => !s.animeOnly).map(({ catalog }) => catalog.extra?.find(e => e.name === "genre")?.options ?? []);
   const genres = anime ? [] : (options[0] ?? []).filter((name) => options.every((list) => list.includes(name)));
   const activeGenre = !activeCustomCatalog && genres.includes(genre) ? genre : "";
+  // The supplemental anime feeds cannot also filter by another genre.
+  const catalogs = useMemo(() => activeGenre ? sources.filter((s) => !s.animeOnly) : sources, [sources, activeGenre]);
   // Cinemeta ignores the genre on a text search. Filter only known anime.
   const search = anime ? "" : debounced;
   const metas = anime && debounced
@@ -984,12 +986,12 @@ export function StreamsPage() {
     setCatalogLoading(false);
   };
 
-  const chooseKind = (next: BrowseKind) => {
+  const chooseKind = (next: Exclude<BrowseKind, "all">) => {
     setAllQuery("");
     if (next === kind) return;
     setResume(null);
     resetBrowse();
-    setTab(next === "all" ? "movie" : next);
+    setTab(next);
     setGenre("");
     setSort("popular");
     setCustomCatalogId(null);
@@ -1064,10 +1066,12 @@ export function StreamsPage() {
   };
 
   const ready = !!manifest && catalogs.length > 0;
-  const tabs: { value: BrowseKind; label: string; icon: typeof Film }[] = separate
-    ? [{ value: "movie", label: t("Movies"), icon: Film }, { value: "series", label: t("TV Shows"), icon: Tv }]
-    : [{ value: "all", label: t("Movies & TV"), icon: Film }];
-  tabs.push({ value: "anime", label: t("Anime"), icon: Sparkles });
+  const tabs = [
+    { value: "movie", label: t("Movies"), icon: Film },
+    { value: "series", label: t("TV Shows"), icon: Tv },
+    { value: "anime", label: t("Anime"), icon: Sparkles },
+  ] as const;
+  const searchLabel = merged ? t("Search movies, TV shows and anime") : t("Search movies and TV shows");
   const tabSearch = activeCustomCatalog ? t("Search this page") : anime ? t("Filter loaded anime") : kind === "series" ? t("Search series") : t("Search films");
   const searching = catalogLoading && !catalogError;
 
@@ -1145,7 +1149,7 @@ export function StreamsPage() {
           {manifest && !activeCustomCatalog && (
             <div className="relative mb-5">
               <Search size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-accent" aria-hidden />
-              <TextInput type="search" aria-label={t("Search movies and TV shows")} placeholder={t("Search movies and TV shows")}
+              <TextInput type="search" aria-label={searchLabel} placeholder={searchLabel}
                 value={allQuery} onChange={(event) => setAllQuery(event.target.value)}
                 className="h-12 w-full rounded-xl pl-11 pr-12 [&::-webkit-search-cancel-button]:hidden" />
               {allQuery && <IconButton icon={X} label={t("Clear search")} onClick={() => setAllQuery("")}
@@ -1153,9 +1157,9 @@ export function StreamsPage() {
             </div>
           )}
 
-          {manifest && !activeCustomCatalog && (
+          {manifest && !activeCustomCatalog && (separate || !combined) && (
             <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
-              <div role="tablist" aria-label={t("Browse")} className="inline-flex max-w-full rounded-xl bg-surface-2 p-1">
+              {separate && <div role="tablist" aria-label={t("Browse")} className="inline-flex max-w-full rounded-xl bg-surface-2 p-1">
                 {tabs.map(({ value, label, icon: Icon }) => (
                   <button
                     key={value}
@@ -1172,7 +1176,7 @@ export function StreamsPage() {
                     {label}
                   </button>
                 ))}
-              </div>
+              </div>}
 
               {!combined && genres.length > 0 && (
                 <select
@@ -1200,7 +1204,8 @@ export function StreamsPage() {
           )}
 
           {combined && (
-            <CombinedSearch query={allQuery.trim()} baseUrl={baseUrl} manifest={manifest} onOpen={openTitle} />
+            <CombinedSearch query={allQuery.trim()} baseUrl={baseUrl} manifest={manifest} onOpen={openTitle}
+              mixedTitles={merged ? titles : undefined} />
           )}
 
           {!combined && manifest && !ready && !connecting && (
@@ -1279,7 +1284,7 @@ export function StreamsPage() {
               )}
 
               {metas.length > 0 && (
-                <StreamGrid metas={metas} label={anime ? t("Anime") : merged ? t("Movies & TV") : t("Open films")} onOpen={openTitle} />
+                <StreamGrid metas={metas} label={anime ? t("Anime") : merged ? t("Movies, TV shows and anime") : t("Open films")} onOpen={openTitle} />
               )}
               {(metas.length > 0 || hasMore) && (
                 <div className="mt-8 flex items-center justify-center gap-3">
@@ -1303,10 +1308,11 @@ export function StreamsPage() {
   );
 }
 
-function CombinedSearch({ query, baseUrl, manifest, onOpen }: {
+function CombinedSearch({ query, baseUrl, manifest, onOpen, mixedTitles }: {
   query: string;
   baseUrl: string;
   manifest: AddonManifest;
+  mixedTitles?: CatalogMeta[];
   onOpen: (item: CatalogMeta, button: HTMLButtonElement) => void;
 }) {
   const [debounced, setDebounced] = useState("");
@@ -1317,14 +1323,18 @@ function CombinedSearch({ query, baseUrl, manifest, onOpen }: {
   const ready = query === debounced;
   const results = useStreamSearch(ready ? query : "", { baseUrl, manifest });
   if (!ready) return <p role="status" className="text-sm text-muted">{t("Searching Streams…")}</p>;
-  if (!results.pending && !results.failed && !results.movie.length && !results.series.length) {
+  const term = query.toLowerCase();
+  const mixed = mixedTitles && mergeTitles([
+    results.movie, results.series, mixedTitles.filter((m) => m.name.toLowerCase().includes(term)),
+  ], "popular");
+  if (!results.pending && !results.failed && !results.movie.length && !results.series.length && !mixed?.length) {
     return (
       <EmptyState icon={Popcorn} title={t("Nothing found")}>
         {t("Nothing matched “{query}”. Try a shorter title or an actor's name.", { query })}
       </EmptyState>
     );
   }
-  return <StreamSearchResults key={query} results={results} onOpen={onOpen} />;
+  return <StreamSearchResults key={query} results={results} onOpen={onOpen} mixed={mixed} />;
 }
 
 function StreamDetail({

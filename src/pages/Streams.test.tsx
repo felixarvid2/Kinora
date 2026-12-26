@@ -336,11 +336,11 @@ describe("streams page", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/movie/movies-popular/search=chaplin.json"))).toBe(true);
   });
 
-  it("saves the combined Streams layout, keeps Anime and restores the default tabs", async () => {
+  it("saves the combined Streams layout without tabs and restores the default tabs", async () => {
     resetStores();
     mockAddon();
     const user = userEvent.setup();
-    const label = "Separate movie and TV tabs in Streams";
+    const label = "Separate tabs in Streams";
     const settings = renderApp("/settings/interface");
     const toggle = await screen.findByRole("switch", { name: label });
     expect(toggle).toBeChecked();
@@ -351,15 +351,17 @@ describe("streams page", () => {
     const browse = renderApp("/streams");
     await screen.findByRole("button", { name: "Open A Sample Film" });
     const series = await screen.findByRole("button", { name: "Open A Sample Series" });
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Movies & TV", "Anime"]);
+    expect(screen.queryByRole("tablist", { name: "Browse" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Anime" })).toBeNull();
     expect(screen.queryByRole("searchbox", { name: "Search films" })).toBeNull();
     await user.click(series);
     expect(await screen.findByText("Home Town")).toBeVisible();
     act(() => { expect(goBack()).toBe(true); });
     expect(series).toHaveFocus();
-    await user.type(screen.getByRole("searchbox", { name: "Search movies and TV shows" }), "chaplin");
+    await user.type(screen.getByRole("searchbox", { name: "Search movies, TV shows and anime" }), "chaplin");
     expect(await screen.findByRole("button", { name: "Open Search Hit" })).toBeVisible();
-    expect(await screen.findByText("Streams · TV shows")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Open A Sample Series" })).toBeVisible();
+    expect(screen.queryByText("Streams · TV shows")).toBeNull();
     browse.unmount();
     const again = renderApp("/settings/interface");
     const saved = await screen.findByRole("switch", { name: label });
@@ -395,21 +397,47 @@ describe("streams page", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
-  it("opens anime films and series through the installed plugin and filters without leaking unrelated results", async () => {
-    resetStores();
+  function mockAnimePlugin() {
     setMockStreamPlugin({ id: OPEN_STREAMS, name: "Open Streams", version: "0.2.3", description: "" },
       `var KinoraOpenStreamsPlugin = { create: () => ({
-        manifest: () => (${JSON.stringify(MANIFEST)}), catalog: async () => (${JSON.stringify(CATALOG)}),
+        manifest: () => (${JSON.stringify(MANIFEST)}),
+        catalog: async (type, id, search) => search ? {metas: []} :
+          type === "movie" ? (${JSON.stringify(CATALOG)}) : (${JSON.stringify(SERIES_CATALOG)}),
         meta: async (type, id) => ({meta: { type, id, name: type === "movie" ? "Anime Film" : "Anime Show",
           videos: type === "movie" ? [] : [{id: id + ":1:1", season: 1, episode: 1, title: "First episode"}] }}),
         streams: async () => (${JSON.stringify(STREAMS)}), listSources: () => ({sources: []})
       }) };`);
-    const fetch = vi.spyOn(backend, "streamPluginFetch").mockImplementation(async (_, { url }) => {
+    return vi.spyOn(backend, "streamPluginFetch").mockImplementation(async (_, { url }) => {
       const movie = url.includes("/movie/");
       return { status: 200, url, contentType: "application/json", body: JSON.stringify({ metas: [
         { id: movie ? "tt1234567" : "tt7654321", name: movie ? "Anime Film" : "Anime Show" },
       ] }) };
     });
+  }
+
+  it("merges anime films and shows into the same grid when browsing and searching", async () => {
+    resetStores();
+    const settings = await backend.getSettings();
+    useSettings.setState({ settings: { ...settings, interface: { ...settings.interface, separate_stream_tabs: false } } });
+    const fetch = mockAnimePlugin();
+    const user = userEvent.setup();
+    renderPage();
+    for (const name of ["A Sample Film", "A Sample Series", "Anime Film", "Anime Show"]) {
+      expect(await screen.findByRole("button", { name: "Open " + name })).toBeVisible();
+    }
+    expect(screen.getByRole("list", { name: "Movies, TV shows and anime" }).children).toHaveLength(4);
+    expect(screen.queryByRole("tab")).toBeNull();
+    await user.type(screen.getByRole("searchbox", { name: "Search movies, TV shows and anime" }), "anime");
+    expect(await screen.findByRole("button", { name: "Open Anime Film" })).toBeVisible();
+    expect(screen.getByRole("list", { name: "Movies, TV shows and anime" }).children).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Open Anime Show" }));
+    expect(await screen.findByText("First episode")).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens anime films and series through the installed plugin and filters without leaking unrelated results", async () => {
+    resetStores();
+    const fetch = mockAnimePlugin();
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("button", { name: "Open A Sample Film" });

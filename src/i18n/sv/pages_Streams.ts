@@ -1,5 +1,6 @@
 export default {
-  "Movies & TV": "Filmer och serier",
+  "Movies, TV shows and anime": "Filmer, serier och anime",
+  "Search movies, TV shows and anime": "Sök bland filmer, serier och anime",
   "Filter loaded anime": "Filtrera inlästa animetitlar",
   "No loaded anime titles match “{query}”.": "Ingen av de inlästa animetitlarna matchar ”{query}”.",
   "No anime catalog in this add-on": "Tillägget saknar en animekatalog",

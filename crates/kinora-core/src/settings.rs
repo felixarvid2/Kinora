@@ -214,7 +214,7 @@ pub struct InterfaceSettings {
     /// Poster size in the library grids.
     pub poster_size: PosterSize,
     pub reduce_motion: bool,
-    /// Keep separate movie and series tabs when browsing Streams.
+    /// Keep separate movie, series and anime tabs when browsing Streams.
     pub separate_stream_tabs: bool,
     /// The language of the interface.
     pub language: UiLanguage,

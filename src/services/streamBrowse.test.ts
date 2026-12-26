@@ -16,6 +16,11 @@ it("uses the provider's dedicated anime catalog or explicit genre, never general
   expect(browseSources(addon, undefined, "anime", "popular")).toEqual([
     { catalog: dedicated }, { catalog: filtered, genre: "Anime" },
   ]);
+  expect(browseSources(addon, undefined, "all", "popular")).toEqual([
+    { catalog: movie }, { catalog: filtered },
+    { catalog: dedicated, animeOnly: true }, { catalog: filtered, genre: "Anime", animeOnly: true },
+  ]);
+  expect(browseSources({ ...addon, catalogs: [dedicated] }, undefined, "all", "popular")).toEqual([{ catalog: dedicated }]);
   const animation = { ...movie, extra: [{ name: "genre", options: ["Animation"] }] };
   expect(browseSources({ ...manifest, catalogs: [animation] }, undefined, "anime", "popular")).toEqual([]);
   expect(browseSources(manifest, "another.plugin", "anime", "popular")).toEqual([]);

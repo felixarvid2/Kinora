@@ -12,6 +12,7 @@ export interface BrowseSource {
   catalog: AddonCatalog;
   genre?: string;
   cinemetaAnime?: boolean;
+  animeOnly?: boolean;
 }
 
 export function browseSources(manifest: AddonManifest, pluginId: string | undefined, kind: BrowseKind, sort: BrowseSort): BrowseSource[] {
@@ -36,6 +37,14 @@ export function browseSources(manifest: AddonManifest, pluginId: string | undefi
       // The bundled plugin filters on the displayed genres, where Cinemeta
       // labels many anime titles "Animation" even in its dedicated Anime feed.
       sources.push({ catalog, cinemetaAnime: true });
+    }
+  }
+  if (kind === "all") {
+    // Keep the main catalogs first. An anime-only provider may already
+    // have supplied its dedicated catalog as the default for this type.
+    for (const source of browseSources(manifest, pluginId, "anime", "popular")) {
+      if (!source.genre && !source.cinemetaAnime && sources.some((s) => s.catalog === source.catalog)) continue;
+      sources.push({ ...source, animeOnly: true });
     }
   }
   return sources;
