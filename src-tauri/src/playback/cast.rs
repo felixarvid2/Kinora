@@ -259,6 +259,9 @@ impl PlaybackService {
                             Err(e) => break Some(e.to_string()),
                         }
                     }
+                    if selection.is_none() {
+                        let _ = app.emit("cast-retrying", ());
+                    }
                     publish(&app, &service.inner, snapshot);
                     let restart = movie.cast_with_progress(address, media.clone(), |phase| {
                         let _ = app.emit("cast-progress", phase);
@@ -289,10 +292,7 @@ impl PlaybackService {
             if service.end_cast(&app, &token, false)
                 && let Some(message) = error
             {
-                let _ = app.emit(
-                    ERROR_EVENT,
-                    serde_json::json!({"location":location,"message":message}),
-                );
+                let _ = app.emit("cast-failed", message);
             }
         });
         Ok(())

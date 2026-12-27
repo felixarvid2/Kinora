@@ -254,6 +254,7 @@ impl Movie {
             ),
             None => None,
         };
+        let duration = media.duration;
         let conversion = plan.map(|plan| protocol::Conversion {
             media,
             plan,
@@ -263,7 +264,7 @@ impl Movie {
         });
         timeout(
             Duration::from_secs(72),
-            Session::start(address, &movie, mime, vtt, conversion, progress),
+            Session::start(address, &movie, mime, vtt, conversion, duration, progress),
         )
         .await
         .context("Chromecast did not load the movie. Check the network and video format.")?

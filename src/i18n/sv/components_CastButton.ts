@@ -1,4 +1,6 @@
 export default {
+  "Reconnecting to Chromecast from your last position…": "Återansluter till Chromecast från din senaste position…",
+  "Chromecast playback failed": "Uppspelningen på Chromecast misslyckades",
   "The TV could not reach Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.": "Tv:n nådde inte Kinora. Tillåt lokal trafik i din VPN och kontrollera att wifi-nätet tillåter kontakt mellan enheter.",
   "The TV did not load the subtitles. Try another track in Subtitles.": "Tv:n hämtade inte undertexten. Prova ett annat spår under Undertexter.",
   "The TV rejected the format. Retrying at 720p…": "Tv:n nekade formatet. Försöker igen i 720p…",

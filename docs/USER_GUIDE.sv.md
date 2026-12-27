@@ -193,6 +193,11 @@ formatet i läget **Automatisk** försöker Kinora igen med ett annat
 format i högst 720p. Om starten misslyckas förblir telefonen pausad.
 Om tv:n inte hämtar undertexten visas en varning och filmen fortsätter.
 
+Om uppspelningen står still i 30 sekunder kan **Automatisk** försöka
+igen i högst 720p från den senaste uppspelningspositionen. Det gäller
+inte när du själv har pausat. Om försöket misslyckas ligger felmeddelandet
+kvar tills du stänger det.
+
 Kinora sparar **Cast-kvalitet** på enheten. **Automatisk** kan skicka
 kompatibla MP4- och WebM-filer direkt utan inbyggda undertexter. För andra filer kan Kinora packa om H.264,
 koda om ljudet till AAC i stereo eller koda om videon till H.264. Välj

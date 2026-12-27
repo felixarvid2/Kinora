@@ -12,11 +12,21 @@ steps separately when investigating a failure.
   stays on the sender. A timeout without an HTTP request suggests checking
   the LAN, a guest network, a firewall or VPN routing. Avoid sharing relay
   URLs and source credentials in issue reports.
-* An unfinished HLS event has a live seek window. Kinora waits until at
+* The video and subtitle playlists share a sliding HLS window. Kinora waits until at
   least one second remains available after subtracting three target
   durations, or until a short clip is complete. See the [Cast HLS rules](https://developers.google.com/cast/docs/web_receiver/streaming_protocols)
   and the [receiver SDK](https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js)
   for the serialized segment format values.
+* After an initial burst, FFmpeg reads at playback speed. An earlier
+  double-speed remux could suspend the process for longer than the
+  upstream read timeout. Kinora retires a segment from both playlists
+  40 seconds after its end and keeps the file for another 20 seconds.
+  If a Real-Debrid response breaks mid-transfer, the loopback proxy
+  can request the remaining byte range twice on the same link.
+* A frozen playback clock for 30 seconds or a premature FINISHED can
+  trigger the same bounded recovery as a rejected format. An intentional
+  pause does not trigger the clock timeout. A failure stays visible after
+  the controls switch back to local playback.
 * Automatic quality can retry a rejected stream with H.264 and stereo AAC
   in fragmented MP4, up to 720p. Select 720p to exercise this path directly.
   A missing subtitle download triggers a warning after a retry when a text
@@ -72,3 +82,14 @@ after the receiver clock advances past 12 seconds. Check for moving video,
 only verifies reported playback progress. Also test the Android build with
 Automatic and 720p, a seek, a subtitle change, a paused load, and a blocked
 return connection. Check that the phone stays paused on failure.
+
+## Long playback check
+
+Use the same fixture command above with `testsrc2=s=320x180:r=24:d=279`
+as the video source and `anullsrc=r=48000:cl=stereo:d=279` for audio.
+Replace the SRT timings with cues covering 01:19, 02:30 and 03:30.
+Keep both tracks and pass `--long` after the file name. The probe starts
+at 01:19 and requires 140 seconds of progress. Check for continuous
+motion, the second subtitle track after two minutes, and normal stop.
+Repeat with the HEVC fixture and `--long --hevc`. On Android repeat with a
+remote source, including a pause of at least one minute and a resume.

@@ -22,6 +22,20 @@ function savedQuality(): Quality {
 
 type Device = { name: string; address: string };
 
+// The player switches views when a Cast session starts or ends. Keep the
+// failure outside both views so it survives the switch and remains readable.
+export function CastFailure() {
+  const message = usePlayer((state) => state.castError);
+  if (!message) return null;
+  const dismiss = () => usePlayer.setState({ castError: null });
+  return (
+    <Dialog open title={t("Chromecast playback failed")} onClose={dismiss}
+      footer={<Button onClick={dismiss}>{t("OK")}</Button>}>
+      <p role="alert" className="break-words text-sm">{message}</p>
+    </Dialog>
+  );
+}
+
 export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const [quality, setQuality] = useState<Quality>(savedQuality);
   const [open, setOpen] = useState(false);
@@ -62,9 +76,12 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       setOpen(false);
     } catch (e) {
       const message = (e as Error).message;
-      setError(message.startsWith("No media request reached Kinora.")
-        ? t("The TV could not reach Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.")
-        : message);
+      setOpen(false);
+      if (message !== "Casting cancelled") {
+        usePlayer.setState({ castError: message.startsWith("No media request reached Kinora.")
+          ? t("The TV could not reach Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.")
+          : message });
+      }
     } finally {
       setConnecting(false);
     }
