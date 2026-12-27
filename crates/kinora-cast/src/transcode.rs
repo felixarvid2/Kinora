@@ -1,5 +1,6 @@
 //! Cast compatibility profiles. The receiver only sees Kinora's private relay.
-//! Each seek starts a fresh event playlist at the requested media time.
+//! Keep a fixed timeline for movies even while FFmpeg is still working.
+use crate::vod::Vod;
 use std::{path::PathBuf, process::Stdio, time::Duration};
 
 use anyhow::{Context, Result, ensure};
@@ -104,6 +105,11 @@ impl Media {
 }
 
 /// Own both the process and its private directory for exactly one relay.
+pub(crate) enum Preparation {
+    Ready,
+    UnevenKeyframes,
+}
+
 pub(crate) struct Job {
     child: Child,
     removed: usize,
@@ -111,6 +117,10 @@ pub(crate) struct Job {
     pub embedded: Option<crate::Subtitles>,
     pub fmp4: bool,
     pub offset: f64,
+    pub start: f64,
+    pub vod: Option<Vod>,
+    pub copy: bool,
+    pub ready_until: f64,
     pub has_audio: bool,
     #[cfg(unix)]
     suspended: bool,
@@ -133,6 +143,9 @@ impl Job {
         }
         let source = &movie.source;
         let embedded = movie.embedded();
+        let vod = Vod::new(media.duration, offset);
+        let copy = plan.height.is_none();
+        let mp4 = plan.fmp4 || (vod.is_some() && copy);
         std::fs::create_dir_all(&media.cache)?;
         let dir = tempfile::Builder::new()
             .prefix("cast-")
@@ -149,46 +162,72 @@ impl Job {
             .args(["-nostdin", "-v", "error", "-readrate", "1"]);
         // Prebuffer a few segments immediately where the installed FFmpeg
         // supports it. Older desktop builds only support -readrate.
-        static BURST: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
-        if cfg!(target_os = "android")
-            || *BURST
+        static TIMING: tokio::sync::OnceCell<(bool, bool)> = tokio::sync::OnceCell::const_new();
+        let (burst, catchup) = if cfg!(target_os = "android") {
+            (true, true)
+        } else {
+            *TIMING
                 .get_or_init(|| async {
                     let mut probe = Command::new(kinora_media::tool_path("ffmpeg"));
                     probe
                         .args(["-hide_banner", "-h", "full"])
                         .kill_on_drop(true);
-                    probe.output().await.is_ok_and(|o| {
-                        String::from_utf8_lossy(&o.stdout).contains("-readrate_initial_burst")
-                    })
+                    let Ok(out) = probe.output().await else {
+                        return (false, false);
+                    };
+                    let help = String::from_utf8_lossy(&out.stdout);
+                    (
+                        help.contains("-readrate_initial_burst"),
+                        help.contains("-readrate_catchup"),
+                    )
                 })
                 .await
-        {
-            // Four segments are needed for a live Cast window. Stream
-            // copy depends on the source's (sometimes 10s) GOPs.
+        };
+        if catchup {
+            cmd.args(["-readrate_catchup", "1.5"]);
+        }
+        if burst {
             cmd.args([
                 "-readrate_initial_burst",
-                if plan.height.is_none() { "32" } else { "25" },
+                if vod.is_some() {
+                    "16"
+                } else if copy {
+                    "32"
+                } else {
+                    "25"
+                },
             ]);
         }
-        if embedded.is_some() {
+        if embedded.is_some() || (vod.is_some() && copy) {
             // Keep both outputs on the same timeline even when stream
             // copy has to start on a keyframe before the seek target.
             cmd.args(["-copyts", "-start_at_zero"]);
         }
         // Preserve a cue already on screen at a seek. Output-side
         // trimming is frame accurate only when encoding the video.
-        let preroll = embedded.is_some() && plan.height.is_some() && offset > 0.;
+        let preroll = embedded.is_some() && (vod.is_some() || !copy) && offset > 0.;
         let seek = if preroll {
             (offset - 3.).max(0.)
         } else {
             offset
         };
         if seek > 0. {
+            if vod.is_some() && copy {
+                cmd.arg("-noaccurate_seek");
+            }
             cmd.args(["-ss", &format!("{seek:.3}")]);
         }
         // No manifests or nested protocols from untrusted input. Remote URLs
         // are fetched by the application through a loopback-only relay.
         let protocol = if source.starts_with("http://") {
+            cmd.args([
+                "-reconnect",
+                "1",
+                "-reconnect_delay_max",
+                "2",
+                "-rw_timeout",
+                "12000000",
+            ]);
             "http,tcp"
         } else {
             "file"
@@ -215,13 +254,22 @@ impl Job {
         )
         .args(["-dn", "-map_metadata", "-1", "-map_chapters", "-1"]);
         cmd.arg("-sn");
-        if embedded.is_some() {
-            cmd.args(["-muxdelay", "0", "-avoid_negative_ts", "disabled"]);
+        if embedded.is_some() || vod.is_some() {
+            cmd.args([
+                "-muxdelay",
+                "0",
+                "-avoid_negative_ts",
+                if vod.is_some() {
+                    "make_zero"
+                } else {
+                    "disabled"
+                },
+            ]);
         }
-        if preroll {
+        if preroll && !copy {
             let time = format!("{offset:.3}");
             cmd.args(["-ss", &time]);
-            if !plan.fmp4 {
+            if !plan.fmp4 && vod.is_none() {
                 cmd.args(["-output_ts_offset", &time]);
             }
         }
@@ -231,14 +279,31 @@ impl Job {
             } else {
                 (1920, "5500k")
             };
+            let fps = if cfg!(target_os = "android") && vod.is_some() {
+                "clip(round(source_fps),24,30)"
+            } else {
+                "min(source_fps,30)"
+            };
             let scale = format!(
-                "scale=w='min(iw,{w})':h='min(ih,{h})':force_original_aspect_ratio=decrease:force_divisible_by=2,fps='min(source_fps,30)'"
+                "scale=w='min(iw,{w})':h='min(ih,{h})':force_original_aspect_ratio=decrease:force_divisible_by=2,fps='{fps}'"
             );
-            cmd.args(["-vf", &scale, "-b:v", bitrate, "-g", "90"]);
+            cmd.args(["-vf", &scale, "-b:v", bitrate]);
+            if vod.is_some() {
+                if cfg!(target_os = "android") {
+                    cmd.args(["-g", "48"]);
+                } else {
+                    cmd.args(["-g", "60"]);
+                }
+                cmd.args(["-force_key_frames", "expr:gte(t,n_forced*2)"]);
+            } else {
+                cmd.args(["-g", "90"]);
+            }
             if cfg!(target_os = "android") {
                 cmd.args([
                     "-c:v",
                     "h264_mediacodec",
+                    "-flags2:v",
+                    "+local_header",
                     "-ndk_codec",
                     "1",
                     "-pix_fmt",
@@ -261,14 +326,17 @@ impl Job {
                 ]);
             }
         } else {
-            cmd.args(["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"]);
+            cmd.args(["-c:v", "copy"]);
+            if !mp4 {
+                cmd.args(["-bsf:v", "h264_mp4toannexb"]);
+            }
         }
         if plan.encode_audio {
             cmd.args(["-c:a", "aac", "-ac", "2", "-b:a", "160k"]);
         } else {
             cmd.args(["-c:a", "copy"]);
         }
-        if plan.fmp4 {
+        if mp4 {
             cmd.args([
                 "-hls_segment_type",
                 "fmp4",
@@ -280,17 +348,19 @@ impl Job {
             "-f",
             "hls",
             "-hls_time",
-            "3",
+            if vod.is_some() { "2" } else { "3" },
             "-hls_playlist_type",
             "event",
             "-hls_flags",
-            "temp_file",
-            "-hls_segment_filename",
-            if plan.fmp4 {
-                "part%06d.m4s"
+            // Some Android encoders ignore the requested GOP interval.
+            // Never withhold the next segment until an arbitrary keyframe.
+            if vod.is_some() && (mp4 || cfg!(target_os = "android")) {
+                "temp_file+split_by_time"
             } else {
-                "part%06d.ts"
+                "temp_file"
             },
+            "-hls_segment_filename",
+            if mp4 { "part%06d.m4s" } else { "part%06d.ts" },
             INDEX,
         ]);
         if let Some(index) = embedded.and_then(|s| s.index) {
@@ -307,6 +377,32 @@ impl Job {
                 "live.vtt",
             ]);
         }
+        if vod.is_some() && copy {
+            // Capture the original PTS of the same keyframe, in the same pass.
+            cmd.arg("-map")
+                .arg(
+                    media
+                        .video_index
+                        .map_or_else(|| "0:v:0".to_owned(), |id| format!("0:{id}")),
+                )
+                .args([
+                    "-c:v",
+                    "copy",
+                    "-frames:v",
+                    "1",
+                    "-bsf:v",
+                    "h264_mp4toannexb",
+                    "-muxdelay",
+                    "0",
+                    "-avoid_negative_ts",
+                    "disabled",
+                    "-flush_packets",
+                    "1",
+                    "-f",
+                    "mpegts",
+                    "anchor.ts",
+                ]);
+        }
         let child = crate::spawn_ffmpeg(cmd)
             .await
             .context("Cannot start the Chromecast converter")?;
@@ -316,12 +412,34 @@ impl Job {
             removed: 0,
             first_visible: Default::default(),
             embedded: embedded.cloned(),
-            fmp4: plan.fmp4,
+            fmp4: mp4,
             offset,
+            start: if vod.is_none() && offset > 0. {
+                0.5
+            } else {
+                0.
+            },
+            vod,
+            copy,
+            ready_until: 0.,
             has_audio: media.audio_index.is_some() || media.audio.is_some(),
             #[cfg(unix)]
             suspended: false,
         })
+    }
+
+    pub async fn cached(&self, current: f64, target: f64) -> bool {
+        let Some(vod) = self.vod else { return false };
+        let Some(id) = vod.index_at(target - self.offset) else {
+            return false;
+        };
+        if id < self.removed || (self.copy && id != 0 && (current - target).abs() > 8.) {
+            return false;
+        }
+        let ext = if self.fmp4 { "m4s" } else { "ts" };
+        tokio::fs::try_exists(self.dir.path().join(format!("part{id:06}.{ext}")))
+            .await
+            .unwrap_or(false)
     }
 
     pub async fn stop(&mut self) {
@@ -377,6 +495,7 @@ impl Job {
         }
         // Throttle even while the viewer pauses. Only signal a child we
         // still own and haven't reaped.
+        self.ready_until = end;
         let ahead = end - position;
         #[cfg(unix)]
         if let Some(pid) = self
@@ -400,12 +519,34 @@ impl Job {
         Ok(())
     }
 
-    pub async fn ready(&mut self) -> Result<()> {
+    pub async fn ready(&mut self) -> Result<Preparation> {
         let index = self.dir.path().join(INDEX);
         loop {
             self.check()?;
             match tokio::fs::read_to_string(&index).await {
-                Ok(list) if playable(&list) => return Ok(()),
+                Ok(list) if self.vod.is_some() && list.contains("#EXTINF:") => {
+                    ensure!(has_video_duration(&list), "Cast encoder produced no video");
+                    if !self.fmp4 && !aligned(&list) {
+                        return Ok(Preparation::UnevenKeyframes);
+                    }
+                    let mut vod = self.vod.unwrap();
+                    if self.copy {
+                        let pts = first_time(&self.dir.path().join("anchor.ts")).await?;
+                        let delta = self.offset - pts;
+                        vod = vod.with_preroll(delta)?;
+                        if list.matches("#EXTINF:").count() < vod.first_parts {
+                            ensure!(!list.contains("#EXT-X-ENDLIST"), "Missing Cast pre-roll");
+                            tokio::time::sleep(Duration::from_millis(60)).await;
+                            continue;
+                        }
+                        vod.join_preroll(self.dir.path()).await?;
+                        self.offset = pts;
+                        self.start = delta.max(0.);
+                    }
+                    self.vod = Some(vod);
+                    return Ok(Preparation::Ready);
+                }
+                Ok(list) if playable(&list) => return Ok(Preparation::Ready),
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
             }
@@ -444,6 +585,29 @@ impl Job {
             p[0], p[1], p[2]
         )))
     }
+}
+
+fn has_video_duration(index: &str) -> bool {
+    index
+        .lines()
+        .find_map(|line| line.strip_prefix("#EXTINF:"))
+        .and_then(|v| v.split(',').next()?.parse::<f64>().ok())
+        .is_some_and(|duration| duration.is_finite() && duration > 0.)
+}
+
+fn aligned(index: &str) -> bool {
+    let mut parts = index.lines().filter_map(|line| {
+        line.strip_prefix("#EXTINF:")?
+            .split(',')
+            .next()?
+            .parse::<f64>()
+            .ok()
+    });
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let single = parts.next().is_none() && index.contains("#EXT-X-ENDLIST");
+    (first - crate::vod::PART).abs() <= 0.25 || (single && first > 0. && first < crate::vod::PART)
 }
 
 // Without ENDLIST, Cast treats even an EVENT playlist as live. The last
@@ -507,13 +671,25 @@ fn video_pts(prefix: &[u8]) -> Option<u64> {
     None
 }
 
+async fn first_time(file: &std::path::Path) -> Result<f64> {
+    use tokio::io::AsyncReadExt;
+    let mut prefix = Vec::new();
+    tokio::fs::File::open(file)
+        .await?
+        .take(188 * 128)
+        .read_to_end(&mut prefix)
+        .await?;
+    let pts = video_pts(&prefix).context("No video timestamp")?;
+    Ok(pts as f64 / 90_000.)
+}
+
 pub(crate) async fn subtitle_fragment(
     dir: &std::path::Path,
     id: usize,
     delay: f64,
     mp4_offset: Option<f64>,
+    count: usize,
 ) -> Result<String> {
-    use tokio::io::AsyncReadExt;
     let index = tokio::fs::read_to_string(dir.join(INDEX)).await?;
     let mut durations = index.lines().filter_map(|line| {
         line.strip_prefix("#EXTINF:")?
@@ -523,56 +699,43 @@ pub(crate) async fn subtitle_fragment(
             .ok()
     });
     let previous: f64 = durations.by_ref().take(id).sum();
-    let duration = durations.next().context("Missing segment duration")?;
+    let duration: f64 = durations.take(count).sum();
+    ensure!(duration > 0., "Missing segment duration");
     let (start, shift) = if mp4_offset.is_some() {
         // The fragmented MP4 timeline starts at zero. WebVTT is rebased
         // below, including a line that spans the seek point.
         (previous, 0i64)
     } else {
-        let mut prefix = Vec::new();
-        tokio::fs::File::open(dir.join(format!("part{id:06}.ts")))
-            .await?
-            .take(188 * 128)
-            .read_to_end(&mut prefix)
-            .await?;
-        let pts = video_pts(&prefix).context("No video timestamp")?;
-        (
-            pts as f64 / 90_000. - delay,
-            (delay * 90_000.).round() as i64,
-        )
+        let pts = first_time(&dir.join(format!("part{id:06}.ts"))).await?;
+        (pts - delay, (delay * 90_000.).round() as i64)
     };
     let mut result = format!(
         "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{}\n\n",
         shift.rem_euclid(1 << 33)
     );
     let bytes = tokio::fs::read(dir.join("live.vtt")).await?;
-    let bytes = match mp4_offset {
-        Some(offset) => captions(&bytes, offset - delay),
-        None => bytes,
-    };
-    for cue in String::from_utf8_lossy(&bytes).split("\n\n") {
-        let Some((timing, _)) = cue.split_once('\n') else {
-            continue;
-        };
-        let Some((a, b)) = timing.split_once(" --> ") else {
-            continue;
-        };
-        if let (Some(a), Some(b)) = (
-            parse_time(a),
-            parse_time(b.split(' ').next().unwrap_or_default()),
-        ) && b as f64 > start * 1000.
-            && (a as f64) < (start + duration) * 1000.
-        {
-            result.push_str(cue.trim_end());
-            result.push_str("\n\n");
-        }
-    }
+    append_cues(
+        &mut result,
+        &bytes,
+        mp4_offset.map_or(0., |offset| offset - delay),
+        start,
+        start + duration,
+    );
     Ok(result)
 }
 
 /// Rebase external WebVTT cues to the new playlist's origin, including a
 /// subtitle that is already on screen at the seek point.
 pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
+    if offset == 0. {
+        return original.to_vec();
+    }
+    let mut result = String::from("WEBVTT\n\n");
+    append_cues(&mut result, original, offset, 0., f64::INFINITY);
+    result.into_bytes()
+}
+
+fn append_cues(out: &mut String, original: &[u8], offset: f64, from: f64, to: f64) {
     fn stamp(ms: u64) -> String {
         format!(
             "{:02}:{:02}:{:02}.{:03}",
@@ -582,12 +745,8 @@ pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
             ms % 1000
         )
     }
-    if offset == 0. {
-        return original.to_vec();
-    }
     let shift = (offset * 1000.).round() as i64;
     let adjusted = |t: u64| t.saturating_add_signed(shift.saturating_neg());
-    let mut out = String::from("WEBVTT\n\n");
     for cue in String::from_utf8_lossy(original).split("\n\n") {
         let Some((timing, body)) = cue.split_once('\n') else {
             continue;
@@ -597,7 +756,8 @@ pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
         };
         let (end, settings) = end.split_at(end.find(' ').unwrap_or(end.len()));
         if let (Some(a), Some(b)) = (parse_time(start), parse_time(end))
-            && adjusted(b) > 0
+            && adjusted(b) as f64 > from * 1000.
+            && (adjusted(a) as f64) < to * 1000.
         {
             out.push_str(&format!(
                 "{} --> {}{}\n{}\n\n",
@@ -608,12 +768,24 @@ pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
             ));
         }
     }
-    out.into_bytes()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_empty_picture_and_off_clock_segments() {
+        let empty =
+            "#EXTM3U\n#EXT-X-TARGETDURATION:0\n#EXTINF:0.000000,\npart000000.ts\n#EXT-X-ENDLIST";
+        assert!(!has_video_duration(empty));
+        assert!(!aligned(empty));
+        assert!(!playable(empty));
+        assert!(aligned("#EXTINF:2.002,\npart000000.ts"));
+        assert!(!aligned("#EXTINF:4.000,\npart000000.ts"));
+        assert!(!aligned("#EXTINF:0.900,\npart000000.ts"));
+        assert!(aligned("#EXTINF:0.900,\npart000000.ts\n#EXT-X-ENDLIST"));
+    }
 
     #[test]
     fn cast_waits_for_a_seekable_event_or_a_completed_clip() {
@@ -682,6 +854,10 @@ mod tests {
             embedded: None,
             fmp4: false,
             offset: 0.,
+            start: 0.,
+            copy: true,
+            vod: None,
+            ready_until: 0.,
             has_audio: false,
             #[cfg(unix)]
             suspended: false,

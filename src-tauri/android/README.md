@@ -11,7 +11,7 @@ The same package runs on phones, tablets and televisions (`KINORA_TV` in
 `Bridge.kt`, `isTv` in `src/lib/device.ts`).
 
 Needs Java 21, Rust with the targets `aarch64-linux-android`,
-`armv7-linux-androideabi` and `x86_64-linux-android`, Node 22, `nasm`, and the Android SDK with
+`armv7-linux-androideabi` and `x86_64-linux-android`, Node 22, `nasm`, `patch` and the Android SDK with
 `platforms;android-36`, `build-tools;36.1.0` and `ndk;28.2.13676358`.
 
 ```sh

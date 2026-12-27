@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { checkCastEncoder } from "./android-cast-test.mjs";
 import { shareTorrent } from "./torrent-test-server.mjs";
 
 const [apk, shots] = process.argv.slice(2).map((p) => resolve(p));
@@ -240,6 +241,12 @@ adb("logcat", "-c");
 // Android explains full screen once, in a window over the film.
 shell("settings put secure immersive_mode_confirmations confirmed");
 adb("install", "-g", apk);
+try {
+  checkCastEncoder(apk, adb, shell, check);
+} catch (error) {
+  console.error(error);
+  failures.push("Android Cast conversion: " + error.message);
+}
 adb("push", films, `${SD}/Movies/`);
 adb("push", join(media, "Music/Kinora"), `${SD}/Music/`);
 const [wide, high] = shell("wm size").match(/(\d+)x(\d+)/).slice(1).map(Number);
@@ -312,7 +319,7 @@ await part("It starts", async () => {
     await until("and it can be read on the screen", 30, () => textShare(screen("old-webview")) > 0.005);
     console.log(`\nWebView ${old} is too old for Kinora's pages, and Kinora says so. What is under them is tried without them.`);
     await engine();
-    process.exit(0);
+    process.exit(failures.length ? 1 : 0);
   }
   await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
   const info = await invoke("app_info");

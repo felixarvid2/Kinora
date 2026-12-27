@@ -928,6 +928,10 @@ fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change()
             },
         )
         .unwrap();
+        let opening = wait_state(&rx, "opening a resumed episode", |s| {
+            s.location.as_deref() == Some(key)
+        });
+        assert_eq!(opening.position, 1740.0);
         wait_event(&rx, "first file", |e| {
             matches!(e, PlayerEvent::FileLoaded { .. })
         });

@@ -1,0 +1,234 @@
+//! Exercise the real Cast V2 control channel, TLS and LAN HTTP relay
+//! on an ephemeral loopback port. Pixel decoding is tested separately.
+use super::*;
+use std::net::Ipv4Addr;
+use tokio::net::TcpListener;
+use tokio_native_tls::TlsAcceptor;
+
+const TRANSPORT: &str = "test-receiver";
+
+struct Receiver {
+    channel: Channel,
+    movie: String,
+    id: u64,
+    time: f64,
+    state: &'static str,
+}
+
+impl Receiver {
+    async fn accept(listener: &TcpListener, tls: &TlsAcceptor) -> Result<Self> {
+        let (tcp, _) = listener.accept().await?;
+        Ok(Self {
+            channel: Channel {
+                socket: tls.accept(tcp).await?,
+                buffer: Vec::new(),
+                request: 0,
+            },
+            movie: String::new(),
+            id: 1,
+            time: 0.,
+            state: "PAUSED",
+        })
+    }
+
+    async fn send(&mut self, namespace: &str, data: Value) -> Result<()> {
+        let source = if namespace == MEDIA {
+            TRANSPORT
+        } else {
+            RECEIVER
+        };
+        let frame = Frame {
+            source: source.into(),
+            destination: "sender-0".into(),
+            namespace: namespace.into(),
+            payload: Some(data.to_string()),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        let socket = &mut self.channel.socket;
+        socket.write_u32(frame.len() as u32).await?;
+        socket.write_all(&frame).await?;
+        socket.flush().await?;
+        Ok(())
+    }
+
+    async fn media_request(&mut self) -> Result<Value> {
+        loop {
+            let frame = self.channel.read().await?;
+            let data: Value = serde_json::from_str(frame.payload.as_deref().unwrap())?;
+            match frame.namespace.as_str() {
+                CONTROL => {
+                    let app = json!({"appId":APP, "transportId":TRANSPORT});
+                    let status = json!({
+                        "type":"RECEIVER_STATUS", "status":{"applications":[app]}
+                    });
+                    self.send(CONTROL, status).await?;
+                }
+                HEARTBEAT => self.send(HEARTBEAT, json!({"type":"PONG"})).await?,
+                CONNECTION => {}
+                MEDIA => return Ok(data),
+                _ => bail!("Unexpected namespace"),
+            }
+        }
+    }
+
+    async fn status(&mut self, request: &Value) -> Result<()> {
+        let state = json!({
+            "mediaSessionId": self.id, "playerState": self.state,
+            "currentTime": self.time, "media": {"contentId": self.movie}
+        });
+        let data = json!({"type":"MEDIA_STATUS","requestId":request,"status":[state]});
+        self.send(MEDIA, data).await
+    }
+
+    async fn load(&mut self, data: &Value, target: f64) -> Result<()> {
+        assert_eq!(data["type"], "LOAD");
+        assert_eq!(data["autoplay"], false);
+        assert_eq!(data["currentTime"], target);
+        let url = data["media"]["contentId"].as_str().unwrap();
+        assert_ne!(url, self.movie);
+        self.movie = url.to_owned();
+        let bytes = reqwest::Client::builder()
+            .no_proxy()
+            .build()?
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await?;
+        assert_eq!(&bytes[..], b"movie");
+        Ok(())
+    }
+}
+
+async fn television(listener: TcpListener, tls: TlsAcceptor) -> Result<()> {
+    // Drop the socket after the first video GET but before the LOAD
+    // acknowledgement. The next connection must join this same item.
+    let mut first = Receiver::accept(&listener, &tls).await?;
+    let request = first.media_request().await?;
+    first.load(&request, 720.).await?;
+    let movie = first.movie.clone();
+    first.channel.socket.shutdown().await?;
+    drop(first);
+    let mut tv = Receiver::accept(&listener, &tls).await?;
+    tv.movie = movie;
+    let mut corrected = false;
+    let mut jumped = false;
+    loop {
+        let data = tv.media_request().await?;
+        let request = &data["requestId"];
+        match data["type"].as_str().unwrap() {
+            "GET_STATUS" => tv.status(request).await?,
+            "SEEK" if !corrected => {
+                // Simulate firmware that initially ignores LOAD.currentTime.
+                assert_eq!(data["currentTime"], 720.);
+                assert_eq!(data["resumeState"], "PLAYBACK_PAUSE");
+                corrected = true;
+                tv.time = 720.;
+                tv.status(request).await?;
+            }
+            "PLAY" => {
+                assert!(corrected);
+                assert_eq!(tv.state, "PAUSED");
+                tv.state = "PLAYING";
+                tv.status(request).await?;
+                tv.time += 0.25;
+                tv.status(&json!(0)).await?;
+            }
+            "SEEK" => {
+                assert!(!jumped);
+                jumped = true;
+                assert_eq!(data["currentTime"], 812.5);
+                tv.time = 812.5;
+                tv.status(request).await?;
+                // While stuck, the TV reports a bogus zero timestamp.
+                tv.state = "BUFFERING";
+                tv.time = 0.;
+                tv.status(&json!(0)).await?;
+            }
+            "LOAD" => {
+                assert!(jumped);
+                assert_eq!(tv.id, 1);
+                tv.load(&data, 812.5).await?;
+                tv.id = 2;
+                tv.state = "PAUSED";
+                tv.time = 812.5;
+                tv.status(request).await?;
+            }
+            "STOP" => {
+                assert_eq!(data["mediaSessionId"], 2);
+                return Ok(());
+            }
+            _ => bail!("Unexpected Cast request"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cert = dir.path().join("cert.pem");
+    let key = dir.path().join("key.pem");
+    let output = tokio::process::Command::new("openssl")
+        .args([
+            "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+        ])
+        .args(["-subj", "/CN=localhost", "-keyout"])
+        .arg(&key)
+        .arg("-out")
+        .arg(&cert)
+        .output()
+        .await?;
+    ensure!(output.status.success(), "Cannot generate test certificate");
+    let cert = std::fs::read(cert)?;
+    let key = std::fs::read(key)?;
+    let identity = native_tls::Identity::from_pkcs8(&cert, &key)?;
+    let tls = TlsAcceptor::from(native_tls::TlsAcceptor::new(identity)?);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let file = dir.path().join("movie.mp4");
+    std::fs::write(&file, b"movie")?;
+    let movie = Movie {
+        source: file.display().to_string(),
+        title: "Test".into(),
+        paused: false,
+        position: 720.,
+        subtitles: None,
+    };
+    let sender = async {
+        let mut session = Session::start(
+            address,
+            &movie,
+            "video/mp4",
+            None,
+            None,
+            Some(3600.),
+            |_| {},
+        )
+        .await?;
+        assert_eq!(session.status.position, 720.25);
+        session.seek_video(812.5).await?;
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut recoveries = 0;
+        let end = session
+            .run(&mut rx, |s| {
+                assert!(s.position >= 812.5);
+                if s.recovering {
+                    recoveries += 1;
+                }
+                if s.position >= 812.75 && !s.buffering {
+                    let _ = tx.try_send(Command::Stop);
+                }
+            })
+            .await?;
+        assert_eq!(end, SessionEnd::Stopped);
+        assert_eq!(recoveries, 1);
+        Ok::<(), anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(30), async {
+        tokio::try_join!(sender, television(listener, tls))
+    })
+    .await??;
+    Ok(())
+}

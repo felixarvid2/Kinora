@@ -488,6 +488,8 @@ pub fn show_playing(app: &AppHandle, s: &PlaybackSnapshot) {
     show(Playing {
         active: true,
         paused: s.paused,
+        casting: s.cast_device.is_some(),
+        buffering: s.cast_device.is_some() && s.buffering,
         title,
         subtitle: entry.and_then(|e| named(&e.subtitle)).unwrap_or_default(),
         position: (s.position * 1000.0) as i64,

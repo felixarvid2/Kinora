@@ -1,4 +1,4 @@
-use std::{net::Ipv4Addr, time::Duration};
+use std::{net::SocketAddrV4, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
 use prost::Message;
@@ -14,7 +14,7 @@ use tokio_native_tls::{TlsConnector, TlsStream, native_tls};
 use crate::{
     Media, Movie,
     relay::Relay,
-    transcode::{self, HLS, Job, Plan},
+    transcode::{self, HLS, Job, Plan, Preparation},
 };
 
 /// Retry a rejected or stalled media load in another format. Never retry
@@ -82,6 +82,66 @@ struct Channel {
 }
 
 impl Channel {
+    async fn open(
+        address: SocketAddrV4,
+        progress: &impl Fn(&'static str),
+    ) -> Result<(Self, std::net::IpAddr, String)> {
+        let (mut channel, local) = Self::connect(address, progress).await?;
+        let transport = timeout(Duration::from_secs(10), channel.launch(false))
+            .await
+            .context("Chromecast did not open the media receiver")??
+            .context("Missing Cast transport")?;
+        Ok((channel, local, transport))
+    }
+
+    async fn connect(
+        address: SocketAddrV4,
+        progress: &impl Fn(&'static str),
+    ) -> Result<(Self, std::net::IpAddr)> {
+        progress("connect");
+        let socket = timeout(Duration::from_secs(6), TcpStream::connect(address))
+            .await
+            .context("Chromecast connection timed out. Check Wi-Fi and VPN settings.")?
+            .context("Cannot connect to Chromecast. Check Wi-Fi and VPN settings.")?;
+        progress("receiver");
+        let local = socket.local_addr()?.ip();
+        // Receivers use self-signed certificates. Keep this connector private
+        // to the chosen LAN device, never use it for the HTTP media source.
+        let tls = native_tls::TlsConnector::builder()
+            .danger_accept_invalid_certs(true)
+            .danger_accept_invalid_hostnames(true)
+            .build()?;
+        let socket = timeout(
+            Duration::from_secs(5),
+            TlsConnector::from(tls).connect(&address.ip().to_string(), socket),
+        )
+        .await
+        .context("Chromecast handshake timed out")??;
+        Ok((
+            Self {
+                socket,
+                buffer: vec![],
+                request: 0,
+            },
+            local,
+        ))
+    }
+
+    async fn preparing<T>(&mut self, future: impl Future<Output = Result<T>>) -> Result<T> {
+        tokio::pin!(future);
+        let mut ping = interval(Duration::from_secs(4));
+        loop {
+            tokio::select! {
+                result = &mut future => return result,
+                _ = ping.tick() => self.send(RECEIVER, HEARTBEAT, json!({"type":"PING"})).await?,
+                frame = self.read() => {
+                    // Respond even while waiting for the first torrent pieces.
+                    self.receive(frame?).await?;
+                }
+            }
+        }
+    }
+
     async fn send(&mut self, to: &str, namespace: &str, mut data: Value) -> Result<()> {
         if matches!(namespace, CONTROL | MEDIA) {
             self.request += 1;
@@ -100,7 +160,10 @@ impl Channel {
             self.socket.write_all(&frame).await?;
             self.socket.flush().await
         })
-        .await??;
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "Chromecast write timed out")
+        })??;
         Ok(())
     }
 
@@ -119,10 +182,13 @@ impl Channel {
                     return Ok(frame);
                 }
             }
-            ensure!(
-                self.socket.read_buf(&mut self.buffer).await? > 0,
-                "Chromecast disconnected"
-            );
+            if self.socket.read_buf(&mut self.buffer).await? == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "Chromecast disconnected",
+                )
+                .into());
+            }
         }
     }
 
@@ -145,7 +211,7 @@ impl Channel {
         Ok(data)
     }
 
-    async fn launch(&mut self) -> Result<String> {
+    async fn launch(&mut self, rejoin: bool) -> Result<Option<String>> {
         self.send(RECEIVER, CONNECTION, json!({"type":"CONNECT"}))
             .await?;
         self.send(RECEIVER, CONTROL, json!({"type":"GET_STATUS"}))
@@ -166,7 +232,10 @@ impl Channel {
                 .and_then(|app| app["transportId"].as_str())
             {
                 self.send(id, CONNECTION, json!({"type":"CONNECT"})).await?;
-                return Ok(id.to_string());
+                return Ok(Some(id.to_string()));
+            }
+            if rejoin {
+                return Ok(None);
             }
             if !launched {
                 self.send(RECEIVER, CONTROL, json!({"type":"LAUNCH","appId":APP}))
@@ -177,20 +246,21 @@ impl Channel {
     }
 }
 
+fn autoplay(paused: bool, start: f64) -> bool {
+    // Confirm nonzero seeks before PLAY on receivers that initially ignore currentTime.
+    !paused && start <= 0.75
+}
+
 fn load(movie: &Movie, relay: &Relay, mime: &str) -> Value {
+    let start = relay.job.as_ref().map_or(movie.position, |job| job.start);
     let mut request = json!({
-        "type":"LOAD", "autoplay": !movie.paused, "currentTime":movie.position,
+        "type":"LOAD", "autoplay":autoplay(movie.paused, start), "currentTime":start,
         "media": {
             "contentId":relay.movie, "contentType":mime, "streamType":"BUFFERED",
             "metadata":{"metadataType":1,"title":movie.title}
         }
     });
     if mime == HLS {
-        // The first seekable timestamp of a sliding playlist can fall
-        // slightly after zero. Seeking before it makes Shaka jump about
-        // five seconds forward, skipping cues at a resume point.
-        let resume = relay.job.as_ref().is_some_and(|job| job.offset > 0.);
-        request["currentTime"] = json!(if resume { 0.5 } else { 0. });
         // The serialized CAF enum values are lowercase (not the JS keys).
         let mp4 = relay.job.as_ref().is_some_and(|job| job.fmp4);
         request["media"]["hlsSegmentFormat"] = json!(if mp4 { "fmp4" } else { "ts" });
@@ -221,6 +291,13 @@ pub enum SessionEnd {
     Stopped,
     Finished,
     Subtitle(Option<i64>),
+}
+
+fn at_start(time: f64, expected: f64, paused: bool) -> bool {
+    // A delayed PLAYING report may have advanced while in flight. A
+    // paused picture should already be at the exact requested scene.
+    let ahead = if paused { 0.75 } else { 3. };
+    (expected - 0.75..=expected + ahead).contains(&time)
 }
 
 fn matching_load<'a>(
@@ -261,6 +338,17 @@ fn matching_load<'a>(
     Ok(None)
 }
 
+/// If we missed the acknowledgement for LOAD, only the receiver
+/// echoing our private URL can establish which session belongs to us.
+fn rejoin_id(state: &Value, current: u64, url: &str) -> Option<u64> {
+    let id = state["mediaSessionId"].as_u64().filter(|id| *id != 0)?;
+    let content = state["media"]["contentId"].as_str();
+    if current == 0 {
+        return (content == Some(url)).then_some(id);
+    }
+    (id == current && content.is_none_or(|value| value == url)).then_some(id)
+}
+
 fn idle_end(state: &Value, position: f64, duration: Option<f64>) -> Result<SessionEnd> {
     match state["idleReason"].as_str() {
         Some("ERROR") | None => Err(LoadRejected::from_status(state).into()),
@@ -280,6 +368,9 @@ pub struct Status {
     pub position: f64,
     pub paused: bool,
     pub buffering: bool,
+    /// Playable media on this sender beyond the last confirmed picture.
+    pub ready_seconds: Option<f64>,
+    pub recovering: bool,
     pub volume: f64,
     pub muted: bool,
     /// One notification per load when the receiver ignores selected text.
@@ -299,12 +390,12 @@ impl PlaybackClock {
         }
     }
 
-    fn stalled(&mut self, status: Status, now: Instant) -> bool {
+    fn frozen_for(&mut self, status: Status, now: Instant) -> Duration {
         if status.paused || (status.position - self.position).abs() >= 0.1 {
             self.position = status.position;
             self.changed = now;
         }
-        now.duration_since(self.changed) >= Duration::from_secs(30)
+        now.duration_since(self.changed)
     }
 }
 
@@ -324,7 +415,8 @@ impl Conversion {
             loop {
                 let mut job = Job::start(&self.movie, &self.media, plan, offset, planar).await?;
                 match job.ready().await {
-                    Ok(()) => return Ok(job),
+                    Ok(Preparation::Ready) => return Ok(job),
+                    Ok(Preparation::UnevenKeyframes) => plan.fmp4 = true,
                     // If stream copy fails before the first segment, retry
                     // with a full encode and the same playback position.
                     Err(_) if plan.height.is_none() => {
@@ -345,24 +437,47 @@ impl Conversion {
         .context("Timed out converting the video for Chromecast")?
     }
 
+    async fn restart(&mut self, offset: f64, buffered_stall: bool) -> Result<Job> {
+        // The TV froze with several seconds of video already available.
+        // Try a more conservative stream instead of the same long GOP.
+        if buffered_stall && self.plan.height.is_none() {
+            let previous = self.plan;
+            self.plan = Plan {
+                height: Some(720),
+                encode_audio: true,
+                fmp4: false,
+            };
+            if let Ok(Ok(job)) = timeout(Duration::from_secs(6), self.prepare(offset)).await {
+                return Ok(job);
+            }
+            self.plan = previous;
+        }
+        self.prepare(offset).await
+    }
+
     async fn relay(
         &self,
         local: std::net::IpAddr,
         peer: std::net::IpAddr,
         job: Job,
-        offset: f64,
     ) -> Result<Relay> {
         let vtt = self
             .vtt
             .as_deref()
-            .map(|bytes| transcode::captions(bytes, offset));
+            .map(|bytes| transcode::captions(bytes, job.offset));
         Relay::hls(local, peer, job, vtt).await
     }
 }
 
+enum Delivery {
+    Direct(Value),
+    Segmented(Box<Conversion>),
+}
+
 pub struct Session {
+    address: SocketAddrV4,
     duration: Option<f64>,
-    conversion: Option<Conversion>,
+    delivery: Delivery,
     offset: f64,
     channel: Channel,
     transport: String,
@@ -377,11 +492,14 @@ impl Session {
     /// Only try the compatibility rendition once, including errors reported
     /// after a few frames or when resuming an initially paused session.
     pub fn can_retry_format(&self) -> bool {
-        !self.relay.job.as_ref().is_some_and(|job| job.fmp4)
+        !matches!(
+            &self.delivery,
+            Delivery::Segmented(c) if c.media.quality == crate::Quality::Mobile
+        )
     }
 
     pub(crate) async fn start(
-        address: Ipv4Addr,
+        address: SocketAddrV4,
         movie: &Movie,
         mime: &'static str,
         vtt: Option<Vec<u8>>,
@@ -394,54 +512,49 @@ impl Session {
         } else {
             0.
         };
-        // A slow torrent can take several seconds to produce its first
-        // segments. Do not leave an unauthenticated Cast socket idle.
-        let job = if let Some(c) = &conversion {
-            progress("video");
-            Some(c.prepare(offset).await?)
-        } else {
-            None
+        // Launch a cold receiver and fetch the first input ranges concurrently.
+        let open = Channel::open(address, &progress);
+        let prepare = async {
+            match &conversion {
+                Some(c) => c.prepare(offset).await.map(Some),
+                None => Ok::<_, anyhow::Error>(None),
+            }
         };
-        progress("connect");
-        let socket = timeout(Duration::from_secs(6), TcpStream::connect((address, 8009)))
-            .await
-            .context("Chromecast connection timed out. Check Wi-Fi and VPN settings.")?
-            .context("Cannot connect to Chromecast. Check Wi-Fi and VPN settings.")?;
-        progress("receiver");
-        let local = socket.local_addr()?.ip();
-        // Receivers use self-signed certificates. Keep this connector private
-        // to the chosen LAN device, never use it for the HTTP media source.
-        let tls = native_tls::TlsConnector::builder()
-            .danger_accept_invalid_certs(true)
-            .danger_accept_invalid_hostnames(true)
-            .build()?;
-        let socket = timeout(
-            Duration::from_secs(5),
-            TlsConnector::from(tls).connect(&address.to_string(), socket),
-        )
-        .await
-        .context("Chromecast handshake timed out")??;
-        let mut channel = Channel {
-            socket,
-            buffer: vec![],
-            request: 0,
+        let ((mut channel, local, transport), job) = {
+            tokio::pin!(open, prepare);
+            tokio::select! {
+                ready = &mut prepare => {
+                    let job = ready?;
+                    (open.await?, job)
+                }
+                ready = &mut open => {
+                    let mut receiver = ready?;
+                    if conversion.is_some() {
+                        progress("video");
+                    }
+                    let job = receiver.0.preparing(prepare).await?;
+                    (receiver, job)
+                }
+            }
         };
+        let peer = (*address.ip()).into();
         let relay = if let (Some(c), Some(job)) = (&conversion, job) {
-            c.relay(local, address.into(), job, offset).await?
+            c.relay(local, peer, job).await?
         } else {
-            Relay::start(local, address.into(), movie.source.clone(), mime, vtt).await?
+            Relay::start(local, peer, movie.source.clone(), mime, vtt).await?
         };
-        let transport = timeout(Duration::from_secs(10), channel.launch())
-            .await
-            .context("Chromecast did not open the media receiver")??;
         progress("load");
-        channel
-            .send(&transport, MEDIA, load(movie, &relay, mime))
-            .await?;
+        let request = load(movie, &relay, mime);
+        channel.send(&transport, MEDIA, request.clone()).await?;
+        let delivery = match conversion {
+            Some(c) => Delivery::Segmented(Box::new(c)),
+            None => Delivery::Direct(request),
+        };
         let mut session = Self {
+            address,
             duration,
-            offset,
-            conversion,
+            offset: relay.job.as_ref().map_or(0., |j| j.offset),
+            delivery,
             channel,
             transport,
             relay,
@@ -505,23 +618,44 @@ impl Session {
     async fn confirm_load(&mut self) -> Result<()> {
         self.load_request = self.channel.request;
         let paused = self.status.paused;
-        let mut tick = interval(Duration::from_secs(1));
+        let expected = (self.status.position - self.offset).max(0.);
+        match self.await_start(paused, expected).await {
+            Err(error) if error.is::<std::io::Error>() => {
+                match timeout(Duration::from_secs(8), self.rejoin()).await {
+                    Ok(Ok(None)) => self.await_start(paused, expected).await,
+                    Ok(Ok(Some(_))) => bail!("Chromecast stopped loading the video"),
+                    Ok(Err(err)) if err.is::<LoadRejected>() => Err(err),
+                    _ => Err(error),
+                }
+            }
+            result => result,
+        }
+    }
+
+    async fn await_start(&mut self, paused: bool, expected: f64) -> Result<()> {
+        let mut tick = interval(Duration::from_millis(300));
         let mut count = 0u32;
         let mut first_playing = None;
         let mut enabled = None;
         let mut resumed = false;
+        let verify = self
+            .relay
+            .job
+            .as_ref()
+            .map_or(expected > 0.75, |j| j.vod.is_some());
+        let mut corrected = None;
         loop {
             let frame = tokio::select! {
                 frame=self.channel.read()=>frame?,
                 _=tick.tick()=>{
                     if let Some(job)=self.relay.job.as_mut(){job.check()?;}
-                    if count.is_multiple_of(5){
+                    if count.is_multiple_of(16){
                         self.channel.send(RECEIVER,HEARTBEAT,json!({"type":"PING"})).await?;
                     }
                     count+=1;
                     if self.id!=0 {
                         self.media(json!({"type":"GET_STATUS"})).await?;
-                    } else if count>1 {
+                    } else if count.is_multiple_of(3) {
                         self.channel.send(&self.transport,MEDIA,json!({"type":"GET_STATUS"})).await?;
                     }
                     continue;
@@ -558,6 +692,27 @@ impl Session {
             if self.status.buffering {
                 continue;
             }
+            if verify && first_playing.is_none() {
+                let Some(time) = state["currentTime"].as_f64() else {
+                    continue;
+                };
+                if !at_start(time, expected, self.status.paused) {
+                    if let Some(sent) = corrected {
+                        if Instant::now().duration_since(sent) > Duration::from_secs(5) {
+                            return Err(LoadRejected(None))
+                                .context("TV did not resume at the requested time");
+                        }
+                    } else {
+                        // One absolute seek only. Never chase a moving clock in steps.
+                        self.media(json!({"type":"SEEK","currentTime":expected,
+                            "resumeState":"PLAYBACK_PAUSE"}))
+                            .await?;
+                        corrected = Some(Instant::now());
+                        first_playing = None;
+                    }
+                    continue;
+                }
+            }
             if let Some(id) = self.text_track
                 && !self.relay.captions_requested()
                 && enabled != Some(id)
@@ -579,6 +734,13 @@ impl Session {
                 }
                 continue;
             }
+            if paused {
+                if !resumed {
+                    self.media(json!({"type":"PAUSE"})).await?;
+                    resumed = true;
+                }
+                continue;
+            }
             // BUFFERING, or even PLAYING at a fixed time, may be followed
             // by IDLE/ERROR. Keep the relay and auto fallback alive until
             // the receiver actually fetches video and advances its clock.
@@ -591,37 +753,98 @@ impl Session {
         }
     }
 
-    // HLS is generated progressively. Reopen at the requested time even
-    // when the receiver has not seen that part of the movie yet.
-    async fn seek_hls(&mut self, target: f64) -> Result<()> {
-        let c = self.conversion.as_ref().unwrap();
-        let offset = target
+    fn target(&self, seconds: f64) -> f64 {
+        seconds
             .max(0.)
-            .min(c.media.duration.map_or(f64::MAX, |d| (d - 0.1).max(0.)));
-        let socket = self.channel.socket.get_ref().get_ref().get_ref();
-        let local = socket.local_addr()?.ip();
-        let peer = socket.peer_addr()?.ip();
-        // Release the phone's hardware encoder before acquiring it again.
-        if let Some(mut job) = self.relay.job.take() {
-            job.stop().await;
+            .min(self.duration.map_or(f64::MAX, |d| (d - 0.1).max(0.)))
+    }
+
+    async fn seek_video(&mut self, target: f64) -> Result<()> {
+        let native = match &self.relay.job {
+            Some(job) => job.cached(self.status.position, target).await,
+            None => true,
+        };
+        if native {
+            self.media(json!({"type":"SEEK","currentTime":target-self.offset,
+                "resumeState":if self.status.paused { "PLAYBACK_PAUSE" } else { "PLAYBACK_START" }})).await?;
+            match timeout(Duration::from_secs(3), self.confirm_seek(target)).await {
+                Ok(Ok(true)) => return Ok(()),
+                Ok(Err(err)) if !err.is::<LoadRejected>() => return Err(err),
+                _ => {}
+            }
         }
-        let job = {
-            let ready = c.prepare(offset);
-            tokio::pin!(ready);
-            let mut ping = interval(Duration::from_secs(4));
-            loop {
-                tokio::select! {
-                    result=&mut ready=>break result?,
-                    _=ping.tick()=>self.channel.send(RECEIVER,HEARTBEAT,json!({"type":"PING"})).await?,
-                    frame=self.channel.read()=>{self.channel.receive(frame?).await?;}
+        self.reload_at(target, false).await
+    }
+
+    async fn confirm_seek(&mut self, target: f64) -> Result<bool> {
+        let request = self.channel.request;
+        let mut tick = interval(Duration::from_millis(350));
+        loop {
+            let frame = tokio::select! {
+                frame=self.channel.read()=>frame?,
+                _=tick.tick()=>{
+                    self.media(json!({"type":"GET_STATUS"})).await?;
+                    continue;
                 }
+            };
+            let media_frame = frame.namespace == MEDIA && frame.source == self.transport;
+            let data = self.channel.receive(frame).await?;
+            if !media_frame {
+                continue;
+            }
+            if data["requestId"] == request
+                && matches!(data["type"].as_str(), Some("ERROR" | "INVALID_REQUEST"))
+            {
+                return Ok(false);
+            }
+            if data["type"] != "MEDIA_STATUS" {
+                continue;
+            }
+            let Some(state) = matching_load(&data, request, self.id, &self.relay.movie)? else {
+                continue;
+            };
+            let paused = state["playerState"] == "PAUSED";
+            if (paused || state["playerState"] == "PLAYING")
+                && state["currentTime"]
+                    .as_f64()
+                    .is_some_and(|t| at_start(self.offset + t, target, paused))
+            {
+                self.update(state);
+                return Ok(true);
+            }
+        }
+    }
+
+    async fn reload_at(&mut self, position: f64, buffered_stall: bool) -> Result<()> {
+        let target = self.target(position);
+        let mut msg = match &mut self.delivery {
+            Delivery::Direct(request) => {
+                let mut msg = request.clone();
+                self.relay.renew(self.channel.request);
+                msg["media"]["contentId"] = json!(self.relay.movie);
+                msg["currentTime"] = json!(target);
+                msg
+            }
+            Delivery::Segmented(c) => {
+                let socket = self.channel.socket.get_ref().get_ref().get_ref();
+                let local = socket.local_addr()?.ip();
+                let peer = socket.peer_addr()?.ip();
+                // Release the hardware encoder before acquiring it again.
+                if let Some(mut job) = self.relay.job.take() {
+                    job.stop().await;
+                }
+                let job = self
+                    .channel
+                    .preparing(c.restart(target, buffered_stall))
+                    .await?;
+                self.offset = job.offset;
+                self.relay = c.relay(local, peer, job).await?;
+                load(&c.movie, &self.relay, HLS)
             }
         };
-        self.relay = c.relay(local, peer, job, offset).await?;
-        self.offset = offset;
-        self.status.position = offset;
-        let mut msg = load(&c.movie, &self.relay, HLS);
-        msg["autoplay"] = json!(!self.status.paused);
+        self.status.position = target;
+        let start = msg["currentTime"].as_f64().unwrap_or_default();
+        msg["autoplay"] = json!(autoplay(self.status.paused, start));
         self.channel.send(&self.transport, MEDIA, msg).await?;
         self.wait_for_load().await
     }
@@ -653,6 +876,11 @@ impl Session {
         if !s.buffering {
             s.paused = state["playerState"] == "PAUSED";
         }
+        s.ready_seconds = self
+            .relay
+            .job
+            .as_ref()
+            .map(|job| (job.ready_until - (s.position - self.offset)).max(0.));
         if let Some(v) = state["volume"]["level"].as_f64() {
             s.volume = v * 100.;
         }
@@ -667,44 +895,145 @@ impl Session {
     /// Keep a single owner of the socket. When the player replaces the
     /// movie, dropping its command sender stops only this mediaSessionId.
     pub async fn run(
+        self,
+        commands: &mut mpsc::Receiver<Command>,
+        report: impl FnMut(Status),
+    ) -> Result<SessionEnd> {
+        self.run_until(commands, std::future::pending(), report)
+            .await
+    }
+
+    pub async fn run_until(
         mut self,
+        commands: &mut mpsc::Receiver<Command>,
+        cancelled: impl Future<Output = ()>,
+        report: impl FnMut(Status),
+    ) -> Result<SessionEnd> {
+        let result = tokio::select! {
+            _ = cancelled => {
+                if self.id != 0 {
+                    let _ = self.media(json!({"type":"STOP"})).await;
+                }
+                Ok(SessionEnd::Stopped)
+            }
+            result = self.playback(commands, report) => result,
+        };
+        if let Some(job) = self.relay.job.as_mut() {
+            job.stop().await;
+        }
+        result
+    }
+
+    // The control connection is independent of the media relay. Keep
+    // serving the movie while reconnecting to the same receiver session.
+    async fn rejoin(&mut self) -> Result<Option<SessionEnd>> {
+        let (mut channel, _) = Channel::connect(self.address, &|_| {}).await?;
+        if channel.launch(true).await?.as_ref() != Some(&self.transport) {
+            return Ok(Some(SessionEnd::Stopped));
+        }
+        channel.request = self.channel.request;
+        channel
+            .send(&self.transport, MEDIA, json!({"type":"GET_STATUS"}))
+            .await?;
+        loop {
+            let frame = channel.read().await?;
+            let media_frame = frame.namespace == MEDIA && frame.source == self.transport;
+            let data = channel.receive(frame).await?;
+            if !media_frame || data["type"] != "MEDIA_STATUS" {
+                continue;
+            }
+            let Some((id, state)) = data["status"].as_array().and_then(|list| {
+                list.iter().find_map(|state| {
+                    rejoin_id(state, self.id, &self.relay.movie).map(|id| (id, state))
+                })
+            }) else {
+                if data["requestId"] != channel.request {
+                    continue;
+                }
+                return Ok(Some(SessionEnd::Stopped));
+            };
+            if state["playerState"] == "IDLE" {
+                return idle_end(state, self.status.position, self.duration).map(Some);
+            }
+            self.channel = channel;
+            self.id = id;
+            self.update(state);
+            return Ok(None);
+        }
+    }
+
+    async fn playback(
+        &mut self,
         commands: &mut mpsc::Receiver<Command>,
         mut report: impl FnMut(Status),
     ) -> Result<SessionEnd> {
         let mut tick = interval(Duration::from_secs(1));
         let mut last_status = Instant::now();
         let mut clock = PlaybackClock::new(self.status.position);
+        let mut recovered_at = None;
+        let mut rejoined_at: Option<Instant> = None;
         let mut count = 0u32;
-        // A successful LOAD alone does not mean the TV requested the VTT.
-        // Give older firmware one retry after playback actually starts.
         let mut waiting = 0;
+        enum Event {
+            Command(Option<Command>),
+            Tick,
+            Frame(Frame),
+        }
         loop {
-            tokio::select! {
-                command = commands.recv() => {
-                    let data = match command {
-                        Some(Command::Pause(true)) => json!({"type":"PAUSE"}),
-                        Some(Command::Pause(false)) => {
-                            // A receiver may answer PLAY with BUFFERING only.
-                            // Start monitoring progress even before PLAYING.
-                            self.status.paused = false;
+            let limit = if self.status.paused { 20 } else { 8 };
+            let event = tokio::select! {
+                command = commands.recv() => Ok(Event::Command(command)),
+                _ = tick.tick() => {
+                    if last_status.elapsed() < Duration::from_secs(limit) {
+                        Ok(Event::Tick)
+                    } else {
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut, "Chromecast stopped responding"
+                        ).into())
+                    }
+                }
+                frame = self.channel.read() => frame.map(Event::Frame),
+            };
+            let can_rejoin = rejoined_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+            let event = match event {
+                Ok(event) => event,
+                Err(error) if can_rejoin && error.is::<std::io::Error>() => {
+                    match timeout(Duration::from_secs(8), self.rejoin()).await {
+                        Ok(Ok(None)) => {
+                            last_status = Instant::now();
+                            rejoined_at = Some(last_status);
                             clock = PlaybackClock::new(self.status.position);
-                            json!({"type":"PLAY"})
-                        }
-                        Some(Command::Seek(t)) if self.conversion.is_some() => {
-                            self.status.buffering=true;
-                            report(self.status);
-                            timeout(Duration::from_secs(56),self.seek_hls(t)).await.context("Chromecast seek timed out")??;
-                            last_status=Instant::now();
-                            waiting=0;
-                            clock=PlaybackClock::new(self.status.position);
                             report(self.status);
                             continue;
                         }
-                        Some(Command::Seek(t)) => json!({"type":"SEEK","currentTime":t.max(0.)}),
-                        Some(Command::Volume(v)) => json!({"type":"SET_VOLUME","volume":{"level":(v/100.).clamp(0.,1.)}}),
-                        Some(Command::Mute(v)) => json!({"type":"SET_VOLUME","volume":{"muted":v}}),
+                        Ok(Ok(Some(end))) => return Ok(end),
+                        Ok(Err(e)) if e.is::<LoadRejected>() => return Err(e),
+                        _ => return Err(error),
+                    }
+                }
+                Err(error) => return Err(error),
+            };
+            let target = match event {
+                Event::Command(command) => {
+                    match command {
+                        Some(Command::Pause(paused)) => {
+                            self.status.paused = paused;
+                            clock = PlaybackClock::new(self.status.position);
+                            self.media(json!({"type":if paused {"PAUSE"} else {"PLAY"}}))
+                                .await?;
+                            continue;
+                        }
+                        Some(Command::Seek(t)) => t,
+                        Some(Command::Volume(v)) => {
+                            self.media(json!({"type":"SET_VOLUME","volume":{"level":(v/100.).clamp(0.,1.)}})).await?;
+                            continue;
+                        }
+                        Some(Command::Mute(v)) => {
+                            self.media(json!({"type":"SET_VOLUME","volume":{"muted":v}}))
+                                .await?;
+                            continue;
+                        }
                         Some(Command::Subtitle(track)) => {
-                            // Release the relay and any hardware encoder before replacing the TV load.
                             self.media(json!({"type":"STOP"})).await?;
                             return Ok(SessionEnd::Subtitle(track));
                         }
@@ -712,67 +1041,141 @@ impl Session {
                             self.media(json!({"type":"STOP"})).await?;
                             return Ok(SessionEnd::Stopped);
                         }
-                    };
-                    self.media(data).await?;
+                    }
                 }
-                _ = tick.tick() => {
+                Event::Tick => {
                     if let Some(job) = self.relay.job.as_mut() {
                         if let Err(error) = job.check() {
                             return Err(LoadRejected(None)).context(error.to_string());
                         }
-                        if count.is_multiple_of(4) {
+                        if self.status.buffering || count.is_multiple_of(4) {
                             job.maintain(self.status.position - self.offset).await?;
                         }
                     }
-                    ensure!(last_status.elapsed() < Duration::from_secs(20), "Chromecast stopped responding");
-                    if clock.stalled(self.status, Instant::now()) {
-                        // A TV can also report PLAYING with a frozen clock.
-                        // Let Auto reopen once at the last confirmed position.
-                        let _ = self.media(json!({"type":"STOP"})).await;
-                        if let Some(job) = self.relay.job.as_mut() { job.stop().await; }
-                        return Err(LoadRejected(None)).context("Chromecast playback stalled for 30 seconds. Try another source.");
+                    let frozen = clock.frozen_for(self.status, Instant::now());
+                    if recovered_at.is_some_and(|at: f64| self.status.position >= at + 60.) {
+                        recovered_at = None;
                     }
-                    if waiting < 15 && !self.status.paused && !self.status.buffering
-                        && (self.text_track.is_some() || self.relay.job.as_ref().is_some_and(|j| j.embedded.is_some()))
-                        && !self.relay.captions_requested() {
+                    if frozen >= Duration::from_secs(8) && recovered_at.is_none() {
+                        let position = self.status.position;
+                        recovered_at = Some(position);
+                        let buffered = self.relay.job.as_ref().is_some_and(|job| {
+                            job.copy && job.ready_until - (position - self.offset) >= 4.
+                        });
+                        self.status.buffering = true;
+                        self.status.ready_seconds = None;
+                        report(Status {
+                            recovering: true,
+                            ..self.status
+                        });
+                        timeout(Duration::from_secs(60), self.reload_at(position, buffered))
+                            .await
+                            .context("Chromecast could not restart at the saved position")??;
+                        last_status = Instant::now();
+                        waiting = 0;
+                        report(self.status);
+                        clock = PlaybackClock::new(self.status.position);
+                        continue;
+                    }
+                    if frozen >= Duration::from_secs(12) {
+                        let _ = self.media(json!({"type":"STOP"})).await;
+                        return Err(LoadRejected(None)).context("The TV stopped playing again after reconnecting. Your position is saved.");
+                    }
+                    if waiting < 15
+                        && !self.status.paused
+                        && !self.status.buffering
+                        && (self.text_track.is_some()
+                            || self
+                                .relay
+                                .job
+                                .as_ref()
+                                .is_some_and(|j| j.embedded.is_some()))
+                        && !self.relay.captions_requested()
+                    {
                         waiting += 1;
-                        if waiting == 4 && let Some(id) = self.text_track {
-                            self.media(json!({"type":"EDIT_TRACKS_INFO","activeTrackIds":[id]})).await?;
+                        if waiting == 4
+                            && let Some(id) = self.text_track
+                        {
+                            self.media(json!({"type":"EDIT_TRACKS_INFO","activeTrackIds":[id]}))
+                                .await?;
                         }
                         if waiting == 15 {
-                            report(Status { subtitle_warning: true, ..self.status });
+                            report(Status {
+                                subtitle_warning: true,
+                                ..self.status
+                            });
                         }
                     }
                     if count.is_multiple_of(5) {
-                        self.channel.send(RECEIVER,HEARTBEAT,json!({"type":"PING"})).await?;
+                        self.channel
+                            .send(RECEIVER, HEARTBEAT, json!({"type":"PING"}))
+                            .await?;
                     }
                     count += 1;
                     self.media(json!({"type":"GET_STATUS"})).await?;
+                    continue;
                 }
-                frame = self.channel.read() => {
-                    let frame = frame?;
+                Event::Frame(frame) => {
                     let media_frame = frame.namespace == MEDIA && frame.source == self.transport;
                     let data = self.channel.receive(frame).await?;
-                    if !media_frame { continue; }
-                    if self.for_load(&data) && matches!(data["type"].as_str(),Some("ERROR"|"LOAD_FAILED")) {
+                    if !media_frame {
+                        continue;
+                    }
+                    if self.for_load(&data)
+                        && matches!(data["type"].as_str(), Some("ERROR" | "LOAD_FAILED"))
+                    {
                         return Err(LoadRejected::from_status(&data).into());
                     }
-                    if data["type"] != "MEDIA_STATUS" { continue; }
-                    let Some(state)=data["status"].as_array().and_then(|list|list.iter().find(|state|state["mediaSessionId"]==self.id)) else {
-                        if data["status"][0]["playerState"]=="PLAYING" {return Ok(SessionEnd::Stopped);}
+                    if data["type"] != "MEDIA_STATUS" {
+                        continue;
+                    }
+                    let Some(state) = data["status"].as_array().and_then(|list| {
+                        list.iter().find(|state| state["mediaSessionId"] == self.id)
+                    }) else {
+                        if data["status"][0]["playerState"] == "PLAYING" {
+                            return Ok(SessionEnd::Stopped);
+                        }
                         continue;
                     };
                     if state["playerState"] == "IDLE" {
                         return idle_end(state, self.status.position, self.duration);
                     }
                     last_status = Instant::now();
-                    self.update(state);
-                    report(self.status);
+                    if state["playerState"] == "BUFFERING"
+                        && let Some(time) = state["currentTime"].as_f64()
+                        && let Some(target) =
+                            self.relay.remote_seek(self.status.position, time).await
+                    {
+                        target
+                    } else {
+                        self.update(state);
+                        report(self.status);
+                        continue;
+                    }
                 }
-            }
+            };
+            let target = self.target(target);
+            recovered_at = None;
+            // Keep the user's choice across a format retry.
+            report(Status {
+                position: target,
+                buffering: true,
+                ready_seconds: None,
+                ..self.status
+            });
+            timeout(Duration::from_secs(60), self.seek_video(target))
+                .await
+                .context("Chromecast seek timed out")??;
+            last_status = Instant::now();
+            waiting = 0;
+            clock = PlaybackClock::new(self.status.position);
+            report(self.status);
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod receiver_tests;
 
 #[cfg(test)]
 mod tests {
@@ -780,6 +1183,29 @@ mod tests {
     use crate::Subtitles;
     use reqwest::{Client, Method, StatusCode};
     use std::{fs, net::Ipv4Addr};
+
+    #[test]
+    fn a_paused_first_picture_must_be_at_the_requested_scene() {
+        assert!(!autoplay(false, 720.));
+        assert!(!autoplay(true, 0.));
+        assert!(!at_start(0., 720., false));
+        assert!(!at_start(722., 720., true));
+        assert!(at_start(719.75, 720., true));
+        assert!(at_start(722., 720., false));
+    }
+
+    #[test]
+    fn lost_handoff_requires_proof_that_the_tv_is_loading_our_movie() {
+        let url = "http://192.168.1.3:8000/unique/video";
+        let state = json!({"mediaSessionId":5, "media":{"contentId":url}});
+        assert_eq!(rejoin_id(&state, 0, url), Some(5));
+        assert_eq!(rejoin_id(&state, 0, "another"), None);
+        assert_eq!(rejoin_id(&state, 5, "another"), None);
+        assert_eq!(rejoin_id(&state, 6, url), None);
+        let short = json!({"mediaSessionId":5});
+        assert_eq!(rejoin_id(&short, 0, url), None);
+        assert_eq!(rejoin_id(&short, 5, url), Some(5));
+    }
 
     #[test]
     fn load_ignores_initial_idle_and_previous_sessions_but_catches_late_rejection() {
@@ -811,15 +1237,15 @@ mod tests {
             paused: true,
             ..Default::default()
         };
-        assert!(!clock.stalled(state, at(120)));
+        assert!(clock.frozen_for(state, at(120)).is_zero());
         state.paused = false;
         state.buffering = true;
-        assert!(!clock.stalled(state, at(149)));
-        assert!(clock.stalled(state, at(151)));
+        assert!(clock.frozen_for(state, at(127)) < Duration::from_secs(8));
+        assert!(clock.frozen_for(state, at(129)) >= Duration::from_secs(8));
         state.buffering = false;
         state.position = 62.;
-        assert!(!clock.stalled(state, at(152)));
-        assert!(clock.stalled(state, at(183)));
+        assert!(clock.frozen_for(state, at(130)).is_zero());
+        assert!(clock.frozen_for(state, at(144)) > Duration::from_secs(12));
     }
 
     #[test]
@@ -846,6 +1272,145 @@ mod tests {
             idle_end(&json!({"idleReason":"FINISHED"}), 3598., Some(3600.)).unwrap(),
             SessionEnd::Finished
         );
+    }
+
+    // A black intro and a white scene at 12:00. Decode the actual bytes
+    // exposed by the private Cast URL, not just the requested seek value.
+    #[tokio::test]
+    async fn resume_decodes_the_scene_at_twelve_minutes_with_the_current_cue() {
+        let dir = tempfile::tempdir().unwrap();
+        let ip = Ipv4Addr::LOCALHOST.into();
+        let video = dir.path().join("episode.mkv");
+        fs::write(
+            dir.path().join("sv.srt"),
+            "1\n00:11:58,000 --> 00:12:02,000\nHej!\n\n",
+        )
+        .unwrap();
+        let ffmpeg = kinora_media::tool_path("ffmpeg");
+        let status = tokio::process::Command::new(&ffmpeg)
+            .current_dir(dir.path())
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:size=128x72:rate=12:duration=726",
+                "-i",
+                "sv.srt",
+                "-map",
+                "0:v",
+                "-map",
+                "1:s",
+                "-vf",
+                "drawbox=color=white:t=fill:enable='between(t,719.5,721)'",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-threads",
+                "2",
+                "-g",
+                "101",
+                "-sc_threshold",
+                "0",
+                "-c:s",
+                "srt",
+            ])
+            .arg(&video)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        let source = Relay::start(
+            ip,
+            ip,
+            video.display().to_string(),
+            "video/x-matroska",
+            None,
+        )
+        .await
+        .unwrap();
+        let media = Media {
+            video: "h264".into(),
+            duration: Some(726.),
+            cache: dir.path().to_owned(),
+            ..Default::default()
+        };
+        let c = Conversion {
+            plan: media.plan(None).unwrap(),
+            media,
+            movie: Movie {
+                source: source.movie.clone(),
+                title: "Episode".into(),
+                position: 720.,
+                paused: false,
+                subtitles: Some(Subtitles {
+                    source: source.movie.clone(),
+                    index: Some(1),
+                    language: "sv".into(),
+                    delay: 0.,
+                }),
+            },
+            vtt: None,
+            _bridge: Some(source),
+        };
+        let job = c.prepare(720.).await.unwrap();
+        assert!(job.copy && job.fmp4);
+        let start = job.start;
+        assert!(start > 0.75 && (job.offset + start - 720.).abs() < 0.1);
+        let relay = c.relay(ip, ip, job).await.unwrap();
+        let msg = load(&c.movie, &relay, HLS);
+        assert_eq!(msg["autoplay"], false);
+        assert_eq!(msg["currentTime"], start);
+        assert_eq!(msg["media"]["streamType"], "BUFFERED");
+        let client = Client::builder().no_proxy().build().unwrap();
+        let url = reqwest::Url::parse(&relay.movie).unwrap();
+        let get = |path: &str| {
+            let req = client.get(url.join(path).unwrap());
+            async move {
+                req.send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap()
+            }
+        };
+        for name in ["index.m3u8", "index_vtt.m3u8"] {
+            let body = get(name).await;
+            let playlist = std::str::from_utf8(&body).unwrap();
+            assert!(playlist.contains("#EXT-X-PLAYLIST-TYPE:VOD"));
+            assert!(playlist.ends_with("#EXT-X-ENDLIST\n"));
+            assert_eq!(body, get(name).await);
+        }
+        let mut bytes = get("init.mp4").await.to_vec();
+        bytes.extend_from_slice(&get("part000000.m4s").await);
+        let first = dir.path().join("first.mp4");
+        fs::write(&first, bytes).unwrap();
+        let decoded = tokio::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(first)
+            .args([
+                "-ss",
+                &start.to_string(),
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(decoded.status.success());
+        assert_eq!(decoded.stdout.len(), 128 * 72);
+        assert!(decoded.stdout.iter().all(|&pixel| pixel > 180));
+        assert!(String::from_utf8_lossy(&get("part000000.vtt").await).contains("Hej!"));
     }
 
     #[tokio::test]
@@ -930,7 +1495,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            let relay = c.relay(ip, ip, job, 4.).await.unwrap();
+            let relay = c.relay(ip, ip, job).await.unwrap();
             let url = reqwest::Url::parse(&relay.movie).unwrap();
             let get = |path: &str| {
                 let req = client.get(url.join(path).unwrap());
@@ -1076,7 +1641,7 @@ mod tests {
             };
             let job = c.prepare(2.).await.unwrap();
             let cache = job.dir.path().to_owned();
-            let relay = c.relay(ip, ip, job, 2.).await.unwrap();
+            let relay = c.relay(ip, ip, job).await.unwrap();
             let msg = load(&c.movie, &relay, HLS);
             assert_eq!(msg["currentTime"], 0.5);
             assert_eq!(msg["media"]["hlsVideoSegmentFormat"], "mpeg2_ts");

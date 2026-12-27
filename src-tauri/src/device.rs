@@ -198,6 +198,8 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
 pub struct Playing {
     pub active: bool,
     pub paused: bool,
+    pub casting: bool,
+    pub buffering: bool,
     pub title: String,
     pub subtitle: String,
     /// Milliseconds; -1 is an unknown length.
@@ -213,7 +215,11 @@ impl Playing {
     /// Whether `self`, `elapsed_ms` after `before` was shown, says anything
     /// new. The system counts the position on by itself while playing.
     pub fn differs_from(&self, before: &Playing, elapsed_ms: i64) -> bool {
-        let expected = if before.paused || !before.active {
+        // Refresh the service's short relay lease while the TV is active.
+        if self.casting && (!self.paused || self.buffering) && elapsed_ms >= 30_000 {
+            return true;
+        }
+        let expected = if before.paused || before.buffering || !before.active {
             before.position
         } else {
             before.position + (elapsed_ms as f64 * before.speed) as i64
@@ -347,5 +353,32 @@ mod tests {
             ..fast.clone()
         };
         assert!(!later.differs_from(&fast, 2_000));
+    }
+
+    #[test]
+    fn refresh_only_an_active_cast_and_hold_the_buffering_clock() {
+        let cast = Playing {
+            active: true,
+            casting: true,
+            speed: 1.,
+            ..Playing::default()
+        };
+        let later = Playing {
+            position: 30_000,
+            ..cast.clone()
+        };
+        assert!(later.differs_from(&cast, 30_000));
+        let waiting = Playing {
+            buffering: true,
+            ..cast.clone()
+        };
+        assert!(waiting.differs_from(&cast, 0));
+        assert!(!waiting.differs_from(&waiting, 20_000));
+        assert!(waiting.differs_from(&waiting, 30_000));
+        let paused = Playing {
+            paused: true,
+            ..cast
+        };
+        assert!(!paused.differs_from(&paused, 60_000));
     }
 }

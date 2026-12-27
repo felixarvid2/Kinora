@@ -6,7 +6,7 @@ use std::{
     net::IpAddr,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -30,6 +30,7 @@ pub(crate) struct Relay {
     fetched: Arc<AtomicBool>,
     requested: Arc<AtomicBool>,
     video_requested: Arc<AtomicBool>,
+    last_segment: Arc<AtomicUsize>,
     task: JoinHandle<()>,
     pub job: Option<Job>,
 }
@@ -46,7 +47,10 @@ struct Routes {
     segments: Option<(String, std::path::PathBuf)>,
     master: Option<String>,
     delay: Option<f64>,
-    mp4_offset: Option<f64>,
+    fmp4: bool,
+    relative_offset: Option<f64>,
+    vod: Option<crate::vod::Vod>,
+    last_segment: Arc<AtomicUsize>,
     source: String,
     client: Option<reqwest::Client>,
     movie: String,
@@ -59,6 +63,24 @@ struct Routes {
 }
 
 impl Relay {
+    pub fn renew(&mut self, request: u64) {
+        let original = self.movie.split('?').next().unwrap();
+        self.movie = format!("{original}?load={request}");
+        self.requested.store(false, Ordering::Relaxed);
+        self.video_requested.store(false, Ordering::Relaxed);
+    }
+
+    pub async fn remote_seek(&self, current: f64, time: f64) -> Option<f64> {
+        let job = self.job.as_ref()?;
+        let target = job.vod?.requested_time(
+            job.offset,
+            current,
+            time,
+            self.last_segment.load(Ordering::Relaxed),
+        )?;
+        (!job.cached(current, target).await).then_some(target)
+    }
+
     pub fn contacted(&self) -> bool {
         self.requested.load(Ordering::Relaxed)
     }
@@ -121,12 +143,17 @@ impl Relay {
         let requested = Arc::new(AtomicBool::new(false));
         let video_requested = Arc::new(AtomicBool::new(false));
         let embedded = job.as_ref().and_then(|j| j.embedded.as_ref());
-        let mp4_offset = job.as_ref().filter(|j| j.fmp4).map(|j| j.offset);
+        let last_segment = Arc::new(AtomicUsize::new(usize::MAX));
+        let relative_offset = job
+            .as_ref()
+            .filter(|j| j.fmp4 || (j.vod.is_some() && !j.copy))
+            .map(|j| j.offset);
         let master = if let Some(j) = &job {
             Some(master_playlist(
                 embedded.map(|s| s.language.as_str()),
                 j.codecs().await?.as_deref(),
                 j.fmp4,
+                j.vod.map(|_| j.start),
             ))
         } else {
             None
@@ -149,7 +176,10 @@ impl Relay {
             },
             master,
             delay: embedded.map(|s| s.delay),
-            mp4_offset,
+            last_segment: last_segment.clone(),
+            relative_offset,
+            fmp4: job.as_ref().is_some_and(|job| job.fmp4),
+            vod: job.as_ref().and_then(|job| job.vod),
             captions: format!("{base}/subtitles.vtt"),
             mime,
             source,
@@ -186,6 +216,7 @@ impl Relay {
             fetched,
             requested,
             video_requested,
+            last_segment,
             task,
             job,
         })
@@ -198,9 +229,19 @@ fn empty(status: StatusCode) -> Response<Body> {
     res
 }
 
-fn master_playlist(language: Option<&str>, codecs: Option<&str>, fmp4: bool) -> String {
+fn master_playlist(
+    language: Option<&str>,
+    codecs: Option<&str>,
+    fmp4: bool,
+    start: Option<f64>,
+) -> String {
     let version = if fmp4 { 7 } else { 3 };
     let mut list = format!("#EXTM3U\n#EXT-X-VERSION:{version}\n");
+    if let Some(seconds) = start.filter(|s| s.is_finite() && *s > 0.) {
+        list.push_str(&format!(
+            "#EXT-X-START:TIME-OFFSET={seconds:.6},PRECISE=YES\n"
+        ));
+    }
     if let Some(lang) = language {
         // Never interpolate arbitrary file metadata into a playlist.
         let lang = if !lang.is_empty()
@@ -278,7 +319,7 @@ impl Routes {
         let movie = path == self.movie;
         let segment = self.segments.as_ref().and_then(|(prefix, dir)| {
             let name = path.strip_prefix(prefix)?;
-            if name == "init.mp4" && self.mp4_offset.is_some() {
+            if name == "init.mp4" && self.fmp4 {
                 return Some((dir.join(name), "video/mp4", None));
             }
             if name == INDEX || (self.delay.is_some() && name == "index_vtt.m3u8") {
@@ -288,14 +329,14 @@ impl Routes {
             if id.len() != 6 || !id.bytes().all(|c| c.is_ascii_digit()) {
                 return None;
             }
+            let id = id.parse::<usize>().ok()?;
+            if self.vod.is_some_and(|movie| !movie.contains(id)) {
+                return None;
+            }
             match ext {
-                "m4s" if self.mp4_offset.is_some() => Some((dir.join(name), "video/mp4", None)),
-                "ts" if self.mp4_offset.is_none() => Some((dir.join(name), "video/mp2t", None)),
-                "vtt" => Some((
-                    dir.clone(),
-                    "text/vtt",
-                    Some((id.parse().ok()?, self.delay?)),
-                )),
+                "m4s" if self.fmp4 => Some((dir.join(name), "video/mp4", Some(id))),
+                "ts" if !self.fmp4 => Some((dir.join(name), "video/mp2t", Some(id))),
+                "vtt" if self.delay.is_some() => Some((dir.clone(), "text/vtt", Some(id))),
                 _ => None,
             }
         });
@@ -313,11 +354,32 @@ impl Routes {
                 text_response(req.method(), self.master.as_ref().unwrap().clone(), HLS)
             }
             Method::GET | Method::HEAD if segment.is_some() => {
-                let (file, mime, subtitle) = segment.unwrap();
-                if let Some((id, delay)) = subtitle {
-                    let Ok(text) =
-                        crate::transcode::subtitle_fragment(&file, id, delay, self.mp4_offset)
-                            .await
+                let (file, mime, part) = segment.unwrap();
+                if let Some(id) = part {
+                    if video {
+                        self.last_segment.store(id, Ordering::Relaxed);
+                    }
+                    if let Some(vod) = self.vod {
+                        let dir = &self.segments.as_ref().unwrap().1;
+                        if !vod.available(dir, id, self.fmp4, mime == "text/vtt").await {
+                            let mut res = empty(StatusCode::SERVICE_UNAVAILABLE);
+                            res.headers_mut()
+                                .insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+                            res.headers_mut().insert(RETRY_AFTER, 1.into());
+                            return res;
+                        }
+                    }
+                }
+                if let Some(id) = part.filter(|_| mime == "text/vtt") {
+                    let count = self.vod.filter(|_| id == 0).map_or(1, |v| v.first_parts);
+                    let Ok(text) = crate::transcode::subtitle_fragment(
+                        &file,
+                        id,
+                        self.delay.unwrap(),
+                        self.relative_offset,
+                        count,
+                    )
+                    .await
                     else {
                         return empty(StatusCode::NOT_FOUND);
                     };
@@ -326,11 +388,16 @@ impl Routes {
                     }
                     text_response(req.method(), text, mime)
                 } else if mime == HLS {
-                    let first = self.first_visible.load(Ordering::Relaxed);
-                    let Ok(index) = tokio::fs::read_to_string(file).await else {
-                        return empty(StatusCode::NOT_FOUND);
+                    let subtitles = path.ends_with("/index_vtt.m3u8");
+                    let text = if let Some(vod) = self.vod {
+                        vod.playlist(self.fmp4, subtitles)
+                    } else {
+                        let first = self.first_visible.load(Ordering::Relaxed);
+                        let Ok(index) = tokio::fs::read_to_string(file).await else {
+                            return empty(StatusCode::NOT_FOUND);
+                        };
+                        playlist(&index, first, subtitles)
                     };
-                    let text = playlist(&index, first, path.ends_with("/index_vtt.m3u8"));
                     text_response(req.method(), text, HLS)
                 } else {
                     let Ok(res) = ServeFile::new(file).try_call(req).await else {
@@ -420,6 +487,14 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_is_the_exact_position_in_the_first_part() {
+        let list = master_playlist(Some("en"), None, true, Some(10.333));
+        assert!(list.contains("#EXT-X-START:TIME-OFFSET=10.333000,PRECISE=YES\n"));
+        assert!(!master_playlist(None, None, true, Some(0.)).contains("#EXT-X-START"));
+        assert!(!master_playlist(None, None, false, None).contains("#EXT-X-START"));
+    }
 
     #[test]
     fn playlists_retire_the_same_video_and_subtitle_segments() {

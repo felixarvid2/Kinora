@@ -12,8 +12,13 @@ libass and what they need, unchanged; GPL-3.0 as a whole
              https://github.com/FFmpeg/FFmpeg/tree/n9.0.2
 
 FFmpeg 9.1 (libffmpeg.so, libffprobe.so, lib*_kinora.so), GPL-3.0
-  Built by   scripts/android-dependencies.sh in Kinora's source, unchanged
-             but for the names of the files
+  Built by   scripts/android-dependencies.sh in Kinora's source
+  Changes    Library names and patches (2026-12-27) in the build script.
+             fftools/ffmpeg_demux.c ignores sparse subtitles for pacing.
+             libavcodec/mediacodecenc.c skips the dummy frame and encoder
+             flush when local headers are requested. With
+             mediacodec_wrapper.c and .h, it also forwards forced
+             keyframes to the NDK encoder for those streams.
   Source     https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
 
 C++ runtime (libc++_shared.so) of the Android NDK, Apache-2.0 with LLVM

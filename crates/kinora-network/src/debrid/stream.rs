@@ -55,6 +55,7 @@ impl DebridStream {
             path: format!("/{}/video.{ext}", random_hex(16)),
             size,
             initial: Mutex::default(),
+            edges: Mutex::default(),
             failure: Arc::default(),
         };
         media.validate(response).await?;
@@ -83,8 +84,76 @@ struct InitialRead {
     body: Response,
 }
 
+// The player, then Cast, then every uncached seek read the container
+// header and usually the cue/index table again. Retain at most 512 KiB
+// per open file in memory. Never share bytes between signed links.
+const EDGE: u64 = 256 * 1024;
+
+#[derive(Default)]
+struct Window {
+    start: u64,
+    bytes: Vec<u8>,
+}
+
+impl Window {
+    fn add(&mut self, start: u64, bytes: &[u8]) {
+        let end = self.start + self.bytes.len() as u64;
+        if self.bytes.is_empty() || start < self.start || start > end {
+            self.start = start;
+            self.bytes.clear();
+        }
+        let overlap = self.bytes.len() - (start - self.start) as usize;
+        if let Some(extra) = bytes.get(overlap..) {
+            self.bytes.extend_from_slice(extra);
+        }
+    }
+
+    fn read(&self, start: u64, len: u64) -> Vec<u8> {
+        let Some(at) = start.checked_sub(self.start) else {
+            return Vec::new();
+        };
+        if at >= self.bytes.len() as u64 {
+            return Vec::new();
+        }
+        let bytes = &self.bytes[at as usize..];
+        bytes[..len.min(bytes.len() as u64) as usize].to_vec()
+    }
+}
+
+#[derive(Default)]
+struct Edges {
+    head: Window,
+    tail: Window,
+}
+
+impl Edges {
+    fn add(&mut self, size: u64, at: u64, bytes: &[u8]) {
+        if size < 2 * EDGE {
+            return;
+        }
+        if at < EDGE && at <= self.head.bytes.len() as u64 {
+            let count = bytes.len().min((EDGE - at) as usize);
+            self.head.add(at, &bytes[..count]);
+        }
+        let start = at.max(size - EDGE);
+        if start < at + bytes.len() as u64 {
+            self.tail.add(start, &bytes[(start - at) as usize..]);
+        }
+    }
+
+    fn read(&self, start: u64, end: u64) -> Vec<u8> {
+        let len = end - start + 1;
+        if start < EDGE {
+            self.head.read(start, len)
+        } else {
+            self.tail.read(start, len)
+        }
+    }
+}
+
 struct Media {
     initial: Mutex<Option<InitialRead>>,
+    edges: Mutex<Edges>,
     client: Client,
     url: Url,
     path: String,
@@ -134,6 +203,7 @@ impl Debrid {
             path: format!("/{}/video.{ext}", random_hex(16)),
             size: video.bytes,
             initial: Mutex::default(),
+            edges: Mutex::default(),
             failure: Arc::default(),
         };
         media.check_link(self.unrestrict(link)).await?;
@@ -328,6 +398,23 @@ impl Media {
         })
     }
 
+    async fn request(&self, range: Option<(u64, u64)>) -> Result<Response> {
+        let result = self.fetch(range).await;
+        *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = result.as_ref().err().copied();
+        result
+    }
+
+    fn remember(&self, response: &Response, start: u64, bytes: &[u8]) {
+        if response.status() == StatusCode::PARTIAL_CONTENT
+            && (start < EDGE || start + bytes.len() as u64 > self.size.saturating_sub(EDGE))
+        {
+            self.edges
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .add(self.size, start, bytes);
+        }
+    }
+
     async fn serve(&self, mut socket: TcpStream) -> io::Result<()> {
         let Ok(Ok(Some(head))) = timeout(Duration::from_secs(8), read_head(&mut socket)).await
         else {
@@ -352,18 +439,27 @@ impl Media {
         } else {
             None
         };
-        let mut body = if head.method == "HEAD" {
+        let (start, end) = range.unwrap_or((0, size - 1));
+        let body = if head.method == "HEAD" {
             None
         } else if let Some(read) = initial {
             prefix = read.prefix;
+            let n = size.min(prefix.len() as u64) as usize;
+            self.remember(&read.body, 0, &prefix[..n]);
             Some(read.body)
         } else {
-            let result = self.fetch(range).await;
-            *self.failure.lock().unwrap_or_else(|e| e.into_inner()) =
-                result.as_ref().err().copied();
-            match result {
-                Ok(response) => Some(response),
-                Err(_) => return respond_status(&mut socket, "502 Bad Gateway").await,
+            prefix = self
+                .edges
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .read(start, end);
+            if prefix.is_empty() {
+                match self.request(range).await {
+                    Ok(response) => Some(response),
+                    Err(_) => return respond_status(&mut socket, "502 Bad Gateway").await,
+                }
+            } else {
+                None
             }
         };
         let (status, mut remaining) = match range {
@@ -378,39 +474,54 @@ impl Media {
             "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {remaining}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         );
         socket.write_all(headers.as_bytes()).await?;
-        if let Some(response) = body.as_mut() {
-            let n = remaining.min(prefix.len() as u64) as usize;
-            socket.write_all(&prefix[..n]).await?;
-            remaining -= n as u64;
-            // The Cast encoder can outlive an upstream connection. Continue
-            // the same local response from the first byte we haven't written.
-            // Keep the original range end, including for probe/seek requests.
-            let end = range.map_or(size - 1, |(_, end)| end);
-            let mut retries = 0;
-            while remaining != 0 {
-                let Ok(Some(chunk)) = response.chunk().await else {
-                    if retries >= 2 {
-                        *self.failure.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some("rd_network");
-                        break;
-                    }
-                    retries += 1;
-                    let start = end + 1 - remaining;
-                    // fetch validates Content-Range and total size. Never
-                    // append a full file after a partial read.
-                    match self.fetch(Some((start, end))).await {
-                        Ok(next) => *response = next,
-                        Err(reason) => {
-                            *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
-                            break;
-                        }
-                    }
-                    continue;
-                };
-                let n = remaining.min(chunk.len() as u64) as usize;
-                socket.write_all(&chunk[..n]).await?;
-                remaining -= n as u64;
+        if head.method == "HEAD" {
+            return Ok(());
+        }
+        let n = remaining.min(prefix.len() as u64) as usize;
+        socket.write_all(&prefix[..n]).await?;
+        remaining -= n as u64;
+        if remaining == 0 {
+            return Ok(());
+        }
+        let mut response = if let Some(response) = body {
+            response
+        } else {
+            // Kinora's loopback demuxers often close an open-ended probe
+            // immediately after reading the header to seek to the index.
+            // Avoid a redundant provider request in that case.
+            let mut probe = [0];
+            if matches!(
+                timeout(Duration::from_millis(8), socket.peek(&mut probe)).await,
+                Ok(Ok(0) | Err(_))
+            ) {
+                return Ok(());
             }
+            let Ok(response) = self.request(Some((end + 1 - remaining, end))).await else {
+                return Ok(());
+            };
+            response
+        };
+        // Preserve the exact byte offset after an interrupted response,
+        // even when we already served part of the range from memory.
+        let mut retries = 0;
+        while remaining != 0 {
+            let at = end + 1 - remaining;
+            let Ok(Some(chunk)) = response.chunk().await else {
+                if retries >= 2 {
+                    *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some("rd_network");
+                    break;
+                }
+                retries += 1;
+                let Ok(next) = self.request(Some((at, end))).await else {
+                    break;
+                };
+                response = next;
+                continue;
+            };
+            let n = remaining.min(chunk.len() as u64) as usize;
+            self.remember(&response, at, &chunk[..n]);
+            socket.write_all(&chunk[..n]).await?;
+            remaining -= n as u64;
         }
         Ok(())
     }
@@ -458,10 +569,98 @@ mod tests {
                 path: "/test/video.mkv".into(),
                 size: 10,
                 initial: Mutex::default(),
+                edges: Mutex::default(),
                 failure: Arc::default(),
             },
             task,
         )
+    }
+
+    #[test]
+    fn retain_only_contiguous_container_edges() {
+        let size = 8 * EDGE;
+        let mut edges = Edges::default();
+        edges.add(size, 0, &[1, 2]);
+        edges.add(size, 1, &[2, 3]);
+        edges.add(size, 5, &[6]);
+        assert_eq!(edges.read(0, 6), [1, 2, 3]);
+        assert!(edges.read(4, 6).is_empty());
+        edges.add(size, size - 4, &[4, 3, 2, 1]);
+        assert_eq!(edges.read(size - 3, size - 2), [3, 2]);
+        let mut edges = Edges::default();
+        edges.add(size, 0, &vec![7; size as usize]);
+        assert_eq!(edges.head.bytes.len(), EDGE as usize);
+        assert_eq!(edges.tail.bytes.len(), EDGE as usize);
+        assert!(edges.read(EDGE, 2 * EDGE).is_empty());
+    }
+
+    #[tokio::test]
+    async fn cast_read_reuses_both_index_and_header_without_more_requests() {
+        let (mut video, server) = media(vec![
+            (
+                "range: bytes=0-5",
+                "206 Partial Content\r\nContent-Range: bytes 0-5/1000000\r\nContent-Length: 6\r\n\r\nheader",
+            ),
+            (
+                "range: bytes=999995-999999",
+                "206 Partial Content\r\nContent-Range: bytes 999995-999999/1000000\r\nContent-Length: 5\r\n\r\nindex",
+            ),
+        ])
+        .await;
+        video.size = 1_000_000;
+        let client = video.client.clone();
+        let stream = video.listen().await.unwrap();
+        for (range, expected) in [
+            ("bytes=0-5", "header"),
+            ("bytes=-5", "index"),
+            ("bytes=1-3", "ead"),
+            ("bytes=-3", "dex"),
+        ] {
+            let response = client
+                .get(stream.url())
+                .header(header::RANGE, range)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(response.text().await.unwrap(), expected);
+        }
+        server.await.unwrap();
+        assert_eq!(stream.failure(), None);
+    }
+
+    #[tokio::test]
+    async fn a_warm_probe_continues_at_the_first_missing_byte_and_retries_in_place() {
+        let (mut video, server) = media(vec![
+            (
+                "range: bytes=3-9",
+                "206 Partial Content\r\nContent-Range: bytes 3-9/1000000\r\nContent-Length: 7\r\n\r\n345",
+            ),
+            (
+                "range: bytes=6-9",
+                "206 Partial Content\r\nContent-Range: bytes 6-9/1000000\r\nContent-Length: 4\r\n\r\n6789",
+            ),
+        ])
+        .await;
+        video.size = 1_000_000;
+        video.edges.get_mut().unwrap().add(video.size, 0, b"012");
+        let client = video.client.clone();
+        let stream = video.listen().await.unwrap();
+        for _ in 0..2 {
+            let response = client
+                .get(stream.url())
+                .header(header::RANGE, "bytes=1-9")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                response.headers()[header::CONTENT_RANGE],
+                "bytes 1-9/1000000"
+            );
+            assert_eq!(response.text().await.unwrap(), "123456789");
+        }
+        server.await.unwrap();
+        assert_eq!(stream.failure(), None);
     }
 
     #[tokio::test]

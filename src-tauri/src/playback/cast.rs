@@ -170,6 +170,7 @@ impl PlaybackService {
             player.pause().map_err(|e| invalid(&e.to_string()))?;
             snapshot.cast_device = Some(name.clone());
             snapshot.buffering = true;
+            snapshot.cache_seconds = None;
             inner.cast = Some(Casting {
                 snapshot,
                 tx,
@@ -178,6 +179,12 @@ impl PlaybackService {
             });
             (movie, media)
         };
+        // The first seek can outlive the display timeout. Start the
+        // Android relay lease without dismissing the cancellable dialog.
+        #[cfg(target_os = "android")]
+        if let Some(snapshot) = self.snapshot() {
+            crate::android::show_playing(&app, &snapshot);
+        }
         let session = tokio::select! {
             result = movie.cast_with_progress(address, media.clone(), |phase| { let _ = app.emit("cast-progress", phase); }) => result.map_err(|e| invalid(&e.to_string())),
             _ = cancelled.changed() => Err(invalid("Casting cancelled")),
@@ -199,7 +206,13 @@ impl PlaybackService {
                     let retry_format =
                         media.quality == kinora_cast::Quality::Auto && session.can_retry_format();
                     let outcome = session
-                        .run(&mut rx, |s| service.cast_status(&app, &token, s))
+                        .run_until(
+                            &mut rx,
+                            async {
+                                let _ = cancelled.changed().await;
+                            },
+                            |s| service.cast_status(&app, &token, s),
+                        )
                         .await;
                     let selection = match outcome {
                         Ok(SessionEnd::Stopped) => break None,
@@ -247,6 +260,7 @@ impl PlaybackService {
                                 return;
                             };
                             cast.snapshot.buffering = true;
+                            cast.snapshot.cache_seconds = None;
                             cast.snapshot.clone()
                         };
                     movie.position = snapshot.position;
@@ -311,12 +325,16 @@ impl PlaybackService {
             let s = &mut cast.snapshot;
             s.position = status.position;
             s.buffering = status.buffering;
+            s.cache_seconds = status.ready_seconds;
             s.paused = status.paused;
             s.volume = status.volume;
             s.muted = status.muted;
             s.speed = 1.;
             s.clone()
         };
+        if status.recovering {
+            let _ = app.emit("cast-retrying", ());
+        }
         if status.subtitle_warning {
             let _ = app.emit("cast-subtitles-missing", ());
         }
