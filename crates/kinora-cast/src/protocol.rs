@@ -1274,16 +1274,32 @@ mod tests {
         );
     }
 
-    // A black intro and a white scene at 12:00. Decode the actual bytes
-    // exposed by the private Cast URL, not just the requested seek value.
     #[tokio::test]
     async fn resume_decodes_the_scene_at_twelve_minutes_with_the_current_cue() {
+        check_resume_scene(12, crate::Quality::Auto, false).await;
+    }
+
+    #[tokio::test]
+    async fn paused_resume_at_twenty_nine_minutes_preserves_scene_and_text() {
+        for quality in [crate::Quality::Auto, crate::Quality::Mobile] {
+            check_resume_scene(29, quality, true).await;
+        }
+    }
+
+    // Only the requested scene is white. Decode the bytes at the Cast LOAD
+    // timestamp, including long-GOP copy and a fresh 720p encode.
+    async fn check_resume_scene(minutes: u32, quality: crate::Quality, paused: bool) {
+        let position = f64::from(minutes * 60);
+        let duration = position + 6.;
         let dir = tempfile::tempdir().unwrap();
         let ip = Ipv4Addr::LOCALHOST.into();
         let video = dir.path().join("episode.mkv");
         fs::write(
             dir.path().join("sv.srt"),
-            "1\n00:11:58,000 --> 00:12:02,000\nHej!\n\n",
+            format!(
+                "1\n00:{:02}:58,000 --> 00:{minutes:02}:02,000\nHej!\n\n",
+                minutes - 1
+            ),
         )
         .unwrap();
         let ffmpeg = kinora_media::tool_path("ffmpeg");
@@ -1295,7 +1311,7 @@ mod tests {
                 "-f",
                 "lavfi",
                 "-i",
-                "color=c=black:size=128x72:rate=12:duration=726",
+                &format!("color=c=black:size=128x72:rate=12:duration={duration}"),
                 "-i",
                 "sv.srt",
                 "-map",
@@ -1303,7 +1319,11 @@ mod tests {
                 "-map",
                 "1:s",
                 "-vf",
-                "drawbox=color=white:t=fill:enable='between(t,719.5,721)'",
+                &format!(
+                    "drawbox=color=white:t=fill:enable='between(t,{},{})'",
+                    position - 0.5,
+                    position + 0.5
+                ),
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -1333,7 +1353,8 @@ mod tests {
         .unwrap();
         let media = Media {
             video: "h264".into(),
-            duration: Some(726.),
+            duration: Some(duration),
+            quality,
             cache: dir.path().to_owned(),
             ..Default::default()
         };
@@ -1343,8 +1364,8 @@ mod tests {
             movie: Movie {
                 source: source.movie.clone(),
                 title: "Episode".into(),
-                position: 720.,
-                paused: false,
+                position,
+                paused,
                 subtitles: Some(Subtitles {
                     source: source.movie.clone(),
                     index: Some(1),
@@ -1355,10 +1376,15 @@ mod tests {
             vtt: None,
             _bridge: Some(source),
         };
-        let job = c.prepare(720.).await.unwrap();
-        assert!(job.copy && job.fmp4);
+        let job = c.prepare(position).await.unwrap();
         let start = job.start;
-        assert!(start > 0.75 && (job.offset + start - 720.).abs() < 0.1);
+        if quality == crate::Quality::Auto {
+            assert!(job.copy && job.fmp4 && start > 0.75);
+        } else {
+            assert!(!job.copy);
+        }
+        let mp4 = job.fmp4;
+        assert!((job.offset + start - position).abs() < 0.1);
         let relay = c.relay(ip, ip, job).await.unwrap();
         let msg = load(&c.movie, &relay, HLS);
         assert_eq!(msg["autoplay"], false);
@@ -1386,9 +1412,14 @@ mod tests {
             assert!(playlist.ends_with("#EXT-X-ENDLIST\n"));
             assert_eq!(body, get(name).await);
         }
-        let mut bytes = get("init.mp4").await.to_vec();
-        bytes.extend_from_slice(&get("part000000.m4s").await);
-        let first = dir.path().join("first.mp4");
+        let bytes = if mp4 {
+            let mut bytes = get("init.mp4").await.to_vec();
+            bytes.extend_from_slice(&get("part000000.m4s").await);
+            bytes
+        } else {
+            get("part000000.ts").await.to_vec()
+        };
+        let first = dir.path().join(if mp4 { "first.mp4" } else { "first.ts" });
         fs::write(&first, bytes).unwrap();
         let decoded = tokio::process::Command::new(&ffmpeg)
             .args(["-v", "error", "-i"])
@@ -1408,7 +1439,7 @@ mod tests {
             .await
             .unwrap();
         assert!(decoded.status.success());
-        assert_eq!(decoded.stdout.len(), 128 * 72);
+        assert!(!decoded.stdout.is_empty());
         assert!(decoded.stdout.iter().all(|&pixel| pixel > 180));
         assert!(String::from_utf8_lossy(&get("part000000.vtt").await).contains("Hej!"));
     }

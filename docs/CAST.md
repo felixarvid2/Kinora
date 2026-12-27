@@ -176,3 +176,36 @@ after verifying PAUSED), `--no-text`, and `--720p`. Add
 `--seek=812.4 --watch=15` in place of `--watch=150` to jump after two
 seconds, or use `--finish` to watch through the end. The probe checks the
 receiver clock. A real device check must also confirm the image and audio.
+
+## Kinora 2.0 receiver checks
+
+Generate one clock file for all three start points. The script requires
+FFmpeg with libx264 and drawtext. It refuses to overwrite an existing file.
+
+```sh
+sh scripts/cast-clock.sh clock.mkv
+cargo run -p kinora-cast --example cast_probe -- 192.168.1.25 clock.mkv \
+  --long --start=1740 --duration=3660 --watch=190 --paused
+```
+
+The example probes a paused 29-minute start. Use the receiver's LAN IP and
+repeat with `--start=0` and `--start=720`, with and without `--paused`, and
+with and without `--720p`. A short beep and orange flash mark each second.
+The two selectable subtitle tracks show Swedish and English cues at the
+start, 12, 15, 29, 32 and 60 minutes. The probe selects English. On Android
+select Swedish as well and check that the same language returns after a gap.
+
+For the [release checks](../ROADMAP.sv.md), run from the Android app on
+both an older Chromecast and Google TV. Record the start point, quality,
+source, pause state, time to first visible picture and the clock in that
+picture. A recording of the phone and TV together makes the two times
+comparable. Enable **Settings → About → Measure stream and Cast startup**
+to compare the visible waiting stages with the recording. The stage totals
+end when the receiver accepts playback. They cannot measure when pixels
+appear on the TV. Keep cold starts and resumes separate.
+
+For the one-hour run start at zero, turn off the phone screen, pause for
+two minutes and briefly interrupt the network. Check for the 60-minute
+cue. Record any restart, time jump or loss of sync. The local fixture
+checks timing. Repeat with a seekable HTTPS source, a verified RD+ source
+and a seeded torrent to cover access and reconnection.
