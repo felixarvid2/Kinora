@@ -684,7 +684,13 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                     s.has_video = false;
                 }
                 s.location = current.as_ref().map(|(l, _)| l.clone());
-                s.position = 0.0;
+                // A Cast handoff can arrive between StartFile and the first
+                // time-pos event. Keep the requested scene during that window.
+                s.position = current
+                    .as_ref()
+                    .and_then(|(_, o)| o.start)
+                    .filter(|t| t.is_finite() && *t >= 0.)
+                    .unwrap_or_default();
                 s.duration = current.as_ref().and_then(|(_, o)| o.duration);
                 dirty = true;
                 urgent = true;
