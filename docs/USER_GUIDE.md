@@ -188,20 +188,31 @@ the format in **Automatic** mode, Kinora retries with a different format
 at up to 720p. If startup fails, the phone stays paused. If the TV skips
 the subtitle download, Kinora warns you and keeps the video playing.
 
-If playback stalls for 30 seconds, **Automatic** can retry once at up
-to 720p from the last playback position. This does not apply when you
-pause the video. If recovery fails, the error stays visible until dismissed.
+On a seekable film with a known duration, **Automatic** can start the
+Cast stream at your saved scene. Small seeks within the prepared video
+can use the TV's own controls. Use the timeline in Kinora to go back
+before the point where you started casting.
+
+If the TV stops advancing for about eight seconds during playback, Kinora
+tries to restart at the last confirmed picture. It can reconnect to the
+same item if only the control connection was lost. Pausing deliberately
+suspends the stall check. An error stays visible if recovery fails.
+**Preparing more video…** means the phone needs more playable data.
+**Waiting for the TV** shows how much video is ready on the sender.
 
 **Cast quality** is saved on this device. **Automatic** can send compatible
-MP4 or WebM directly without embedded subtitles. For other files Kinora can repackage H.264, convert audio
-to stereo AAC, or encode video as H.264. Choose **Original quality** to send
+MP4 or WebM directly without embedded subtitles. When resuming H.264 in
+MP4, it can also repackage the video to start near the saved scene. For
+other files Kinora can repackage H.264, convert audio to stereo AAC,
+or encode video as H.264. Choose **Original quality** to send
 the source unchanged. **Convert to 1080p** and **Convert to 720p** force video
 conversion up to the chosen resolution. To try HEVC, choose **All** in Sources.
 
 Kinora converts on the phone or computer using FFmpeg. Android needs a
 working MediaCodec H.264 encoder, and desktop builds need libx264 for video
-conversion. Keep the device powered during long sessions. Seeking restarts
-conversion at the new position. Allow a few seconds for the TV to reload.
+conversion. On Android you can turn the display off while casting. Keep the
+app running and the device powered during long sessions. A seek outside
+the prepared video can take a few seconds while Kinora reloads the TV.
 
 ### Keyboard shortcuts
 

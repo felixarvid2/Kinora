@@ -193,23 +193,33 @@ formatet i läget **Automatisk** försöker Kinora igen med ett annat
 format i högst 720p. Om starten misslyckas förblir telefonen pausad.
 Om tv:n inte hämtar undertexten visas en varning och filmen fortsätter.
 
-Om uppspelningen står still i 30 sekunder kan **Automatisk** försöka
-igen i högst 720p från den senaste uppspelningspositionen. Det gäller
-inte när du själv har pausat. Om försöket misslyckas ligger felmeddelandet
-kvar tills du stänger det.
+Om filmen har en känd längd och går att spola i kan **Automatisk** börja
+vid den sparade scenen. Korta hopp i den del som redan är klar kan göras
+direkt på tv:n. Använd tidslinjen i Kinora om du vill gå tillbaka till en
+scen före den där du började casta.
+
+Om bilden står still i ungefär åtta sekunder försöker Kinora fortsätta
+från den senaste bekräftade positionen. Om bara styrningen tappade
+kontakten kan Kinora återansluta till det som redan spelas på tv:n.
+När du själv pausar är kontrollen avstängd. Om försöket misslyckas ligger
+felmeddelandet kvar tills du stänger det. **Förbereder mer video…** betyder
+att telefonen behöver mer spelbar video. Vid **Väntar på tv:n** ser du hur
+många sekunder som är klara att spela.
 
 Kinora sparar **Cast-kvalitet** på enheten. **Automatisk** kan skicka
-kompatibla MP4- och WebM-filer direkt utan inbyggda undertexter. För andra filer kan Kinora packa om H.264,
-koda om ljudet till AAC i stereo eller koda om videon till H.264. Välj
+kompatibla MP4- och WebM-filer direkt utan inbyggda undertexter. När du
+återupptar en MP4-fil med H.264 kan Kinora packa om videon från den sparade
+scenen. Vid behov kan Kinora koda om ljudet till AAC i stereo eller videon
+till H.264. Välj
 **Originalkvalitet** för att skicka filen oförändrad. Valen **Konvertera till 1080p** och
 **Konvertera till 720p** kodar alltid om videon upp till vald upplösning. Välj **Alla**
 under Källor om du vill prova exempelvis HEVC.
 
 Kinora använder FFmpeg på telefonen eller datorn. För att koda om video
 behöver Android en fungerande H.264-kodare i MediaCodec. På dator behövs
-libx264. Anslut gärna laddaren om du ska titta länge. När du spolar börjar
-omkodningen om vid den nya positionen. Det kan ta några sekunder för tv:n
-att ladda videon igen.
+libx264. På Android kan du släcka skärmen medan du castar. Låt appen vara
+igång och anslut gärna laddaren om du ska titta länge. Om du spolar utanför
+den del som är klar kan det ta några sekunder för tv:n att ladda om.
 
 ### Kortkommandon
 

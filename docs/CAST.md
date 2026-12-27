@@ -1,46 +1,88 @@
 # Checking Chromecast playback
 
-A title on the TV confirms that the receiver got metadata. The receiver
-still needs to connect back to Kinora and decode the media. Inspect these
-steps separately when investigating a failure.
+A title on the TV confirms that the receiver got metadata. To confirm
+playback we also require a successful video GET and an advancing PLAYING
+clock for the same Cast media session. An intentional paused load can stay
+paused. The phone stays paused on failure.
 
-* Kinora uses Google's Default Media Receiver. For autoplay it waits for a
-  successful video GET and an advancing PLAYING clock for the same media
-  session. An intentional paused load can stay paused. See Google's
-  [media messages](https://developers.google.com/cast/docs/media/messages).
-* The relay serves a private URL to the selected receiver. The source URL
-  stays on the sender. A timeout without an HTTP request suggests checking
-  the LAN, a guest network, a firewall or VPN routing. Avoid sharing relay
-  URLs and source credentials in issue reports.
-* The video and subtitle playlists share a sliding HLS window. Kinora waits until at
-  least six seconds remain available after subtracting three target
-  durations, or until a short clip is complete. See the [Cast HLS rules](https://developers.google.com/cast/docs/web_receiver/streaming_protocols)
-  and the [receiver SDK](https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js)
-  for the serialized segment format values.
-* After an initial burst, FFmpeg reads at playback speed. An earlier
-  double-speed remux could suspend the process for longer than the
-  upstream read timeout. Kinora retires a segment from both playlists
-  40 seconds after its end and keeps the file for another 20 seconds.
-  If a Real-Debrid response breaks mid-transfer, the loopback proxy
-  can request the remaining byte range twice on the same link.
-* A frozen playback clock for 30 seconds or a premature FINISHED can
-  trigger the same bounded recovery as a rejected format. An intentional
-  pause does not trigger the clock timeout. A failure stays visible after
-  the controls switch back to local playback.
-* Automatic quality can retry a rejected stream with H.264 and stereo AAC
-  in fragmented MP4, up to 720p. Select 720p to exercise this path directly.
-  A missing subtitle download triggers a warning after a retry when a text
-  track ID is available. The TV can keep playing.
+## How a resume works
 
-[YouTube](https://support.google.com/youtube/answer/7640706?hl=en) and
-[Netflix](https://help.netflix.com/en/node/23924) describe supported TV
-playback and phone controls. Their public guides do not establish how their
-private receivers handle arbitrary local files. A closer comparison is
-[VLC's released Chromecast support](https://www.videolan.org/vlc/releases/3.0.0.html)
-and its [local streaming and conversion code](https://github.com/videolan/vlc/blob/3.0.x/modules/stream_out/chromecast/cast.cpp).
-A browser running [Shaka Player](https://developers.google.com/cast/docs/web_receiver/shaka_migration)
-can check actual segment decoding, timing and text playback. It cannot
-certify a particular receiver firmware or an Android hardware encoder.
+1. Preserve the requested position between mpv opening a file and reporting
+   its first time. Open the Default Media Receiver and prepare media in
+   parallel. Kinora serves a private URL to the selected receiver. Signed
+   URLs, torrent and provider credentials stay on the sender.
+2. Seek at the input. For seekable movies of known duration, expose a fixed
+   HLS VOD timeline from the selected scene through the end. Generate the
+   actual files incrementally. This avoids the moving seek range of an
+   unfinished EVENT playlist, where the receiver can start near a live edge.
+   Unknown lengths still use the buffered EVENT path.
+3. For H.264 stream copy, measure the preceding keyframe's timestamp in the
+   same FFmpeg pass. Join its pre-roll into the first resource. Request only
+   the small remaining offset inside that resource. For incompatible video,
+   encode from the requested scene. Embedded text uses the same demuxer,
+   and cues that cross the seek point are rebased onto the new timeline.
+4. For a nonzero offset beyond 750 ms, load paused and check the receiver
+   clock. Allow one absolute correction, then play if requested. If an
+   incompatible receiver rejects the format, Automatic can use a different
+   rendition at up to 720p. Select 720p to force H.264 and stereo AAC.
+5. Seek inside available segments when possible. A larger jump or a jump
+   before the current playlist starts creates a fresh URL at the requested
+   position. Use Kinora's timeline to reach the whole film. A TV-side scrub
+   outside the prepared segments needs both an HTTP segment request and a
+   corresponding receiver time. A buffering timestamp of zero alone never
+   resets the checkpoint.
+6. Retain about a minute of played segments for retries. A steady FFmpeg
+   read rate keeps the upstream connection active. On Android only audio
+   and video pace reading, so long gaps in subtitles cannot stall the
+   encoder. For RD+, retain at most 256 KiB from each edge of the open file
+   for repeat probes. An interrupted read can resume twice, preserving the
+   original end and checking Content-Range before appending bytes.
+7. If the control socket drops, rejoin only the same receiver session.
+   After a lost first LOAD acknowledgement, require the exact private URL.
+   An unchanged playing clock for eight seconds triggers a restart at the
+   last good position. A second stall within a minute of playback can
+   escalate to a compatibility retry in Automatic. An explicit pause stops
+   the stall timer. Stop cancels work in progress.
+
+The receiver can fetch video without fetching its subtitles. Kinora
+selects the receiver's text track ID and warns if no subtitle GET arrives.
+A sender with prepared video waiting for a TV is distinct from an encoder
+or upstream that has run out of playable video. A timeout without any
+HTTP request suggests a firewall, VPN or guest Wi-Fi client isolation.
+Never include signed URLs, relay URLs or credentials in issue reports.
+
+## Design references
+
+* [Cast media messages](https://developers.google.com/cast/docs/media/messages),
+  [Cast HLS rules](https://developers.google.com/cast/docs/web_receiver/streaming_protocols)
+  and [HLS start offsets](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.5.2)
+  describe the start position, seek range and precise start hint.
+* [Netflix Open Connect](https://openconnect.netflix.com/Open-Connect-Overview.pdf)
+  serves prepared media from nearby caches. [YouTube's encoding infrastructure](https://blog.youtube/inside-youtube/new-era-video-infrastructure/)
+  prepares multiple renditions and its [player API](https://developers.google.com/youtube/iframe_api_reference)
+  discusses seeking to keyframes. Neither service publishes its whole
+  receiver implementation. Kinora may have only a single file or a
+  torrent, so a cold seek still depends on source access and encoding speed.
+* [Jellyfin's dynamic HLS controller](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/DynamicHlsController.cs)
+  illustrates serving movie segments on demand. [VLC's Cast sender](https://github.com/videolan/vlc/blob/3.0.x/modules/stream_out/chromecast/cast.cpp)
+  uses a local relay and conversion. [Shaka's playhead](https://github.com/shaka-project/shaka-player/blob/v4.16.8/lib/media/playhead.js)
+  illustrates why a live seek range can move a movie's starting position.
+* [Android MediaCodec](https://developer.android.com/reference/android/media/MediaCodec)
+  documents that flushing an encoder has undefined behaviour. Kinora's
+  Android FFmpeg build requests in-band headers from real frames for Cast,
+  avoiding a dummy frame, end of stream and flush before the first picture.
+
+## Automated checks
+
+Run `cargo test -p kinora-cast` with FFmpeg and libx264 installed. On Linux
+the Cast V2 test also uses the OpenSSL command to make a temporary
+loopback certificate. It drops a LOAD response, ignores the initial time,
+stalls at a false zero and checks the next LOAD. A separate test decodes
+the first fMP4 resource from Kinora's URL and checks the white scene and
+Swedish cue at 12:00. The Android app tests extract the packaged FFmpeg on
+native x86-64 emulators and decode the output of MediaCodec after a seek
+in a 10-bit HEVC source. A valid playlist or an audio-only file cannot
+pass the pixel checks. These tests complement the physical check below.
 
 ## Physical receiver check
 
@@ -93,3 +135,40 @@ at 01:19 and requires 140 seconds of progress. Check for continuous
 motion, the second subtitle track after two minutes, and normal stop.
 Repeat with the HEVC fixture and `--long --hevc`. On Android repeat with a
 remote source, including a pause of at least one minute and a resume.
+
+## Twelve-minute resume and sparse subtitles
+
+The commands below generate a seekable 16-minute clip at 23.976 fps with
+a clock visible in the picture. FFmpeg needs the drawtext filter and a
+default font. A long GOP puts 12:00 between keyframes. Leave the text
+track silent for more than two minutes so a sparse cue cannot be used as
+the pacing clock. Adjust the receiver address for your network.
+
+```sh
+work=$(mktemp -d)
+cat > "$work/en.srt" <<'SRT'
+1
+00:11:58,000 --> 00:12:02,000
+English at 12:00
+
+2
+00:14:21,000 --> 00:14:25,000
+English after the gap
+SRT
+sed 's/English/Svenska/' "$work/en.srt" > "$work/sv.srt"
+ffmpeg -v error -f lavfi -i 'testsrc2=size=320x180:rate=24000/1001:duration=960' \
+  -f lavfi -i anullsrc=r=48000:cl=stereo:d=960 -i "$work/sv.srt" -i "$work/en.srt" \
+  -map 0:v -map 1:a -map 2:s -map 3:s -vf "drawtext=text='%{pts\\:hms}':fontsize=28:fontcolor=white:box=1:x=40:y=70" \
+  -c:v libx264 -preset ultrafast -g 205 -sc_threshold 0 -c:a aac -c:s srt \
+  -metadata:s:s:0 language=swe -metadata:s:s:1 language=eng "$work/clock.mkv"
+cargo run -p kinora-cast --example cast_probe -- 192.168.1.25 "$work/clock.mkv" \
+  --long --start=720 --duration=960 --watch=150
+```
+
+Check the first **visible** time on the TV, including while paused. Look
+for the English line at 12:00, continuous playback past 13:00 and the
+second line at 14:21. Repeat with `--paused` (the probe starts playback
+after verifying PAUSED), `--no-text`, and `--720p`. Add
+`--seek=812.4 --watch=15` in place of `--watch=150` to jump after two
+seconds, or use `--finish` to watch through the end. The probe checks the
+receiver clock. A real device check must also confirm the image and audio.

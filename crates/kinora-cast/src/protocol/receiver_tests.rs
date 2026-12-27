@@ -171,7 +171,9 @@ async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
     let cert = dir.path().join("cert.pem");
     let key = dir.path().join("key.pem");
     let output = tokio::process::Command::new("openssl")
-        .args(["req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1"])
+        .args([
+            "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+        ])
         .args(["-subj", "/CN=localhost", "-keyout"])
         .arg(&key)
         .arg("-out")

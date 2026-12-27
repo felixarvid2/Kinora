@@ -653,7 +653,10 @@ mod tests {
                 .send()
                 .await
                 .unwrap();
-            assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 1-9/1000000");
+            assert_eq!(
+                response.headers()[header::CONTENT_RANGE],
+                "bytes 1-9/1000000"
+            );
             assert_eq!(response.text().await.unwrap(), "123456789");
         }
         server.await.unwrap();
