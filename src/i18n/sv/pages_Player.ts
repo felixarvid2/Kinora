@@ -13,6 +13,8 @@ export default {
     "Öppna en fil eller en strömnings-URL. Kinora spelar upp allt som mpv och FFmpeg förstår.",
   "Open a URL instead": "Öppna en URL i stället",
   Buffering: "Buffrar",
+  "Preparing more video…": "Förbereder mer video…",
+  "Waiting for the TV · {n} s ready": "Väntar på tv:n · {n} s redo",
   "Now playing": "Spelas nu",
   "Hardware · {decoder}": "Hårdvara · {decoder}",
   "Software decoding": "Mjukvaruavkodning",

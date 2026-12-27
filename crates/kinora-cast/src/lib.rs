@@ -4,6 +4,7 @@
 mod protocol;
 mod relay;
 mod transcode;
+mod vod;
 use relay::Relay;
 pub use transcode::{Media, Quality};
 
@@ -147,6 +148,20 @@ impl Movie {
         }
     }
 
+    fn plan(&self, media: &Media) -> Option<transcode::Plan> {
+        let mime = self.mime();
+        let remote = self.source.starts_with("https://") || self.source.starts_with("http://");
+        // Scanning all subtitles before LOAD could fetch every torrent piece.
+        let alongside = self.embedded().is_some() && remote;
+        // A direct MP4 LOAD can show a frame from zero before seeking.
+        let resume = media.quality == Quality::Auto
+            && mime == Some("video/mp4")
+            && media.video == "h264"
+            && self.position >= 1.
+            && vod::Vod::new(media.duration, self.position).is_some();
+        media.plan(if alongside || resume { None } else { mime })
+    }
+
     pub async fn cast(&self, address: Ipv4Addr) -> Result<Session> {
         self.cast_with(
             address,
@@ -168,7 +183,10 @@ impl Movie {
         media: Media,
         progress: impl Fn(&'static str),
     ) -> Result<Session> {
-        let first = self.load_once(address, media.clone(), &progress).await;
+        let plan = self.plan(&media);
+        let first = self
+            .load_once(address, media.clone(), plan, &progress)
+            .await;
         if media.quality != Quality::Auto
             || !first
                 .as_ref()
@@ -178,7 +196,16 @@ impl Movie {
         }
         let mut fallback = media;
         fallback.quality = Quality::Mobile;
-        self.load_once(address, fallback, &|phase| {
+        let mut retry = self.plan(&fallback);
+        // A receiver that rejected the copied fMP4 should get a
+        // different container as well as a more conservative encoding.
+        if plan.is_some_and(|p| p.height.is_none())
+            && vod::Vod::new(fallback.duration, self.position).is_some()
+            && let Some(p) = retry.as_mut()
+        {
+            p.fmp4 = false;
+        }
+        self.load_once(address, fallback, retry, &|phase| {
             progress(if matches!(phase, "connect" | "video") {
                 "fallback"
             } else {
@@ -192,20 +219,12 @@ impl Movie {
         &self,
         address: Ipv4Addr,
         media: Media,
+        plan: Option<transcode::Plan>,
         progress: &impl Fn(&'static str),
     ) -> Result<Session> {
         ensure!(local(address), "Enter the Chromecast's local IPv4 address");
         let mime = self.mime();
-        // Reading a complete embedded track before LOAD scans the entire
-        // remote movie (including unbuffered torrent pieces). Mux the selected
-        // track alongside the video, even for otherwise direct-play MP4s.
         let embedded = self.embedded().is_some();
-        let remote = self.source.starts_with("https://") || self.source.starts_with("http://");
-        let plan = if embedded && remote && media.quality != Quality::Original {
-            media.plan(None)
-        } else {
-            media.plan(mime)
-        };
         let mime = if plan.is_some() {
             transcode::HLS
         } else {

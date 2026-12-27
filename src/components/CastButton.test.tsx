@@ -58,6 +58,17 @@ it("shows the remote controls instead of local track settings while casting", as
   expect(control).toHaveBeenCalledWith({ type: "stop" });
 });
 
+it("distinguishes a slow source from a TV that has video ready", async () => {
+  const snapshot = { ...(await backend.playerState())!, castDevice: "Bedroom", buffering: true, cacheSeconds: 0 };
+  vi.spyOn(backend, "playerState").mockResolvedValue(snapshot);
+  renderApp("/player");
+  expect(await screen.findByText("Preparing more video…")).toBeVisible();
+  act(() => emit("player://state", { ...snapshot, cacheSeconds: 14.8 }));
+  expect(await screen.findByText("Waiting for the TV · 14 s ready")).toBeVisible();
+  act(() => emit("player://state", { ...snapshot, buffering: false }));
+  expect(screen.queryByText(/Waiting for the TV/)).toBeNull();
+});
+
 it("keeps a late receiver error visible after leaving cast controls until dismissed", async () => {
   const snapshot = await backend.playerState();
   vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom" });

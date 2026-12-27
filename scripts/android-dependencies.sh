@@ -13,7 +13,7 @@
 # Every download is a fixed version, checked against its SHA-256. To update
 # one, change its version and checksum here and in src-tauri/android/THIRD-PARTY.txt.
 #
-# Needs NDK_HOME (r28 or later), make, nasm, curl and unzip.
+# Needs NDK_HOME (r28 or later), make, nasm, curl, patch and unzip.
 #   scripts/android-dependencies.sh [arm64-v8a] [armeabi-v7a] [x86_64]     (default: all)
 set -euo pipefail
 cd "$(dirname "$0")/../src-tauri"
@@ -65,6 +65,32 @@ build_ffmpeg() { # abi
     tar -xf "$work/downloads/ffmpeg.tar.xz" -C "$build/src" --strip-components=1
     (
       cd "$build/src"
+      # A track with a long gap can read minutes ahead, then sleep at
+      # the next cue. Pace on audio and video without dropping text.
+      # Keep changes in the build function to invalidate cached binaries.
+      patch --batch --fuzz=0 -p1 <<'DIFF'
+--- a/fftools/ffmpeg_demux.c
++++ b/fftools/ffmpeg_demux.c
+@@ -540,4 +540,7 @@ static void readrate_sleep(Demuxer *d)
+         DemuxStream  *ds = ds_from_ist(ist);
+         int64_t stream_ts_offset, pts, pts_diff;
++        // A sparse subtitle track is not a continuous clock.
++        if (ist->st->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE)
++            continue;
+         if (ds->discard || ds->finished || ds->first_dts == AV_NOPTS_VALUE)
+             continue;
+DIFF
+      # For HLS get SPS/PPS from real frames. MediaCodec flush after
+      # the dummy frame's EOS is undefined for Android encoders.
+      patch --batch --fuzz=0 -p1 <<'DIFF'
+--- a/libavcodec/mediacodecenc.c
++++ b/libavcodec/mediacodecenc.c
+@@ -946,2 +946,3 @@ static int mediacodec_generate_extradata(AVCodecContext *avctx)
+-    if (!(avctx->flags & AV_CODEC_FLAG_GLOBAL_HEADER))
++    if (!(avctx->flags & AV_CODEC_FLAG_GLOBAL_HEADER) ||
++        (avctx->flags2 & AV_CODEC_FLAG2_LOCAL_HEADER))
+         return 0;
+DIFF
       # Reads everything; writes only what Kinora asks for: pictures (jpg,
       # png), Cast video, audio, HLS and WebVTT, MP4 for downloads. No network
       # beyond http, which reaches Kinora's own proxy on 127.0.0.1.
