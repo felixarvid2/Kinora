@@ -5,7 +5,7 @@ import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
-import { setMeasuring, startupTimes } from "@/services/startupTimes";
+import { type CastStage, setMeasuring, startupTimes } from "@/services/startupTimes";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { useSettings } from "@/stores/settings";
@@ -622,6 +622,14 @@ function RestoreField() {
 
 function SessionTimings() {
   const [timings, setTimings] = useState(startupTimes);
+  const labels: Record<CastStage, string> = {
+    connect: t("Connecting"),
+    receiver: t("Opening receiver"),
+    video: t("Preparing video"),
+    subtitles: t("Preparing subtitles"),
+    fallback: t("Compatibility retry"),
+    load: t("Waiting for TV"),
+  };
   return (
     <div className="mb-5">
       <Toggle label={t("Measure stream and Cast startup")}
@@ -629,9 +637,14 @@ function SessionTimings() {
         checked={timings.active} onChange={(on) => { setMeasuring(on); setTimings(startupTimes()); }} />
       {timings.active && (
         <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
-          {timings.samples.map(({ category, ms }, i) => (
-            <li className="flex justify-between border-t border-line py-2" key={i}>
-              <span>{category}</span><span>{ms} ms</span>
+          {timings.samples.map(({ category, ms, stages }, i) => (
+            <li className="border-t border-line py-2" key={i}>
+              <div className="flex justify-between"><span>{category}</span><span>{ms} ms</span></div>
+              {stages && (Object.keys(stages) as CastStage[]).map((stage) => (
+                <div className="flex justify-between gap-2 pl-3 text-xs text-muted" key={stage}>
+                  <span>{labels[stage]}</span><span>{stages[stage]} ms</span>
+                </div>
+              ))}
             </li>
           ))}
         </ol>

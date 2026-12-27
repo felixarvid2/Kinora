@@ -1,4 +1,10 @@
 export default {
+  "Connecting": "Anslutning",
+  "Opening receiver": "Start av mottagare",
+  "Preparing video": "Videoförberedelse",
+  "Preparing subtitles": "Förbereder undertexter",
+  "Compatibility retry": "Nytt försök med kompatibelt format",
+  "Waiting for TV": "Väntan på tv:n",
   "Measure stream and Cast startup": "Mät starttider för strömmar och casting",
   "Keep the last 20 successful requests in memory, from Play to player or TV acceptance. First frame may come later. Turning this off clears all times.": "Spara de senaste 20 lyckade starttiderna i minnet, från start till att spelaren eller tv:n tar emot videon. Första bilden kan komma senare. Stäng av för att rensa alla tider.",
   "Home sections": "Avsnitt på startsidan",

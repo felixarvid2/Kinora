@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setMeasuring, startupTimes } from "@/services/startupTimes";
 import { backend } from "@/services/backend";
 import { emit, mockCall } from "@/services/mock";
 import { renderApp, resetStores } from "@/test/app";
@@ -114,4 +115,28 @@ it("reports progress while preparing the TV and lets the user cancel", async () 
   expect(screen.getByText("Waiting for the TV to load the video…")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(command).toHaveBeenCalledWith({ type: "stop" });
+});
+
+it("records Cast phases from the dialog without retaining the device or media address", async () => {
+  const tv = { name: "Bedroom", address: "192.168.10.2" };
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  vi.spyOn(backend, "castStart").mockImplementation(async () => {
+    emit("cast-progress", "video");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    emit("cast-progress", "load");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  setMeasuring(true);
+  try {
+    renderApp("/player");
+    fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Bedroom/ }));
+    await waitFor(() => expect(startupTimes().samples).toHaveLength(1));
+    const [sample] = startupTimes().samples;
+    expect(sample?.stages?.video).toBeGreaterThan(0);
+    expect(sample?.stages?.load).toBeGreaterThan(0);
+    expect(JSON.stringify(sample)).not.toMatch(/Bedroom|192\.168|secret/);
+  } finally {
+    setMeasuring(false);
+  }
 });

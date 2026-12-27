@@ -1,5 +1,5 @@
 import { profileKey } from "@/lib/profile";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
 import { backend, on } from "@/services/backend";
 import { measureStartup } from "@/services/startupTimes";
@@ -43,10 +43,15 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const [address, setAddress] = useState("");
   const [searching, setSearching] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const timing = useRef<ReturnType<typeof measureStartup> | null>(null);
   const [phase, setPhase] = useState("connect");
   useEffect(() => {
     if (!open) return;
-    const subscription = on<string>("cast-progress", setPhase);
+    const subscription = on<string>("cast-progress", (value) => {
+      if (typeof value !== "string") return;
+      timing.current?.(value);
+      setPhase(value);
+    });
     return () => { void subscription.then((unsubscribe) => unsubscribe()); };
   }, [open]);
   const [error, setError] = useState("");
@@ -70,9 +75,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
     setConnecting(true);
     setError("");
     try {
-      const record = measureStartup("Chromecast");
+      timing.current = measureStartup("Chromecast");
       await backend.castStart(device, s.location, quality);
-      record();
+      timing.current();
       setOpen(false);
     } catch (e) {
       const message = (e as Error).message;
@@ -83,6 +88,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
           : message });
       }
     } finally {
+      timing.current = null;
       setConnecting(false);
     }
   }
