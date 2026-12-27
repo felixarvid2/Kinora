@@ -319,7 +319,7 @@ await part("It starts", async () => {
     await until("and it can be read on the screen", 30, () => textShare(screen("old-webview")) > 0.005);
     console.log(`\nWebView ${old} is too old for Kinora's pages, and Kinora says so. What is under them is tried without them.`);
     await engine();
-    process.exit(0);
+    process.exit(failures.length ? 1 : 0);
   }
   await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
   const info = await invoke("app_info");

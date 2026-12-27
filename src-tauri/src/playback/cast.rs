@@ -179,6 +179,12 @@ impl PlaybackService {
             });
             (movie, media)
         };
+        // The first seek can outlive the display timeout. Start the
+        // Android relay lease without dismissing the cancellable dialog.
+        #[cfg(target_os = "android")]
+        if let Some(snapshot) = self.snapshot() {
+            crate::android::show_playing(&app, &snapshot);
+        }
         let session = tokio::select! {
             result = movie.cast_with_progress(address, media.clone(), |phase| { let _ = app.emit("cast-progress", phase); }) => result.map_err(|e| invalid(&e.to_string())),
             _ = cancelled.changed() => Err(invalid("Casting cancelled")),

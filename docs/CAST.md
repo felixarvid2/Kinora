@@ -71,6 +71,10 @@ Never include signed URLs, relay URLs or credentials in issue reports.
   documents that flushing an encoder has undefined behaviour. Kinora's
   Android FFmpeg build requests in-band headers from real frames for Cast,
   avoiding a dummy frame, end of stream and flush before the first picture.
+  FFmpeg also sends [sync-frame requests](https://developer.android.com/reference/android/media/MediaCodec#PARAMETER_KEY_REQUEST_SYNC_FRAME)
+  at the two-second boundaries. The muxer still cuts by time on Android
+  if a device ignores those requests. The playlist deliberately makes
+  no promise that every individual segment is independently decodable.
 
 ## Automated checks
 

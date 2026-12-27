@@ -292,8 +292,9 @@ impl Job {
                 if cfg!(target_os = "android") {
                     cmd.args(["-g", "48"]);
                 } else {
-                    cmd.args(["-g", "60", "-force_key_frames", "expr:gte(t,n_forced*2)"]);
+                    cmd.args(["-g", "60"]);
                 }
+                cmd.args(["-force_key_frames", "expr:gte(t,n_forced*2)"]);
             } else {
                 cmd.args(["-g", "90"]);
             }
@@ -351,7 +352,9 @@ impl Job {
             "-hls_playlist_type",
             "event",
             "-hls_flags",
-            if vod.is_some() && mp4 {
+            // Some Android encoders ignore the requested GOP interval.
+            // Never withhold the next segment until an arbitrary keyframe.
+            if vod.is_some() && (mp4 || cfg!(target_os = "android")) {
                 "temp_file+split_by_time"
             } else {
                 "temp_file"

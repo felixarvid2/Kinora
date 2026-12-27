@@ -293,8 +293,11 @@ pub enum SessionEnd {
     Subtitle(Option<i64>),
 }
 
-fn at_start(time: f64, expected: f64) -> bool {
-    (expected - 0.75..=expected + 3.).contains(&time)
+fn at_start(time: f64, expected: f64, paused: bool) -> bool {
+    // A delayed PLAYING report may have advanced while in flight. A
+    // paused picture should already be at the exact requested scene.
+    let ahead = if paused { 0.75 } else { 3. };
+    (expected - 0.75..=expected + ahead).contains(&time)
 }
 
 fn matching_load<'a>(
@@ -689,11 +692,11 @@ impl Session {
             if self.status.buffering {
                 continue;
             }
-            if verify {
+            if verify && first_playing.is_none() {
                 let Some(time) = state["currentTime"].as_f64() else {
                     continue;
                 };
-                if !at_start(time, expected) {
+                if !at_start(time, expected, self.status.paused) {
                     if let Some(sent) = corrected {
                         if Instant::now().duration_since(sent) > Duration::from_secs(5) {
                             return Err(LoadRejected(None))
@@ -800,10 +803,11 @@ impl Session {
             let Some(state) = matching_load(&data, request, self.id, &self.relay.movie)? else {
                 continue;
             };
-            if matches!(state["playerState"].as_str(), Some("PLAYING" | "PAUSED"))
+            let paused = state["playerState"] == "PAUSED";
+            if (paused || state["playerState"] == "PLAYING")
                 && state["currentTime"]
                     .as_f64()
-                    .is_some_and(|t| at_start(self.offset + t, target))
+                    .is_some_and(|t| at_start(self.offset + t, target, paused))
             {
                 self.update(state);
                 return Ok(true);
@@ -1179,6 +1183,16 @@ mod tests {
     use crate::Subtitles;
     use reqwest::{Client, Method, StatusCode};
     use std::{fs, net::Ipv4Addr};
+
+    #[test]
+    fn a_paused_first_picture_must_be_at_the_requested_scene() {
+        assert!(!autoplay(false, 720.));
+        assert!(!autoplay(true, 0.));
+        assert!(!at_start(0., 720., false));
+        assert!(!at_start(722., 720., true));
+        assert!(at_start(719.75, 720., true));
+        assert!(at_start(722., 720., false));
+    }
 
     #[test]
     fn lost_handoff_requires_proof_that_the_tv_is_loading_our_movie() {

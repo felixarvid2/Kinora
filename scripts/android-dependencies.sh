@@ -80,6 +80,42 @@ build_ffmpeg() { # abi
          if (ds->discard || ds->finished || ds->first_dts == AV_NOPTS_VALUE)
              continue;
 DIFF
+      # Some devices ignore the GOP interval. Forward forced pictures
+      # to the NDK encoder as sync requests (AMediaCodec API 26).
+      patch --batch --fuzz=0 -p1 <<'DIFF'
+--- a/libavcodec/mediacodec_wrapper.h
++++ b/libavcodec/mediacodec_wrapper.h
+@@ -251,2 +251,3 @@
+ FFAMediaCodec* ff_AMediaCodec_createDecoderByType(const char *mime_type, int ndk);
++void ff_AMediaCodec_ndk_request_sync_frame(FFAMediaCodec *ctx);
+ FFAMediaCodec* ff_AMediaCodec_createEncoderByType(const char *mime_type, int ndk);
+--- a/libavcodec/mediacodec_wrapper.c
++++ b/libavcodec/mediacodec_wrapper.c
+@@ -1966,3 +1966,14 @@
+ } FFAMediaCodecNdk;
+-
++
++void ff_AMediaCodec_ndk_request_sync_frame(FFAMediaCodec *ctx)
++{
++    FFAMediaCodecNdk *codec = (FFAMediaCodecNdk *)ctx;
++    AMediaFormat *params = AMediaFormat_new();
++    if (!params)
++        return;
++    AMediaFormat_setInt32(params, "request-sync", 0);
++    AMediaCodec_setParameters(codec->impl, params);
++    AMediaFormat_delete(params);
++}
++
+ static const FFAMediaFormat media_format_ndk;
+--- a/libavcodec/mediacodecenc.c
++++ b/libavcodec/mediacodecenc.c
+@@ -825,2 +825,5 @@
+     if (frame) {
++        if (s->use_ndk_codec && (avctx->flags2 & AV_CODEC_FLAG2_LOCAL_HEADER) &&
++            frame->pict_type == AV_PICTURE_TYPE_I && frame->pts > 0)
++            ff_AMediaCodec_ndk_request_sync_frame(codec);
+         input_buf = ff_AMediaCodec_getInputBuffer(codec, index, &input_size);
+DIFF
       # For HLS get SPS/PPS from real frames. MediaCodec flush after
       # the dummy frame's EOS is undefined for Android encoders.
       patch --batch --fuzz=0 -p1 <<'DIFF'
