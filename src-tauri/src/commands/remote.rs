@@ -180,6 +180,13 @@ pub async fn download_stream(
     if !valid || stream.source.as_ref().is_some_and(|link| link != &url) {
         return Err(CommandError::Invalid("invalid download source".into()));
     }
+    if stream.kind != "torrent"
+        && let Some(episode) = kinora_torrent::Episode::from_location(&stream.location)
+        && (episode.matches_filename(&stream.filename) == Some(false)
+            || episode.matches_url(&url) == Some(false))
+    {
+        return Err(CommandError::Invalid("wrong_episode".into()));
+    }
     let d = state.db.add_stream_download(&stream).await?;
     downloads
         .resume_stream(&state.db, &state.paths, d, Some(url))

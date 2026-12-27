@@ -539,6 +539,8 @@ impl PlaybackService {
             && s.position > 0.0
         {
             options.start = Some(s.position);
+            options.audio_delay = s.audio_delay;
+            options.subtitle_delay = s.subtitle_delay;
             if let Some(subtitle) = SubtitleState::capture(&s) {
                 let same_file = self.lock().session.as_ref().is_some_and(|session| {
                     session.location == location && source.same_file(session.replay.as_ref())

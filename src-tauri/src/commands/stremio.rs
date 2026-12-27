@@ -308,6 +308,11 @@ pub async fn stremio_play(
                 .iter()
                 .find(|s| &s.key == key && s.hash.is_none())
                 .ok_or_else(|| invalid("addon_source"))?;
+            if let Some(episode) = kinora_torrent::Episode::from_location(&request.location)
+                && episode.matches_filename(&source.filename) == Some(false)
+            {
+                return Err(invalid("rd_episode"));
+            }
             match source.open().await {
                 // Signed URLs may expire while the source list is open.
                 // Retry only the exact selection, never an adjacent episode.

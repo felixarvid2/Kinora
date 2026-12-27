@@ -156,6 +156,12 @@ pub(super) async fn play_catalogue(
     if !location.starts_with("kinora-stream://v1/") || !http(source.url()) {
         return Err(CommandError::Invalid("invalid stream".into()));
     }
+    // Validate before moving a legacy checkpoint or replacing the queue.
+    if let Some(episode) = kinora_torrent::Episode::from_location(&location)
+        && episode.matches_url(source.url()) == Some(false)
+    {
+        return Err(CommandError::Invalid("wrong_episode".into()));
+    }
     if let Some(old) = previous.filter(|s| http(s)) {
         app.state::<AppState>()
             .db

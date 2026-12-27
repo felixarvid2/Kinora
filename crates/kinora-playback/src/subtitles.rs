@@ -79,6 +79,19 @@ fn local_file(track: &Track) -> Option<&str> {
         .then_some(path)
 }
 
+// Some muxers keep accessibility information only in the track title.
+// Match whole words so an unrelated name cannot set a flag.
+fn variant(title: Option<&str>, forced: bool, sdh: bool) -> (bool, bool) {
+    let mut flags = (forced, sdh);
+    if let Some(title) = label(title) {
+        for word in title.split(|c: char| !c.is_alphanumeric()) {
+            flags.0 |= word.eq_ignore_ascii_case("forced");
+            flags.1 |= word.eq_ignore_ascii_case("sdh") || word.eq_ignore_ascii_case("cc");
+        }
+    }
+    flags
+}
+
 impl SubtitleChoice {
     pub fn current(snapshot: &PlaybackSnapshot) -> Option<Self> {
         let id = snapshot.subtitle_track?;
@@ -106,9 +119,13 @@ impl SubtitleChoice {
         {
             return Some(track.id);
         }
+        // Interpret old checkpoints too, without changing their serialized form.
+        let (forced, sdh) = variant(self.title.as_deref(), self.forced, self.hearing_impaired);
         let mut best = None;
         for track in subs() {
-            if track.forced != self.forced {
+            let (candidate_forced, candidate_sdh) =
+                variant(track.title.as_deref(), track.forced, track.hearing_impaired);
+            if candidate_forced != forced {
                 continue;
             }
             let language = label(track.language.as_deref()).map(canonical);
@@ -131,7 +148,7 @@ impl SubtitleChoice {
             let rank = (
                 title_matches,
                 id_matches,
-                self.hearing_impaired == track.hearing_impaired,
+                sdh == candidate_sdh,
                 self.language == language,
                 self.external == track.external,
                 name.is_none(),
@@ -189,6 +206,23 @@ mod tests {
         assert_eq!(saved.resolve(&tracks[..3], None), Some(3));
         assert_eq!(saved.resolve(&tracks[1..2], None), None);
         assert_eq!(saved.resolve(&tracks[..1], None), Some(1));
+    }
+
+    #[test]
+    fn track_titles_and_container_flags_are_interchangeable() {
+        let saved = choice(r#"[{"type":"sub","id":1,"lang":"eng","title":"English [SDH]"}]"#);
+        let tracks = parse_tracks(
+            r#"[
+                {"type":"sub","id":1,"lang":"en","title":"English Forced"},
+                {"type":"sub","id":2,"lang":"en","title":"English"},
+                {"type":"sub","id":3,"lang":"en","hearing-impaired":true}
+            ]"#,
+        );
+        assert_eq!(saved.resolve(&tracks, None), Some(3));
+        assert_eq!(saved.resolve(&tracks[..2], None), Some(2));
+        assert_eq!(saved.resolve(&tracks[..1], None), None);
+        let forced = choice(r#"[{"type":"sub","id":1,"lang":"eng","forced":true}]"#);
+        assert_eq!(forced.resolve(&tracks, None), Some(1));
     }
 
     #[test]

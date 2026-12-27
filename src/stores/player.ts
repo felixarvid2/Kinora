@@ -280,13 +280,14 @@ function applySeriesTracks(location: string, start: number) {
     if (current(queue) !== location) return true;
     if (!s || s.location !== location || s.idle || !s.tracks.length || s.buffering) return false;
     if (!s.castDevice) {
+      if (start > 0 && !s.tracks.some((track) => track.kind === "audio")) return false;
       for (const command of seriesTracks(s, start)) {
         void backend.player(command).catch(() => { /* Keep the native default. */ });
       }
     }
     return true;
   }
-  if (start > 0 || ready(usePlayer.getState())) return;
+  if (ready(usePlayer.getState())) return;
   const unsubscribe = usePlayer.subscribe((state) => {
     if (ready(state)) {
       clearTimeout(timeout);
@@ -294,6 +295,16 @@ function applySeriesTracks(location: string, start: number) {
     }
   });
   const timeout = setTimeout(unsubscribe, 30_000);
+}
+
+/** Offline copies use the same catalogue key but must never trigger online autoplay. */
+export async function playDownloaded(id: number) {
+  cancelAutoplay();
+  const result = await backend.playDownload(id);
+  await usePlayer.getState().refresh();
+  if (current(usePlayer.getState().queue) !== result.location) return;
+  usePlayer.setState({ episode: null });
+  if (parseStreamLocation(result.location)?.episode) applySeriesTracks(result.location, result.start);
 }
 
 /** All episode starts, including those from saved sources, arm the same end handler. */
@@ -429,9 +440,14 @@ async function advance(episode: EpisodeContext, cast?: CastTarget) {
         return;
       }
     }
-    if (from === location && language && !signal.aborted && usePlayer.getState().snapshot?.location === location) {
+    const snapshot = usePlayer.getState().snapshot;
+    if (from === location && language && !signal.aborted && snapshot?.location === location) {
       usePlayer.setState({ upcoming: null });
-      toast.info(t("No {language} audio found. Play the available audio or choose another source.", { language: languageName(language) }));
+      const available = new Set(snapshot.tracks.filter((track) => track.kind === "audio")
+        .map(audioLanguage).filter((tag): tag is string => !!tag).map(languageName));
+      toast.info(t("No {language} audio found. Available audio · {languages}. Play or choose another source.", {
+        language: languageName(language), languages: [...available].join(", "),
+      }));
       return;
     }
     if (!signal.aborted) usePlayer.setState({ upcoming: { title, location, failed: true } });

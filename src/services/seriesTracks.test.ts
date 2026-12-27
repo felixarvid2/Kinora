@@ -26,7 +26,7 @@ it("matches language aliases and SDH across episodes, even with shuffled track I
   expect(seriesTracks(next, 0)).toEqual([
     { type: "set_audio_track", id: 7 }, { type: "set_subtitle_track", id: 5 },
   ]);
-  expect(seriesTracks(next, 1740)).toEqual([]);
+  expect(seriesTracks(next, 1740)).toEqual([{ type: "set_audio_track", id: 7 }]);
   expect(seriesTracks({ ...next, tracks: [] }, 0)).toEqual([]);
 });
 
@@ -49,4 +49,30 @@ it("chooses a main audio track by title and regional alias without disturbing a 
   rememberTrack(state(1), { type: "set_subtitle_track", id: null });
   expect(seriesTracks(next, 800, "sv-se")).toEqual([{ type: "set_audio_track", id: 5 }]);
   expect(seriesTracks(next, 800, "ja")).toEqual([]);
+});
+
+it("carries explicit timing into a new episode and respects its checkpoint on resume", () => {
+  rememberTrack(state(1), { type: "set_audio_delay", seconds: -0.2 });
+  rememberTrack(state(1), { type: "set_subtitle_delay", seconds: 1.5 });
+  expect(seriesTracks(state(2), 0)).toEqual([
+    { type: "set_audio_delay", seconds: -0.2 },
+    { type: "set_subtitle_delay", seconds: 1.5 },
+  ]);
+  expect(seriesTracks(state(2), 720)).toEqual([]);
+  expect(seriesTracks({ ...state(2), audioDelay: -0.2, subtitleDelay: 1.5 }, 0)).toEqual([]);
+});
+
+it("distinguishes forced and SDH titles when the container omits the flags", () => {
+  rememberTrack(state(1), { type: "set_subtitle_track", id: 3 });
+  const next = state(2);
+  next.tracks = [
+    { kind: "subtitle", id: 4, language: "sv", title: "Forced" },
+    { kind: "subtitle", id: 5, language: "sv", title: "Svenska" },
+    { kind: "subtitle", id: 6, language: "sv", title: "Svenska [SDH]" },
+  ] as Track[];
+  expect(seriesTracks(next, 0)).toEqual([{ type: "set_subtitle_track", id: 6 }]);
+  next.tracks.pop();
+  expect(seriesTracks(next, 0)).toEqual([{ type: "set_subtitle_track", id: 5 }]);
+  next.tracks.pop();
+  expect(seriesTracks(next, 0)).toEqual([]);
 });

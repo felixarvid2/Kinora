@@ -5,14 +5,13 @@ import { toast } from "@/stores/toasts";
 import { backend } from "@/services/backend";
 import { parseStreamLocation, streamResume } from "@/services/streamResume";
 import { replaySelection } from "@/services/savedStreams";
-import { isActive, playCatalogueStream, usePlayer } from "@/stores/player";
+import { isActive, playCatalogueStream, playDownloaded, usePlayer } from "@/stores/player";
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
 
 export async function playOffline(id: number) {
   try {
-    await backend.playDownload(id);
-    await usePlayer.getState().refresh();
+    await playDownloaded(id);
     return true;
   } catch {
     // The local copy may have been deleted outside Kinora.

@@ -4,7 +4,9 @@ import { emit } from "@/services/mock";
 import * as episodes from "@/services/streamEpisodes";
 import type { Selection } from "@/services/savedStreams";
 import type { PlaybackSnapshot } from "@/types/api";
-import { usePlayer } from "./player";
+import { playDownloaded, usePlayer } from "./player";
+import { rememberTrack } from "@/services/seriesTracks";
+import { toast } from "./toasts";
 import { useSettings } from "./settings";
 
 const first = "kinora-stream://v1/demo/series/show/1/1";
@@ -223,4 +225,45 @@ it("uses a single filename hint if the playing track has no language", async () 
   expect(lookup.mock.calls[0]![0].audioLanguage).toBeUndefined();
   expect(commands).not.toHaveBeenCalledWith({ type: "play" });
   expect(usePlayer.getState().snapshot?.paused).toBe(true);
+});
+
+it("lists the available language once and keeps the new episode paused if the dub changed", async () => {
+  const { tick, end } = await setup();
+  const info = vi.spyOn(toast, "info");
+  const read = backend.playerState.bind(backend);
+  vi.spyOn(backend, "playerState").mockImplementation(async () => {
+    const s = await read();
+    if (s?.location === second) {
+      s.tracks = s.tracks.map((t) => t.kind === "audio" ? { ...t, language: "ita" } : t);
+    }
+    return s;
+  });
+  tick();
+  end();
+  await vi.waitFor(() => expect(info).toHaveBeenCalledWith(
+    "No English audio found. Available audio · Italian. Play or choose another source.",
+  ));
+  expect(usePlayer.getState().snapshot?.paused).toBe(true);
+});
+
+it("restores the original episode language offline without arming online autoplay", async () => {
+  const { lookup } = await setup();
+  const snapshot = usePlayer.getState().snapshot!;
+  const tracks = snapshot.tracks.map((t) =>
+    t.kind === "audio" && t.id === 2 ? { ...t, language: "swe", title: "Swedish" } : t);
+  const local = { ...snapshot, tracks, audioTrack: 1, position: 720, buffering: false };
+  rememberTrack(local, { type: "set_audio_track", id: 2 });
+  rememberTrack({ ...local, location: second }, { type: "set_audio_track", id: 1 });
+  vi.spyOn(backend, "playDownload").mockResolvedValue({ location: first, start: 720 });
+  vi.spyOn(backend, "playerState").mockResolvedValue(local);
+  const player = vi.spyOn(backend, "player");
+  try {
+    await playDownloaded(42);
+    expect(player).toHaveBeenCalledWith({ type: "set_audio_track", id: 2 });
+    expect(usePlayer.getState().episode).toBeNull();
+    emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof" });
+    expect(lookup).not.toHaveBeenCalled();
+  } finally {
+    localStorage.clear();
+  }
 });

@@ -9,6 +9,7 @@ import { Button, EmptyState, ErrorState, IconButton, PageHeader, Toggle } from "
 import { Artwork } from "@/components/Media";
 import { backend } from "@/services/backend";
 import { useDownloads } from "@/hooks/useDownloads";
+import { playDownloaded } from "@/stores/player";
 import { toast } from "@/stores/toasts";
 import { formatBytes } from "@/lib/items";
 import { t } from "@/i18n";
@@ -74,7 +75,7 @@ export function DownloadsPage() {
 
   const play = async (d: Download) => {
     try {
-      await backend.playDownload(d.id);
+      await playDownloaded(d.id);
       navigate("/player");
     } catch (e) {
       toast.error((e as Error).message);

@@ -255,29 +255,19 @@ impl DownloadService {
         db.set_download_status(id, "downloading", None).await?;
         self.launch(db, id, move || {
             let (database, source, file) = (database.clone(), source.clone(), file.clone());
-            let (location, kind, filename) = (
-                d.stream_location.clone(),
-                d.kind.clone(),
-                d.stream_filename.clone(),
-            );
+            let location = d.stream_location.clone();
+            let filename = d.stream_filename.clone();
             async move {
-                // The local add-on exposes a ready-to-read HTTP video, while
-                // native torrents are fetched directly into the staging folder.
+                // Use the same episode identity as online playback on every retry.
+                let episode = location
+                    .as_deref()
+                    .and_then(kinora_torrent::Episode::from_location);
                 if torrent && (source.starts_with("magnet:?") || source.starts_with("https://")) {
-                    let mut parts = location.as_deref().unwrap_or_default().rsplit('/');
-                    let (episode, season) = if kind == "episode" {
-                        (
-                            parts.next().and_then(|n| n.parse().ok()),
-                            parts.next().and_then(|n| n.parse().ok()),
-                        )
-                    } else {
-                        (None, None)
-                    };
                     let request = TorrentRequest {
                         source,
                         filename,
-                        season,
-                        episode,
+                        season: episode.map(|e| e.season),
+                        episode: episode.map(|e| e.number),
                     };
                     let part = part_of(&file);
                     let ready = TorrentService::download(&request, &part, |received, size| {
@@ -290,6 +280,11 @@ impl DownloadService {
                         .map_err(|e| e.to_string())?;
                     let _ = tokio::fs::remove_dir_all(part).await;
                     return Ok(());
+                }
+                if episode.is_some_and(|e| e.matches_url(&source) == Some(false)) {
+                    return Err(
+                        "The file is for a different episode. Choose another source.".into(),
+                    );
                 }
                 let have = partial_size(&file).await?;
                 let transfer = ServerClient::stream_transfer(&source, have, torrent)

@@ -127,7 +127,8 @@ export function toError(e: unknown): Error {
   if (e instanceof Error) return e;
   if (typeof e === "object" && e !== null && "message" in e) {
     const ce = e as CommandError;
-    const err = new Error(ce.message);
+    const err = new Error(ce.message === "wrong_episode"
+      ? t("This file is for a different episode. Choose another source.") : ce.message);
     err.name = ce.kind ?? "error";
     return err;
   }

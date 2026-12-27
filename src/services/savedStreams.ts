@@ -73,6 +73,13 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   const record = measureStartup(selection.viaDebrid || file || selection.stremio?.cached
     ? "Real-Debrid" : selection.stremio ? "Stremio" : torrent ? "BitTorrent" : "HTTPS");
   if (selection.stremio) {
+    // An add-on replay identifies the episode separately from its display
+    // filename. Reject stale entries even when the file has an opaque name.
+    const [imdb, season, episode, extra] = selection.stremio.video.split(":");
+    if (extra != null || (/^tt\d+$/.test(key.itemId) && imdb !== key.itemId)
+        || (key.episode ? season !== String(key.episode.season) || episode !== String(key.episode.episode) : season != null)) {
+      throw new Error(t("This file is for a different episode. Choose another source."));
+    }
     result = await backend.stremioPlay(selection.stremio, location, title, previous, signal, startPaused)
       .catch((e) => { throw new Error(addonError(e)); });
   } else if (selection.viaDebrid || file) {

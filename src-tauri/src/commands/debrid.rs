@@ -316,6 +316,18 @@ pub async fn debrid_play(
             }
             Target::Magnet { torrent } => prepare(&api, &torrent).await?,
         };
+        // A saved cloud file ID may now resolve to a different episode.
+        // Check the fresh listing before requesting an unrestricted URL.
+        if let Some(episode) = kinora_torrent::Episode::from_location(&request.location)
+            && let Some(file) = prepared
+                .info
+                .files
+                .iter()
+                .find(|f| f.id == prepared.file_id)
+            && episode.matches_filename(&file.path) == Some(false)
+        {
+            return Err(invalid("rd_episode"));
+        }
         let stream = api
             .stream_file(&prepared.info, prepared.file_id)
             .await
@@ -412,6 +424,9 @@ mod tests {
         let (id, _, _) = picked(&info, &request).unwrap();
         assert_eq!(id, 22);
         assert!(!info.can_play(id));
+        request.episode = Some(3);
+        request.filename = Some(info.files[0].path.clone());
+        assert!(picked(&info, &request).is_none());
         request.episode = Some(1);
         assert!(info.can_play(picked(&info, &request).unwrap().0));
     }

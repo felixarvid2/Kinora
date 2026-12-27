@@ -3532,6 +3532,7 @@ dependencies = [
  "librqbit",
  "librqbit-sha1-wrapper",
  "percent-encoding",
+ "regex",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

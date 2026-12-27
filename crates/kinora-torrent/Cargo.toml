@@ -13,6 +13,7 @@ tempfile.workspace = true
 anyhow = "1"
 getrandom = "0.3"
 percent-encoding = "2"
+regex = "1"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 librqbit-sha1-wrapper = { version = "9.1.0", default-features = false, features = ["sha1-ring"] }
 serde.workspace = true

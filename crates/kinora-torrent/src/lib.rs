@@ -6,6 +6,8 @@
 //! other URL. Nothing runs outside Kinora.
 
 mod cached;
+mod episode;
+pub use episode::Episode;
 mod offline;
 mod resume;
 mod startup;
@@ -36,6 +38,8 @@ pub enum TorrentError {
     Add(String),
     #[error("the torrent has no playable video file")]
     NoVideo,
+    #[error("wrong_episode")]
+    WrongEpisode,
     #[error("the torrent stream failed: {0}")]
     Stream(String),
 }
@@ -247,7 +251,14 @@ impl TorrentService {
         let metadata = cell
             .get_or_try_init(|| Self::resolve(session, &source, cache))
             .await?;
-        let picked = select_video(&metadata.videos, request).ok_or(TorrentError::NoVideo)?;
+        let picked = select_video(&metadata.videos, request).ok_or_else(|| {
+            if request.season.is_some() && request.episode.is_some() && !metadata.videos.is_empty()
+            {
+                TorrentError::WrongEpisode
+            } else {
+                TorrentError::NoVideo
+            }
+        })?;
         Ok((metadata.listed.clone(), picked))
     }
 
@@ -387,19 +398,30 @@ fn select_video(
     videos: &[(usize, String, u64)],
     request: &TorrentRequest,
 ) -> Option<(usize, String, u64)> {
+    let wanted = request
+        .season
+        .zip(request.episode)
+        .map(|(season, number)| Episode { season, number });
+    let compatible = |name: &str| wanted.is_none_or(|ep| ep.matches_filename(name) != Some(false));
+    // A pin is exact. Never switch to a different file if the pin is stale.
     if let Some(index) = selected_index(&request.source) {
-        return videos.iter().find(|(i, _, _)| *i == index).cloned();
+        return videos
+            .iter()
+            .find(|(i, name, _)| *i == index && compatible(name))
+            .cloned();
     }
-    // A replay carries the exact path originally returned by librqbit.
     let source = request.source.trim();
     if source.len() == 40
         && source.bytes().all(|b| b.is_ascii_hexdigit())
         && let Some(path) = request.filename.as_deref()
     {
-        return videos.iter().find(|(_, name, _)| name == path).cloned();
+        return videos
+            .iter()
+            .find(|(_, name, _)| name == path && compatible(name))
+            .cloned();
     }
-    if videos.is_empty() {
-        return None;
+    if videos.len() == 1 {
+        return compatible(&videos[0].1).then(|| videos[0].clone());
     }
     let hint = request
         .filename
@@ -407,51 +429,53 @@ fn select_video(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|hint| {
-            let wanted = hint.to_lowercase();
-            let base = wanted.rsplit(['/', '\\']).next().unwrap_or(&wanted);
-            videos.iter().find(|(_, name, _)| {
-                let n = name.to_lowercase();
-                n == wanted || n.ends_with(&format!("/{base}")) || n == base
-            })
-        });
-    if let (Some(season), Some(episode)) = (request.season, request.episode)
-        && videos.len() > 1
-    {
-        // A season pack can have the same filename hint for every episode.
-        // Prefer explicit episode markers before loose numeric forms (e.g.
-        // the "1.2" in "S01E01.2160p" must never select episode two).
-        let markers = [
-            format!("s{season:02}e{episode:02}"),
-            format!("s{season}e{episode:02}"),
-            format!("s{season:02}e{episode}"),
-            format!("s{season}e{episode}"),
-            format!("{season:02}x{episode:02}"),
-            format!("{season}x{episode:02}"),
-            format!("{season}.{episode}"),
-            format!("{season}-{episode}"),
-        ];
-        for marker in markers {
-            let matches = |name: &str| {
-                let lower = name.to_lowercase();
-                lower.match_indices(&marker).any(|(i, _)| {
-                    !lower[..i].ends_with(|c: char| c.is_ascii_digit())
-                        && !lower[i + marker.len()..].starts_with(|c: char| c.is_ascii_digit())
+            let base = hint.rsplit(['/', '\\']).next()?;
+            videos
+                .iter()
+                .find(|(_, name, _)| name.eq_ignore_ascii_case(hint))
+                .or_else(|| {
+                    let mut matching = videos.iter().filter(|(_, name, _)| {
+                        name.rsplit(['/', '\\'])
+                            .next()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(base))
+                    });
+                    let first = matching.next()?;
+                    matching.next().is_none().then_some(first)
                 })
-            };
-            if let Some(found) = hint
-                .filter(|(_, name, _)| matches(name))
-                .or_else(|| videos.iter().find(|(_, name, _)| matches(name)))
-            {
-                return Some(found.clone());
-            }
-        }
-        // Do not jump to the largest (possibly unrelated) episode.
-        return hint.cloned();
-    }
-    if let Some(found) = hint {
+        });
+    let Some(ep) = wanted else {
+        return hint
+            .or_else(|| videos.iter().max_by_key(|(_, _, len)| *len))
+            .cloned();
+    };
+    // A shared pack hint can refer to the first episode. Prefer the actual
+    // requested episode, even when another filename contains "1.2" or "1-2".
+    if let Some(found) = hint
+        .into_iter()
+        .chain(videos)
+        .find(|(_, name, _)| ep.matches_filename(name) == Some(true))
+    {
         return Some(found.clone());
     }
-    videos.iter().max_by_key(|(_, _, len)| *len).cloned()
+    let markers = [
+        format!("{}.{}", ep.season, ep.number),
+        format!("{}-{}", ep.season, ep.number),
+    ];
+    hint.into_iter()
+        .chain(videos)
+        .find(|(_, name, _)| {
+            let file = name.rsplit(['/', '\\']).next().unwrap_or_default();
+            compatible(file)
+                && markers.iter().any(|marker| {
+                    file.match_indices(marker).any(|(i, _)| {
+                        !file[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+                            && !file[i + marker.len()..]
+                                .starts_with(|c: char| c.is_ascii_alphanumeric())
+                    })
+                })
+        })
+        .or_else(|| hint.filter(|(_, name, _)| compatible(name)))
+        .cloned()
 }
 
 fn random_hex(n: usize) -> String {
@@ -673,6 +697,9 @@ mod tests {
         };
         assert_eq!(pick_file(&files, &request).unwrap().0, 1);
         assert!(pick_file(&files[..1], &request).is_none());
+        request.episode = Some(3);
+        assert!(pick_file(&files, &request).is_none());
+        request.episode = Some(2);
         request.filename = Some(files[2].1.clone());
         assert!(pick_file(&files, &request).is_none());
     }
@@ -693,8 +720,12 @@ mod tests {
         assert_eq!(pick_file(&files, &request).unwrap().0, 2);
         request.filename = None;
         assert!(pick_file(&files[..2], &request).is_none());
-        assert_eq!(pick_file(&files[..1], &request).unwrap().0, 0);
+        assert!(pick_file(&files[..1], &request).is_none());
+        request.filename = Some(files[0].1.clone());
+        assert!(pick_file(&files[..2], &request).is_none());
         request.source = format!("magnet:?xt=urn:btih:{}&so=0", "a".repeat(40));
+        assert!(pick_file(&files, &request).is_none());
+        request.episode = Some(1);
         assert_eq!(pick_file(&files, &request).unwrap().0, 0);
         request.source.push('9');
         assert!(pick_file(&files, &request).is_none());
