@@ -130,3 +130,97 @@ it("prepares Cast metadata without opening a second torrent and hands the next e
   expect(local.mock.calls.at(-1)?.[5]).toBe(true);
   expect(lookup).toHaveBeenCalledOnce();
 });
+
+it("remembers default audio through EOF and cancels an outdated preload when it changes", async () => {
+  const { lookup, warm, tick, end } = await setup();
+  const tracks = usePlayer.getState().snapshot!.tracks.map((t) =>
+    t.kind === "audio" && t.id === 2 ? { ...t, language: "swe", title: "Swedish" } : t);
+  tick({ tracks });
+  await vi.waitFor(() => expect(warm).toHaveBeenCalledOnce());
+  expect(lookup.mock.calls[0]![0].audioLanguage).toBe("en");
+  tick({ tracks, audioTrack: 2 });
+  await vi.waitFor(() => expect(warm).toHaveBeenCalledTimes(2));
+  expect(warm.mock.calls[0]![1].aborted).toBe(true);
+  expect(lookup.mock.calls[1]![0].audioLanguage).toBe("sv");
+  tick({ tracks: [], audioTrack: null, position: 1800 });
+  end();
+  await vi.waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second));
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(usePlayer.getState().snapshot?.paused).toBe(true);
+});
+
+it.each([false, true])("sets the right track before local playback or Cast (Cast %s)", async (casting) => {
+  const { tick } = await setup();
+  const player = vi.spyOn(backend, "player");
+  const castStart = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  const read = backend.playerState.bind(backend);
+  vi.spyOn(backend, "playerState").mockImplementation(async () => {
+    const s = await read();
+    if (s?.location === second) {
+      s.tracks = s.tracks.map((t) => t.kind === "audio"
+        ? { ...t, language: t.id === 1 ? "ita" : "en-GB", title: null } : t);
+    }
+    return s;
+  });
+  const cast = casting ? { address: "192.168.10.5", name: "TV", quality: "auto" } : undefined;
+  tick({ castDevice: cast?.name });
+  emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
+  await vi.waitFor(() => expect(player).toHaveBeenCalledWith({ type: "set_audio_track", id: 2 }));
+  if (casting) {
+    await vi.waitFor(() => expect(castStart).toHaveBeenCalledOnce());
+    expect(player.mock.invocationCallOrder[0]).toBeLessThan(castStart.mock.invocationCallOrder[0]!);
+    expect(player).not.toHaveBeenCalledWith({ type: "play" });
+  } else {
+    await vi.waitFor(() => expect(player).toHaveBeenLastCalledWith({ type: "play" }));
+    expect(player).toHaveBeenNthCalledWith(1, { type: "set_audio_track", id: 2 });
+  }
+});
+
+it("tries the next candidate when real tracks contradict the filename", async () => {
+  const { tick, lookup, end, open } = await setup();
+  lookup.mockResolvedValue({ ...result, choices: [choice, { ...choice, filename: "Other.mkv" }] });
+  const read = backend.playerState.bind(backend);
+  vi.spyOn(backend, "playerState").mockImplementationOnce(async () => {
+    const s = await read();
+    if (s) s.tracks = s.tracks.map((t) => t.kind === "audio" ? { ...t, language: "ita" } : t);
+    return s;
+  });
+  const player = vi.spyOn(backend, "player");
+  tick();
+  end();
+  await vi.waitFor(() => expect(player).toHaveBeenCalledWith({ type: "play" }));
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(player.mock.calls.map(([command]) => command.type)).toEqual(["stop", "play"]);
+  expect(usePlayer.getState().episode?.audioLanguage).toBe("en");
+});
+
+it("waits for delayed audio metadata and respects cancellation before playback", async () => {
+  const { tick, end } = await setup();
+  const read = backend.playerState.bind(backend);
+  vi.spyOn(backend, "playerState").mockImplementationOnce(async () => {
+    const s = await read();
+    return s && { ...s, tracks: [], audioTrack: null };
+  });
+  const commands = vi.spyOn(backend, "player");
+  tick();
+  end();
+  await vi.waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second));
+  const loaded = await read();
+  expect(loaded?.paused).toBe(true);
+  await usePlayer.getState().send({ type: "stop" });
+  emit(PLAYER_STATE_EVENT, loaded);
+  await Promise.resolve();
+  expect(commands.mock.calls.map(([command]) => command.type)).toEqual(["stop"]);
+});
+
+it("uses a single filename hint if the playing track has no language", async () => {
+  const { tick, lookup, end } = await setup({ filename: "Show.S01E01.SWE.mkv" });
+  const commands = vi.spyOn(backend, "player");
+  const original = usePlayer.getState().snapshot!;
+  tick({ tracks: original.tracks.map((t) => ({ ...t, language: null })) });
+  end();
+  await vi.waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second));
+  expect(lookup.mock.calls[0]![0].audioLanguage).toBeUndefined();
+  expect(commands).not.toHaveBeenCalledWith({ type: "play" });
+  expect(usePlayer.getState().snapshot?.paused).toBe(true);
+});

@@ -48,10 +48,13 @@ it("resumes a cloud selection by identity and restricts autoplay to cached HTTPS
   vi.spyOn(backend, "stremioList").mockResolvedValue([addon]);
   const lookup = vi.spyOn(backend, "stremioStreams").mockResolvedValue([
     { ...cached, hash: "b".repeat(40), cached: false, fileIdx: 1 },
-    { ...cached, cached: false }, { ...cached, key: "next" },
+    { ...cached, cached: false, filename: "Sample.S02E02.SWE.mkv" },
+    { ...cached, key: "other", filename: "Sample.S02E02.ITA.mkv" },
+    { ...cached, key: "next", filename: "Sample.S02E02.SWE.mkv" },
   ]);
-  const next = await resolveNextEpisode({ ...replay!, meta: series, baseUrl: DEFAULT_ADDON_URL }, new AbortController().signal);
+  const next = await resolveNextEpisode({ ...replay!, audioLanguage: "sv", meta: series, baseUrl: DEFAULT_ADDON_URL }, new AbortController().signal);
   expect(lookup).toHaveBeenCalledWith("provider", "tt1234567:2:2", false);
-  expect(next?.choices).toHaveLength(1);
+  expect(next?.choices).toHaveLength(2);
+  expect(next?.choices[1]?.stremio?.key).toBe("other");
   expect(next?.choices[0]).toMatchObject({ torrent: false, stremio: { key: "next", cached: true } });
 });

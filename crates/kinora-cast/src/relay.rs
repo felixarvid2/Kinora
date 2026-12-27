@@ -28,6 +28,8 @@ pub(crate) struct Relay {
     pub movie: String,
     pub captions: Option<String>,
     fetched: Arc<AtomicBool>,
+    requested: Arc<AtomicBool>,
+    video_requested: Arc<AtomicBool>,
     task: JoinHandle<()>,
     pub job: Option<Job>,
 }
@@ -41,7 +43,9 @@ impl Drop for Relay {
 
 struct Routes {
     segments: Option<(String, std::path::PathBuf)>,
-    embedded: Option<(String, f64)>,
+    master: Option<String>,
+    delay: Option<f64>,
+    mp4_offset: Option<f64>,
     source: String,
     client: Option<reqwest::Client>,
     movie: String,
@@ -49,9 +53,19 @@ struct Routes {
     captions: String,
     vtt: Option<Bytes>,
     fetched: Arc<AtomicBool>,
+    requested: Arc<AtomicBool>,
+    video_requested: Arc<AtomicBool>,
 }
 
 impl Relay {
+    pub fn contacted(&self) -> bool {
+        self.requested.load(Ordering::Relaxed)
+    }
+
+    pub fn video_requested(&self) -> bool {
+        self.video_requested.load(Ordering::Relaxed)
+    }
+
     pub fn captions_requested(&self) -> bool {
         self.fetched.load(Ordering::Relaxed)
     }
@@ -103,23 +117,34 @@ impl Relay {
         let base = format!("/{:032x}", u128::from_be_bytes(secret));
         let host = format!("http://{}", listener.local_addr()?);
         let fetched = Arc::new(AtomicBool::new(false));
-        let embedded = job
-            .as_ref()
-            .and_then(|j| j.embedded.as_ref())
-            .map(|sub| (master_playlist(&sub.language), sub.delay));
+        let requested = Arc::new(AtomicBool::new(false));
+        let video_requested = Arc::new(AtomicBool::new(false));
+        let embedded = job.as_ref().and_then(|j| j.embedded.as_ref());
+        let mp4_offset = job.as_ref().filter(|j| j.fmp4).map(|j| j.offset);
+        let master = if let Some(j) = &job {
+            Some(master_playlist(
+                embedded.map(|s| s.language.as_str()),
+                j.codecs().await?.as_deref(),
+                j.fmp4,
+            ))
+        } else {
+            None
+        };
         let routes = Arc::new(Routes {
             fetched: fetched.clone(),
+            requested: requested.clone(),
+            video_requested: video_requested.clone(),
             segments: job
                 .as_ref()
                 .map(|j| (format!("{base}/"), j.dir.path().to_owned())),
-            movie: if embedded.is_some() {
+            movie: if job.is_some() {
                 format!("{base}/master.m3u8")
-            } else if job.is_some() {
-                format!("{base}/{INDEX}")
             } else {
                 format!("{base}/video")
             },
-            embedded,
+            master,
+            delay: embedded.map(|s| s.delay),
+            mp4_offset,
             captions: format!("{base}/subtitles.vtt"),
             mime,
             source,
@@ -154,6 +179,8 @@ impl Relay {
             movie,
             captions,
             fetched,
+            requested,
+            video_requested,
             task,
             job,
         })
@@ -166,22 +193,30 @@ fn empty(status: StatusCode) -> Response<Body> {
     res
 }
 
-fn master_playlist(lang: &str) -> String {
-    // Never interpolate arbitrary file metadata into a playlist.
-    let lang = if !lang.is_empty()
-        && lang.len() <= 35
-        && lang.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
-        lang
-    } else {
-        "und"
-    };
-    format!(
-        "#EXTM3U\n#EXT-X-VERSION:3\n\
-        #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"{lang}\",LANGUAGE=\"{lang}\",\
-        DEFAULT=YES,AUTOSELECT=YES,FORCED=YES,URI=\"index_vtt.m3u8\"\n\
-        #EXT-X-STREAM-INF:BANDWIDTH=8000000,SUBTITLES=\"subs\"\n{INDEX}\n"
-    )
+fn master_playlist(language: Option<&str>, codecs: Option<&str>, fmp4: bool) -> String {
+    let version = if fmp4 { 7 } else { 3 };
+    let mut list = format!("#EXTM3U\n#EXT-X-VERSION:{version}\n");
+    if let Some(lang) = language {
+        // Never interpolate arbitrary file metadata into a playlist.
+        let lang = if !lang.is_empty()
+            && lang.len() <= 35
+            && lang.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            lang
+        } else {
+            "und"
+        };
+        list.push_str(&format!("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"{lang}\",LANGUAGE=\"{lang}\",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"index_vtt.m3u8\"\n"));
+    }
+    list.push_str("#EXT-X-STREAM-INF:BANDWIDTH=8000000");
+    if let Some(codecs) = codecs {
+        list.push_str(&format!(",CODECS=\"{codecs}\""));
+    }
+    if language.is_some() {
+        list.push_str(",SUBTITLES=\"subs\"");
+    }
+    list.push_str(&format!("\n{INDEX}\n"));
+    list
 }
 
 fn text_response(method: &Method, text: String, mime: &'static str) -> Response<Body> {
@@ -203,7 +238,10 @@ impl Routes {
         let movie = path == self.movie;
         let segment = self.segments.as_ref().and_then(|(prefix, dir)| {
             let name = path.strip_prefix(prefix)?;
-            if self.embedded.is_some() && matches!(name, INDEX | "index_vtt.m3u8") {
+            if name == "init.mp4" && self.mp4_offset.is_some() {
+                return Some((dir.join(name), "video/mp4", None));
+            }
+            if name == INDEX || (self.delay.is_some() && name == "index_vtt.m3u8") {
                 return Some((dir.join(INDEX), HLS, None));
             }
             let (id, ext) = name.strip_prefix("part")?.split_once('.')?;
@@ -211,11 +249,12 @@ impl Routes {
                 return None;
             }
             match ext {
-                "ts" => Some((dir.join(name), "video/mp2t", None)),
+                "m4s" if self.mp4_offset.is_some() => Some((dir.join(name), "video/mp4", None)),
+                "ts" if self.mp4_offset.is_none() => Some((dir.join(name), "video/mp2t", None)),
                 "vtt" => Some((
                     dir.clone(),
                     "text/vtt",
-                    Some((id.parse().ok()?, self.embedded.as_ref()?.1)),
+                    Some((id.parse().ok()?, self.delay?)),
                 )),
                 _ => None,
             }
@@ -223,18 +262,22 @@ impl Routes {
         if !movie && segment.is_none() && (path != self.captions || self.vtt.is_none()) {
             return empty(StatusCode::NOT_FOUND);
         }
+        self.requested.store(true, Ordering::Relaxed);
+        let video = *req.method() == Method::GET
+            && ((movie && self.master.is_none())
+                || path.ends_with(".ts")
+                || path.ends_with(".m4s"));
         let mut res = match *req.method() {
             Method::OPTIONS => empty(StatusCode::NO_CONTENT),
-            Method::GET | Method::HEAD if movie && self.embedded.is_some() => {
-                text_response(req.method(), self.embedded.as_ref().unwrap().0.clone(), HLS)
+            Method::GET | Method::HEAD if movie && self.master.is_some() => {
+                text_response(req.method(), self.master.as_ref().unwrap().clone(), HLS)
             }
-            Method::GET | Method::HEAD
-                if segment.is_some() || (movie && self.segments.is_some()) =>
-            {
-                let (file, mime, subtitle) = segment
-                    .unwrap_or_else(|| (self.segments.as_ref().unwrap().1.join(INDEX), HLS, None));
+            Method::GET | Method::HEAD if segment.is_some() => {
+                let (file, mime, subtitle) = segment.unwrap();
                 if let Some((id, delay)) = subtitle {
-                    let Ok(text) = crate::transcode::subtitle_fragment(&file, id, delay).await
+                    let Ok(text) =
+                        crate::transcode::subtitle_fragment(&file, id, delay, self.mp4_offset)
+                            .await
                     else {
                         return empty(StatusCode::NOT_FOUND);
                     };
@@ -246,7 +289,20 @@ impl Routes {
                     let Ok(index) = tokio::fs::read_to_string(file).await else {
                         return empty(StatusCode::NOT_FOUND);
                     };
-                    text_response(req.method(), index.replace(".ts\n", ".vtt\n"), HLS)
+                    let mut text = String::new();
+                    for line in index.lines().filter(|l| !l.starts_with("#EXT-X-MAP:")) {
+                        if let Some(stem) = line
+                            .strip_suffix(".ts")
+                            .or_else(|| line.strip_suffix(".m4s"))
+                        {
+                            text.push_str(stem);
+                            text.push_str(".vtt");
+                        } else {
+                            text.push_str(line);
+                        }
+                        text.push('\n');
+                    }
+                    text_response(req.method(), text, HLS)
                 } else {
                     let Ok(res) = ServeFile::new(file).try_call(req).await else {
                         return empty(StatusCode::BAD_GATEWAY);
@@ -283,6 +339,9 @@ impl Routes {
             _ => empty(StatusCode::METHOD_NOT_ALLOWED),
         };
         // The default receiver requires CORS on *both* resources with text tracks.
+        if video && res.status().is_success() {
+            self.video_requested.store(true, Ordering::Relaxed);
+        }
         let headers = res.headers_mut();
         headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
         headers.insert(
@@ -291,7 +350,7 @@ impl Routes {
         );
         headers.insert(
             ACCESS_CONTROL_ALLOW_HEADERS,
-            HeaderValue::from_static("Range, Content-Type, Accept, Origin, X-Requested-With"),
+            HeaderValue::from_static("Range, Content-Type, Accept, Origin, X-Requested-With, Cache-Control, Pragma, If-None-Match, If-Modified-Since"),
         );
         headers.insert(
             ACCESS_CONTROL_EXPOSE_HEADERS,

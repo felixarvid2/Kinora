@@ -183,6 +183,11 @@ starting at your playback position. The connection dialog shows the current
 step and lets you cancel. If the TV cannot load the video, check whether
 your VPN allows local network traffic.
 
+Kinora waits for playback to begin on the TV. If the receiver rejects
+the format in **Automatic** mode, Kinora retries with a different format
+at up to 720p. If startup fails, the phone stays paused. If the TV skips
+the subtitle download, Kinora warns you and keeps the video playing.
+
 **Cast quality** is saved on this device. **Automatic** can send compatible
 MP4 or WebM directly without embedded subtitles. For other files Kinora can repackage H.264, convert audio
 to stereo AAC, or encode video as H.264. Choose **Original quality** to send
@@ -488,6 +493,13 @@ shows together. Results appear in two groups. Select a tab to search just
 movies or just shows with its own search box. Clear the combined search
 with the cross to return to the last search in that tab.
 
+Autoplay tries to keep the audio language you were listening to, including
+when casting. Kinora uses filenames as clues and checks the actual audio
+tracks before playback. If every track has a language label and none match,
+Kinora tries another source when possible. If the last file also lacks the
+language, it stays paused. Press Play to use the available audio or choose
+another source.
+
 **Preload the next episode** is on by default under **Settings → Playback**
 when autoplay is enabled. During the last 90 seconds (at most the last fifth
 of an episode), Kinora looks for a similar source. During local BitTorrent
@@ -529,7 +541,8 @@ episode. Unmarked sources may still work. Checking leaves your account unchanged
 **Play via Real-Debrid** checks the 50 most recent transfers and reuses a
 matching file with its own link. Otherwise Kinora adds the magnet to your
 account and selects the file for playback. Real-Debrid autoplay
-prioritizes reported hits for the next episode.
+prioritizes reported hits among equally good audio language matches and
+tries at most one magnet per episode.
 
 To install another plugin, open **Plugins → Install plugin…** and choose its
 folder. The dialog shows what the plugin is and which web addresses it wants
@@ -544,8 +557,7 @@ You can turn a plugin off or remove it on the same page.
 
 ## Settings
 
-**Settings**, at the bottom of the sidebar, has eight tabs. A change is saved
-at once.
+Open **Settings** at the bottom of the sidebar.
 
 ### Interface
 
@@ -575,6 +587,13 @@ Choose which rows to show under **Home sections**. Hiding a row keeps your histo
   languages. Use the arrow to move a language up or the cross to remove it.
   Automatic selection tries the languages in order.
 - **Size**, **Font** and **Colours**. They apply from the next file you open.
+
+### Pages you add
+
+Connect to Open Streams under **Streams**, then open **Settings → Pages you add**.
+Use **Add page** to enter a name and address. Test the page and save it.
+You can also edit or delete saved pages here. Select a saved page by name in
+**Streams** to browse its films.
 
 ### Libraries
 

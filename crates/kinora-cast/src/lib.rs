@@ -18,7 +18,7 @@ use anyhow::{Context, Result, ensure};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
-pub use protocol::{Command as Control, Session, SessionEnd, Status};
+pub use protocol::{Command as Control, LoadRejected, Session, SessionEnd, Status};
 
 #[derive(serde::Serialize)]
 pub struct Device {
@@ -173,9 +173,6 @@ impl Movie {
             || !first
                 .as_ref()
                 .is_err_and(|e| e.is::<protocol::LoadRejected>())
-            || media
-                .plan(self.mime())
-                .is_some_and(|p| p.height == Some(720))
         {
             return first;
         }
@@ -265,7 +262,7 @@ impl Movie {
             _bridge: bridge,
         });
         timeout(
-            Duration::from_secs(48),
+            Duration::from_secs(72),
             Session::start(address, &movie, mime, vtt, conversion, progress),
         )
         .await

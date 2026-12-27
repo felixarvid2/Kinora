@@ -1,10 +1,12 @@
+import { audioLanguage, matchingAudio, playingLanguage } from "@/services/episodeAudio";
+import { languageName } from "@/lib/languages";
 import { rememberTrack, seriesTracks } from "@/services/seriesTracks";
 import { debridError } from "@/services/debrid";
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
 import { openCatalogueStream, type Selection } from "@/services/savedStreams";
-import { resolveNextEpisode, type EpisodeContext } from "@/services/streamEpisodes";
+import { episodeLanguage, resolveNextEpisode, type EpisodeContext } from "@/services/streamEpisodes";
 import { useSettings } from "./settings";
 import { parseStreamLocation } from "@/services/streamResume";
 import { toast } from "./toasts";
@@ -71,9 +73,15 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
       }),
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => {
-        set({ snapshot, error: null });
-        const { episode, queue } = get();
+        // mpv clears its tracks before EOF. Retain the last actual language,
+        // even for default audio and when the user changes it during preload.
+        const { episode: previous, queue } = get();
+        const episode = previous && withPlayingLanguage(previous, snapshot);
+        set({ snapshot, episode, error: null });
         if (episode) prepareNext(episode, queue, snapshot);
+      }),
+      on("cast-subtitles-missing", () => {
+        toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
       }),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
         const title = parseStreamLocation(e.location) && get().queue?.entries.find((entry) => entry.location === e.location)?.title;
@@ -185,6 +193,12 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
 /** True while a file is loaded (playing or paused). */
 export const isActive = (s: PlaybackSnapshot | null): s is PlaybackSnapshot => !!s && !s.idle && !!s.location;
 
+function withPlayingLanguage(episode: EpisodeContext, s: PlaybackSnapshot | null) {
+  if (!s || s.idle || s.location !== episode.location) return episode;
+  const audioLanguage = playingLanguage(s);
+  return audioLanguage && audioLanguage !== episode.audioLanguage ? { ...episode, audioLanguage } : episode;
+}
+
 function current(queue: QueueView | null) {
   return queue?.current != null ? queue.entries[queue.current]?.location : undefined;
 }
@@ -212,7 +226,10 @@ function cancelPreload() {
 function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: PlaybackSnapshot) {
   const remaining = (s.duration ?? 0) - s.position;
   // mpv can report the final timestamp just before the separate EOF event.
-  if (s.location === episode.location && s.duration && remaining <= 0) return;
+  if (s.location === episode.location && s.duration && remaining <= 0) {
+    if (preload && preload.episode !== episode) cancelPreload();
+    return;
+  }
   if (!s.duration || remaining > Math.min(90, s.duration * 0.2)
       || s.idle || s.paused || s.buffering || s.location !== episode.location
       || !useSettings.getState().settings?.playback.preload_stream_episodes
@@ -281,33 +298,80 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   const result = await openCatalogueStream(selection, signal, previous, startPaused);
   if (!result) return;
   await usePlayer.getState().refresh();
-  const { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId } = selection;
+  const { location, baseUrl, meta, year, quality, kind, container, codecs, viaDebrid, stremio, addonId } = selection;
+  const filename = result.filename || selection.filename;
   if (!signal.aborted && current(usePlayer.getState().queue) === location) {
-    if (parseStreamLocation(location)?.episode) applySeriesTracks(location, result.start);
+    const series = parseStreamLocation(location)?.episode;
+    if (series && !startPaused) applySeriesTracks(location, result.start);
     usePlayer.setState({
-      episode: parseStreamLocation(location)?.episode
-        ? { location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId, torrent: selection.torrent }
-        : null,
+      episode: series ? withPlayingLanguage({
+        location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId, torrent: selection.torrent,
+      }, usePlayer.getState().snapshot) : null,
       upcoming: null,
     });
   }
   return result;
 }
 
-// Wait for mpv to identify the new file before handing it to the same receiver.
-// Failed handoff must never make the next source open over the playing file.
-async function continueCast(cast: CastTarget, location: string, signal: AbortSignal) {
-  const { address, name, quality } = cast;
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (signal.aborted || current(usePlayer.getState().queue) !== location) return;
-    const s = usePlayer.getState().snapshot;
-    if (s?.location === location && !s.idle && s.hasVideo && !s.buffering) {
-      if (!s.castDevice) await backend.castStart({ address, name }, location, quality, true);
-      return;
+// Opening a stream returns before mpv necessarily knows the tracks. Keep the
+// next file paused until the selection has also reached the Cast snapshot.
+function waitForPlayer(location: string, signal: AbortSignal, ready: (state: PlayerStore) => boolean, timeout = 20_000) {
+  return new Promise<PlayerStore | undefined>((resolve) => {
+    const finish = (state?: PlayerStore) => {
+      clearTimeout(timer);
+      unsubscribe();
+      signal.removeEventListener("abort", cancel);
+      resolve(state);
+    };
+    const cancel = () => finish();
+    const check = (state: PlayerStore) => {
+      if (signal.aborted || current(state.queue) !== location) return cancel();
+      if (ready(state)) finish(state);
+    };
+    const timer = setTimeout(cancel, timeout);
+    const unsubscribe = usePlayer.subscribe(check);
+    signal.addEventListener("abort", cancel, { once: true });
+    check(usePlayer.getState());
+  });
+}
+
+async function startNext(location: string, start: number, signal: AbortSignal, language?: string, cast?: CastTarget) {
+  const loaded = await waitForPlayer(location, signal, ({ snapshot: s }) =>
+    s?.location === location && !s.idle && !s.buffering && (!cast || s.hasVideo)
+      && s.tracks.some((t) => t.kind === "audio"));
+  const active = () => {
+    const { queue, snapshot } = usePlayer.getState();
+    return !signal.aborted && current(queue) === location && snapshot?.location === location
+      && !snapshot.idle && !snapshot.castDevice;
+  };
+  if (!active()) return;
+  const snapshot = loaded?.snapshot;
+  if (snapshot) {
+    const audio = snapshot.tracks.filter((track) => track.kind === "audio");
+    // Only reject a source when all the audio tracks have known languages.
+    if (language && !matchingAudio(snapshot, language) && audio.every(audioLanguage)) return "mismatch";
+    for (const command of seriesTracks(snapshot, start, language)) {
+      if (!active()) return;
+      if (command.type === "set_subtitle_track") {
+        await backend.player(command).catch(() => { /* Keep the native subtitle default. */ });
+        continue;
+      }
+      await backend.player(command);
+      if (command.type === "set_audio_track" && cast) {
+        const selected = await waitForPlayer(location, signal, ({ snapshot: s }) =>
+          s?.location === location && s.audioTrack === command.id && !s.buffering, 3000);
+        if (!selected) throw new Error("Audio selection timed out");
+      }
     }
-    await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  throw new Error(t("Could not resume casting."));
+  if (!active()) return;
+  if (cast) {
+    if (!snapshot) throw new Error("Cast handoff timed out");
+    const { address, name, quality } = cast;
+    await backend.castStart({ address, name }, location, quality, true);
+  } else {
+    await backend.player({ type: "play" });
+  }
 }
 
 async function advance(episode: EpisodeContext, cast?: CastTarget) {
@@ -327,17 +391,43 @@ async function advance(episode: EpisodeContext, cast?: CastTarget) {
     const { title, location, choices } = next;
     if (pending?.controller === controller) pending.to = location;
     usePlayer.setState({ upcoming: { title, location } });
-    // Limit automatic attempts: a dead magnet can take a long time to resolve.
-    for (const choice of choices.slice(0, episode.viaDebrid ? 1 : 3)) {
-      if (signal.aborted || !canAdvance(usePlayer.getState().queue, episode.location)) return;
+    const language = episodeLanguage(episode);
+    const paused = !!cast || !!language;
+    // Keep the existing limit on attempts and avoid adding extra magnets
+    // to the viewer's Real-Debrid account.
+    let from = episode.location;
+    const attempts = choices.slice(0, episode.viaDebrid ? 1 : 3);
+    for (const [index, choice] of attempts.entries()) {
+      if (signal.aborted || !canAdvance(usePlayer.getState().queue, from)) return;
+      let opened;
       try {
-        if (await playCatalogueStream(choice, signal, undefined, !!cast)) {
-          if (cast) await continueCast(cast, location, signal).catch(() => toast.error(t("Could not resume casting.")));
-          return;
+        opened = await playCatalogueStream(choice, signal, undefined, paused);
+      } catch {
+        continue;
+      }
+      if (!opened || !paused || signal.aborted) return;
+      try {
+        const outcome = await startNext(location, opened.start, signal, language, cast);
+        if (outcome !== "mismatch") return;
+        from = location;
+        if (index + 1 < attempts.length) {
+          // Alternatives have the same catalogue URL. Wait for the old
+          // file's end event so its tracks cannot be used for the next one.
+          if (!usePlayer.getState().snapshot?.paused || signal.aborted) return;
+          usePlayer.setState({ upcoming: { title, location } });
+          await backend.player({ type: "stop" });
+          const ended = await waitForPlayer(location, signal, (s) => !s.episode && s.snapshot?.location !== location, 3000);
+          if (!ended) break;
         }
       } catch {
-        // Try the next closest source for this very same episode.
+        if (!signal.aborted) toast.error(cast ? t("Could not resume casting.") : t("Could not load the next episode."));
+        return;
       }
+    }
+    if (from === location && language && !signal.aborted && usePlayer.getState().snapshot?.location === location) {
+      usePlayer.setState({ upcoming: null });
+      toast.info(t("No {language} audio found. Play the available audio or choose another source.", { language: languageName(language) }));
+      return;
     }
     if (!signal.aborted) usePlayer.setState({ upcoming: { title, location, failed: true } });
   } catch {

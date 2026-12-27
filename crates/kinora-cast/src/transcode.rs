@@ -5,7 +5,7 @@ use std::{path::PathBuf, process::Stdio, time::Duration};
 use anyhow::{Context, Result, ensure};
 use tokio::process::{Child, Command};
 
-pub(crate) const HLS: &str = "application/x-mpegURL";
+pub(crate) const HLS: &str = "application/x-mpegurl";
 pub(crate) const INDEX: &str = "index.m3u8";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -40,6 +40,7 @@ pub struct Media {
 pub(crate) struct Plan {
     pub height: Option<u32>,
     pub encode_audio: bool,
+    pub fmp4: bool,
 }
 
 // Cache the installed codec list, never the transient availability of a hardware slot.
@@ -93,7 +94,11 @@ impl Media {
         };
         Some(Plan {
             height,
-            encode_audio: !audio_ok,
+            // Do not carry MP3 or multichannel audio into a TS rendition.
+            encode_audio: !audio_ok
+                || self.audio.as_deref() == Some("mp3")
+                || self.quality == Quality::Mobile,
+            fmp4: self.quality == Quality::Mobile,
         })
     }
 }
@@ -103,6 +108,9 @@ pub(crate) struct Job {
     child: Child,
     removed: usize,
     pub embedded: Option<crate::Subtitles>,
+    pub fmp4: bool,
+    pub offset: f64,
+    pub has_audio: bool,
     #[cfg(unix)]
     suspended: bool,
     pub dir: tempfile::TempDir,
@@ -139,7 +147,15 @@ impl Job {
                 "-v",
                 "error",
                 "-readrate",
-                if cfg!(unix) { "1.1" } else { "1" },
+                // Stream copy can have 10-second keyframe intervals. Allow
+                // enough headroom to open a seekable window before timeout.
+                if !cfg!(unix) {
+                    "1"
+                } else if plan.height.is_none() {
+                    "2"
+                } else {
+                    "1.1"
+                },
             ]);
         // Prebuffer a few segments immediately where the installed FFmpeg
         // supports it. Older desktop builds only support -readrate.
@@ -157,7 +173,7 @@ impl Job {
                 })
                 .await
         {
-            cmd.args(["-readrate_initial_burst", "10"]);
+            cmd.args(["-readrate_initial_burst", "17"]);
         }
         if embedded.is_some() {
             // Keep both outputs on the same timeline even when stream
@@ -209,7 +225,10 @@ impl Job {
         }
         if preroll {
             let time = format!("{offset:.3}");
-            cmd.args(["-ss", &time, "-output_ts_offset", &time]);
+            cmd.args(["-ss", &time]);
+            if !plan.fmp4 {
+                cmd.args(["-output_ts_offset", &time]);
+            }
         }
         if let Some(h) = plan.height {
             let (w, bitrate) = if h == 720 {
@@ -254,6 +273,14 @@ impl Job {
         } else {
             cmd.args(["-c:a", "copy"]);
         }
+        if plan.fmp4 {
+            cmd.args([
+                "-hls_segment_type",
+                "fmp4",
+                "-hls_fmp4_init_filename",
+                "init.mp4",
+            ]);
+        }
         cmd.args([
             "-f",
             "hls",
@@ -264,7 +291,11 @@ impl Job {
             "-hls_flags",
             "temp_file",
             "-hls_segment_filename",
-            "part%06d.ts",
+            if plan.fmp4 {
+                "part%06d.m4s"
+            } else {
+                "part%06d.ts"
+            },
             INDEX,
         ]);
         if let Some(index) = embedded.and_then(|s| s.index) {
@@ -289,6 +320,9 @@ impl Job {
             dir,
             removed: 0,
             embedded: embedded.cloned(),
+            fmp4: plan.fmp4,
+            offset,
+            has_audio: media.audio_index.is_some() || media.audio.is_some(),
             #[cfg(unix)]
             suspended: false,
         })
@@ -327,7 +361,11 @@ impl Job {
             }
         }
         while self.removed < expired {
-            let path = self.dir.path().join(format!("part{:06}.ts", self.removed));
+            let ext = if self.fmp4 { "m4s" } else { "ts" };
+            let path = self
+                .dir
+                .path()
+                .join(format!("part{:06}.{ext}", self.removed));
             match tokio::fs::remove_file(path).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => break,
                 _ => self.removed += 1,
@@ -360,12 +398,70 @@ impl Job {
 
     pub async fn ready(&mut self) -> Result<()> {
         let index = self.dir.path().join(INDEX);
-        while !tokio::fs::try_exists(&index).await? {
+        loop {
             self.check()?;
+            match tokio::fs::read_to_string(&index).await {
+                Ok(list) if playable(&list) => return Ok(()),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
-        Ok(())
     }
+
+    /// The Cast Web Receiver otherwise assumes Main Profile level 3.0.
+    /// Use the actual profile, constraint flags and level from the encoder.
+    pub async fn codecs(&self) -> Result<Option<String>> {
+        use tokio::io::AsyncReadExt;
+        let name = if self.fmp4 {
+            "init.mp4"
+        } else {
+            "part000000.ts"
+        };
+        let mut bytes = Vec::new();
+        tokio::fs::File::open(self.dir.path().join(name))
+            .await?
+            .take(128 * 1024)
+            .read_to_end(&mut bytes)
+            .await?;
+        let Some(sps) = bytes.windows(8).find(|b| {
+            if self.fmp4 {
+                &b[..5] == b"avcC\x01"
+            } else {
+                b[..4] == [0, 0, 1, 0x67]
+            }
+        }) else {
+            return Ok(None);
+        };
+        let p = if self.fmp4 { &sps[5..] } else { &sps[4..] };
+        let audio = if self.has_audio { ",mp4a.40.2" } else { "" };
+        Ok(Some(format!(
+            "avc1.{:02x}{:02x}{:02x}{audio}",
+            p[0], p[1], p[2]
+        )))
+    }
+}
+
+// Without ENDLIST, Cast treats even an EVENT playlist as live. The last
+// three target durations are outside its seekable range (Cast Web Receiver
+// streaming protocols). A completed short clip needs no extra buffer.
+fn playable(list: &str) -> bool {
+    let mut target = 0.;
+    let mut duration = 0.;
+    for line in list.lines() {
+        if let Some(value) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+            target = value.parse::<f64>().unwrap_or_default();
+        } else if let Some(value) = line.strip_prefix("#EXTINF:") {
+            duration += value
+                .split(',')
+                .next()
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or_default();
+        } else if line == "#EXT-X-ENDLIST" {
+            return duration > 0.;
+        }
+    }
+    target > 0. && duration >= 3. * target + 1.
 }
 
 fn parse_time(time: &str) -> Option<u64> {
@@ -409,29 +505,45 @@ pub(crate) async fn subtitle_fragment(
     dir: &std::path::Path,
     id: usize,
     delay: f64,
+    mp4_offset: Option<f64>,
 ) -> Result<String> {
     use tokio::io::AsyncReadExt;
-    let mut prefix = Vec::new();
-    tokio::fs::File::open(dir.join(format!("part{id:06}.ts")))
-        .await?
-        .take(188 * 128)
-        .read_to_end(&mut prefix)
-        .await?;
-    let pts = video_pts(&prefix).context("No video timestamp")?;
     let index = tokio::fs::read_to_string(dir.join(INDEX)).await?;
-    let duration = index
-        .lines()
-        .filter_map(|line| line.strip_prefix("#EXTINF:"))
-        .nth(id)
-        .and_then(|line| line.split(',').next()?.parse::<f64>().ok())
-        .context("Missing segment duration")?;
-    let start = pts as f64 / 90_000. - delay;
-    let shift = (delay * 90_000.).round() as i64;
+    let mut durations = index.lines().filter_map(|line| {
+        line.strip_prefix("#EXTINF:")?
+            .split(',')
+            .next()?
+            .parse::<f64>()
+            .ok()
+    });
+    let previous: f64 = durations.by_ref().take(id).sum();
+    let duration = durations.next().context("Missing segment duration")?;
+    let (start, shift) = if mp4_offset.is_some() {
+        // The fragmented MP4 timeline starts at zero. WebVTT is rebased
+        // below, including a line that spans the seek point.
+        (previous, 0i64)
+    } else {
+        let mut prefix = Vec::new();
+        tokio::fs::File::open(dir.join(format!("part{id:06}.ts")))
+            .await?
+            .take(188 * 128)
+            .read_to_end(&mut prefix)
+            .await?;
+        let pts = video_pts(&prefix).context("No video timestamp")?;
+        (
+            pts as f64 / 90_000. - delay,
+            (delay * 90_000.).round() as i64,
+        )
+    };
     let mut result = format!(
         "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{}\n\n",
         shift.rem_euclid(1 << 33)
     );
     let bytes = tokio::fs::read(dir.join("live.vtt")).await?;
+    let bytes = match mp4_offset {
+        Some(offset) => captions(&bytes, offset - delay),
+        None => bytes,
+    };
     for cue in String::from_utf8_lossy(&bytes).split("\n\n") {
         let Some((timing, _)) = cue.split_once('\n') else {
             continue;
@@ -464,10 +576,11 @@ pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
             ms % 1000
         )
     }
-    if offset <= 0. {
+    if offset == 0. {
         return original.to_vec();
     }
-    let shift = (offset * 1000.).round() as u64;
+    let shift = (offset * 1000.).round() as i64;
+    let adjusted = |t: u64| t.saturating_add_signed(shift.saturating_neg());
     let mut out = String::from("WEBVTT\n\n");
     for cue in String::from_utf8_lossy(original).split("\n\n") {
         let Some((timing, body)) = cue.split_once('\n') else {
@@ -478,12 +591,12 @@ pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
         };
         let (end, settings) = end.split_at(end.find(' ').unwrap_or(end.len()));
         if let (Some(a), Some(b)) = (parse_time(start), parse_time(end))
-            && b > shift
+            && adjusted(b) > 0
         {
             out.push_str(&format!(
                 "{} --> {}{}\n{}\n\n",
-                stamp(a.saturating_sub(shift)),
-                stamp(b - shift),
+                stamp(adjusted(a)),
+                stamp(adjusted(b)),
                 settings,
                 body.trim_end()
             ));
@@ -495,6 +608,16 @@ pub(crate) fn captions(original: &[u8], offset: f64) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cast_waits_for_a_seekable_event_or_a_completed_clip() {
+        let first = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\npart000000.ts\n";
+        assert!(!playable(first));
+        assert!(!playable(&first.repeat(3)));
+        assert!(!playable(&first.replace("4.0", "4.01").repeat(3)));
+        assert!(playable(&first.repeat(4)));
+        assert!(playable(&format!("{first}#EXT-X-ENDLIST\n")));
+    }
 
     #[test]
     fn auto_only_converts_incompatible_streams() {
@@ -510,6 +633,7 @@ mod tests {
         let copy = Some(Plan {
             height: None,
             encode_audio: false,
+            fmp4: false,
         });
         assert_eq!(media.plan(Some("video/x-matroska")), copy);
         assert_eq!(media.plan(None), copy);
@@ -520,7 +644,8 @@ mod tests {
             media.plan(None),
             Some(Plan {
                 height: None,
-                encode_audio: true
+                encode_audio: true,
+                fmp4: false,
             })
         );
         media.pixel_format = Some("yuv420p10le".into());
@@ -547,6 +672,9 @@ mod tests {
             dir,
             removed: 0,
             embedded: None,
+            fmp4: false,
+            offset: 0.,
+            has_audio: false,
             #[cfg(unix)]
             suspended: false,
         };

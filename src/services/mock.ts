@@ -308,6 +308,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       }
       const saved = db.positions.find((p) => p.location === location);
       db.snapshot = openMock(location);
+      db.snapshot.paused = !!args.startPaused;
       if (location.startsWith("kinora-stream://") && queue.current != null) {
         db.snapshot.mediaTitle = queue.entries[queue.current]?.title ?? db.snapshot.mediaTitle;
       }
@@ -440,7 +441,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       else db.replays.delete(String(args.location));
       const old = db.positions.find((p) => p.location === args.previous && p.fileId == null);
       if (old && !db.positions.some((p) => p.location === args.location)) old.location = String(args.location);
-      return mockCall<T>("play_locations", { locations: [args.location], titles: [args.title], start: 0 });
+      return mockCall<T>("play_locations", { locations: [args.location], titles: [args.title], start: 0, startPaused: args.startPaused });
     }
     case "play_locations": {
       const locations = (args.locations as string[]).filter(Boolean);
@@ -450,7 +451,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       const start = Math.min(Number(args.start ?? 0), entries.length - 1);
       queue = { entries, current: start, repeat: "off", hasNext: start + 1 < entries.length, hasPrevious: start > 0 };
       emit("player://queue", queue);
-      return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
+      return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true, startPaused: args.startPaused });
     }
     case "play_remote":
       return mockCall<T>("play_locations", { locations: remoteLocations(args.id, args.items as number[]), start: args.start, titles: args.titles });

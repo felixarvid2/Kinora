@@ -46,6 +46,8 @@ it("shows the remote controls instead of local track settings while casting", as
   const control = vi.spyOn(backend, "player").mockResolvedValue();
   renderApp("/player");
   expect(await screen.findByText("Casting to Bedroom")).toBeInTheDocument();
+  act(() => emit("cast-subtitles-missing", null));
+  expect(await screen.findByText(/The TV did not load the subtitles/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Play" }));
   expect(control).toHaveBeenCalledWith({ type: "toggle_pause" });

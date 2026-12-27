@@ -28,7 +28,7 @@ import { PlaylistDetailPage, PlaylistsPage } from "./Playlists";
 import { PluginsPage } from "./Plugins";
 import { RemoteServerPage } from "./RemoteServer";
 import { SearchPage } from "./Search";
-import { SettingsPage } from "./Settings";
+import { SETTINGS_TABS, SettingsPage } from "./Settings";
 import { StreamsPage } from "./Streams";
 
 type View = ReturnType<typeof render>;
@@ -258,7 +258,7 @@ describe("plugins", () => {
 
 describe("settings", () => {
   it("draws one heading on every tab", async () => {
-    for (const tab of ["", "interface", "playback", "subtitles", "libraries", "metadata", "shortcuts", "data", "about"]) {
+    for (const tab of ["", ...SETTINGS_TABS.map((item) => item.id)]) {
       const path = tab ? `/settings/${tab}` : "/settings";
       const pattern = tab ? "/settings/:tab" : "/settings";
       await expectOneHeading(renderPage(path, pattern, <SettingsPage />), "Settings");
