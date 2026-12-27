@@ -13,7 +13,7 @@ steps separately when investigating a failure.
   the LAN, a guest network, a firewall or VPN routing. Avoid sharing relay
   URLs and source credentials in issue reports.
 * The video and subtitle playlists share a sliding HLS window. Kinora waits until at
-  least one second remains available after subtracting three target
+  least six seconds remain available after subtracting three target
   durations, or until a short clip is complete. See the [Cast HLS rules](https://developers.google.com/cast/docs/web_receiver/streaming_protocols)
   and the [receiver SDK](https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js)
   for the serialized segment format values.

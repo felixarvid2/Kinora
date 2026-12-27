@@ -167,7 +167,7 @@ impl Job {
             // copy depends on the source's (sometimes 10s) GOPs.
             cmd.args([
                 "-readrate_initial_burst",
-                if plan.height.is_none() { "32" } else { "20" },
+                if plan.height.is_none() { "32" } else { "25" },
             ]);
         }
         if embedded.is_some() {
@@ -465,7 +465,9 @@ fn playable(list: &str) -> bool {
             return duration > 0.;
         }
     }
-    target > 0. && duration >= 3. * target + 1.
+    // A narrow live window makes the receiver seek to its edge on
+    // startup. Leave room for Shaka's five-second safety margin.
+    target > 0. && duration >= 3. * target + 6.
 }
 
 fn parse_time(time: &str) -> Option<u64> {
@@ -619,7 +621,8 @@ mod tests {
         assert!(!playable(first));
         assert!(!playable(&first.repeat(3)));
         assert!(!playable(&first.replace("4.0", "4.01").repeat(3)));
-        assert!(playable(&first.repeat(4)));
+        assert!(!playable(&first.repeat(4)));
+        assert!(playable(&first.repeat(5)));
         assert!(playable(&format!("{first}#EXT-X-ENDLIST\n")));
     }
 
