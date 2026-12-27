@@ -133,6 +133,14 @@ eller öppna en sparad HTTPS-adress. När en torrent öppnas kan andra
 fildelare se din IP-adress. Listknappen på kortet låter dig byta källa direkt.
 För äldre poster kan du behöva välja källa en gång till. Tiden följer med.
 
+Om Kinora känner till båda speltiderna och de skiljer sig med minst
+30 sekunder får du välja var du vill fortsätta. Det gäller också om din
+sparade tid ligger vid eller efter slutet på den nya videon. Förslaget
+utgår från hur stor del du sett. Om du sett 29 minuter av en timme blir
+förslaget 24:10 i en 50 minuter lång version. Scenerna kan ha flyttats.
+Justera med reglaget eller knapparna för tio sekunder. **Avbryt** behåller
+din tidigare position.
+
 **Hoppa över intro** och **Hoppa över eftertexter** finns i spelaren och
 i mobilens Cast-vy. Kinora använder namngivna kapitel i filen. Om uppslag
 på nätet är aktiverade kan Kinora också fråga IntroDB efter tider med

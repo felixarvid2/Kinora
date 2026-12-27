@@ -1,4 +1,13 @@
 export default {
+  "Choose where to resume": "Välj var du vill fortsätta",
+  "Continue at {time}": "Fortsätt vid {time}",
+  "This version is {time} longer.": "Den här versionen är {time} längre.",
+  "This version is {time} shorter.": "Den här versionen är {time} kortare.",
+  "You watched {position} of {total}. The suggested time uses the same percentage of this version.": "Du såg {position} av {total}. Förslaget motsvarar samma andel av den här versionen.",
+  "Suggested · {time}": "Förslag · {time}",
+  "Saved · {time}": "Sparat · {time}",
+  "Resume position": "Startposition",
+  "Could not change the position. Try again or cancel.": "Det gick inte att byta position. Försök igen eller avbryt.",
   "Could not resume casting.": "Kunde inte fortsätta casta. Prova att ansluta igen.",
   "Autoplay in {seconds} s · Cancel": "Automatisk uppspelning om {seconds} s · Avbryt",
   "Skip intro": "Hoppa över intro",

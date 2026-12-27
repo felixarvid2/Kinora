@@ -158,6 +158,13 @@ function command(c: PlayerCommand) {
   const s = db.snapshot;
   if (!s || s.idle) throw { kind: "playback", message: "nothing is playing" };
   switch (c.type) {
+    case "resolve_resume":
+      if (s.resumeReview?.id !== c.id) throw new Error("Resume request expired");
+      if (c.seconds === null) { stopMock("stopped"); return; }
+      delete s.resumeReview;
+      s.position = c.seconds;
+      s.paused = false;
+      break;
     case "play": s.paused = false; break;
     case "pause": s.paused = true; break;
     case "toggle_pause": s.paused = !s.paused; break;

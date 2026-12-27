@@ -967,3 +967,77 @@ fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change()
     assert_eq!(s.subtitle_track, Some(1));
     assert_eq!(s.location.as_deref(), Some(key));
 }
+
+#[test]
+fn different_cut_waits_for_confirmation_before_starting_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    let location = "kinora-stream://v1/demo/series/123/1/1";
+    let open = |start, previous, paused| {
+        p.load(
+            location,
+            LoadOptions {
+                stream_url: Some(clip.display().to_string()),
+                start: Some(start),
+                resume_duration: Some(previous),
+                paused,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    let review = || {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let event = rx
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap();
+            match event {
+                PlayerEvent::FileLoaded { .. } => panic!("premature history"),
+                PlayerEvent::Ended { reason, .. } => panic!("unexpected end: {reason:?}"),
+                PlayerEvent::State(s) if s.paused && s.resume_review.is_some() => {
+                    break s.resume_review.unwrap();
+                }
+                _ => {}
+            }
+        }
+    };
+    // The old timestamp is past the end of the shorter replacement.
+    open(29., 60., false);
+    let first = review();
+    assert_eq!(first.saved, 29.);
+    assert_eq!(first.suggested, 3.);
+    assert!(p.resolve_resume(first.id, Some(99.)).is_err());
+    p.resolve_resume(first.id, None).unwrap();
+    wait_event(&rx, "cancel", |event| {
+        assert!(!matches!(event, PlayerEvent::FileLoaded { .. }));
+        matches!(
+            event,
+            PlayerEvent::Ended {
+                reason: EndReason::Stopped,
+                ..
+            }
+        )
+    });
+    open(2., 60., false);
+    let second = review();
+    assert!(p.resolve_resume(first.id, Some(3.)).is_err());
+    p.resolve_resume(second.id, Some(3.5)).unwrap();
+    wait_event(&rx, "accepted resume", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    wait_state(&rx, "playing from adjusted point", |s| {
+        !s.paused && s.resume_review.is_none() && (3.4..4.5).contains(&s.position)
+    });
+    open(1., 6., false);
+    wait_event(&rx, "same duration", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    wait_state(&rx, "automatic resume", |s| {
+        !s.paused
+            && !s.checking_resume
+            && s.resume_review.is_none()
+            && (0.9..2.).contains(&s.position)
+    });
+}

@@ -151,6 +151,36 @@ it("remembers default audio through EOF and cancels an outdated preload when it 
   expect(usePlayer.getState().snapshot?.paused).toBe(true);
 });
 
+it.each([false, true])("waits for the new runtime decision before autoplay (Cast %s)", async (casting) => {
+  const { tick } = await setup();
+  const player = vi.spyOn(backend, "player");
+  const castStart = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  const read = backend.playerState.bind(backend);
+  const review = { id: 3, saved: 720, suggested: 600, previousDuration: 1800, duration: 1500 };
+  vi.spyOn(backend, "playerState").mockImplementation(async () => {
+    const s = await read();
+    return s?.location === second ? { ...s, paused: true, resumeReview: review } : s;
+  });
+  const cast = casting ? { address: "192.168.10.5", name: "TV", quality: "auto" } : undefined;
+  tick({ castDevice: cast?.name });
+  emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
+  await vi.waitFor(() => expect(usePlayer.getState().snapshot?.resumeReview).toEqual(review));
+  expect(castStart).not.toHaveBeenCalled();
+  expect(player).not.toHaveBeenCalledWith({ type: "play" });
+  const accepted = { ...usePlayer.getState().snapshot, resumeReview: undefined, position: 610 };
+  emit(PLAYER_STATE_EVENT, { ...accepted, buffering: true });
+  await Promise.resolve();
+  expect(castStart).not.toHaveBeenCalled();
+  expect(player).not.toHaveBeenCalledWith({ type: "play" });
+  emit(PLAYER_STATE_EVENT, { ...accepted, buffering: false });
+  if (casting) {
+    await vi.waitFor(() => expect(castStart).toHaveBeenCalledOnce());
+    expect(player).not.toHaveBeenCalledWith({ type: "play" });
+  } else {
+    await vi.waitFor(() => expect(player).toHaveBeenCalledWith({ type: "play" }));
+  }
+});
+
 it.each([false, true])("sets the right track before local playback or Cast (Cast %s)", async (casting) => {
   const { tick } = await setup();
   const player = vi.spyOn(backend, "player");

@@ -14,6 +14,10 @@ pub struct PlaybackSnapshot {
     pub cache_seconds: Option<f64>,
     pub position: f64,
     pub duration: Option<f64>,
+    /// The new file is paused until its length has been compared with the checkpoint.
+    pub checking_resume: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_review: Option<crate::ResumeReview>,
     pub volume: f64,
     pub muted: bool,
     pub speed: f64,

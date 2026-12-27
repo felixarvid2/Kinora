@@ -278,7 +278,7 @@ export function cancelAutoplay() {
 function applySeriesTracks(location: string, start: number) {
   function ready({ snapshot: s, queue }: PlayerStore) {
     if (current(queue) !== location) return true;
-    if (!s || s.location !== location || s.idle || !s.tracks.length || s.buffering) return false;
+    if (!s || s.location !== location || s.idle || !s.tracks.length || s.buffering || s.checkingResume) return false;
     if (!s.castDevice) {
       if (start > 0 && !s.tracks.some((track) => track.kind === "audio")) return false;
       for (const command of seriesTracks(s, start)) {
@@ -343,7 +343,7 @@ function waitForPlayer(location: string, signal: AbortSignal, ready: (state: Pla
       if (signal.aborted || current(state.queue) !== location) return cancel();
       if (ready(state)) finish(state);
     };
-    const timer = setTimeout(cancel, timeout);
+    const timer = timeout > 0 ? setTimeout(cancel, timeout) : undefined;
     const unsubscribe = usePlayer.subscribe(check);
     signal.addEventListener("abort", cancel, { once: true });
     check(usePlayer.getState());
@@ -351,15 +351,27 @@ function waitForPlayer(location: string, signal: AbortSignal, ready: (state: Pla
 }
 
 async function startNext(location: string, start: number, signal: AbortSignal, language?: string, cast?: CastTarget) {
-  const loaded = await waitForPlayer(location, signal, ({ snapshot: s }) =>
-    s?.location === location && !s.idle && !s.buffering && (!cast || s.hasVideo)
-      && s.tracks.some((t) => t.kind === "audio"));
+  const ready = ({ snapshot: s }: PlayerStore) =>
+    s?.location === location && !s.idle && !s.buffering && !s.checkingResume && !s.resumeReview
+      && (!cast || s.hasVideo) && s.tracks.some((t) => t.kind === "audio");
+  let loaded = await waitForPlayer(location, signal, (state) =>
+    (state.snapshot?.location === location && !!state.snapshot.resumeReview) || ready(state));
   const active = () => {
     const { queue, snapshot } = usePlayer.getState();
     return !signal.aborted && current(queue) === location && snapshot?.location === location
       && !snapshot.idle && !snapshot.castDevice;
   };
   if (!active()) return;
+  if (loaded?.snapshot?.resumeReview) {
+    // The native player stays paused after a review for an autoplay load.
+    // Wait for the decision before selecting a dub or handing off to Cast.
+    const decision = await waitForPlayer(location, signal, ({ snapshot: s }) =>
+      s?.location !== location || !s.resumeReview, 0);
+    if (!decision || !active()) return;
+    loaded = await waitForPlayer(location, signal, ready);
+    if (!active()) return;
+  }
+  if (usePlayer.getState().snapshot?.checkingResume || usePlayer.getState().snapshot?.resumeReview) return;
   const snapshot = loaded?.snapshot;
   if (snapshot) {
     const audio = snapshot.tracks.filter((track) => track.kind === "audio");

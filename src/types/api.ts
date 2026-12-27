@@ -136,7 +136,17 @@ export interface AudioDevice {
   description: string;
 }
 
+export interface ResumeReview {
+  id: number;
+  saved: number;
+  previousDuration: number;
+  duration: number;
+  suggested: number;
+}
+
 export interface PlaybackSnapshot {
+  checkingResume?: boolean;
+  resumeReview?: ResumeReview;
   castDevice?: string;
   location: string | null;
   mediaTitle: string | null;
@@ -192,6 +202,7 @@ export type PlayerCommand =
   | { type: "pause" }
   | { type: "toggle_pause" }
   | { type: "stop" }
+  | { type: "resolve_resume"; id: number; seconds: number | null }
   | { type: "seek_to"; seconds: number }
   | { type: "seek_by"; seconds: number }
   | { type: "frame_step" }

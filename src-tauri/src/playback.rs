@@ -517,6 +517,10 @@ impl PlaybackService {
             });
             if (catalog_stream || resumable) && position > 0.0 {
                 options.start = Some(position);
+                if catalog_stream && matches!(&mode, OpenMode::Stream(..)) {
+                    options.resume_duration =
+                        p.duration_ms.filter(|d| *d > 0).map(|d| d as f64 / 1000.);
+                }
             }
             // Track IDs are local to the selected encode.
             if !catalog_stream {
@@ -537,8 +541,11 @@ impl PlaybackService {
             && let Some(s) = self.snapshot()
             && s.location.as_ref() == Some(&location)
             && s.position > 0.0
+            && !s.checking_resume
+            && s.resume_review.is_none()
         {
             options.start = Some(s.position);
+            options.resume_duration = s.duration.filter(|d| *d > 0.).or(options.resume_duration);
             options.audio_delay = s.audio_delay;
             options.subtitle_delay = s.subtitle_delay;
             if let Some(subtitle) = SubtitleState::capture(&s) {
@@ -775,6 +782,13 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
         PlayerEvent::State(snapshot) => {
             {
                 let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if snapshot.resume_review.is_some()
+                    && !snapshot.paused
+                    && let Some(player) = &guard.player
+                    && player.snapshot().resume_review.is_some()
+                {
+                    let _ = player.pause();
+                }
                 if guard.cast.is_some() {
                     // mpv can be unpaused directly in its own window.
                     if !snapshot.paused

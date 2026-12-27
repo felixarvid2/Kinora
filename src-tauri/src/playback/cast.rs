@@ -115,6 +115,9 @@ impl PlaybackService {
                 .as_ref()
                 .ok_or_else(|| invalid("Nothing is playing"))?;
             let mut snapshot = player.snapshot();
+            if snapshot.checking_resume || snapshot.resume_review.is_some() {
+                return Err(invalid("Confirm the resume position before casting"));
+            }
             let source = inner
                 .source
                 .as_ref()

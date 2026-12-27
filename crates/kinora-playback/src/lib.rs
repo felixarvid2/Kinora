@@ -16,6 +16,7 @@ mod player;
 mod queue;
 #[cfg(target_os = "linux")]
 mod render;
+mod resume;
 #[cfg(target_os = "linux")]
 pub use render::Renderer;
 mod state;
@@ -26,6 +27,7 @@ pub use config::{PlayerConfig, SubtitleStyle, VideoSurface};
 pub use error::{PlaybackError, PlaybackResult};
 pub use player::{LoadOptions, Player, VideoAdjustments};
 pub use queue::{Queue, QueueEntry, RepeatMode};
+pub use resume::ResumeReview;
 pub use state::{AudioDevice, Chapter, EndReason, PlaybackSnapshot, PlayerEvent, Track, TrackKind};
 
 /// The libmpv client API version this process loaded, as `(major, minor)`.

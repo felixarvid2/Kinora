@@ -129,6 +129,13 @@ IP address to peers. Use the list button on the card to choose a different
 source directly. Older entries may need one more source selection.
 Your position carries over.
 
+When Kinora knows both runtimes and they differ by at least 30 seconds,
+you can choose where to resume. This also happens if your saved time is
+at or beyond the new ending. The suggestion uses the percentage watched.
+For example, 29 minutes into an hour becomes 24:10 in a 50-minute cut.
+Scenes can move between cuts. Use the slider or ten-second buttons to
+adjust the time. **Cancel** keeps your previous position.
+
 **Skip intro** and **Skip credits** appear in the player and on your phone
 while casting. Kinora uses named chapters in the file. With online metadata
 enabled it can also ask IntroDB for timestamps using the IMDb ID and, for
