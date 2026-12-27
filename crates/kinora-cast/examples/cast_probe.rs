@@ -39,7 +39,10 @@ async fn main() -> Result<()> {
         Quality::Auto
     };
     let goal = seek.unwrap_or(position);
-    ensure!(position < duration && goal < duration, "Start outside movie");
+    ensure!(
+        position < duration && goal < duration,
+        "Start outside movie"
+    );
     ensure!(finish || goal + watch < duration, "Not enough video left");
     let dir = tempfile::tempdir()?;
     let movie = Movie {

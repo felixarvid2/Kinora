@@ -396,6 +396,8 @@ impl Job {
                     "0",
                     "-avoid_negative_ts",
                     "disabled",
+                    "-flush_packets",
+                    "1",
                     "-f",
                     "mpegts",
                     "anchor.ts",
