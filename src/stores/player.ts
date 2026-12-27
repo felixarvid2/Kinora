@@ -5,10 +5,10 @@ import { debridError } from "@/services/debrid";
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
-import { openCatalogueStream, type Selection } from "@/services/savedStreams";
+import { cloudSourceKey, isCloudSourceError, openCatalogueStream, type Selection, UnavailableCloudSource } from "@/services/savedStreams";
 import { episodeLanguage, resolveNextEpisode, type EpisodeContext } from "@/services/streamEpisodes";
 import { useSettings } from "./settings";
-import { parseStreamLocation } from "@/services/streamResume";
+import { type CloudFailure, parseStreamLocation } from "@/services/streamResume";
 import { toast } from "./toasts";
 import { t, tn } from "@/i18n";
 
@@ -22,6 +22,8 @@ interface Upcoming {
 
 interface PlayerStore {
   castError: string | null;
+  playingCloudKey?: string;
+  cloudFailure?: CloudFailure;
   episode: EpisodeContext | null;
   upcoming: Upcoming | null;
   snapshot: PlaybackSnapshot | null;
@@ -88,7 +90,14 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
       }),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
-        const title = parseStreamLocation(e.location) && get().queue?.entries.find((entry) => entry.location === e.location)?.title;
+        // The proxy can lose a signed link after playback has already started.
+        // Leave switching to the viewer and keep unrelated queue entries intact.
+        const { playingCloudKey, queue } = get();
+        const catalogue = parseStreamLocation(e.location);
+        if (catalogue && isCloudSourceError(e.message) && current(queue) === e.location) {
+          set({ cloudFailure: { location: e.location, key: playingCloudKey } });
+        }
+        const title = catalogue && queue?.entries.find((entry) => entry.location === e.location)?.title;
         const name = title ?? e.location.split(/[\\/]/).pop() ?? e.location;
         const message = e.message.startsWith("rd_") ? debridError(new Error(e.message)) : e.message;
         toast.error(t("Could not play {name}: {message}", { name, message }));
@@ -108,6 +117,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (upcoming?.failed && current(queue) !== current(get().queue)) cancelAutoplay();
         if (preload && !canAdvance(queue, preload.episode.location)) cancelPreload();
         if (episode && current(queue) !== episode.location) set({ episode: null });
+        if (current(queue) !== current(get().queue)) set({ cloudFailure: undefined, playingCloudKey: undefined });
         set({ queue });
       }),
     ]);
@@ -303,7 +313,7 @@ export async function playDownloaded(id: number) {
   const result = await backend.playDownload(id);
   await usePlayer.getState().refresh();
   if (current(usePlayer.getState().queue) !== result.location) return;
-  usePlayer.setState({ episode: null });
+  usePlayer.setState({ episode: null, cloudFailure: undefined, playingCloudKey: undefined });
   if (parseStreamLocation(result.location)?.episode) applySeriesTracks(result.location, result.start);
 }
 
@@ -319,6 +329,8 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
     const series = parseStreamLocation(location)?.episode;
     if (series && !startPaused) applySeriesTracks(location, result.start);
     usePlayer.setState({
+      playingCloudKey: viaDebrid || stremio?.cached ? cloudSourceKey(selection) : undefined,
+      cloudFailure: undefined,
       episode: series ? withPlayingLanguage({
         location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId, torrent: selection.torrent,
       }, usePlayer.getState().snapshot) : null,
@@ -423,13 +435,15 @@ async function advance(episode: EpisodeContext, cast?: CastTarget) {
     // Keep the existing limit on attempts and avoid adding extra magnets
     // to the viewer's Real-Debrid account.
     let from = episode.location;
+    let cloudFailure: CloudFailure | undefined;
     const attempts = choices.slice(0, episode.viaDebrid ? 1 : 3);
     for (const [index, choice] of attempts.entries()) {
       if (signal.aborted || !canAdvance(usePlayer.getState().queue, from)) return;
       let opened;
       try {
         opened = await playCatalogueStream(choice, signal, undefined, paused);
-      } catch {
+      } catch (e) {
+        if (e instanceof UnavailableCloudSource) cloudFailure = e.failure;
         continue;
       }
       if (!opened || !paused || signal.aborted) return;
@@ -462,7 +476,7 @@ async function advance(episode: EpisodeContext, cast?: CastTarget) {
       }));
       return;
     }
-    if (!signal.aborted) usePlayer.setState({ upcoming: { title, location, failed: true } });
+    if (!signal.aborted) usePlayer.setState({ upcoming: { title, location, failed: true }, cloudFailure });
   } catch {
     if (!signal.aborted) toast.error(t("Could not load the next episode."));
   } finally {

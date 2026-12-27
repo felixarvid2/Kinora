@@ -141,6 +141,13 @@ förslaget 24:10 i en 50 minuter lång version. Scenerna kan ha flyttats.
 Justera med reglaget eller knapparna för tio sekunder. **Avbryt** behåller
 din tidigare position.
 
+Om en RD+-källa i Strömmar har gått ut hämtar Kinora nya träffar för
+samma film eller avsnitt. Om uppspelningen redan har startat, tryck på
+**Välj en annan källa**. RD+ visar vad leverantören rapporterar som
+cachat. Kinora kontrollerar videon när du väljer den. Med **Uppdatera RD+**
+gör du en ny sökning. **Visa alla källor** visar även andra alternativ.
+Kinora startar ingen lokal torrent när en RD+-länk slutar fungera.
+
 **Hoppa över intro** och **Hoppa över eftertexter** finns i spelaren och
 i mobilens Cast-vy. Kinora använder namngivna kapitel i filen. Om uppslag
 på nätet är aktiverade kan Kinora också fråga IntroDB efter tider med

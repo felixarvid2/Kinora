@@ -84,6 +84,23 @@ it.each([{ viaDebrid: true }, { torrent: false }])("does not start local P2P for
   expect(warm).not.toHaveBeenCalled();
 });
 
+it.each(["rd_expired", "rd_access", "rd_pending", "rd_limit", "rd_network"])(
+  "offers RD+ replacements only for a source failure during autoplay (%s)", async (code) => {
+    const { tick, lookup, end, warm, open } = await setup({ viaDebrid: true });
+    const cloud = { ...choice, viaDebrid: true, source: choice.source + "&tr=private" };
+    lookup.mockResolvedValue({ ...result, choices: [cloud] });
+    const prepare = vi.spyOn(backend, "debridPlayTorrent").mockRejectedValue(new Error(code));
+    tick();
+    end();
+    await vi.waitFor(() => expect(usePlayer.getState().upcoming?.failed).toBe(true));
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(warm).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(usePlayer.getState().cloudFailure).toEqual(code === "rd_expired"
+      ? { location: second, key: "a".repeat(40) } : undefined);
+  },
+);
+
 it("retries a failed speculative lookup only when the current episode finishes", async () => {
   const { tick, end, lookup, open } = await setup();
   lookup.mockRejectedValueOnce(new Error("offline"));

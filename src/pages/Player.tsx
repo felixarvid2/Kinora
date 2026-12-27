@@ -51,13 +51,14 @@ function ChangeStreamSource({ location, title }: { location: string; title: stri
     return <Button onClick={() => navigate("/streams", { state: { debrid: true } })}>Real-Debrid</Button>;
   }
   const choose = async () => {
-    const { snapshot, send } = usePlayer.getState();
+    const { snapshot, send, cloudFailure } = usePlayer.getState();
     const active = isActive(snapshot) && snapshot.location === location;
     if (active && !snapshot.paused) await send({ type: "pause" });
     const positionMs = active && snapshot.position > 0
       ? Math.round(snapshot.position * 1000)
       : (await backend.playbackPosition(location).catch(() => null))?.positionMs ?? 0;
     const resume = await streamResume(location, positionMs, title);
+    if (resume && cloudFailure?.location === location) resume.cloudFailure = cloudFailure;
     navigate("/streams", { state: { resume }, replace: !active });
   };
   return <Button variant="primary" onClick={() => void choose()}>{t("Choose another source")}</Button>;

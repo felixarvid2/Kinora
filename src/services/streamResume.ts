@@ -2,7 +2,15 @@ import { resumeTitle, streamCard } from "./resumeArtwork";
 import type { CatalogMeta, SeriesVideo } from "./openStreams";
 
 type Episode = Pick<SeriesVideo, "season" | "episode">;
+// An opaque source key can be excluded from a fresh lookup. Never put a
+// signed link, account credential or full magnet in navigation state.
+export interface CloudFailure {
+  location: string;
+  key?: string;
+}
+
 export interface StreamResume {
+  cloudFailure?: CloudFailure;
   provider?: string;
   itemId?: string;
   title: string;

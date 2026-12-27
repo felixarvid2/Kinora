@@ -136,6 +136,13 @@ For example, 29 minutes into an hour becomes 24:10 in a 50-minute cut.
 Scenes can move between cuts. Use the slider or ten-second buttons to
 adjust the time. **Cancel** keeps your previous position.
 
+When an RD+ source in Streams expires, Kinora looks for fresh results
+for the same film or episode. If playback already started, tap **Choose
+another source**. RD+ reflects the provider’s cache reports. Kinora checks
+the video when you select it. Use **Refresh RD+** to check again or
+**Show all sources** to include other options. Kinora never starts a local
+torrent as a fallback for a failed RD+ link.
+
 **Skip intro** and **Skip credits** appear in the player and on your phone
 while casting. Kinora uses named chapters in the file. With online metadata
 enabled it can also ask IntroDB for timestamps using the IMDb ID and, for

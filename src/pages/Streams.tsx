@@ -17,7 +17,7 @@ import { providerName } from "@/services/rdPlus";
 import { RealDebrid, type DebridConnection } from "@/components/RealDebrid";
 import { useBack } from "@/lib/back";
 import { formatTime } from "@/lib/format";
-import { parseStreamTitle, streamLocation, type StreamResume } from "@/services/streamResume";
+import { parseStreamTitle, streamLocation, type CloudFailure, type StreamResume } from "@/services/streamResume";
 import { useStreamSearch } from "@/hooks/useStreamSearch";
 import { StreamSearchResults } from "@/components/StreamSearchResults";
 import { MorePages } from "@/components/MorePages";
@@ -27,7 +27,7 @@ import { useDownloads } from "@/hooks/useDownloads";
 import { useLoad } from "@/hooks/useLoad";
 import { isAndroid, isTv } from "@/lib/device";
 import { isActive, playCatalogueStream, usePlayer } from "@/stores/player";
-import { canDownload, permanentSource, sameSource } from "@/services/savedStreams";
+import { canDownload, cloudSourceKey, permanentSource, sameSource, UnavailableCloudSource } from "@/services/savedStreams";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import clsx from "clsx";
@@ -1091,7 +1091,13 @@ function StreamDetail({
 
   const selectedVideo = videos.find((v) => v.id === videoId) ?? null;
   const imdbVideo = videoIdFor(item, meta, selectedVideo);
-  const remote = useStremioSources(addons, item.type, imdbVideo, run);
+  const location = streamLocation(provider, item, selectedVideo);
+  const [failed, setFailed] = useState<CloudFailure[]>(resume?.cloudFailure ? [resume.cloudFailure] : []);
+  const excluded = useMemo(() => new Set(failed.filter((f) => f.location === location).map((f) => f.key)),
+    [failed, location]);
+  const recovery = excluded.size > 0;
+  const [retry, setRetry] = useState(0);
+  const remote = useStremioSources(addons, item.type, imdbVideo, run + (recovery ? retry + 1 : 0));
   const extra = remote.data?.streams;
   const streams = useMemo(() => extra?.length
     ? [...extra.filter((s) => s.stremio?.cached), ...(primary ?? []), ...extra.filter((s) => !s.stremio?.cached)]
@@ -1124,20 +1130,31 @@ function StreamDetail({
     }
     return { castSources, checkable };
   }, [streams, pluginId]);
-  const rd = useRDPlus(streams, debrid);
+  // Scope reports to this retry rather than reusing the failed lookup's cache.
+  const rdConnection = useMemo(() => recovery && debrid ? { ...debrid } : debrid,
+    [debrid, recovery, retry]);
+  const rd = useRDPlus(streams, rdConnection);
   const [order, setOrder] = useState<SourceOrder>(savedOrder);
   const [onlyCached, setOnlyCached] = useState(false);
   const hasAddonHits = !!extra?.some((s) => s.stremio?.cached);
-  const showRD = rd.enabled || hasAddonHits;
-  const rdFilter = showRD && onlyCached;
+  const showRD = rd.enabled || hasAddonHits || recovery;
+  const rdFilter = recovery || (showRD && onlyCached);
+  const showAll = () => {
+    setFailed([]);
+    setOnlyCached(false);
+    setQuality(null);
+  };
   const cachedSource = (s: AddonStream) => s.stremio?.cached || rd.cached(s);
   const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
-  const filteredStreams = orderedSources(rdFilter ? byQuality.filter(cachedSource) : byQuality, order, cachedSource);
+  const candidates = rdFilter ? byQuality.filter(cachedSource) : byQuality;
+  const filteredStreams = orderedSources(recovery ? candidates.filter((s) => {
+    const key = cloudSourceKey(s);
+    return !key || !excluded.has(key);
+  }) : candidates, order, cachedSource);
 
   const title = meta?.name ?? item.name;
   const description = meta?.description ?? item.description;
   const poster = meta?.poster ?? item.poster;
-  const location = streamLocation(provider, item, selectedVideo);
   const fullTitle = selectedVideo ? `${title} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : title;
   const year = Number((meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0]) || null;
   const remember = useCallback(() => {
@@ -1223,7 +1240,12 @@ function StreamDetail({
       if (isAndroid() && !alreadyPlaying && isActive(current) && current.hasVideo && current.location === location) return;
       navigate("/player");
     } catch (e) {
-      if (!request.signal.aborted) toast.error(errorText(e));
+      if (!request.signal.aborted && e instanceof UnavailableCloudSource) {
+        setFailed((old) => [...old, e.failure]);
+        setQuality(null);
+        setRetry((n) => n + 1);
+        sources.current?.scrollIntoView?.({ block: "start" });
+      } else if (!request.signal.aborted) toast.error(errorText(e));
     } finally {
       if (opening.current === request) {
         opening.current = null;
@@ -1392,6 +1414,17 @@ function StreamDetail({
           )}
         </div>
 
+        {recovery && (
+          <div className="mb-4 rounded-xl border border-line bg-surface p-4 text-sm">
+            <p role="status">{t("This Real-Debrid source is no longer available. Choose another source.")}</p>
+            <p className="mt-1 text-muted">{t("Only RD+ results are shown. Kinora checks the video when you select it.")}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button icon={RefreshCw} disabled={!!remote.data?.pending || rd.loading}
+                onClick={() => setRetry((n) => n + 1)}>{t("Refresh RD+")}</Button>
+              <Button variant="ghost" onClick={showAll}>{t("Show all sources")}</Button>
+            </div>
+          </div>
+        )}
         {copy && (
           <Button className="mb-4" icon={copy.status === "done" ? Check : Download}
             onClick={() => navigate("/downloads")} aria-label={t("Manage download for {name}", { name: fullTitle })}>
@@ -1402,11 +1435,11 @@ function StreamDetail({
         {!streamsLoading && streams && streams.length > 0 && (
           <div role="group" aria-label={t("Quality")} className="mb-5 flex flex-wrap items-center gap-2">
             <span className="mr-1 text-xs font-semibold tracking-wide text-faint uppercase">{t("Quality")}</span>
-            <QualityChip active={quality === null && !rdFilter} available onClick={() => { setQuality(null); setOnlyCached(false); }}>
+            <QualityChip active={quality === null && !rdFilter} available onClick={showAll}>
               {t("All")}
             </QualityChip>
             {showRD && (
-              <QualityChip active={rdFilter} available onClick={() => setOnlyCached(!rdFilter)}>
+              <QualityChip active={rdFilter} available onClick={() => recovery ? showAll() : setOnlyCached(!rdFilter)}>
                 {rd.loading && <LoaderCircle size={13} className="mr-1 animate-spin" aria-hidden />}RD+
               </QualityChip>
             )}
@@ -1468,7 +1501,7 @@ function StreamDetail({
               {t("Likely matches based on file type and codec labels. Playback depends on your Chromecast model.")}{" "}
               {t("For other formats, choose All and use Automatic in the Cast dialog.")}
             </p>
-            {checkable.length > 0 && (
+            {!rdFilter && checkable.length > 0 && (
               <TorrentFormatCheck
                 key={streamItemId}
                 streams={checkable}
@@ -1502,15 +1535,13 @@ function StreamDetail({
           </EmptyState>
         )}
 
-        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && !(rdFilter && (rd.loading || rd.error)) && (
+        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && !(recovery && remote.data?.pending) && !(rdFilter && (rd.loading || rd.error)) && (
           <EmptyState
             icon={TriangleAlert}
             title={rdFilter ? t("No RD+ matches for this filter") : castFilter ? t("No likely Chromecast matches") : t("No {quality} source for this title", { quality: quality ?? "" })}
-            action={
-              <Button icon={RefreshCw} onClick={() => { setQuality(null); setOnlyCached(false); }}>
-                {t("Show all qualities")}
-              </Button>
-            }
+            action={recovery ? undefined : (
+              <Button icon={RefreshCw} onClick={showAll}>{t("Show all qualities")}</Button>
+            )}
           >
             {rdFilter ? t("A missing report does not mean the torrent is unavailable.") : castFilter
               ? t("Look for an MP4 file with H.264 video and AAC audio, or a WebM file.")
