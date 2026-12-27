@@ -16,8 +16,12 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import org.json.JSONObject
 
 /** What Rust says about the player. */
@@ -31,6 +35,8 @@ data class Playing(
   val speed: Float,
   val hasNext: Boolean,
   val hasPrevious: Boolean,
+  val casting: Boolean = false,
+  val buffering: Boolean = false,
 ) {
   companion object {
     fun from(o: JSONObject) = Playing(
@@ -43,6 +49,8 @@ data class Playing(
       speed = o.optDouble("speed", 1.0).toFloat(),
       hasNext = o.optBoolean("hasNext"),
       hasPrevious = o.optBoolean("hasPrevious"),
+      casting = o.optBoolean("casting"),
+      buffering = o.optBoolean("buffering"),
     )
   }
 }
@@ -60,8 +68,49 @@ class PlaybackService : Service() {
   private var pausedByOthers = false
   private var shown: Playing? = null
 
+  // The phone is the HTTP server and often also the encoder. Keep it
+  // running with the display off, only as long as Cast updates arrive.
+  private val handler = Handler(Looper.getMainLooper())
+  private var cpu: PowerManager.WakeLock? = null
+  private var wifi: WifiManager.WifiLock? = null
+  private val expireRelay = Runnable { releaseRelay() }
+
+  private fun releaseRelay() {
+    handler.removeCallbacks(expireRelay)
+    cpu?.takeIf { it.isHeld }?.release()
+    wifi?.takeIf { it.isHeld }?.release()
+  }
+
+  @Suppress("DEPRECATION")
+  private fun updateRelay(p: Playing) {
+    if (!p.casting || (p.paused && !p.buffering)) {
+      releaseRelay()
+      return
+    }
+    handler.removeCallbacks(expireRelay)
+    handler.postDelayed(expireRelay, RELAY_LEASE)
+    try {
+      if (cpu == null) {
+        cpu = getSystemService(PowerManager::class.java)
+          .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Kinora:CastRelay")
+          .apply { setReferenceCounted(false) }
+      }
+      cpu?.acquire(RELAY_LEASE)
+      if (wifi == null) {
+        wifi = applicationContext.getSystemService(WifiManager::class.java)
+          ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Kinora:CastRelay")
+          ?.apply { setReferenceCounted(false) }
+      }
+      wifi?.takeUnless { it.isHeld }?.acquire()
+    } catch (e: SecurityException) {
+      Bridge.event("warning", "Cast relay power policy: $e")
+    }
+  }
+
   private val unplugged = object : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Bridge.event("media", "pause")
+    override fun onReceive(context: Context, intent: Intent) {
+      if (latest?.casting != true) Bridge.event("media", "pause")
+    }
   }
 
   override fun onCreate() {
@@ -109,6 +158,7 @@ class PlaybackService : Service() {
   }
 
   private fun onFocus(change: Int) {
+    if (latest?.casting == true) return
     when (change) {
       AudioManager.AUDIOFOCUS_GAIN -> if (pausedByOthers) {
         pausedByOthers = false
@@ -127,7 +177,13 @@ class PlaybackService : Service() {
   }
 
   private fun apply(p: Playing) {
-    if (!p.paused && !focused) {
+    updateRelay(p)
+    if (p.casting) {
+      // The TV owns the audio. Local app switches must not pause it.
+      if (focused) audio.abandonAudioFocusRequest(focus)
+      focused = false
+      pausedByOthers = false
+    } else if (!p.paused && !focused) {
       focused = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
       // Something that must not be disturbed, such as a call.
       if (!focused) Bridge.event("media", "pause")
@@ -148,9 +204,13 @@ class PlaybackService : Service() {
       PlaybackState.Builder()
         .setActions(actions)
         .setState(
-          if (p.paused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING,
+          when {
+            p.buffering -> PlaybackState.STATE_BUFFERING
+            p.paused -> PlaybackState.STATE_PAUSED
+            else -> PlaybackState.STATE_PLAYING
+          },
           p.position,
-          if (p.paused) 0f else p.speed,
+          if (p.paused || p.buffering) 0f else p.speed,
         )
         .build(),
     )
@@ -217,6 +277,7 @@ class PlaybackService : Service() {
 
   override fun onDestroy() {
     running = null
+    releaseRelay()
     unregisterReceiver(unplugged)
     audio.abandonAudioFocusRequest(focus)
     session.release()
@@ -228,6 +289,7 @@ class PlaybackService : Service() {
   companion object {
     private const val CHANNEL = "playback"
     private const val NOTE = 1
+    private const val RELAY_LEASE = 120_000L
     private val EMPTY = Playing(false, true, "Kinora", "", 0, -1, 1f, false, false)
     private var latest: Playing? = null
     private var running: PlaybackService? = null
@@ -241,7 +303,7 @@ class PlaybackService : Service() {
         service != null -> service.stopSelf()
         // Playback starts on the user's command in the open app; should Android
         // refuse the service anyway, playback goes on without it.
-        playing.active && !playing.paused -> try {
+        playing.active && (!playing.paused || playing.buffering) -> try {
           context.startForegroundService(Intent(context, PlaybackService::class.java))
         } catch (e: IllegalStateException) {
           Bridge.event("warning", "no playback notification: $e")

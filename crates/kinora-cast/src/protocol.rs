@@ -182,10 +182,13 @@ impl Channel {
                     return Ok(frame);
                 }
             }
-            ensure!(
-                self.socket.read_buf(&mut self.buffer).await? > 0,
-                "Chromecast disconnected"
-            );
+            if self.socket.read_buf(&mut self.buffer).await? == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "Chromecast disconnected",
+                )
+                .into());
+            }
         }
     }
 
@@ -486,7 +489,10 @@ impl Session {
     /// Only try the compatibility rendition once, including errors reported
     /// after a few frames or when resuming an initially paused session.
     pub fn can_retry_format(&self) -> bool {
-        !matches!(&self.delivery, Delivery::Segmented(c) if c.media.quality == crate::Quality::Mobile)
+        !matches!(
+            &self.delivery,
+            Delivery::Segmented(c) if c.media.quality == crate::Quality::Mobile
+        )
     }
 
     pub(crate) async fn start(
@@ -610,7 +616,7 @@ impl Session {
         let paused = self.status.paused;
         let expected = (self.status.position - self.offset).max(0.);
         match self.await_start(paused, expected).await {
-            Err(error) if error.is::<std::io::Error>() && self.relay.contacted() => {
+            Err(error) if error.is::<std::io::Error>() => {
                 match timeout(Duration::from_secs(8), self.rejoin()).await {
                     Ok(Ok(None)) => self.await_start(paused, expected).await,
                     Ok(Ok(Some(_))) => bail!("Chromecast stopped loading the video"),

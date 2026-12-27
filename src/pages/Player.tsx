@@ -147,7 +147,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
                   ? t("Preparing more video…")
                   : t("Waiting for the TV · {n} s ready", { n: Math.floor(s.cacheSeconds) })}
             </p>
-          )
+          )}
           <div className="w-full">
             <SeekBar position={s.position} duration={s.duration} chapters={s.chapters} onSeek={(seconds) => send({ type: "seek_to", seconds })} />
           </div>
