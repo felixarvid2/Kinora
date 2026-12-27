@@ -152,7 +152,10 @@ mod tests {
 
     #[test]
     fn one_fixed_timeline_for_video_and_cues_at_a_late_resume() {
-        let movie = Vod::new(Some(3600.), 720.).unwrap().with_preroll(10.333).unwrap();
+        let movie = Vod::new(Some(3600.), 720.)
+            .unwrap()
+            .with_preroll(10.333)
+            .unwrap();
         let video = movie.playlist(true, false);
         let text = movie.playlist(true, true);
         for list in [&video, &text] {
@@ -171,7 +174,13 @@ mod tests {
 
     #[test]
     fn malformed_times_and_a_failed_seek_must_not_publish_a_movie_at_zero() {
-        for bad in [None, Some(f64::INFINITY), Some(f64::NAN), Some(719.), Some(1e12)] {
+        for bad in [
+            None,
+            Some(f64::INFINITY),
+            Some(f64::NAN),
+            Some(719.),
+            Some(1e12),
+        ] {
             assert!(Vod::new(bad, 720.).is_none());
         }
         let movie = Vod::new(Some(3600.), 720.).unwrap();
@@ -180,7 +189,10 @@ mod tests {
         }
         let end = Vod::new(Some(724.021), 720.).unwrap();
         assert_eq!(end.count(), 2);
-        assert!(end.playlist(false, false).contains("#EXTINF:2.021000,\npart000001.ts"));
+        assert!(
+            end.playlist(false, false)
+                .contains("#EXTINF:2.021000,\npart000001.ts")
+        );
     }
 
     #[test]

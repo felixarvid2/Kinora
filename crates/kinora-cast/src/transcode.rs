@@ -169,7 +169,9 @@ impl Job {
             *TIMING
                 .get_or_init(|| async {
                     let mut probe = Command::new(kinora_media::tool_path("ffmpeg"));
-                    probe.args(["-hide_banner", "-h", "full"]).kill_on_drop(true);
+                    probe
+                        .args(["-hide_banner", "-h", "full"])
+                        .kill_on_drop(true);
                     let Ok(out) = probe.output().await else {
                         return (false, false);
                     };
@@ -769,7 +771,8 @@ mod tests {
 
     #[test]
     fn reject_empty_picture_and_off_clock_segments() {
-        let empty = "#EXTM3U\n#EXT-X-TARGETDURATION:0\n#EXTINF:0.000000,\npart000000.ts\n#EXT-X-ENDLIST";
+        let empty =
+            "#EXTM3U\n#EXT-X-TARGETDURATION:0\n#EXTINF:0.000000,\npart000000.ts\n#EXT-X-ENDLIST";
         assert!(!has_video_duration(empty));
         assert!(!aligned(empty));
         assert!(!playable(empty));

@@ -283,7 +283,15 @@ impl Movie {
         });
         timeout(
             Duration::from_secs(72),
-            Session::start(address, &movie, mime, vtt, conversion, duration, progress),
+            Session::start(
+                std::net::SocketAddrV4::new(address, 8009),
+                &movie,
+                mime,
+                vtt,
+                conversion,
+                duration,
+                progress,
+            ),
         )
         .await
         .context("Chromecast did not load the movie. Check the network and video format.")?

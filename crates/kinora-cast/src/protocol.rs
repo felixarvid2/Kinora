@@ -1,4 +1,4 @@
-use std::{net::Ipv4Addr, time::Duration};
+use std::{net::SocketAddrV4, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
 use prost::Message;
@@ -83,7 +83,7 @@ struct Channel {
 
 impl Channel {
     async fn open(
-        address: Ipv4Addr,
+        address: SocketAddrV4,
         progress: &impl Fn(&'static str),
     ) -> Result<(Self, std::net::IpAddr, String)> {
         let (mut channel, local) = Self::connect(address, progress).await?;
@@ -95,11 +95,11 @@ impl Channel {
     }
 
     async fn connect(
-        address: Ipv4Addr,
+        address: SocketAddrV4,
         progress: &impl Fn(&'static str),
     ) -> Result<(Self, std::net::IpAddr)> {
         progress("connect");
-        let socket = timeout(Duration::from_secs(6), TcpStream::connect((address, 8009)))
+        let socket = timeout(Duration::from_secs(6), TcpStream::connect(address))
             .await
             .context("Chromecast connection timed out. Check Wi-Fi and VPN settings.")?
             .context("Cannot connect to Chromecast. Check Wi-Fi and VPN settings.")?;
@@ -113,7 +113,7 @@ impl Channel {
             .build()?;
         let socket = timeout(
             Duration::from_secs(5),
-            TlsConnector::from(tls).connect(&address.to_string(), socket),
+            TlsConnector::from(tls).connect(&address.ip().to_string(), socket),
         )
         .await
         .context("Chromecast handshake timed out")??;
@@ -472,7 +472,7 @@ enum Delivery {
 }
 
 pub struct Session {
-    address: Ipv4Addr,
+    address: SocketAddrV4,
     duration: Option<f64>,
     delivery: Delivery,
     offset: f64,
@@ -496,7 +496,7 @@ impl Session {
     }
 
     pub(crate) async fn start(
-        address: Ipv4Addr,
+        address: SocketAddrV4,
         movie: &Movie,
         mime: &'static str,
         vtt: Option<Vec<u8>>,
@@ -534,10 +534,11 @@ impl Session {
                 }
             }
         };
+        let peer = (*address.ip()).into();
         let relay = if let (Some(c), Some(job)) = (&conversion, job) {
-            c.relay(local, address.into(), job).await?
+            c.relay(local, peer, job).await?
         } else {
-            Relay::start(local, address.into(), movie.source.clone(), mime, vtt).await?
+            Relay::start(local, peer, movie.source.clone(), mime, vtt).await?
         };
         progress("load");
         let request = load(movie, &relay, mime);
@@ -1080,7 +1081,11 @@ impl Session {
                         && !self.status.paused
                         && !self.status.buffering
                         && (self.text_track.is_some()
-                            || self.relay.job.as_ref().is_some_and(|j| j.embedded.is_some()))
+                            || self
+                                .relay
+                                .job
+                                .as_ref()
+                                .is_some_and(|j| j.embedded.is_some()))
                         && !self.relay.captions_requested()
                     {
                         waiting += 1;
@@ -1164,6 +1169,9 @@ impl Session {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod receiver_tests;
 
 #[cfg(test)]
 mod tests {
