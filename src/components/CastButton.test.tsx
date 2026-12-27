@@ -140,3 +140,21 @@ it("records Cast phases from the dialog without retaining the device or media ad
     setMeasuring(false);
   }
 });
+
+it("shows the chosen audio and prevents Original quality silently dropping its timing", async () => {
+  localStorage.setItem("kinora.cast.quality", "original");
+  const snapshot = await backend.playerState();
+  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, audioDelay: -0.25 });
+  const tv = { name: "Living room", address: "192.168.10.2" };
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  expect(await screen.findByText(/Audio on TV · English.*-250 ms/)).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: /Living room/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose Automatic");
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Cast quality"), { target: { value: "auto" } });
+  fireEvent.click(screen.getByRole("button", { name: /Living room/ }));
+  expect(start).toHaveBeenCalledWith(tv, location, "auto");
+});

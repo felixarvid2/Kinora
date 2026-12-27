@@ -50,7 +50,7 @@ export function SavedStreams({ items, reload, row }: Props) {
     opening.current = request;
     setBusy(item.location);
     try {
-      if (copy?.status === "done" && await playOffline(copy.id)) {
+      if (copy?.status === "done" && await playOffline(copy.id, item.location)) {
         if (!request.signal.aborted) navigate("/player");
         return;
       }

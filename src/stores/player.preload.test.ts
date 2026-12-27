@@ -6,7 +6,7 @@ import type { Selection } from "@/services/savedStreams";
 import type { PlaybackSnapshot } from "@/types/api";
 import { playDownloaded, usePlayer } from "./player";
 import { rememberTrack } from "@/services/seriesTracks";
-import { toast } from "./toasts";
+
 import { useSettings } from "./settings";
 
 const first = "kinora-stream://v1/demo/series/show/1/1";
@@ -21,6 +21,7 @@ const result = { title: choice.title, location: second, choices: [choice] };
 let off: (() => void) | undefined;
 afterEach(() => {
   off?.();
+  localStorage.clear();
   usePlayer.setState({ episode: null, upcoming: null });
   vi.restoreAllMocks();
 });
@@ -276,7 +277,7 @@ it("uses a single filename hint if the playing track has no language", async () 
 
 it("lists the available language once and keeps the new episode paused if the dub changed", async () => {
   const { tick, end } = await setup();
-  const info = vi.spyOn(toast, "info");
+  const commands = vi.spyOn(backend, "player");
   const read = backend.playerState.bind(backend);
   vi.spyOn(backend, "playerState").mockImplementation(async () => {
     const s = await read();
@@ -287,10 +288,13 @@ it("lists the available language once and keeps the new episode paused if the du
   });
   tick();
   end();
-  await vi.waitFor(() => expect(info).toHaveBeenCalledWith(
-    "No English audio found. Available audio · Italian. Play or choose another source.",
-  ));
+  await vi.waitFor(() => expect(usePlayer.getState().audioReview?.language).toBe("en"));
   expect(usePlayer.getState().snapshot?.paused).toBe(true);
+  expect(commands).not.toHaveBeenCalledWith({ type: "play" });
+  usePlayer.getState().audioReview!.choose(1);
+  await vi.waitFor(() => expect(commands).toHaveBeenLastCalledWith({ type: "play" }));
+  expect(commands).toHaveBeenCalledWith({ type: "set_audio_track", id: 1 });
+  expect(usePlayer.getState().audioReview).toBeUndefined();
 });
 
 it("restores the original episode language offline without arming online autoplay", async () => {
@@ -305,12 +309,55 @@ it("restores the original episode language offline without arming online autopla
   vi.spyOn(backend, "playerState").mockResolvedValue(local);
   const player = vi.spyOn(backend, "player");
   try {
-    await playDownloaded(42);
-    expect(player).toHaveBeenCalledWith({ type: "set_audio_track", id: 2 });
+    await playDownloaded(42, first);
+    expect(backend.playDownload).toHaveBeenCalledWith(42, true);
+    await vi.waitFor(() => expect(player).toHaveBeenLastCalledWith({ type: "play" }));
+    expect(player).toHaveBeenNthCalledWith(1, { type: "set_audio_track", id: 2 });
     expect(usePlayer.getState().episode).toBeNull();
     emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof" });
     expect(lookup).not.toHaveBeenCalled();
   } finally {
     localStorage.clear();
   }
+});
+
+it("waits for subtitle and delay acknowledgements before handing a new episode to Cast", async () => {
+  const { tick } = await setup();
+  const castStart = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  const commands = vi.spyOn(backend, "player").mockResolvedValue(undefined);
+  const cast = { address: "192.168.10.5", name: "TV", quality: "auto" };
+  tick({ castDevice: "TV", subtitleTrack: 2, audioDelay: -0.3, subtitleDelay: 1.4 });
+  tick({ tracks: [], audioTrack: null, subtitleTrack: null, position: 1800 });
+  emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
+  await vi.waitFor(() => expect(commands).toHaveBeenCalledWith({ type: "set_subtitle_track", id: 2 }));
+  expect(commands).toHaveBeenCalledWith({ type: "set_audio_delay", seconds: -0.3 });
+  expect(commands).toHaveBeenCalledWith({ type: "set_subtitle_delay", seconds: 1.4 });
+  const next = usePlayer.getState().snapshot!;
+  expect(next.paused).toBe(true);
+  expect(castStart).not.toHaveBeenCalled();
+  emit(PLAYER_STATE_EVENT, { ...next, audioDelay: -0.3, subtitleTrack: 2 });
+  await Promise.resolve();
+  expect(castStart).not.toHaveBeenCalled();
+  emit(PLAYER_STATE_EVENT, { ...next, audioDelay: -0.3, subtitleTrack: 2, subtitleDelay: 1.4 });
+  await vi.waitFor(() => expect(castStart).toHaveBeenCalledOnce());
+  expect(commands).not.toHaveBeenCalledWith({ type: "play" });
+});
+
+it("never plays an unlabelled dub on the TV when the viewer dismisses the choice", async () => {
+  const { tick } = await setup();
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  const read = backend.playerState.bind(backend);
+  vi.spyOn(backend, "playerState").mockImplementation(async () => {
+    const s = await read();
+    if (s?.location === second) s.tracks = s.tracks.map((t) => ({ ...t, title: null, language: null }));
+    return s;
+  });
+  const cast = { address: "192.168.10.5", name: "TV", quality: "auto" };
+  tick({ castDevice: "TV" });
+  emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
+  await vi.waitFor(() => expect(usePlayer.getState().audioReview?.language).toBe("en"));
+  usePlayer.getState().audioReview!.choose();
+  await Promise.resolve();
+  expect(start).not.toHaveBeenCalled();
+  expect(usePlayer.getState().snapshot?.paused).toBe(true);
 });

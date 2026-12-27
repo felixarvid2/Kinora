@@ -7,6 +7,7 @@ import { AndroidVideo } from "@/components/MiniPlayer";
 import { NowPlayingBar } from "@/components/NowPlayingBar";
 import { BottomNav, TopBar } from "@/components/BottomNav";
 import { DevicePicker } from "@/components/DevicePicker";
+import { AudioChoiceDialog } from "@/components/AudioChoiceDialog";
 import { ResumeDialog } from "@/components/ResumeDialog";
 import { CastFailure } from "@/components/CastButton";
 import { Toasts } from "@/components/Toasts";
@@ -93,6 +94,7 @@ export function AppLayout() {
       <Toasts />
       <CastFailure />
       <ResumeDialog />
+      <AudioChoiceDialog />
       {/* A new element for each page: WebKitGTK reports an added element in a
           live region to screen readers, but not changed text. */}
       <div role="status" aria-live="polite" className="sr-only">

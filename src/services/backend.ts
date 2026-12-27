@@ -388,7 +388,7 @@ export const backend = {
   pauseDownload: (id: number) => call<Download>("pause_download", { id }),
   resumeDownload: (id: number) => call<Download>("resume_download", { id }),
   removeDownload: (id: number) => call<void>("remove_download", { id }),
-  playDownload: (id: number) => call<OpenResult>("play_download", { id }),
+  playDownload: (id: number, startPaused?: boolean) => call<OpenResult>("play_download", { id, startPaused }),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),

@@ -9,9 +9,9 @@ import { isActive, playCatalogueStream, playDownloaded, usePlayer } from "@/stor
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
 
-export async function playOffline(id: number) {
+export async function playOffline(id: number, location: string) {
   try {
-    await playDownloaded(id);
+    await playDownloaded(id, location);
     return true;
   } catch {
     // The local copy may have been deleted outside Kinora.
@@ -62,7 +62,7 @@ export function useOpenHistory({ chooseSource = false } = {}) {
       const copies = downloads.status === "fulfilled" ? downloads.value : [];
       if (signal.aborted) return;
       const copy = copies.find((d) => d.streamLocation === location && d.status === "done");
-      if (copy && await playOffline(copy.id)) {
+      if (copy && await playOffline(copy.id, location)) {
         showPlayer();
         return;
       }

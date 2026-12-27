@@ -75,7 +75,7 @@ export function DownloadsPage() {
 
   const play = async (d: Download) => {
     try {
-      await playDownloaded(d.id);
+      await playDownloaded(d.id, d.streamLocation);
       navigate("/player");
     } catch (e) {
       toast.error((e as Error).message);

@@ -193,9 +193,22 @@ undertexter stöds inte. För att byta ljudspår behöver du avbryta castingen,
 välja spår och casta igen.
 
 Med automatisk uppspelning kan nästa strömmade avsnitt starta på samma tv.
-Du kan avbryta under de sista tio sekunderna. Kinora minns dina val av språk
-för ljud och undertexter per serie på enheten. Ett påbörjat avsnitt behåller
-sina egna inställningar för undertext och tidsförskjutning.
+Du kan avbryta under de sista tio sekunderna. Nästa avsnitt ärver språk
+och tidsförskjutning för ljud och text. Ett påbörjat avsnitt har förtur
+för sina egna sparade val. Kinora minns även ljudspåret för en film
+från Strömmar när du byter källa eller öppnar en nedladdad kopia.
+
+Kinora använder spårens språk och namn för att skilja vanligt ljud från
+syntolkning och kommentarspår. Om rätt ljud saknas eller språket är
+okänt stannar videon i pausläge. Välj ett av de tillgängliga spåren för
+att fortsätta eller välj en annan källa. På Android lämnar bakåtknappen
+videon pausad. Du kan också stänga av undertexterna. SDH och CC beskriver
+även ljud och vem som talar. **Bara vissa repliker** visas på spår som
+bara översätter delar av dialogen eller text i bilden.
+
+Välj **Automatisk** för att behålla ett alternativt ljudspår eller en
+ljudförskjutning när du castar. Vid behov bearbetar Kinora ljudet före
+överföringen. En kompatibel H.264-videoström kan då kopieras direkt.
 
 Välj **Automatisk** när du strömmar en video med inbyggda undertexter.
 Kinora skickar då videon och det valda textspåret i korta delar från

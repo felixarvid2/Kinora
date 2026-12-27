@@ -464,7 +464,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return mockCall<T>("play_locations", { locations: remoteLocations(args.id, args.items as number[]), start: args.start, titles: args.titles });
     case "play_download": {
       const { location, title } = downloadLocation(args.id);
-      return mockCall<T>("play_locations", { locations: [location], start: 0, titles: [title] });
+      return mockCall<T>("play_locations", { locations: [location], start: 0, titles: [title], startPaused: args.startPaused });
     }
     case "play_version":
       return mockCall<T>("play_item", { id: args.id, resume: args.resume });

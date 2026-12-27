@@ -54,12 +54,25 @@ export function playingLanguage(s: PlaybackSnapshot) {
   return track && audioLanguage(track);
 }
 
-export function matchingAudio(s: PlaybackSnapshot, wanted: string) {
+export type AudioRole = "main" | "description" | "commentary";
+export function audioRole(track: Track): AudioRole {
+  const title = track.title ?? "";
+  if (/commentary|kommentarspår|regissörskommentar/i.test(title)) return "commentary";
+  if (/audio[ ._-]?description|descriptive audio|syntolkning|\bAD\b/i.test(title)) return "description";
+  return "main";
+}
+
+// Regional tags are compatible with the unqualified language. Two explicitly
+// different variants require a choice, e.g. Portuguese from Brazil vs Portugal.
+export function compatibleTrackLanguage(a: string, b: string) {
+  return a === b || (sameAudioLanguage(a, b) && (!a.includes("-") || !b.includes("-")));
+}
+
+export function matchingAudio(s: PlaybackSnapshot, wanted: string, role: AudioRole = "main") {
   const matches = s.tracks.filter((track) => track.kind === "audio"
-    && sameAudioLanguage(audioLanguage(track) ?? "", wanted));
+    && compatibleTrackLanguage(audioLanguage(track) ?? "", wanted) && audioRole(track) === role);
   function rank(track: Track) {
-    return (/commentary|audio description|descriptive audio|syntolkning/i.test(track.title ?? "") ? 0 : 8)
-      + (audioLanguage(track) === wanted ? 4 : 0)
+    return (audioLanguage(track) === wanted ? 4 : 0)
       + (track.id === s.audioTrack ? 2 : 0) + (track.default ? 1 : 0);
   }
   return matches.sort((a, b) => rank(b) - rank(a))[0];

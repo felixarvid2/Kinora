@@ -188,8 +188,21 @@ stop casting, select the track and cast again.
 
 When a streamed episode finishes, autoplay can send the next one to the
 same TV. Cancel during the last ten seconds to stop after this episode.
-Kinora remembers explicit audio and subtitle languages for the series on
-this device. Resuming an episode keeps its own subtitle and timing.
+A new episode inherits audio and subtitle languages and timing. A resumed
+episode keeps its own saved choices. Kinora also remembers a streamed
+film’s audio selection across source changes and downloaded copies.
+
+Kinora uses track tags and names to distinguish dialogue, audio description
+and commentary. If the requested audio cannot be matched, playback stays
+paused. Choose an available track to continue or select a different source.
+On Android, Back dismisses the choice and leaves playback paused. You can
+also turn subtitles off. SDH and CC include sounds and speaker names.
+**Selected dialogue only** marks tracks covering parts of the dialogue
+or translating text on screen.
+
+Use **Automatic** to keep an alternate audio track or an audio offset
+when casting. Kinora processes audio as needed and can copy compatible
+H.264 video without encoding it again.
 
 Choose **Automatic** when streaming a video with embedded subtitles.
 Kinora sends the video and the selected text track in short segments

@@ -1,4 +1,6 @@
 export default {
+  "Audio on TV · {track}": "Ljud på tv:n · {track}",
+  "Choose Automatic to keep your audio track and timing.": "Välj Automatisk för att behålla ljudspår och tidsförskjutning.",
   "Reconnecting to Chromecast from your last position…": "Återansluter till Chromecast från din senaste position…",
   "Chromecast playback failed": "Uppspelningen på Chromecast misslyckades",
   "The TV could not reach Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.": "Tv:n nådde inte Kinora. Tillåt lokal trafik i din VPN och kontrollera att wifi-nätet tillåter kontakt mellan enheter.",

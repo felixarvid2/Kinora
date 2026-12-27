@@ -1,4 +1,5 @@
 export default {
+  "SDH and CC include sounds and speaker names.": "SDH och CC beskriver även ljud och vem som talar.",
   "Previous (P)": "Föregående (P)",
   "Back 10 seconds": "Hoppa bakåt 10 sekunder",
   Pause: "Pausa",

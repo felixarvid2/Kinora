@@ -39,7 +39,7 @@ export const SEARCH_BOX_ID = "search-all-libraries";
 export function usePlayerShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (usePlayer.getState().snapshot?.resumeReview) return;
+      if (usePlayer.getState().audioReview || usePlayer.getState().snapshot?.resumeReview) return;
       const target = e.target as HTMLElement | null;
       const typing = !!target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
       const key = keyOf(e);

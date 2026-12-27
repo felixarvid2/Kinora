@@ -55,6 +55,8 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
     return () => { void subscription.then((unsubscribe) => unsubscribe()); };
   }, [open]);
   const [error, setError] = useState("");
+  const audio = s.tracks.find((v) => v.kind === "audio" && v.id === s.audioTrack);
+  const needsAudioMix = audio && (s.audioDelay !== 0 || s.tracks.find((v) => v.kind === "audio") !== audio);
   const track = s.tracks.find((v) => v.kind === "subtitle" && v.id === s.subtitleTrack);
 
   async function search() {
@@ -71,6 +73,10 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
 
   async function start(device: Device) {
     if (!s.location || connecting) return;
+    if (quality === "original" && needsAudioMix) {
+      setError(t("Choose Automatic to keep your audio track and timing."));
+      return;
+    }
     setPhase("connect");
     setConnecting(true);
     setError("");
@@ -106,6 +112,8 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       }} />
       <Dialog open={open} title={t("Cast to Chromecast")} onClose={close}>
         <p className="mb-3 text-sm text-muted">{t("Keep Kinora open on the same Wi-Fi as your Chromecast.")}</p>
+        {audio && <p className="mb-2 text-sm">{t("Audio on TV · {track}", { track: trackLabel(audio) })}
+          {!!s.audioDelay && " · " + Math.round(s.audioDelay * 1000) + " ms"}</p>}
         <p className="mb-4 text-sm">{track ? t("Subtitles on TV · {track}", { track: trackLabel(track) })
           : t("No subtitles selected. Choose a track in the player before casting.")}</p>
         {connecting ? (
@@ -127,6 +135,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
             <div className="pointer-events-auto mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("Cast quality")}</span>
               <Select<Quality> label={t("Cast quality")} value={quality} onChange={(value) => {
+                setError("");
                 setQuality(value);
                 try { localStorage.setItem(preference, value); } catch { /* Use for this session. */ }
               }} options={[

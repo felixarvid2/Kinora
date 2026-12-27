@@ -57,7 +57,8 @@ export function trackLabel(track: {
   const tech = [track.codec?.toUpperCase(), channelLabel(track.channels)].filter(Boolean).join(" ");
   if (tech) parts.push(tech);
   if (subtitle && track.default) parts.push(t("Default track"));
-  if (track.forced) parts.push(t("Forced"));
+  if (subtitle && track.forced) parts.push(t("Selected dialogue only"));
+  else if (track.forced) parts.push(t("Forced"));
   if (track.external) parts.push(t("External"));
   return parts.join(" · ") || t("Unknown");
 }

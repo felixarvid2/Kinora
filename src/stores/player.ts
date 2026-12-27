@@ -1,6 +1,5 @@
-import { audioLanguage, matchingAudio, playingLanguage } from "@/services/episodeAudio";
-import { languageName } from "@/lib/languages";
-import { rememberTrack, seriesTracks } from "@/services/seriesTracks";
+import { matchingAudio, playingLanguage } from "@/services/episodeAudio";
+import { needsAudioCheck, playingTracks, preferredAudio, rememberPlayedAudio, rememberTrack, seriesTracks, type TrackPreferences } from "@/services/seriesTracks";
 import { debridError } from "@/services/debrid";
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
@@ -21,6 +20,7 @@ interface Upcoming {
 }
 
 interface PlayerStore {
+  audioReview?: { location: string; language: string; choose: (id?: number) => void };
   castError: string | null;
   playingCloudKey?: string;
   cloudFailure?: CloudFailure;
@@ -72,6 +72,8 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
 
   connect: async () => {
     await get().refresh();
+    let last: PlaybackSnapshot | undefined;
+    let remembered: string | undefined;
     const offs = await Promise.all([
       useSettings.subscribe(({ settings }) => {
         if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
@@ -81,6 +83,14 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         // even for default audio and when the user changes it during preload.
         const { episode: previous, queue } = get();
         const episode = previous && withPlayingLanguage(previous, snapshot);
+        if (episode && snapshot.location === episode.location && !snapshot.idle && !snapshot.checkingResume
+          && snapshot.tracks.some((t) => t.kind === "audio" && t.id === snapshot.audioTrack)) last = snapshot;
+        if (snapshot.location?.startsWith("kinora-stream://") && snapshot.location !== remembered
+          && snapshot.position >= 1 && !snapshot.paused && !snapshot.idle && !snapshot.buffering
+          && !snapshot.checkingResume && !snapshot.resumeReview && playingLanguage(snapshot)) {
+          rememberPlayedAudio(snapshot);
+          remembered = snapshot.location;
+        }
         set({ snapshot, episode, error: null });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
@@ -103,15 +113,20 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         toast.error(t("Could not play {name}: {message}", { name, message }));
       }),
       on<{ reason: string; location: string; cast?: CastTarget }>(PLAYER_ENDED_EVENT, ({ reason, location, cast }) => {
-        const { episode, queue } = get();
+        const { episode, queue, audioReview } = get();
+        if (audioReview?.location === location) audioReview.choose();
+        const previous = last?.location === location ? last : undefined;
+        last = undefined;
+        remembered = undefined;
         if (!episode || episode.location !== location) return;
         // Consume once, even if the player sends another end notification.
         set({ episode: null });
-        if (reason === "eof" && canAdvance(queue, location)) void advance(episode, cast);
+        if (reason === "eof" && canAdvance(queue, location)) void advance(episode, cast, previous && playingTracks(previous));
         else cancelPreload();
       }),
       on<QueueView>(QUEUE_EVENT, (queue) => {
-        const { episode, upcoming } = get();
+        const { episode, upcoming, audioReview } = get();
+        if (audioReview && current(queue) !== audioReview.location) audioReview.choose();
         const openingNext = upcoming?.location && current(queue) === upcoming.location;
         if (pending && !openingNext && !(pending.to && pending.to === current(queue)) && !canAdvance(queue, pending.from)) cancelAutoplay();
         if (upcoming?.failed && current(queue) !== current(get().queue)) cancelAutoplay();
@@ -123,6 +138,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     ]);
     return () => {
       offs.forEach((off) => off());
+      manual?.abort();
       cancelAutoplay();
     };
   },
@@ -170,7 +186,10 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
   },
 
   send: async (command) => {
-    if (command.type === "stop") cancelAutoplay();
+    if (command.type === "stop") {
+      manual?.abort();
+      cancelAutoplay();
+    }
     try {
       const { snapshot } = get();
       await backend.player(command);
@@ -307,27 +326,53 @@ function applySeriesTracks(location: string, start: number) {
   const timeout = setTimeout(unsubscribe, 30_000);
 }
 
+// Navigation away from Streams aborts its network request, even on a
+// successful open. Own the track decision separately until playback starts.
+let manual: AbortController | undefined;
+function startManual(controller: AbortController, location: string, start: number, carry?: TrackPreferences) {
+  void startPrepared(location, start, controller.signal, { carry }).catch((e) => {
+    if (!controller.signal.aborted) toast.error((e as Error).message);
+  }).finally(() => { if (manual === controller) manual = undefined; });
+}
+
 /** Offline copies use the same catalogue key but must never trigger online autoplay. */
-export async function playDownloaded(id: number) {
+export async function playDownloaded(id: number, location?: string | null) {
   cancelAutoplay();
-  const result = await backend.playDownload(id);
+  manual?.abort();
+  const guarded = location && needsAudioCheck(location);
+  const owner = guarded ? new AbortController() : undefined;
+  manual = owner;
+  const result = guarded ? await backend.playDownload(id, true) : await backend.playDownload(id);
   await usePlayer.getState().refresh();
-  if (current(usePlayer.getState().queue) !== result.location) return;
+  if (owner?.signal.aborted || current(usePlayer.getState().queue) !== result.location) return;
   usePlayer.setState({ episode: null, cloudFailure: undefined, playingCloudKey: undefined });
-  if (parseStreamLocation(result.location)?.episode) applySeriesTracks(result.location, result.start);
+  if (owner) startManual(owner, result.location, result.start);
+  else if (parseStreamLocation(result.location)) applySeriesTracks(result.location, result.start);
 }
 
 /** All episode starts, including those from saved sources, arm the same end handler. */
 export async function playCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string, startPaused = false) {
   if (pending?.controller.signal !== signal) cancelAutoplay();
-  const result = await openCatalogueStream(selection, signal, previous, startPaused);
+  manual?.abort();
+  const currentFile = usePlayer.getState().snapshot;
+  const carry = !startPaused && isActive(currentFile) && currentFile.location === selection.location
+    && (!currentFile.paused || currentFile.position > 0) && !currentFile.checkingResume && !currentFile.resumeReview
+    ? playingTracks(currentFile) : undefined;
+  const guarded = !startPaused && !!(carry?.audio || needsAudioCheck(selection.location));
+  const owner = guarded ? new AbortController() : undefined;
+  manual = owner;
+  const result = await openCatalogueStream(selection, signal, previous, startPaused || guarded);
   if (!result) return;
   await usePlayer.getState().refresh();
   const { location, baseUrl, meta, year, quality, kind, container, codecs, viaDebrid, stremio, addonId } = selection;
   const filename = result.filename || selection.filename;
-  if (!signal.aborted && current(usePlayer.getState().queue) === location) {
+  // On Android the new video can unmount Streams before open returns.
+  // Only a newer open or an explicit stop may cancel a loaded paused file.
+  const accepted = owner ? !owner.signal.aborted : !signal.aborted;
+  if (accepted && current(usePlayer.getState().queue) === location) {
     const series = parseStreamLocation(location)?.episode;
-    if (series && !startPaused) applySeriesTracks(location, result.start);
+    if (owner) startManual(owner, location, result.start, carry);
+    else if (!startPaused) applySeriesTracks(location, result.start);
     usePlayer.setState({
       playingCloudKey: viaDebrid || stremio?.cached ? cloudSourceKey(selection) : undefined,
       cloudFailure: undefined,
@@ -362,7 +407,34 @@ function waitForPlayer(location: string, signal: AbortSignal, ready: (state: Pla
   });
 }
 
-async function startNext(location: string, start: number, signal: AbortSignal, language?: string, cast?: CastTarget) {
+function askAudio(location: string, language: string, signal: AbortSignal) {
+  return new Promise<number | undefined>((resolve) => {
+    const cancel = () => choose();
+    const choose = (id?: number) => {
+      signal.removeEventListener("abort", cancel);
+      if (usePlayer.getState().audioReview?.choose === choose) usePlayer.setState({ audioReview: undefined });
+      resolve(id);
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    usePlayer.getState().audioReview?.choose();
+    usePlayer.setState({ audioReview: { location, language, choose } });
+  });
+}
+
+function trackApplied(s: PlaybackSnapshot, command: PlayerCommand) {
+  switch (command.type) {
+    case "set_audio_track": return s.audioTrack === command.id;
+    case "set_subtitle_track": return s.subtitleTrack === command.id;
+    case "set_audio_delay": return Math.abs(s.audioDelay - command.seconds) < 0.001;
+    case "set_subtitle_delay": return Math.abs(s.subtitleDelay - command.seconds) < 0.001;
+    default: return true;
+  }
+}
+
+async function startPrepared(location: string, start: number, signal: AbortSignal,
+  { language, cast, carry, retry }: {
+    language?: string; cast?: CastTarget; carry?: TrackPreferences; retry?: boolean;
+  }) {
   const ready = ({ snapshot: s }: PlayerStore) =>
     s?.location === location && !s.idle && !s.buffering && !s.checkingResume && !s.resumeReview
       && (!cast || s.hasVideo) && s.tracks.some((t) => t.kind === "audio");
@@ -385,27 +457,32 @@ async function startNext(location: string, start: number, signal: AbortSignal, l
   }
   if (usePlayer.getState().snapshot?.checkingResume || usePlayer.getState().snapshot?.resumeReview) return;
   const snapshot = loaded?.snapshot;
-  if (snapshot) {
-    const audio = snapshot.tracks.filter((track) => track.kind === "audio");
-    // Only reject a source when all the audio tracks have known languages.
-    if (language && !matchingAudio(snapshot, language) && audio.every(audioLanguage)) return "mismatch";
-    for (const command of seriesTracks(snapshot, start, language)) {
-      if (!active()) return;
-      if (command.type === "set_subtitle_track") {
-        await backend.player(command).catch(() => { /* Keep the native subtitle default. */ });
-        continue;
-      }
-      await backend.player(command);
-      if (command.type === "set_audio_track" && cast) {
-        const selected = await waitForPlayer(location, signal, ({ snapshot: s }) =>
-          s?.location === location && s.audioTrack === command.id && !s.buffering, 3000);
-        if (!selected) throw new Error("Audio selection timed out");
-      }
-    }
+  if (!snapshot) throw new Error(t("Could not read the audio tracks. Playback is paused."));
+  const wanted = preferredAudio(location, start, language, carry);
+  const commands = seriesTracks(snapshot, start, language, carry);
+  let picked: PlayerCommand | undefined;
+  if (wanted && !matchingAudio(snapshot, wanted.language, wanted.role)) {
+    if (retry) return "mismatch";
+    const id = await askAudio(location, wanted.language, signal);
+    if (id == null || !active()) return;
+    const current = usePlayer.getState().snapshot!;
+    if (!current.tracks.some((track) => track.kind === "audio" && track.id === id)) return;
+    picked = { type: "set_audio_track", id };
+    commands.unshift(picked);
+  }
+  for (const command of commands) {
+    if (!active()) return;
+    await backend.player(command);
+    if (command === picked) rememberTrack(snapshot, command);
   }
   if (!active()) return;
   if (cast) {
-    if (!snapshot) throw new Error("Cast handoff timed out");
+    // IPC completion means mpv accepted a command. Cast reads a separate
+    // snapshot which may not have received the property changes yet.
+    const selected = await waitForPlayer(location, signal, ({ snapshot: s }) =>
+      s?.location === location && !s.buffering && commands.every((c) => trackApplied(s, c)), 4000);
+    if (!active()) return;
+    if (!selected) throw new Error(t("Could not confirm audio and subtitles before casting."));
     const { address, name, quality } = cast;
     await backend.castStart({ address, name }, location, quality, true);
   } else {
@@ -413,7 +490,7 @@ async function startNext(location: string, start: number, signal: AbortSignal, l
   }
 }
 
-async function advance(episode: EpisodeContext, cast?: CastTarget) {
+async function advance(episode: EpisodeContext, cast?: CastTarget, carry?: TrackPreferences) {
   const prepared = preload?.episode === episode ? preload : null;
   if (prepared) preload = null;
   cancelAutoplay();
@@ -431,7 +508,8 @@ async function advance(episode: EpisodeContext, cast?: CastTarget) {
     if (pending?.controller === controller) pending.to = location;
     usePlayer.setState({ upcoming: { title, location } });
     const language = episodeLanguage(episode);
-    const paused = !!cast || !!language;
+    const paused = !!cast || !!language || needsAudioCheck(location)
+      || carry?.subtitle !== undefined || !!carry?.audioDelay || !!carry?.subtitleDelay;
     // Keep the existing limit on attempts and avoid adding extra magnets
     // to the viewer's Real-Debrid account.
     let from = episode.location;
@@ -448,7 +526,9 @@ async function advance(episode: EpisodeContext, cast?: CastTarget) {
       }
       if (!opened || !paused || signal.aborted) return;
       try {
-        const outcome = await startNext(location, opened.start, signal, language, cast);
+        const outcome = await startPrepared(location, opened.start, signal, {
+          language, cast, carry, retry: index + 1 < attempts.length,
+        });
         if (outcome !== "mismatch") return;
         from = location;
         if (index + 1 < attempts.length) {
@@ -465,16 +545,6 @@ async function advance(episode: EpisodeContext, cast?: CastTarget) {
         else if (!signal.aborted) toast.error(t("Could not load the next episode."));
         return;
       }
-    }
-    const snapshot = usePlayer.getState().snapshot;
-    if (from === location && language && !signal.aborted && snapshot?.location === location) {
-      usePlayer.setState({ upcoming: null });
-      const available = new Set(snapshot.tracks.filter((track) => track.kind === "audio")
-        .map(audioLanguage).filter((tag): tag is string => !!tag).map(languageName));
-      toast.info(t("No {language} audio found. Available audio · {languages}. Play or choose another source.", {
-        language: languageName(language), languages: [...available].join(", "),
-      }));
-      return;
     }
     if (!signal.aborted) usePlayer.setState({ upcoming: { title, location, failed: true }, cloudFailure });
   } catch {
