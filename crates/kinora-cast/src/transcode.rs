@@ -107,6 +107,7 @@ impl Media {
 pub(crate) struct Job {
     child: Child,
     removed: usize,
+    pub first_visible: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub embedded: Option<crate::Subtitles>,
     pub fmp4: bool,
     pub offset: f64,
@@ -142,21 +143,10 @@ impl Job {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true)
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-readrate",
-                // Stream copy can have 10-second keyframe intervals. Allow
-                // enough headroom to open a seekable window before timeout.
-                if !cfg!(unix) {
-                    "1"
-                } else if plan.height.is_none() {
-                    "2"
-                } else {
-                    "1.1"
-                },
-            ]);
+            // A 2x read rate followed by SIGSTOP starves playlist refreshes
+            // and can leave the RD HTTP connection idle for 30s or more.
+            // Build a reserve once, then publish at playback speed.
+            .args(["-nostdin", "-v", "error", "-readrate", "1"]);
         // Prebuffer a few segments immediately where the installed FFmpeg
         // supports it. Older desktop builds only support -readrate.
         static BURST: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
@@ -173,7 +163,12 @@ impl Job {
                 })
                 .await
         {
-            cmd.args(["-readrate_initial_burst", "17"]);
+            // Four segments are needed for a live Cast window. Stream
+            // copy depends on the source's (sometimes 10s) GOPs.
+            cmd.args([
+                "-readrate_initial_burst",
+                if plan.height.is_none() { "32" } else { "25" },
+            ]);
         }
         if embedded.is_some() {
             // Keep both outputs on the same timeline even when stream
@@ -319,6 +314,7 @@ impl Job {
             child,
             dir,
             removed: 0,
+            first_visible: Default::default(),
             embedded: embedded.cloned(),
             fmp4: plan.fmp4,
             offset,
@@ -348,6 +344,7 @@ impl Job {
         let index = tokio::fs::read_to_string(self.dir.path().join(INDEX)).await?;
         let mut end = 0.;
         let mut expired = 0;
+        let mut hidden = 0;
         for duration in index.lines().filter_map(|line| {
             line.strip_prefix("#EXTINF:")?
                 .split(',')
@@ -356,10 +353,17 @@ impl Job {
                 .ok()
         }) {
             end += duration;
+            if end + 40. < position {
+                hidden += 1;
+            }
             if end + 60. < position {
                 expired += 1;
             }
         }
+        // Retire URIs from both playlists before deleting their files,
+        // leaving 20 seconds for outstanding downloads and retries.
+        self.first_visible
+            .fetch_max(hidden, std::sync::atomic::Ordering::Relaxed);
         while self.removed < expired {
             let ext = if self.fmp4 { "m4s" } else { "ts" };
             let path = self
@@ -381,10 +385,10 @@ impl Job {
             .and_then(|id| rustix::process::Pid::from_raw(id as i32))
         {
             use rustix::process::{Signal, kill_process};
-            if !self.suspended && ahead > 45. {
+            if !self.suspended && ahead > 52. {
                 kill_process(pid, Signal::STOP)?;
                 self.suspended = true;
-            } else if self.suspended && ahead < 20. {
+            } else if self.suspended && ahead < 48. {
                 kill_process(pid, Signal::CONT)?;
                 self.suspended = false;
             }
@@ -461,7 +465,9 @@ fn playable(list: &str) -> bool {
             return duration > 0.;
         }
     }
-    target > 0. && duration >= 3. * target + 1.
+    // A narrow live window makes the receiver seek to its edge on
+    // startup. Leave room for Shaka's five-second safety margin.
+    target > 0. && duration >= 3. * target + 6.
 }
 
 fn parse_time(time: &str) -> Option<u64> {
@@ -615,7 +621,8 @@ mod tests {
         assert!(!playable(first));
         assert!(!playable(&first.repeat(3)));
         assert!(!playable(&first.replace("4.0", "4.01").repeat(3)));
-        assert!(playable(&first.repeat(4)));
+        assert!(!playable(&first.repeat(4)));
+        assert!(playable(&first.repeat(5)));
         assert!(playable(&format!("{first}#EXT-X-ENDLIST\n")));
     }
 
@@ -671,6 +678,7 @@ mod tests {
             child,
             dir,
             removed: 0,
+            first_visible: Default::default(),
             embedded: None,
             fmp4: false,
             offset: 0.,
@@ -688,6 +696,12 @@ mod tests {
         let recent = job.dir.path().join("part000001.ts");
         std::fs::write(&old, []).unwrap();
         std::fs::write(&recent, []).unwrap();
+        job.maintain(45.).await.unwrap();
+        assert_eq!(
+            job.first_visible.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        assert!(old.exists() && recent.exists());
         job.maintain(65.).await.unwrap();
         assert!(!old.exists() && recent.exists());
     }

@@ -186,7 +186,11 @@ fn load(movie: &Movie, relay: &Relay, mime: &str) -> Value {
         }
     });
     if mime == HLS {
-        request["currentTime"] = json!(0);
+        // The first seekable timestamp of a sliding playlist can fall
+        // slightly after zero. Seeking before it makes Shaka jump about
+        // five seconds forward, skipping cues at a resume point.
+        let resume = relay.job.as_ref().is_some_and(|job| job.offset > 0.);
+        request["currentTime"] = json!(if resume { 0.5 } else { 0. });
         // The serialized CAF enum values are lowercase (not the JS keys).
         let mp4 = relay.job.as_ref().is_some_and(|job| job.fmp4);
         request["media"]["hlsSegmentFormat"] = json!(if mp4 { "fmp4" } else { "ts" });
@@ -240,7 +244,10 @@ fn matching_load<'a>(
         match state["playerState"].as_str() {
             Some("IDLE") => match state["idleReason"].as_str() {
                 Some("ERROR") => return Err(LoadRejected::from_status(state).into()),
-                Some("CANCELLED" | "INTERRUPTED" | "FINISHED") if session != 0 => {
+                Some("FINISHED") | None if session != 0 => {
+                    return Err(LoadRejected::from_status(state).into());
+                }
+                Some("CANCELLED" | "INTERRUPTED") if session != 0 => {
                     bail!("Chromecast stopped loading the video")
                 }
                 _ => continue,
@@ -254,9 +261,15 @@ fn matching_load<'a>(
     Ok(None)
 }
 
-fn idle_end(state: &Value) -> Result<SessionEnd> {
+fn idle_end(state: &Value, position: f64, duration: Option<f64>) -> Result<SessionEnd> {
     match state["idleReason"].as_str() {
-        Some("ERROR") => Err(LoadRejected::from_status(state).into()),
+        Some("ERROR") | None => Err(LoadRejected::from_status(state).into()),
+        // A truncated input can produce a valid ENDLIST and a FINISHED
+        // response minutes before the actual end. Preserve the checkpoint.
+        Some("FINISHED") if duration.is_some_and(|end| end - position > 10.) => {
+            Err(LoadRejected::from_status(state))
+                .context("Chromecast stopped before the end of the video")
+        }
         Some("FINISHED") => Ok(SessionEnd::Finished),
         _ => Ok(SessionEnd::Stopped),
     }
@@ -271,6 +284,28 @@ pub struct Status {
     pub muted: bool,
     /// One notification per load when the receiver ignores selected text.
     pub subtitle_warning: bool,
+}
+
+struct PlaybackClock {
+    position: f64,
+    changed: Instant,
+}
+
+impl PlaybackClock {
+    fn new(position: f64) -> Self {
+        Self {
+            position,
+            changed: Instant::now(),
+        }
+    }
+
+    fn stalled(&mut self, status: Status, now: Instant) -> bool {
+        if status.paused || (status.position - self.position).abs() >= 0.1 {
+            self.position = status.position;
+            self.changed = now;
+        }
+        now.duration_since(self.changed) >= Duration::from_secs(30)
+    }
 }
 
 pub(crate) struct Conversion {
@@ -326,6 +361,7 @@ impl Conversion {
 }
 
 pub struct Session {
+    duration: Option<f64>,
     conversion: Option<Conversion>,
     offset: f64,
     channel: Channel,
@@ -350,6 +386,7 @@ impl Session {
         mime: &'static str,
         vtt: Option<Vec<u8>>,
         conversion: Option<Conversion>,
+        duration: Option<f64>,
         progress: impl Fn(&'static str),
     ) -> Result<Self> {
         let offset = if conversion.is_some() {
@@ -402,6 +439,7 @@ impl Session {
             .send(&transport, MEDIA, load(movie, &relay, mime))
             .await?;
         let mut session = Self {
+            duration,
             offset,
             conversion,
             channel,
@@ -449,7 +487,13 @@ impl Session {
             }
             return Err(error.context(hint));
         }
-        Err(error)
+        let stage = if self.relay.video_requested() {
+            "The TV requested video but playback did not start"
+        } else {
+            "The TV contacted Kinora but did not fetch video"
+        };
+        let detail = format!("{stage}. {error}");
+        Err(error.context(detail))
     }
 
     fn for_load(&self, data: &Value) -> bool {
@@ -598,10 +642,14 @@ impl Session {
             self.text_track = Some(id);
         }
         let s = &mut self.status;
-        s.position = state["currentTime"]
-            .as_f64()
-            .map_or(s.position, |t| self.offset + t);
         s.buffering = matches!(state["playerState"].as_str(), Some("BUFFERING" | "LOADING"));
+        // Some receivers reset currentTime while rebuffering. A zero here
+        // would both suspend the producer and erase the resume point.
+        if !s.buffering
+            && let Some(time) = state["currentTime"].as_f64()
+        {
+            s.position = self.offset + time;
+        }
         if !s.buffering {
             s.paused = state["playerState"] == "PAUSED";
         }
@@ -625,7 +673,7 @@ impl Session {
     ) -> Result<SessionEnd> {
         let mut tick = interval(Duration::from_secs(1));
         let mut last_status = Instant::now();
-        let mut buffering_since = None;
+        let mut clock = PlaybackClock::new(self.status.position);
         let mut count = 0u32;
         // A successful LOAD alone does not mean the TV requested the VTT.
         // Give older firmware one retry after playback actually starts.
@@ -635,14 +683,20 @@ impl Session {
                 command = commands.recv() => {
                     let data = match command {
                         Some(Command::Pause(true)) => json!({"type":"PAUSE"}),
-                        Some(Command::Pause(false)) => json!({"type":"PLAY"}),
+                        Some(Command::Pause(false)) => {
+                            // A receiver may answer PLAY with BUFFERING only.
+                            // Start monitoring progress even before PLAYING.
+                            self.status.paused = false;
+                            clock = PlaybackClock::new(self.status.position);
+                            json!({"type":"PLAY"})
+                        }
                         Some(Command::Seek(t)) if self.conversion.is_some() => {
                             self.status.buffering=true;
                             report(self.status);
                             timeout(Duration::from_secs(56),self.seek_hls(t)).await.context("Chromecast seek timed out")??;
                             last_status=Instant::now();
                             waiting=0;
-                            buffering_since=None;
+                            clock=PlaybackClock::new(self.status.position);
                             report(self.status);
                             continue;
                         }
@@ -663,18 +717,21 @@ impl Session {
                 }
                 _ = tick.tick() => {
                     if let Some(job) = self.relay.job.as_mut() {
-                        job.check()?;
+                        if let Err(error) = job.check() {
+                            return Err(LoadRejected(None)).context(error.to_string());
+                        }
                         if count.is_multiple_of(4) {
                             job.maintain(self.status.position - self.offset).await?;
                         }
                     }
                     ensure!(last_status.elapsed() < Duration::from_secs(20), "Chromecast stopped responding");
-                    if self.status.buffering {
-                        if buffering_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(35) {
-                            let _ = self.media(json!({"type":"STOP"})).await;
-                            bail!("Chromecast is stuck buffering. Try 720p or another source.");
-                        }
-                    } else { buffering_since = None; }
+                    if clock.stalled(self.status, Instant::now()) {
+                        // A TV can also report PLAYING with a frozen clock.
+                        // Let Auto reopen once at the last confirmed position.
+                        let _ = self.media(json!({"type":"STOP"})).await;
+                        if let Some(job) = self.relay.job.as_mut() { job.stop().await; }
+                        return Err(LoadRejected(None)).context("Chromecast playback stalled for 30 seconds. Try another source.");
+                    }
                     if waiting < 15 && !self.status.paused && !self.status.buffering
                         && (self.text_track.is_some() || self.relay.job.as_ref().is_some_and(|j| j.embedded.is_some()))
                         && !self.relay.captions_requested() {
@@ -706,7 +763,7 @@ impl Session {
                         continue;
                     };
                     if state["playerState"] == "IDLE" {
-                        return idle_end(state);
+                        return idle_end(state, self.status.position, self.duration);
                     }
                     last_status = Instant::now();
                     self.update(state);
@@ -746,20 +803,47 @@ mod tests {
     }
 
     #[test]
+    fn receiver_clock_detects_stalls_without_interrupting_a_pause() {
+        let mut clock = PlaybackClock::new(60.);
+        let at = |seconds| Instant::now() + Duration::from_secs(seconds);
+        let mut state = Status {
+            position: 60.,
+            paused: true,
+            ..Default::default()
+        };
+        assert!(!clock.stalled(state, at(120)));
+        state.paused = false;
+        state.buffering = true;
+        assert!(!clock.stalled(state, at(149)));
+        assert!(clock.stalled(state, at(151)));
+        state.buffering = false;
+        state.position = 62.;
+        assert!(!clock.stalled(state, at(152)));
+        assert!(clock.stalled(state, at(183)));
+    }
+
+    #[test]
     fn only_a_finished_receiver_can_advance_the_queue() {
         for reason in ["CANCELLED", "INTERRUPTED", "UNKNOWN"] {
             assert_eq!(
-                idle_end(&json!({"idleReason": reason})).unwrap(),
+                idle_end(&json!({"idleReason": reason}), 60., Some(3600.)).unwrap(),
                 SessionEnd::Stopped
             );
         }
         assert!(
-            idle_end(&json!({"idleReason":"ERROR"}))
+            idle_end(&json!({"idleReason":"ERROR"}), 60., None)
                 .unwrap_err()
                 .is::<LoadRejected>()
         );
+        for state in [json!({"idleReason":"FINISHED"}), json!({})] {
+            assert!(
+                idle_end(&state, 60., Some(3600.))
+                    .unwrap_err()
+                    .is::<LoadRejected>()
+            );
+        }
         assert_eq!(
-            idle_end(&json!({"idleReason":"FINISHED"})).unwrap(),
+            idle_end(&json!({"idleReason":"FINISHED"}), 3598., Some(3600.)).unwrap(),
             SessionEnd::Finished
         );
     }
@@ -994,7 +1078,7 @@ mod tests {
             let cache = job.dir.path().to_owned();
             let relay = c.relay(ip, ip, job, 2.).await.unwrap();
             let msg = load(&c.movie, &relay, HLS);
-            assert_eq!(msg["currentTime"], 0);
+            assert_eq!(msg["currentTime"], 0.5);
             assert_eq!(msg["media"]["hlsVideoSegmentFormat"], "mpeg2_ts");
             assert_eq!(msg["media"]["hlsSegmentFormat"], "ts");
             assert!(!msg.to_string().contains(&c.movie.source));

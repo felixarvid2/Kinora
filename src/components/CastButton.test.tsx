@@ -58,6 +58,23 @@ it("shows the remote controls instead of local track settings while casting", as
   expect(control).toHaveBeenCalledWith({ type: "stop" });
 });
 
+it("keeps a late receiver error visible after leaving cast controls until dismissed", async () => {
+  const snapshot = await backend.playerState();
+  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom" });
+  renderApp("/player");
+  await screen.findByText("Casting to Bedroom");
+  act(() => emit("cast-retrying", null));
+  expect(await screen.findByText(/Reconnecting to Chromecast/)).toBeVisible();
+  act(() => {
+    emit("cast-failed", "Chromecast playback stalled for 30 seconds.");
+    emit("player://state", snapshot);
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("stalled for 30 seconds");
+  expect(screen.queryByText("Casting to Bedroom")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "OK" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("remembers a forced compatibility profile and passes it to a manual receiver", async () => {
   vi.spyOn(backend, "castDevices").mockResolvedValue([]);
   const start = vi.spyOn(backend, "castStart").mockResolvedValue();

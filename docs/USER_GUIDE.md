@@ -188,6 +188,10 @@ the format in **Automatic** mode, Kinora retries with a different format
 at up to 720p. If startup fails, the phone stays paused. If the TV skips
 the subtitle download, Kinora warns you and keeps the video playing.
 
+If playback stalls for 30 seconds, **Automatic** can retry once at up
+to 720p from the last playback position. This does not apply when you
+pause the video. If recovery fails, the error stays visible until dismissed.
+
 **Cast quality** is saved on this device. **Automatic** can send compatible
 MP4 or WebM directly without embedded subtitles. For other files Kinora can repackage H.264, convert audio
 to stereo AAC, or encode video as H.264. Choose **Original quality** to send

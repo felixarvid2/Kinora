@@ -7,6 +7,7 @@ import { AndroidVideo } from "@/components/MiniPlayer";
 import { NowPlayingBar } from "@/components/NowPlayingBar";
 import { BottomNav, TopBar } from "@/components/BottomNav";
 import { DevicePicker } from "@/components/DevicePicker";
+import { CastFailure } from "@/components/CastButton";
 import { Toasts } from "@/components/Toasts";
 import { isActive, usePlayer } from "@/stores/player";
 import { hasAppUpdates, isAndroid, usePhone } from "@/lib/device";
@@ -89,6 +90,7 @@ export function AppLayout() {
       {isAndroid() && <AndroidVideo page={page} fullscreen={pathname === "/player"} />}
       <DevicePicker />
       <Toasts />
+      <CastFailure />
       {/* A new element for each page: WebKitGTK reports an added element in a
           live region to screen readers, but not changed text. */}
       <div role="status" aria-live="polite" className="sr-only">

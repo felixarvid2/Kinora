@@ -382,10 +382,30 @@ impl Media {
             let n = remaining.min(prefix.len() as u64) as usize;
             socket.write_all(&prefix[..n]).await?;
             remaining -= n as u64;
+            // The Cast encoder can outlive an upstream connection. Continue
+            // the same local response from the first byte we haven't written.
+            // Keep the original range end, including for probe/seek requests.
+            let end = range.map_or(size - 1, |(_, end)| end);
+            let mut retries = 0;
             while remaining != 0 {
                 let Ok(Some(chunk)) = response.chunk().await else {
-                    *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some("rd_network");
-                    break;
+                    if retries >= 2 {
+                        *self.failure.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some("rd_network");
+                        break;
+                    }
+                    retries += 1;
+                    let start = end + 1 - remaining;
+                    // fetch validates Content-Range and total size. Never
+                    // append a full file after a partial read.
+                    match self.fetch(Some((start, end))).await {
+                        Ok(next) => *response = next,
+                        Err(reason) => {
+                            *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
+                            break;
+                        }
+                    }
+                    continue;
                 };
                 let n = remaining.min(chunk.len() as u64) as usize;
                 socket.write_all(&chunk[..n]).await?;
@@ -496,6 +516,55 @@ mod tests {
         );
         assert_eq!(requests.load(Ordering::Relaxed), 1);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn interrupted_range_resumes_at_the_next_byte_without_extending_the_request() {
+        let (source, server) = media(vec![
+            (
+                "range: bytes=2-8",
+                "206 Partial Content\r\nContent-Range: bytes 2-8/10\r\nContent-Length: 7\r\n\r\n234",
+            ),
+            (
+                "range: bytes=5-8",
+                "206 Partial Content\r\nContent-Range: bytes 5-8/10\r\nContent-Length: 4\r\n\r\n56",
+            ),
+            (
+                "range: bytes=7-8",
+                "206 Partial Content\r\nContent-Range: bytes 7-8/10\r\nContent-Length: 2\r\n\r\n78",
+            ),
+        ])
+        .await;
+        let client = source.client.clone();
+        let stream = source.listen().await.unwrap();
+        let response = client
+            .get(stream.url())
+            .header(header::RANGE, "bytes=2-8")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-8/10");
+        assert_eq!(response.text().await.unwrap(), "2345678");
+        assert_eq!(stream.failure(), None);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn interrupted_stream_rejects_restarts_at_byte_zero() {
+        let (source, server) = media(vec![
+            ("get /", "200 OK\r\nContent-Length: 10\r\n\r\n012"),
+            (
+                "range: bytes=3-9",
+                "200 OK\r\nContent-Length: 10\r\n\r\n0123456789",
+            ),
+        ])
+        .await;
+        let client = source.client.clone();
+        let stream = source.listen().await.unwrap();
+        let response = client.get(stream.url()).send().await.unwrap();
+        assert!(response.bytes().await.is_err());
+        assert_eq!(stream.failure(), Some("rd_range"));
+        server.await.unwrap();
     }
 
     #[tokio::test]

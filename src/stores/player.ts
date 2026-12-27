@@ -21,6 +21,7 @@ interface Upcoming {
 }
 
 interface PlayerStore {
+  castError: string | null;
   episode: EpisodeContext | null;
   upcoming: Upcoming | null;
   snapshot: PlaybackSnapshot | null;
@@ -51,6 +52,7 @@ function resumingAt(start: number): string {
 }
 
 export const usePlayer = create<PlayerStore>((set, get) => ({
+  castError: null,
   episode: null,
   upcoming: null,
   snapshot: null,
@@ -80,6 +82,8 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         set({ snapshot, episode, error: null });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
+      on("cast-retrying", () => toast.info(t("Reconnecting to Chromecast from your last position…"))),
+      on<string>("cast-failed", (castError) => set({ castError })),
       on("cast-subtitles-missing", () => {
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
       }),
@@ -419,8 +423,9 @@ async function advance(episode: EpisodeContext, cast?: CastTarget) {
           const ended = await waitForPlayer(location, signal, (s) => !s.episode && s.snapshot?.location !== location, 3000);
           if (!ended) break;
         }
-      } catch {
-        if (!signal.aborted) toast.error(cast ? t("Could not resume casting.") : t("Could not load the next episode."));
+      } catch (e) {
+        if (!signal.aborted && cast) usePlayer.setState({ castError: (e as Error).message || t("Could not resume casting.") });
+        else if (!signal.aborted) toast.error(t("Could not load the next episode."));
         return;
       }
     }

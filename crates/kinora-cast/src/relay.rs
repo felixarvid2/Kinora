@@ -42,6 +42,7 @@ impl Drop for Relay {
 }
 
 struct Routes {
+    first_visible: Arc<std::sync::atomic::AtomicUsize>,
     segments: Option<(String, std::path::PathBuf)>,
     master: Option<String>,
     delay: Option<f64>,
@@ -131,6 +132,10 @@ impl Relay {
             None
         };
         let routes = Arc::new(Routes {
+            first_visible: job
+                .as_ref()
+                .map(|j| j.first_visible.clone())
+                .unwrap_or_default(),
             fetched: fetched.clone(),
             requested: requested.clone(),
             video_requested: video_requested.clone(),
@@ -232,6 +237,41 @@ fn text_response(method: &Method, text: String, mime: &'static str) -> Response<
     res
 }
 
+// FFmpeg keeps an append-only index for timing and WebVTT generation.
+// Serve a sliding playlist so a receiver never retries an evicted segment.
+// Both tracks share the same sequence numbers and original segment names.
+fn playlist(index: &str, first: usize, subtitles: bool) -> String {
+    let mut out = String::new();
+    let mut number = 0;
+    for line in index.lines() {
+        if line.starts_with("#EXT-X-PLAYLIST-TYPE:")
+            || (subtitles && line.starts_with("#EXT-X-MAP:"))
+        {
+            continue;
+        }
+        if line.starts_with("#EXT-X-MEDIA-SEQUENCE:") {
+            out.push_str(&format!("#EXT-X-MEDIA-SEQUENCE:{first}"));
+        } else if line.starts_with("#EXTINF:") && number < first {
+            continue;
+        } else if line.starts_with("part") {
+            number += 1;
+            if number <= first {
+                continue;
+            }
+            if subtitles && let Some((stem, _)) = line.rsplit_once('.') {
+                out.push_str(stem);
+                out.push_str(".vtt");
+            } else {
+                out.push_str(line);
+            }
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 impl Routes {
     async fn respond(&self, req: Request<hyper::body::Incoming>) -> Response<Body> {
         let path = req.uri().path();
@@ -285,23 +325,12 @@ impl Routes {
                         self.fetched.store(true, Ordering::Relaxed);
                     }
                     text_response(req.method(), text, mime)
-                } else if path.ends_with("/index_vtt.m3u8") {
+                } else if mime == HLS {
+                    let first = self.first_visible.load(Ordering::Relaxed);
                     let Ok(index) = tokio::fs::read_to_string(file).await else {
                         return empty(StatusCode::NOT_FOUND);
                     };
-                    let mut text = String::new();
-                    for line in index.lines().filter(|l| !l.starts_with("#EXT-X-MAP:")) {
-                        if let Some(stem) = line
-                            .strip_suffix(".ts")
-                            .or_else(|| line.strip_suffix(".m4s"))
-                        {
-                            text.push_str(stem);
-                            text.push_str(".vtt");
-                        } else {
-                            text.push_str(line);
-                        }
-                        text.push('\n');
-                    }
+                    let text = playlist(&index, first, path.ends_with("/index_vtt.m3u8"));
                     text_response(req.method(), text, HLS)
                 } else {
                     let Ok(res) = ServeFile::new(file).try_call(req).await else {
@@ -385,5 +414,30 @@ impl Routes {
             }
         }
         Ok(res.body(Body::from_stream(response.bytes_stream()))?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playlists_retire_the_same_video_and_subtitle_segments() {
+        let index = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:3.1,\npart000000.m4s\n#EXTINF:4.0,\npart000001.m4s\n#EXT-X-ENDLIST\n";
+        let video = playlist(index, 1, false);
+        let text = playlist(index, 1, true);
+        for list in [&video, &text] {
+            assert!(list.contains("#EXT-X-MEDIA-SEQUENCE:1\n"));
+            assert!(
+                !list.contains("EVENT")
+                    && !list.contains("part000000")
+                    && !list.contains("#EXTINF:3.1")
+            );
+            assert!(
+                list.contains("#EXTINF:4.0,\npart000001") && list.ends_with("#EXT-X-ENDLIST\n")
+            );
+        }
+        assert!(video.contains("init.mp4") && video.contains("part000001.m4s"));
+        assert!(!text.contains("init.mp4") && text.contains("part000001.vtt"));
     }
 }
