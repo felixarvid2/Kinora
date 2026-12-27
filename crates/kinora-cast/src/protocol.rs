@@ -1621,6 +1621,16 @@ mod tests {
                     "lavfi",
                     "-i",
                     "anullsrc=cl=5.1:r=48000:d=7",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=880:sample_rate=48000:duration=7",
+                    "-map",
+                    "0:v",
+                    "-map",
+                    "1:a",
+                    "-map",
+                    "2:a",
                     "-c:v",
                     codec,
                     "-g",
@@ -1648,7 +1658,9 @@ mod tests {
                 channels: Some(6),
                 height: 180,
                 video_index: Some(0),
-                audio_index: Some(1),
+                audio_index: Some(2),
+                alternate_audio: true,
+                audio_delay: 0.35,
                 cache: dir.path().to_owned(),
                 ..Default::default()
             };
@@ -1704,7 +1716,7 @@ mod tests {
                     "-show_entries",
                     "stream=codec_name,pix_fmt,channels",
                 ])
-                .arg(file)
+                .arg(&file)
                 .output()
                 .await
                 .unwrap();
@@ -1717,6 +1729,25 @@ mod tests {
             ] {
                 assert!(streams.contains(property), "{streams}");
             }
+            // The default soundtrack is silence. The selected track must
+            // contain the tone, delayed by 350 ms even after the initial seek.
+            let decoded = tokio::process::Command::new(kinora_media::tool_path("ffmpeg"))
+                .args(["-v", "error", "-i"])
+                .arg(&file)
+                .args(["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"])
+                .output()
+                .await
+                .unwrap();
+            assert!(decoded.status.success());
+            let first = decoded
+                .stdout
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .position(|b| i16::from_le_bytes(*b) > 500)
+                .expect("missing alternate audio");
+            let onset = first as f64 / 48000.;
+            assert!((0.31..0.42).contains(&onset), "{codec} onset {onset}");
             assert_eq!(
                 client
                     .get(url.join("part000000.ts.tmp").unwrap())

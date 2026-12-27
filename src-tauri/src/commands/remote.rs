@@ -234,6 +234,7 @@ pub async fn play_download(
     app: AppHandle,
     playback: State<'_, PlaybackService>,
     id: i64,
+    start_paused: Option<bool>,
 ) -> CommandResult<OpenResult> {
     let (location, title) = {
         let state = app.state::<AppState>();
@@ -260,7 +261,9 @@ pub async fn play_download(
             .ok()
             .flatten();
         let source = crate::playback::StreamSource::Direct(location, replay);
-        return playback.play_stream(&app, entry, source, false).await;
+        return playback
+            .play_stream(&app, entry, source, start_paused.unwrap_or_default())
+            .await;
     }
     super::queue::play_locations(app, playback, vec![location], Some(0), Some(vec![title])).await
 }

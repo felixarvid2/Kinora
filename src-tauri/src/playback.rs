@@ -74,6 +74,7 @@ struct Session {
     history_id: tokio::sync::oneshot::Receiver<i64>,
     last_saved: Instant,
     paused_at: Option<f64>,
+    audio_delay: Option<f64>,
     // mpv clears track-list before the end event. Keep the last usable choice.
     subtitle: Option<SubtitleState>,
 }
@@ -92,6 +93,12 @@ impl Session {
         {
             changed = self.subtitle.is_some() || snapshot.paused;
             self.subtitle = Some(current);
+        }
+        if stream && !snapshot.idle && !snapshot.tracks.is_empty() {
+            changed |= self
+                .audio_delay
+                .replace(snapshot.audio_delay)
+                .is_some_and(|old| old != snapshot.audio_delay);
         }
         let due = changed
             || if snapshot.paused {
@@ -831,6 +838,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     history_id,
                     last_saved: Instant::now(),
                     paused_at: None,
+                    audio_delay: None,
                     subtitle: None,
                 });
                 title
@@ -1094,8 +1102,11 @@ async fn save_position_with(
                     .map_or(s.subtitle_track, |sub| sub.id)
                     .unwrap_or(-1),
             ),
-            subtitle_delay_ms: (subtitle.map_or(s.subtitle_delay, |sub| sub.delay) * 1000.0) as i64,
-            audio_delay_ms: (s.audio_delay * 1000.0) as i64,
+            // mpv can expose a single-precision value, e.g. 0.699999988.
+            // Truncating it loses a millisecond on every resume.
+            subtitle_delay_ms: (subtitle.map_or(s.subtitle_delay, |sub| sub.delay) * 1000.0).round()
+                as i64,
+            audio_delay_ms: (s.audio_delay * 1000.0).round() as i64,
         },
         replay,
         choice.as_deref(),
@@ -1220,6 +1231,7 @@ mod tests {
             history_id: tokio::sync::oneshot::channel().1,
             last_saved: Instant::now(),
             paused_at: None,
+            audio_delay: None,
             subtitle: None,
         };
         let mut snap = PlaybackSnapshot {
@@ -1237,6 +1249,9 @@ mod tests {
         assert!(session.checkpoint_due(&snap));
         snap.subtitle_delay = -0.25;
         assert!(session.checkpoint_due(&snap));
+        snap.audio_delay = f64::from(0.7_f32);
+        assert!(session.checkpoint_due(&snap));
+        assert!(!session.checkpoint_due(&snap));
         // mpv can clear the tracks just before emitting the stop event.
         snap.tracks.clear();
         snap.subtitle_track = None;
@@ -1252,6 +1267,7 @@ mod tests {
         .unwrap();
         let (p, source, choice) = db.resume_checkpoint(key).await.unwrap().unwrap();
         assert_eq!(p.position_ms, 1_740_000);
+        assert_eq!(p.audio_delay_ms, 700);
         assert_eq!(source, session.replay);
         let mut options = LoadOptions::default();
         SubtitleState::saved(

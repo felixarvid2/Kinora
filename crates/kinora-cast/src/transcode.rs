@@ -33,6 +33,8 @@ pub struct Media {
     pub audio: Option<String>,
     pub channels: Option<i64>,
     pub alternate_audio: bool,
+    /// Seconds relative to the video. Positive means later, as in mpv.
+    pub audio_delay: f64,
     pub duration: Option<f64>,
     pub cache: PathBuf,
 }
@@ -67,8 +69,28 @@ async fn encoder_available() -> bool {
 }
 
 impl Media {
+    fn audio_filter(&self) -> Option<String> {
+        if self.audio_index.is_none() && self.audio.is_none() {
+            return None;
+        }
+        let ms = (self.audio_delay * 1000.).round() as i64;
+        match ms {
+            0 => None,
+            1.. => Some(format!("adelay={ms}:all=1")),
+            // Trim relative to the first decoded sample, not the beginning
+            // of the movie. Keep the original PTS origin for resumed HLS.
+            _ => Some(format!(
+                "aresample=48000,atrim=start_sample={},asetpts=PTS-{}/1000/TB",
+                ms.unsigned_abs().saturating_mul(48),
+                ms.unsigned_abs()
+            )),
+        }
+    }
+
     pub(crate) fn plan(&self, mime: Option<&str>) -> Option<Plan> {
-        let audio_ok = matches!(self.audio.as_deref(), None | Some("aac" | "mp3"))
+        let adjust = self.audio_filter().is_some();
+        let audio_ok = !adjust
+            && matches!(self.audio.as_deref(), None | Some("aac" | "mp3"))
             && self.channels.unwrap_or(2) <= 2;
         let h264 = self.video == "h264"
             && self.height <= 1080
@@ -87,7 +109,9 @@ impl Media {
         };
         let height = match self.quality {
             Quality::Original => return None,
-            Quality::Auto if direct && !self.alternate_audio => return None,
+            Quality::Auto if direct && !self.alternate_audio && !adjust => {
+                return None;
+            }
             Quality::Auto if h264 => None,
             Quality::Mobile => Some(720),
             Quality::Auto if self.height > 0 && self.height <= 720 => Some(720),
@@ -332,6 +356,9 @@ impl Job {
             }
         }
         if plan.encode_audio {
+            if let Some(filter) = media.audio_filter() {
+                cmd.args(["-af", &filter]);
+            }
             cmd.args(["-c:a", "aac", "-ac", "2", "-b:a", "160k"]);
         } else {
             cmd.args(["-c:a", "copy"]);
@@ -816,6 +843,13 @@ mod tests {
         });
         assert_eq!(media.plan(Some("video/x-matroska")), copy);
         assert_eq!(media.plan(None), copy);
+        for delay in [-0.25, 0.25] {
+            media.audio_delay = delay;
+            let plan = media.plan(Some("video/mp4")).unwrap();
+            assert!(plan.encode_audio);
+            assert_eq!(plan.height, None);
+        }
+        media.audio_delay = 0.;
         media.alternate_audio = true;
         assert_eq!(media.plan(Some("video/mp4")), copy);
         media.channels = Some(6);
@@ -836,6 +870,56 @@ mod tests {
         assert_eq!(media.plan(None).unwrap().height, Some(720));
         media.quality = Quality::Original;
         assert_eq!(media.plan(None), None);
+    }
+
+    #[test]
+    fn decoded_audio_moves_relative_to_the_video_after_a_seek() {
+        // A 100 ms pulse one second after the seek point. Test the actual
+        // samples and timestamps, including a non-zero stream origin.
+        for delay in [-0.25, 0.25] {
+            let media = Media {
+                audio: Some("aac".into()),
+                audio_delay: delay,
+                ..Default::default()
+            };
+            let filter = media.audio_filter().unwrap();
+            let out = std::process::Command::new(kinora_media::tool_path("ffmpeg"))
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "aevalsrc=if(between(t\\,1\\,1.1)\\,0.5\\,0):s=44100:d=2",
+                    "-af",
+                    &format!(
+                        "asetpts=PTS+720/TB,{filter},asetpts=PTS-720/TB,aresample=48000:first_pts=0"
+                    ),
+                    "-ac",
+                    "1",
+                    "-f",
+                    "s16le",
+                    "pipe:1",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let start = out
+                .stdout
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .position(|b| i16::from_le_bytes(*b) > 8000)
+                .unwrap();
+            assert!(
+                (start as f64 / 48000. - (1. + delay)).abs() < 0.002,
+                "{start}"
+            );
+        }
     }
 
     #[tokio::test]

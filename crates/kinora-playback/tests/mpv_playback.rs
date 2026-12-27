@@ -916,6 +916,7 @@ fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change()
         paused: true,
         start: Some(1740.0),
         subtitle_delay: 0.25,
+        audio_delay: -0.3,
         ..Default::default()
     };
     let saved = {
@@ -949,13 +950,15 @@ fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change()
         LoadOptions {
             stream_url: Some(replacement),
             subtitle_choice: Some(serde_json::from_str(&saved).unwrap()),
-            ..common
+            ..common.clone()
         },
     )
     .unwrap();
     let s = wait_state(&rx, "Swedish at 29:00 on the new file", |s| {
         s.paused
             && (s.position - 1740.0).abs() < 0.5
+            && !s.checking_resume
+            && (s.audio_delay + 0.3).abs() < 0.0005
             && s.subtitle_delay == 0.25
             && s.tracks.iter().any(|t| {
                 t.kind == TrackKind::Subtitle
@@ -966,6 +969,27 @@ fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change()
     });
     assert_eq!(s.subtitle_track, Some(1));
     assert_eq!(s.location.as_deref(), Some(key));
+    let unrelated = clip("unrelated.mkv", ["eng", "ita"]);
+    p.load(
+        key,
+        LoadOptions {
+            stream_url: Some(unrelated),
+            subtitle_choice: Some(serde_json::from_str(&saved).unwrap()),
+            ..common
+        },
+    )
+    .unwrap();
+    wait_event(&rx, "replacement loaded", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    wait_state(&rx, "no unrelated subtitle fallback", |s| {
+        s.paused
+            && !s.checking_resume
+            && s.subtitle_track.is_none()
+            && s.tracks
+                .iter()
+                .any(|t| t.language.as_deref() == Some("ita"))
+    });
 }
 
 #[test]

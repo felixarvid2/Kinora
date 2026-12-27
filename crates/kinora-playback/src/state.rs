@@ -14,7 +14,7 @@ pub struct PlaybackSnapshot {
     pub cache_seconds: Option<f64>,
     pub position: f64,
     pub duration: Option<f64>,
-    /// The new file is paused until its length has been compared with the checkpoint.
+    /// Waiting for the new file's tracks and resume settings to be ready.
     pub checking_resume: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_review: Option<crate::ResumeReview>,
@@ -218,10 +218,25 @@ pub(crate) fn parse_tracks(json: &str) -> Vec<Track> {
                 "sub" => TrackKind::Subtitle,
                 _ => return None,
             };
+            let (mut forced, mut hearing_impaired) = (t.forced, t.hearing_impaired);
+            if kind == TrackKind::Subtitle {
+                (forced, hearing_impaired) =
+                    crate::subtitles::variant(t.title.as_deref(), forced, hearing_impaired);
+                if let Some(path) = t.external_filename.as_deref().filter(|_| t.external) {
+                    // Only inspect trailing filename flags, never directory names.
+                    for suffix in path.rsplit(['/', '\\']).next()?.rsplit('.').skip(1) {
+                        match suffix.to_ascii_lowercase().as_str() {
+                            "forced" => forced = true,
+                            "sdh" | "cc" => hearing_impaired = true,
+                            "default" => (),
+                            _ => break,
+                        }
+                    }
+                }
+            }
             Some(Track {
                 id: t.id,
                 kind,
-                title: t.title,
                 language: t
                     .lang
                     .filter(|lang| !lang.trim().is_empty() && !lang.eq_ignore_ascii_case("und"))
@@ -231,11 +246,19 @@ pub(crate) fn parse_tracks(json: &str) -> Vec<Track> {
                         } else {
                             None
                         }
+                    })
+                    .or_else(|| {
+                        if kind != TrackKind::Video {
+                            crate::subtitles::title_language(t.title.as_deref())
+                        } else {
+                            None
+                        }
                     }),
+                title: t.title,
                 codec: t.codec,
                 default: t.default,
-                forced: t.forced,
-                hearing_impaired: t.hearing_impaired,
+                forced,
+                hearing_impaired,
                 external: t.external,
                 external_filename: t.external_filename,
                 ff_index: t.ff_index.and_then(|i| i.try_into().ok()),
@@ -297,6 +320,7 @@ mod tests {
         );
         assert_eq!(tracks[0].language.as_deref(), Some("swe"));
         assert_eq!(tracks[1].language.as_deref(), Some("pt-BR"));
+        assert!(tracks[1].forced);
         assert_eq!(tracks[2].language.as_deref(), Some("eng"));
         assert_eq!(tracks[3].language, None);
     }

@@ -229,7 +229,13 @@ impl Player {
 
     /// The latest known state.
     pub fn snapshot(&self) -> PlaybackSnapshot {
-        lock(&self.shared.snapshot).clone()
+        let mut snapshot = lock(&self.shared.snapshot).clone();
+        // A replacement may reuse the same catalogue key. Do not hand its
+        // predecessor's tracks to an immediate player_state query.
+        if !lock(&self.shared.queue).is_empty() {
+            snapshot.checking_resume = true;
+        }
+        snapshot
     }
 
     /// Replace whatever is playing with `location` (a path or URL).
@@ -735,7 +741,7 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                 s.duration = current.as_ref().and_then(|(_, o)| o.duration);
                 s.checking_resume = current
                     .as_ref()
-                    .is_some_and(|(_, o)| o.resume_duration.is_some());
+                    .is_some_and(|(_, o)| o.paused || o.resume_duration.is_some());
                 s.resume_review = None;
                 dirty = true;
                 urgent = true;
@@ -764,6 +770,11 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                         if !deferred_load && !options.paused && lock(&shared.queue).is_empty() {
                             let _ = mpv.set_property("pause", false);
                         }
+                        dirty = true;
+                        urgent = true;
+                    }
+                    if options.paused && options.resume_duration.is_none() {
+                        lock(&shared.snapshot).checking_resume = false;
                         dirty = true;
                         urgent = true;
                     }
@@ -908,8 +919,9 @@ fn apply_load_options(mpv: &Mpv, o: &LoadOptions) {
         (Some(choice), id) if id != Some(None) => mpv
             .get_property::<String>("track-list")
             .ok()
-            .and_then(|list| choice.resolve(&parse_tracks(&list), id.flatten()))
-            .map(Some),
+            // An unmatched saved language must not leave an unrelated
+            // automatic (or forced-only) subtitle visible.
+            .map(|list| choice.resolve(&parse_tracks(&list), id.flatten())),
         _ => o.subtitle_track,
     };
     if let Some(sid) = sid {

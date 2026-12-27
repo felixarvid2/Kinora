@@ -146,6 +146,7 @@ impl PlaybackService {
                 height: snapshot.height.unwrap_or_default(),
                 video_index: video.and_then(|t| t.ff_index),
                 audio_index: audio.and_then(|t| t.ff_index),
+                audio_delay: snapshot.audio_delay,
                 audio: audio.and_then(|t| t.codec.clone()),
                 channels: audio.and_then(|t| t.channels),
                 alternate_audio: audio.is_some_and(|t| {
@@ -158,6 +159,16 @@ impl PlaybackService {
                 duration: snapshot.duration,
                 cache: app.state::<AppState>().paths.root().join("cache/cast"),
             };
+            if media.alternate_audio && media.audio_index.is_none() {
+                return Err(invalid("Cannot identify the selected audio track"));
+            }
+            if media.quality == kinora_cast::Quality::Original
+                && (media.alternate_audio || media.audio_delay != 0.)
+            {
+                return Err(invalid(
+                    "Choose Automatic to keep your audio track and timing.",
+                ));
+            }
             let movie = Movie {
                 subtitles: selected_subtitles(&snapshot, &source)?,
                 source,

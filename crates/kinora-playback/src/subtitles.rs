@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 struct Language {
     codes: Vec<String>,
+    en: String,
+    sv: String,
 }
 static LANGUAGES: std::sync::LazyLock<Vec<Language>> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("subtitle_languages.json"))
@@ -16,6 +18,28 @@ fn group(tag: &str) -> Option<&'static Language> {
     LANGUAGES
         .iter()
         .find(|l| l.codes.iter().any(|code| code.eq_ignore_ascii_case(tag)))
+}
+
+// Prefer an explicit language tag. Only use unambiguous title prefixes,
+// never the movie name or an arbitrary word from an external path.
+pub(crate) fn title_language(title: Option<&str>) -> Option<String> {
+    let title = label(title)?.trim_start_matches('[').to_lowercase();
+    let prefix = title
+        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .next()?;
+    if group(prefix).is_some() {
+        return Some(canonical(prefix));
+    }
+    LANGUAGES
+        .iter()
+        .flat_map(|lang| [&lang.en, &lang.sv].map(|name| (lang, name)))
+        .filter(|(_, name)| {
+            title
+                .strip_prefix(&name.to_lowercase())
+                .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+        })
+        .max_by_key(|(_, name)| name.len())
+        .map(|(lang, _)| lang.codes[0].clone())
 }
 
 fn canonical(tag: &str) -> String {
@@ -81,9 +105,16 @@ fn local_file(track: &Track) -> Option<&str> {
 
 // Some muxers keep accessibility information only in the track title.
 // Match whole words so an unrelated name cannot set a flag.
-fn variant(title: Option<&str>, forced: bool, sdh: bool) -> (bool, bool) {
+pub(crate) fn variant(title: Option<&str>, forced: bool, sdh: bool) -> (bool, bool) {
     let mut flags = (forced, sdh);
     if let Some(title) = label(title) {
+        let words = title.to_lowercase().replace(['-', '_', '.'], " ");
+        flags.1 |= words.contains("hearing impaired")
+            || words.contains("closed captions")
+            || words.contains("hörselskadade");
+        flags.0 |= words.contains("signs & songs")
+            || words.contains("signs and songs")
+            || words.contains("foreign parts only");
         for word in title.split(|c: char| !c.is_alphanumeric()) {
             flags.0 |= word.eq_ignore_ascii_case("forced");
             flags.1 |= word.eq_ignore_ascii_case("sdh") || word.eq_ignore_ascii_case("cc");
@@ -121,6 +152,10 @@ impl SubtitleChoice {
         }
         // Interpret old checkpoints too, without changing their serialized form.
         let (forced, sdh) = variant(self.title.as_deref(), self.forced, self.hearing_impaired);
+        let saved_language = self
+            .language
+            .clone()
+            .or_else(|| title_language(self.title.as_deref()));
         let mut best = None;
         for track in subs() {
             let (candidate_forced, candidate_sdh) =
@@ -135,7 +170,7 @@ impl SubtitleChoice {
                 .as_deref()
                 .is_some_and(|s| name.is_some_and(|v| s.eq_ignore_ascii_case(v)));
             let id_matches = !self.external && !track.external && same_source_id == Some(track.id);
-            if let Some(saved) = &self.language {
+            if let Some(saved) = &saved_language {
                 if !language
                     .as_deref()
                     .is_some_and(|lang| compatible(saved, lang))
@@ -146,10 +181,10 @@ impl SubtitleChoice {
                 continue;
             }
             let rank = (
+                sdh == candidate_sdh,
+                saved_language == language,
                 title_matches,
                 id_matches,
-                sdh == candidate_sdh,
-                self.language == language,
                 self.external == track.external,
                 name.is_none(),
             );
@@ -223,6 +258,28 @@ mod tests {
         assert_eq!(saved.resolve(&tracks[..1], None), None);
         let forced = choice(r#"[{"type":"sub","id":1,"lang":"eng","forced":true}]"#);
         assert_eq!(forced.resolve(&tracks, None), Some(1));
+    }
+
+    #[test]
+    fn title_only_tracks_and_external_suffixes_keep_their_variant() {
+        let saved =
+            choice(r#"[{"type":"sub","id":1,"lang":"und","title":"Svenska (Hearing Impaired)"}]"#);
+        let tracks = parse_tracks(
+            r#"[
+            {"type":"sub","id":1,"lang":"sv","title":"Signs & Songs"},
+            {"type":"sub","id":2,"title":"Swedish"},
+            {"type":"sub","id":3,"external":true,"external-filename":"/media/show.swe.sdh.srt"},
+            {"type":"sub","id":4,"title":"Brazilian Portuguese [CC]"},
+            {"type":"sub","id":5,"title":"Englishman"},
+            {"type":"sub","id":6,"lang":"en","title":"Svenska"}
+        ]"#,
+        );
+        assert!(tracks[0].forced && tracks[2].hearing_impaired);
+        assert_eq!(saved.resolve(&tracks, None), Some(3));
+        assert_eq!(saved.resolve(&tracks[..2], None), Some(2));
+        assert_eq!(tracks[3].language.as_deref(), Some("pt-BR"));
+        assert_eq!(tracks[4].language, None);
+        assert_eq!(tracks[5].language.as_deref(), Some("en"));
     }
 
     #[test]
