@@ -1,5 +1,33 @@
 # Roadmap
 
+[Färdplan på svenska för v2.0 till v3.0](ROADMAP.sv.md)
+
+## Priorities for 2.0 through 3.0
+
+**First, verify Cast playback on physical devices.** Use the [test film](docs/CAST.md)
+on an older Chromecast and Google TV. Start from the beginning and resume at
+12 and 29 minutes, both paused and playing. Check the first visible frame,
+audio and subtitles over HTTPS, Real-Debrid and a well-seeded torrent.
+
+| Proposed version | Goal |
+| --- | --- |
+| 2.0 | Resume the correct episode and edition across sources. Keep audio and subtitle preferences, explain delays and recover from interruptions. |
+| 2.1 | Start the next unwatched episode from the series card with the same receiver and languages. |
+| 2.2 | Explain source selection and prepare the next episode within the viewer's mobile data limit. |
+| 2.3 | Queue offline episodes with the selected audio and subtitles. Recover interrupted downloads and preserve watch progress. |
+| 2.4 | Continue across paired devices. Handle conflicting offline progress and keep profiles separate. |
+| 2.5 | Test serving local files from a paired home server and switching quality on weak Wi-Fi. Keep phone-based casting available. |
+| 3.0 | Start on Android, switch to the TV at 12 minutes and continue on Linux at 29 minutes. Recover from a brief outage, switch sources and play the next episode with the same profile, queue and languages. |
+
+For 2.0, aim for a first frame within one second of the saved scene. On a
+controlled network with an available source, target a visible picture within
+five seconds for compatible H.264 and ten seconds for 720p conversion in at
+least 19 of 20 attempts per case. Measure cold starts and resumes separately.
+Test an hour with the phone screen off on each receiver, including a pause,
+a network interruption and a long gap in subtitles. Check upgrades and backup
+restores on Android, Linux and Windows before release. See the
+[full proposal in Swedish](ROADMAP.sv.md) for the test scenarios.
+
 ## Kinora 2.0
 
 The first target is a complete viewing session across phone, desktop and TV.
