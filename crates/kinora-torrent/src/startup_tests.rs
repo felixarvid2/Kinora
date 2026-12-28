@@ -21,6 +21,10 @@ fn metadata(count: usize) -> Vec<u8> {
 }
 
 async fn fixture(count: usize) -> (TorrentRequest, Arc<AtomicUsize>) {
+    fixture_with_data(metadata(count)).await
+}
+
+async fn fixture_with_data(data: Vec<u8>) -> (TorrentRequest, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let source = format!("http://{}/fixture.torrent", listener.local_addr().unwrap());
     let requests = Arc::new(AtomicUsize::new(0));
@@ -33,7 +37,7 @@ async fn fixture(count: usize) -> (TorrentRequest, Arc<AtomicUsize>) {
             }
             calls.fetch_add(1, Ordering::Relaxed);
             tokio::time::sleep(Duration::from_millis(200)).await;
-            let data = metadata(count);
+
             client.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/x-bittorrent\r\nContent-Length: {}\r\n\r\n",data.len()).as_bytes()).await.unwrap();
             client.write_all(&data).await.unwrap();
         }
@@ -155,34 +159,7 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
         .unwrap()
         .set_len(count as u64 * 65536)
         .unwrap();
-    let seed = Session::new_with_opts(
-        seed_dir.path().into(),
-        SessionOptions {
-            listen: Some(librqbit::ListenerOptions {
-                listen_addr: "127.0.0.1:0".parse().unwrap(),
-                ..Default::default()
-            }),
-            ..TorrentService::session_options()
-        },
-    )
-    .await
-    .unwrap();
-    let AddTorrentResponse::Added(_, handle) = seed
-        .add_torrent(
-            AddTorrent::from_bytes(data.clone()),
-            Some(AddTorrentOptions {
-                overwrite: true,
-                ..Default::default()
-            }),
-        )
-        .await
-        .unwrap()
-    else {
-        panic!()
-    };
-    handle.wait_until_initialized().await.unwrap();
-    assert!(handle.stats().finished);
-
+    let seed = local_seed(seed_dir.path(), &data).await;
     // Hand the same verified public metadata to a second, isolated
     // session. Only this test injects a peer, never the network protocol.
     let sender = TorrentService::new(seed_dir.path().to_owned());
@@ -522,4 +499,207 @@ async fn inactive_download_is_paused_without_affecting_the_next_torrent() {
     assert!(!current.is_paused());
     service.retire(&next.url).await;
     inner.session.stop().await;
+}
+
+async fn local_seed(path: &std::path::Path, data: &[u8]) -> Arc<Session> {
+    let seed = Session::new_with_opts(
+        path.into(),
+        SessionOptions {
+            listen: Some(librqbit::ListenerOptions {
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+                ..Default::default()
+            }),
+            ..TorrentService::session_options()
+        },
+    )
+    .await
+    .unwrap();
+    let AddTorrentResponse::Added(_, handle) = seed
+        .add_torrent(
+            AddTorrent::from_bytes(data.to_vec()),
+            Some(AddTorrentOptions {
+                overwrite: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    handle.wait_until_initialized().await.unwrap();
+    assert!(handle.stats().finished);
+
+    seed
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "uses the generated KINORA_CAST_CLOCK and FFmpeg"]
+async fn one_peer_episode() {
+    use librqbit_sha1_wrapper::{ISha1, Sha1};
+    use std::io::Read;
+    let path = std::env::var("KINORA_CAST_CLOCK").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("test.mkv");
+    if std::fs::hard_link(&path, &file).is_err() {
+        std::fs::copy(&path, &file).unwrap();
+    }
+    let mut input = std::fs::File::open(&file).unwrap();
+    let len = input.metadata().unwrap().len();
+    let mut data = format!(
+        "d4:infod6:lengthi{len}e4:name8:test.mkv12:piece lengthi262144e6:pieces{}:",
+        len.div_ceil(262144) * 20,
+    )
+    .into_bytes();
+    let mut piece = vec![0; 262144];
+    for start in (0..len).step_by(piece.len()) {
+        let n = (len - start).min(piece.len() as u64) as usize;
+        input.read_exact(&mut piece[..n]).unwrap();
+        let mut hash = Sha1::new();
+        hash.update(&piece[..n]);
+        data.extend(hash.finish());
+    }
+    data.extend(b"ee");
+    let seed = local_seed(dir.path(), &data).await;
+    let sender = TorrentService::new(dir.path().into());
+    let (source, _) = fixture_with_data(data).await;
+    let playing = sender.open(&source).await.unwrap();
+    let selection = sender.cast_source(&playing.url).await.unwrap();
+    let cast = selection
+        .open_inner(Some((1740000, 3660000)), seed.listen_addr())
+        .await
+        .unwrap();
+    let url = cast.url().to_owned();
+    tokio::task::spawn_blocking(move || {
+        // A separate video probe avoids scanning the rest of the
+        // episode looking for another sparse subtitle after a short seek.
+        let frame = std::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-rw_timeout",
+                "15000000",
+                "-ss",
+                "1740",
+                "-i",
+                &url,
+                "-map",
+                "0:v",
+                "-frames:v",
+                "1",
+                "-vf",
+                "crop=16:16:16:24",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            frame.status.success()
+                && frame.stdout.len() == 256
+                && frame.stdout.iter().all(|v| *v >= 243)
+        );
+        let duration = "3600";
+        let output = std::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-rw_timeout",
+                "15000000",
+                "-i",
+                &url,
+                "-t",
+                duration,
+                "-map",
+                "0:v",
+                "-map",
+                "0:4",
+                "-c",
+                "copy",
+                "-progress",
+                "pipe:1",
+                "-f",
+                "null",
+                "-",
+                "-t",
+                duration,
+                "-map",
+                "0:2",
+                "-f",
+                "webvtt",
+                "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(out.contains("Svenska 29:00"));
+        let timestamp = out
+            .lines()
+            .filter_map(|line| line.strip_prefix("out_time_us=")?.parse::<i64>().ok())
+            .max()
+            .unwrap();
+        assert!(timestamp >= duration.parse::<i64>().unwrap() * 1000000 - 100000);
+    })
+    .await
+    .unwrap();
+    sender.retire(&playing.url).await;
+    seed.cancellation_token().cancel();
+}
+
+#[tokio::test]
+async fn switching_at_29_minutes_releases_a_missing_piece() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = TorrentService::new(dir.path().into());
+    let (source, _) = fixture(1024).await;
+    let opened = service
+        .open_at(&source, Some((1740000, 3600000)))
+        .await
+        .unwrap();
+    let (addr, path) = opened
+        .url
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once('/')
+        .unwrap();
+    let mut socket = TcpStream::connect(addr).await.unwrap();
+    let at = opened.size * 29 / 60;
+    socket
+        .write_all(
+            format!("GET /{path} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes={at}-{at}\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut data = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !data.ends_with(b"\r\n\r\n") {
+            data.push(socket.read_u8().await.unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    assert!(data.starts_with(b"HTTP/1.1 206"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), socket.read_u8())
+            .await
+            .is_err()
+    );
+    tokio::time::timeout(Duration::from_secs(1), async {
+        service.retire(&opened.url).await;
+        assert_eq!(socket.read_to_end(&mut data).await.unwrap(), 0);
+    })
+    .await
+    .unwrap();
 }

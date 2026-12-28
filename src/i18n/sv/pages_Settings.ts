@@ -1,4 +1,11 @@
 export default {
+  "Timings copied": "Mätvärden kopierade",
+  "Could not copy timings": "Det gick inte att kopiera mätvärdena",
+  "Copy anonymous timings": "Kopiera anonyma mätvärden",
+  "Cast via server": "Cast via server",
+  "Cast from this device": "Cast från den här enheten",
+  "Buffering periods: {count} · {seconds} s · Reconnects: {retries}": "Buffringstillfällen: {count} · {seconds} s · Återanslutningar: {retries}",
+  "First reported progress: {ms} ms": "Första rapporterade uppspelning: {ms} ms",
   "Connecting": "Anslutning",
   "Opening receiver": "Start av mottagare",
   "Preparing video": "Videoförberedelse",

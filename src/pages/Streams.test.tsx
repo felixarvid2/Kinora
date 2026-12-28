@@ -13,7 +13,7 @@ import { playCatalogueStream, usePlayer } from "@/stores/player";
 import { useToasts } from "@/stores/toasts";
 import { offlineTracks } from "@/services/offlineEpisodes";
 import { streamCard } from "@/services/resumeArtwork";
-import { backend, PLAYER_ERROR_EVENT } from "@/services/backend";
+import { backend, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT } from "@/services/backend";
 import { emit, mockCall } from "@/services/mock";
 import { useSettings } from "@/stores/settings";
 import { setMockStreamPlugin } from "@/services/mockPlugins";
@@ -984,7 +984,8 @@ describe("streams page", () => {
     await user.click(await screen.findByRole("button", { name: /Play A Sample Series · S01E01/ }));
     await waitFor(() => expect(usePlayer.getState().episode?.location).toBe(first));
     const preload = vi.spyOn(backend, "preloadStreamTorrent");
-    await act(async () => { await backend.player({ type: "seek_to", seconds: 5770 }); });
+    await act(async () => { await backend.player({ type: "seek_to", seconds: 5770 });
+      emit(PLAYER_STATE_EVENT, { ...await backend.playerState(), cacheSeconds: 30 }); });
     await waitFor(() => expect(preload).toHaveBeenCalledWith(
       { source: magnet("b"), season: 1, episode: 2, filename: "Show.S01E02.1080p.mkv" }, expect.any(AbortSignal)));
     expect(open).toHaveBeenCalledOnce();
@@ -1670,16 +1671,37 @@ describe("Stremio stream providers", () => {
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
     await user.click(await screen.findByRole("button", { name: /Stopover/ }));
-    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2", false));
+    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2", false, expect.any(AbortSignal)));
     await user.click(await screen.findByRole("button", { name: "RD+" }));
     await user.click(screen.getByRole("button", { name: "1080p" }));
     expect(screen.queryByText("series-s01e01-480.mp4")).toBeNull();
+    expect(screen.getByText("RD+ · Reported")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Play Sample.S01E02.mkv via Real-Debrid" }));
     await screen.findByText("Player page");
     expect(cloud).toHaveBeenCalledWith(expect.objectContaining({ addon: "addon", video: "tt1234567:1:2", key: "chosen", cached: true }),
       expect.stringMatching(/\/1\/2$/), expect.stringContaining("Stopover"), undefined, expect.any(AbortSignal), false);
     expect(local).not.toHaveBeenCalled();
     expect(availability).not.toHaveBeenCalled();
+  });
+
+  it("verifies just the RD+ source playing this episode", async () => {
+    catalogue();
+    resetStores();
+    const location = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    vi.spyOn(backend, "stremioList").mockResolvedValue([torrentio]);
+    vi.spyOn(backend, "stremioStreams").mockResolvedValue([hit, { ...hit, key: "other", filename: "Other.S01E02.mkv" }]);
+    await backend.playStream(location, "https://example.test/episode.mkv", "A Sample Series");
+    const snapshot = (await backend.playerState())!;
+    usePlayer.setState({ snapshot, playingCloudKey: JSON.stringify(["addon", "chosen"]) });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await screen.findByText("RD+ · Verified");
+    expect(screen.getByText("RD+ · Reported")).toBeVisible();
+    act(() => usePlayer.setState({ snapshot: { ...snapshot, buffering: true } }));
+    expect(screen.queryByText("RD+ · Verified")).toBeNull();
+    expect(screen.getAllByText("RD+ · Reported")).toHaveLength(2);
   });
 
   it("refreshes expired RD+ history for the same episode without starting a local torrent", async () => {
@@ -1707,7 +1729,7 @@ describe("Stremio stream providers", () => {
     await user.click((await screen.findAllByRole("button", { name: /29:00 of/ }))[0]!);
     await screen.findByText("Choose a source to resume at 29:00");
     const alternative = await screen.findByRole("button", { name: "Play New.S01E02.mkv via Real-Debrid" });
-    expect(streams).toHaveBeenLastCalledWith("addon", replay.video, true);
+    expect(streams).toHaveBeenLastCalledWith("addon", replay.video, true, expect.any(AbortSignal));
     expect(screen.queryByText(hit.filename)).toBeNull();
     expect(screen.queryByText("Peer.S01E02.mkv")).toBeNull();
     expect(play).toHaveBeenCalledTimes(1);
@@ -1745,7 +1767,7 @@ describe("Stremio stream providers", () => {
       await user.click(screen.getByRole("button", { name: "Choose another source" }));
       await screen.findByText("Choose a source to resume at 12:00");
       await screen.findByRole("button", { name: "Play New.S01E02.mkv via Real-Debrid" });
-      expect(streams).toHaveBeenLastCalledWith("addon", replay.video, true);
+      expect(streams).toHaveBeenLastCalledWith("addon", replay.video, true, expect.any(AbortSignal));
       expect(screen.queryByText(hit.filename)).toBeNull();
     } finally { off(); }
   });
@@ -1783,11 +1805,12 @@ describe("Stremio stream providers", () => {
     renderPage();
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
-    await waitFor(() => expect(streams).toHaveBeenCalledWith("addon", "tt1234567:1:1", false));
+    await waitFor(() => expect(streams).toHaveBeenCalledWith("addon", "tt1234567:1:1", false, expect.any(AbortSignal)));
     await user.click(await screen.findByRole("button", { name: /Stopover/ }));
     await screen.findByText(/rate limiting requests/);
+    expect(streams.mock.calls[0]?.[3]?.aborted).toBe(true);
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2", true));
+    await waitFor(() => expect(streams).toHaveBeenLastCalledWith("addon", "tt1234567:1:2", true, expect.any(AbortSignal)));
     await act(async () => finish([hit]));
     expect(screen.queryByText(hit.filename)).toBeNull();
     expect(await screen.findByText("series-s01e01-480.mp4")).toBeInTheDocument();

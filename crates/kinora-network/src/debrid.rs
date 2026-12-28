@@ -15,6 +15,7 @@ const API: &str = "https://api.real-debrid.com/rest/1.0/";
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub type Result<T> = std::result::Result<T, &'static str>;
 
+#[derive(Clone)]
 pub struct Debrid {
     client: Client,
     token: header::HeaderValue,

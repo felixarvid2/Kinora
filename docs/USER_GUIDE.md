@@ -631,6 +631,7 @@ of an episode), Kinora looks for a similar source. During local BitTorrent
 playback it can also fetch the beginning of the next video and index data
 near the end. This uses extra data and peers can see your IP address.
 Pausing, buffering or seeking back outside that window cancels preloading.
+Kinora waits if the buffer is unknown or too small.
 For HTTPS and Real-Debrid, Kinora prepares only the source choice.
 During casting Kinora prepares only the source choice. Turn the setting off to wait until
 the episode ends.
@@ -647,6 +648,16 @@ keychain. Opening a title or preparing the next episode sends the IMDb ID
 and episode numbers to compatible installed providers. These providers add
 sources to the current catalogue. Supported streams include HTTPS video files
 and BitTorrent info hashes. Custom request headers and playlists are unsupported.
+
+Results appear as providers respond. **RD+ · Reported** is the provider's
+availability claim. **RD+ · Verified** identifies the active source in the
+player. If a link expires, Kinora can request a new link for the same file.
+A different file length or header stops the retry. An RD failure never
+starts a local torrent automatically.
+
+If opening takes a while or video buffers in the Android full-screen player,
+**Choose another source** appears after three seconds. Choose a file for
+the same episode. Review the position if the player detects a different cut.
 
 Torrentio results marked **RD+** appear first under **Sources**. Choose **RD+**
 to filter by cache reports and optionally select a resolution. The provider
@@ -751,6 +762,12 @@ a source or start casting, then return to this page to see how long it took
 for the player or TV to accept the request. Buffering can continue afterward.
 Only the last 20 successful measurements are held in memory. Turning the
 option off or closing the app clears them.
+
+Cast measurements include time to the first reported playback progress,
+buffering count and duration, and reconnect attempts. The TV can display
+its first frame at a different time. **Copy anonymous timings** copies
+timings, counts and delivery methods to the clipboard. The report excludes
+filenames, addresses and keys.
 
 The version, the licence and where the metadata comes from.
 

@@ -71,6 +71,8 @@ I v2.5.0 kan en parkopplad Kinora-server leverera lokala filer, [RD+ och publika
 
 Mätvärdena nedan är föreslagna godkännandekrav. Använd samma testfilm och nätprofiler för v2.5.0 och varje ny version. En simulerad Cast-mottagare, lokala testkällor, emulatorer och virtuella maskiner räcker. Redovisa simulerad RD+ separat från eventuella prov med ett aktivt konto.
 
+[Mätningar och testkommandon för v2.6 och v2.7](docs/V2_VALIDATION.sv.md#v26-och-v27-i-utvecklingsgrenen) finns i utvecklingsgrenen.
+
 ### v2.6 · Chromecast som håller hela avsnittet
 
 - Kör ett 60 minuter långt avsnitt med rörelse, flera ljudspår och gles svensk text. Jämför telefon och server. Använd sökbar HTTPS, en simulerad RD+-länk och en lokal torrent med en enda fildelare.

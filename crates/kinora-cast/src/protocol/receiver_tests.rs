@@ -240,7 +240,7 @@ async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
 }
 
 #[tokio::test]
-async fn brief_outage_during_playback_survives_a_failed_reconnect() -> Result<()> {
+async fn repeated_outages_survive_a_failed_reconnect() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("movie.mp4");
     std::fs::write(&file, b"movie")?;
@@ -302,14 +302,36 @@ async fn brief_outage_during_playback_survives_a_failed_reconnect() -> Result<()
         failed.channel.socket.shutdown().await?;
         drop(failed);
 
-        let mut tv = Receiver::accept(&listener, &tls).await?;
-        let poll = tv.media_request().await?;
-        ensure!(poll["type"] == "GET_STATUS");
-        tv.movie = url;
-        tv.state = "PLAYING";
-        tv.time = 723.;
-        tv.status(&poll["requestId"]).await?;
-        ensure!(tv.media_request().await?["type"] == "STOP");
+        // A second interruption within the same minute used to end
+        // playback. Refuse connections for five real seconds here.
+        let outage = Instant::now();
+        while outage.elapsed() < Duration::from_secs(5) {
+            let Ok(accepted) = timeout(
+                Duration::from_secs(5).saturating_sub(outage.elapsed()),
+                listener.accept(),
+            )
+            .await
+            else {
+                break;
+            };
+            drop(accepted?);
+        }
+        for time in [721., 723.] {
+            let mut tv = Receiver::accept(&listener, &tls).await?;
+            let poll = tv.media_request().await?;
+            ensure!(poll["type"] == "GET_STATUS");
+            tv.movie = url.clone();
+            tv.state = "PLAYING";
+            tv.time = time;
+            tv.status(&poll["requestId"]).await?;
+            if time == 721. {
+                ensure!(outage.elapsed() < Duration::from_secs(15));
+                ensure!(tv.media_request().await?["type"] == "GET_STATUS");
+                tv.channel.socket.shutdown().await?;
+            } else {
+                ensure!(tv.media_request().await?["type"] == "STOP");
+            }
+        }
         Ok::<(), anyhow::Error>(())
     };
     timeout(Duration::from_secs(15), async {

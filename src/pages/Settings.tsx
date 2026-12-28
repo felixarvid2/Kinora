@@ -6,7 +6,7 @@ import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
-import { type CastStage, setMeasuring, startupTimes } from "@/services/startupTimes";
+import { castHistory, type CastStage, setMeasuring, startupTimes, timingReport } from "@/services/startupTimes";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { useSettings } from "@/stores/settings";
@@ -634,6 +634,11 @@ function RestoreField() {
 
 function SessionTimings() {
   const [timings, setTimings] = useState(startupTimes);
+  useEffect(() => {
+    if (!timings.active) return;
+    const id = setInterval(() => setTimings(startupTimes()), 1000);
+    return () => clearInterval(id);
+  }, [timings.active]);
   const labels: Record<CastStage, string> = {
     connect: t("Connecting"),
     receiver: t("Opening receiver"),
@@ -648,7 +653,21 @@ function SessionTimings() {
         description={t("Keep the last 20 successful requests in memory, from Play to player or TV acceptance. First frame may come later. Turning this off clears all times.")}
         checked={timings.active} onChange={(on) => { setMeasuring(on); setTimings(startupTimes()); }} />
       {timings.active && (
+        <>
+        <Button className="mt-2" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(timingReport());
+            toast.success(t("Timings copied"));
+          } catch { toast.error(t("Could not copy timings")); }
+        }}>{t("Copy anonymous timings")}</Button>
         <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
+          {castHistory().map((entry, i) => (
+            <li className="border-t border-line py-2" key={`cast-${i}`}>
+              <strong>{entry.route === "server" ? t("Cast via server") : t("Cast from this device")}</strong>
+              <p>{t("Buffering periods: {count} · {seconds} s · Reconnects: {retries}", { count: entry.waits, seconds: (entry.waitMs / 1000).toFixed(1), retries: entry.retries })}</p>
+              {entry.firstProgressMs != null && <p>{t("First reported progress: {ms} ms", { ms: entry.firstProgressMs })}</p>}
+            </li>
+          ))}
           {timings.samples.map(({ category, ms, stages }, i) => (
             <li className="border-t border-line py-2" key={i}>
               <div className="flex justify-between"><span>{category}</span><span>{ms} ms</span></div>
@@ -660,6 +679,7 @@ function SessionTimings() {
             </li>
           ))}
         </ol>
+        </>
       )}
     </div>
   );

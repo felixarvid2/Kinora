@@ -27,7 +27,7 @@ const DOUBLE_TAP = 280;
  * see-through here; a tap shows the controls, a double tap on a side skips
  * ten seconds. `children` are the panels for the settings of the film.
  */
-export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnapshot; title: string; subtitle?: string | null; children: ReactNode }) {
+export function WatchScreen({ s, title, subtitle, stallAction, children }: { stallAction?: ReactNode; s: PlaybackSnapshot; title: string; subtitle?: string | null; children: ReactNode }) {
   const send = usePlayer((p) => p.send);
   const queue = usePlayer((p) => p.queue);
   const navigate = useNavigate();
@@ -35,6 +35,14 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
   const first = useLocation().key === "default";
   const [shown, setShown] = useState(true);
   const [panel, setPanel] = useState(false);
+  const stalled = !!stallAction && s.buffering && !s.paused;
+  const [showAction, setShowAction] = useState(false);
+  useEffect(() => {
+    setShowAction(false);
+    if (!stalled) return;
+    const timeout = setTimeout(() => setShowAction(true), 3000);
+    return () => clearTimeout(timeout);
+  }, [stalled, s.location]);
   const [skipped, setSkipped] = useState<{ side: "left" | "right"; seconds: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -136,6 +144,9 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
         <div className={clsx("pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-black/55 px-5 py-3 text-base font-semibold tabular-nums", skipped.side === "left" ? "left-[12%]" : "right-[12%]")}>
           {skipped.side === "left" ? "−" : "+"}{skipped.seconds} s
         </div>
+      )}
+      {stalled && showAction && !panel && (
+        <div className="absolute left-1/2 top-1/2 z-10 mt-12 -translate-x-1/2 whitespace-nowrap">{stallAction}</div>
       )}
       {s.buffering && (
         <LoaderCircle size={44} aria-label={t("Buffering")} className={clsx("pointer-events-none absolute top-1/2 left-1/2 -mt-[22px] -ml-[22px] animate-spin", shown && "hidden")} />

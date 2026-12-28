@@ -1006,6 +1006,13 @@ function StreamDetail({
   const [starting, setStarting] = useState<{ url: string; viaDebrid: boolean } | null>(null);
   const [run, setRun] = useState(0);
 
+  const [delayedStart, setDelayedStart] = useState<typeof starting>(null);
+  useEffect(() => {
+    if (!starting) return;
+    const timeout = setTimeout(() => setDelayedStart(starting), 3000);
+    return () => clearTimeout(timeout);
+  }, [starting]);
+
   const titleLocation = streamLocation(provider, item, null);
   const progress = useStreamProgress(titleLocation);
   const [marking, setMarking] = useState(false);
@@ -1190,6 +1197,9 @@ function StreamDetail({
   const [saving, setSaving] = useState(false);
   const [savedRevision, setSavedRevision] = useState(0);
   const saved = useLoad(() => streamItemId ? backend.savedStreams(location) : Promise.resolve([]), [location, streamItemId, savedRevision]);
+  const verifiedKey = usePlayer((p) => p.snapshot?.location === location && !p.snapshot.idle
+    && p.snapshot.hasVideo && !p.snapshot.checkingResume && !p.snapshot.resumeReview
+    && !p.snapshot.buffering && !p.cloudFailure ? p.playingCloudKey : undefined);
   const bookmark = saved.data?.find((row) => row.location === location);
   // A renewed signed URL may now be far down the provider's source list.
   if (resuming && bookmark) {
@@ -1280,13 +1290,18 @@ function StreamDetail({
   const licenseUrl = meta?.["x-kinora"]?.licenseUrl;
   const quick = useRef(!!fromLibrary?.quick);
   useEffect(() => {
-    if (!quick.current || !selectedVideo || primaryLoading || !streams || remote.data?.pending
-      || (remote.supported && imdbVideo && !remote.data) || rd.loading || starting || !saved.data) return;
+    if (!quick.current || !selectedVideo || (!streams && !primaryError) || starting || !saved.data) return;
     if (fromLibrary?.episode && (fromLibrary.episode.season !== selectedVideo.season || fromLibrary.episode.episode !== selectedVideo.episode)) return;
+    // Do not block a usable source on unrelated providers. Give a saved
+    // selection priority while the provider that could supply it is pending.
+    const pending = primaryLoading || remote.data?.pending || (remote.supported && imdbVideo && !remote.data) || rd.loading;
+    const usable = filteredStreams.filter((s) => s.kind === "direct" || cachedSource(s));
+    const preferred = bookmark && usable.find((s) => sameSource(bookmark, s));
+    if (pending && (!usable.length || (bookmark && !preferred))) return;
+    const recommended = preferred || usable[0];
     quick.current = false;
     if (!consumeQuickPlay(fromLibrary)) return;
     // Never start peer traffic just because a previous cloud hit expired.
-    const recommended = filteredStreams.find((s) => s.kind === "direct" || cachedSource(s));
     if (recommended) void play(recommended, recommended.kind === "torrent");
     else {
       sources.current?.scrollIntoView?.({ block: "start" });
@@ -1343,6 +1358,10 @@ function StreamDetail({
   return (
     <>
       {starting && <Dialog open title={t("Starting…")} onClose={cancelStart}>
+        {delayedStart === starting && <Button variant="primary" onClick={() => {
+          cancelStart();
+          sources.current?.scrollIntoView?.({ block: "start" });
+        }}>{t("Choose another source")}</Button>}
         <Button autoFocus onClick={cancelStart}>{t("Cancel")}</Button>
       </Dialog>}
       <button
@@ -1670,6 +1689,7 @@ function StreamDetail({
           <SourceList key={JSON.stringify([location, quality, rdFilter, order])} streams={filteredStreams}>
             {(stream, index) => {
               const cached = cachedSource(stream);
+              const verified = !!verifiedKey && verifiedKey === cloudSourceKey(stream);
               const busy = starting?.url === stream.url && !starting.viaDebrid;
               const cloudBusy = starting?.url === stream.url && starting.viaDebrid;
               const selected = !!bookmark && sameSource(bookmark, stream);
@@ -1693,7 +1713,7 @@ function StreamDetail({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold">{stream.kind === "torrent" && !stream.addonId ? t("BitTorrent") : stream.sourceLabel}</span>
-                        {cached && <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-xs font-semibold text-emerald-400">RD+</span>}
+                        {(cached || verified) && <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-xs font-semibold text-emerald-400">{verified ? t("RD+ · Verified") : t("RD+ · Reported")}</span>}
                         {stream.quality && (
                           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">{stream.quality}</span>
                         )}

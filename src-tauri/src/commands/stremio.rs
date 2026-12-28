@@ -259,6 +259,8 @@ pub async fn stremio_remove(
 
 #[tauri::command]
 pub async fn stremio_streams(
+    app: AppHandle,
+    request_id: Option<u32>,
     state: State<'_, AppState>,
     service: State<'_, Stremio>,
     id: String,
@@ -270,7 +272,21 @@ pub async fn stremio_streams(
     } else {
         LIST_TTL
     };
-    service.lookup(&state, &id, &video, ttl).await
+    let lookup = service.lookup(&state, &id, &video, ttl);
+    let Some(request) = request_id else {
+        return lookup.await;
+    };
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let listener = app.once(format!("stremio-lookup-cancel-{request}"), move |_| {
+        let _ = cancel.send(());
+    });
+    let result = tokio::select! {
+        biased;
+        _ = cancelled => Err(invalid("rd_cancelled")),
+        result = lookup => result,
+    };
+    app.unlisten(listener);
+    result
 }
 
 #[derive(serde::Deserialize)]

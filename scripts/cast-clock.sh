@@ -42,12 +42,14 @@ sed 's/English/Svenska/' "$work/en.srt" > "$work/sv.srt"
 ffmpeg -nostdin -n -v error \
   -f lavfi -i "color=c=0x101723:size=$size:rate=24000/1001:duration=3660" \
   -f lavfi -i "sine=frequency=600:sample_rate=48000:duration=3660,volume='if(lt(mod(t,1),0.08),0.5,0)':eval=frame" \
+  -f lavfi -i "sine=frequency=900:sample_rate=48000:duration=3660,volume=0.1" \
   -i "$work/sv.srt" -i "$work/en.srt" \
-  -map 0:v -map 1:a -map 2:s -map 3:s \
+  -map 0:v -map 1:a -map 3:s -map 4:s -map 2:a \
   -vf "drawbox=x=8:y=16:w=32:h=32:color=0x606060:t=fill:enable='lt(t,0.75)',\
 drawbox=x=8:y=16:w=32:h=32:color=0xa0a0a0:t=fill:enable='lt(abs(t-720),0.75)',\
 drawbox=x=8:y=16:w=32:h=32:color=white:t=fill:enable='lt(abs(t-1740),0.75)',\
-drawbox=x=0:y=0:w=iw:h=8:color=orange:t=fill:enable='lt(mod(t,1),0.08)',drawtext=text='%{pts\:hms}':fontsize=32:fontcolor=white:x=(w-text_w)/2:y=60" \
+drawbox=x=0:y=0:w=iw:h=8:color=orange:t=fill:enable='lt(mod(t,1),0.08)',drawtext=text='KINORA':fontsize=24:fontcolor=orange:x=(w-text_w)*(0.5+0.45*sin(t)):y=h-45,drawtext=text='%{pts\:hms}':fontsize=32:fontcolor=white:x=(w-text_w)/2:y=60" \
   -c:v libx264 -threads 2 -preset ultrafast -crf 20 -g 205 -sc_threshold 0 \
   -c:a aac -ac 2 -b:a 64k -c:s srt \
+  -metadata:s:a:0 language=eng -metadata:s:a:1 language=swe \
   -metadata:s:s:0 language=swe -metadata:s:s:1 language=eng -f matroska "$out"

@@ -1,3 +1,4 @@
+import { castRetry, observeCast } from "@/services/startupTimes";
 import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
 import { mobileBudget } from "@/services/preloadPolicy";
 import { isAndroid } from "@/lib/device";
@@ -87,6 +88,8 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
       }),
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => {
+        const prior = get().snapshot;
+        observeCast(snapshot, snapshot.location !== prior?.location || snapshot.castDevice !== prior?.castDevice);
         // mpv clears its tracks before EOF. Retain the last actual language,
         // even for default audio and when the user changes it during preload.
         const { episode: previous, queue } = get();
@@ -102,7 +105,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         set({ snapshot, episode, error: null });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
-      on("cast-retrying", () => toast.info(t("Reconnecting to Chromecast from your last position…"))),
+      on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
       on<string>("cast-failed", (castError) => set({ castError })),
       on("cast-subtitles-missing", () => {
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
@@ -280,6 +283,7 @@ let pending: { from: string; to?: string; controller: AbortController } | null =
 // This job holds only a source lookup and a cancellable read. It must not
 // change the player, queue, visible "Next episode" state or viewing history.
 let preload: {
+  casting: boolean;
   episode: EpisodeContext;
   controller: AbortController;
   lookup: Promise<Awaited<ReturnType<typeof resolveNextEpisode>> | undefined>;
@@ -306,8 +310,10 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   }
   // Give the current stream priority. A small remaining buffer is fine if
   // it already reaches the end of the episode.
+  const casting = !!s.castDevice;
+  if (preload && casting !== preload.casting) cancelPreload();
   const reserve = preload?.episode === episode ? 8 : 15;
-  if (!s.castDevice && s.cacheSeconds != null && s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
+  if (s.cacheSeconds == null || !Number.isFinite(s.cacheSeconds) || s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
     cancelPreload();
     return;
   }
@@ -334,7 +340,7 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
     }
     return resolveNextEpisode(episode, signal);
   })().catch(() => undefined);
-  preload = { episode, controller, lookup };
+  preload = { episode, controller, lookup, casting };
   void lookup.then((next) => {
     const first = next?.choices[0];
     // Never initiate P2P on behalf of an HTTPS or Real-Debrid viewer.

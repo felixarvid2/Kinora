@@ -326,7 +326,15 @@ export const backend = {
   stremioInstall: (manifest: string | null) =>
     call<StremioAddon[]>("stremio_install", { manifest, torrentio: manifest === null }),
   stremioRemove: (id: string) => call<StremioAddon[]>("stremio_remove", { id }),
-  stremioStreams: (id: string, video: string, refresh = false) => call<StremioSource[]>("stremio_streams", { id, video, refresh }),
+  stremioStreams: async (id: string, video: string, refresh = false, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    const requestId = ++debridRequest;
+    const cancel = () => { if (inTauri()) void emit(`stremio-lookup-cancel-${requestId}`).catch(() => {}); };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await call<StremioSource[]>("stremio_streams", { id, video, refresh, requestId });
+    } finally { signal?.removeEventListener("abort", cancel); }
+  },
   stremioPlay: async (replay: StremioReplay, location: string, title: string, previous: string | undefined, signal: AbortSignal, startPaused?: boolean) => {
     signal.throwIfAborted();
     const requestId = ++debridRequest;

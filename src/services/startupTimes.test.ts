@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { measureStartup, setMeasuring, startupTimes } from "./startupTimes";
+import { observeCast, castRetry, timingReport, castHistory, measureStartup, setMeasuring, startupTimes } from "./startupTimes";
 
 it("records only opted-in samples and drops late results when reset", () => {
   const clock = vi.spyOn(performance, "now").mockReturnValue(400);
@@ -52,4 +52,29 @@ it("counts Cast phases once, including retries, without recording arbitrary even
     setMeasuring(false);
     clock.mockRestore();
   }
+});
+
+it("counts distinct waits without including pauses or identifying media and receivers", () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const state = { castDevice: "Bedroom", castServer: "NAS", location: "https://private/key", position: 720,
+    paused: false, idle: false, buffering: false };
+  try {
+    setMeasuring(true);
+    observeCast(state);
+    clock.mockReturnValue(200);
+    observeCast({ ...state, position: 720.5 });
+    clock.mockReturnValue(300);
+    observeCast({ ...state, buffering: true });
+    castRetry();
+    clock.mockReturnValue(400);
+    observeCast({ ...state, buffering: true });
+    clock.mockReturnValue(800);
+    observeCast({ ...state, paused: true, buffering: true });
+    clock.mockReturnValue(120800);
+    observeCast({ ...state, paused: true, buffering: true });
+    expect(castHistory()).toEqual([{ route: "server", waits: 1, retries: 1, waitMs: 500, firstProgressMs: 200 }]);
+    expect(timingReport()).not.toMatch(/Bedroom|NAS|private|key|720/);
+    setMeasuring(false);
+    expect(castHistory()).toEqual([]);
+  } finally { setMeasuring(false); clock.mockRestore(); }
 });

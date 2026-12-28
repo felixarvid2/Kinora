@@ -12,6 +12,8 @@ export function setMeasuring(enabled: boolean) {
   generation++;
   active = enabled;
   samples = [];
+  history = [];
+  session = undefined;
 }
 
 export function startupTimes() {
@@ -44,4 +46,62 @@ export function measureStartup(category: Category): (progress?: string) => void 
     if (Object.keys(stages).length) sample.stages = stages;
     samples = [sample, ...samples.slice(0, 19)];
   };
+}
+
+// A receiver clock is a playback signal, not proof of a decoded frame.
+// Only the simulated receiver can measure the latter directly.
+type CastStats = {
+  route: "server" | "sender";
+  waits: number;
+  waitMs: number;
+  retries: number;
+  firstProgressMs?: number;
+};
+let history: CastStats[] = [];
+let session: { stats: CastStats; started: number; position: number; wait?: number } | undefined;
+
+export function observeCast(
+  state: Pick<import("@/types/api").PlaybackSnapshot, "castDevice" | "castServer" | "position" | "paused" | "buffering" | "idle">,
+  changed = false,
+) {
+  if (!active) return;
+  const now = performance.now();
+  const route = state.castServer ? "server" : "sender";
+  const playing = !!state.castDevice && !state.idle;
+  const reset = !playing || changed || session?.stats.route !== route;
+  if (session?.wait != null && (reset || state.paused || !state.buffering)) {
+    session.stats.waitMs += Math.round(now - session.wait);
+    session.wait = undefined;
+  }
+  if (reset) session = undefined;
+  if (!playing) return;
+  if (!session) {
+    const stats: CastStats = { route, waits: 0, waitMs: 0, retries: 0 };
+    history = [stats, ...history.slice(0, 19)];
+    session = { stats, started: now, position: state.position };
+  }
+  if (state.paused) {
+    session.position = state.position;
+    session.started = now;
+  } else if (state.buffering && session.wait == null) {
+    session.wait = now;
+    session.stats.waits++;
+  } else if (!state.buffering && state.position > session.position + 0.05) {
+    session.stats.firstProgressMs ??= Math.round(now - session.started);
+  }
+}
+
+export function castRetry() {
+  if (active && session) session.stats.retries++;
+}
+
+export function castHistory() {
+  return history.map((stats) => ({
+    ...stats, waitMs: stats.waitMs + (session?.stats === stats && session.wait != null
+      ? Math.round(performance.now() - session.wait) : 0),
+  }));
+}
+
+export function timingReport() {
+  return JSON.stringify({ startup: samples, cast: castHistory() }, null, 2);
 }

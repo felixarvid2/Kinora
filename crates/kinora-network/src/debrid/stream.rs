@@ -17,7 +17,7 @@ use tokio::{
 
 pub struct DebridStream {
     local: String,
-    cast_link: Option<Url>,
+    current: Arc<Mutex<Option<Url>>>,
     failure: Arc<Mutex<Option<&'static str>>>,
     task: JoinHandle<()>,
 }
@@ -42,8 +42,13 @@ fn cdn(url: &Url) -> bool {
 }
 
 impl DebridStream {
-    pub fn cast_link(&self) -> Option<&str> {
-        self.cast_link.as_ref().map(Url::as_str)
+    pub fn cast_link(&self) -> Option<String> {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|url| cdn(url))
+            .map(ToString::to_string)
     }
 
     pub async fn from_cast_link(link: &str) -> Result<Self> {
@@ -69,7 +74,7 @@ impl DebridStream {
     /// The actual size comes from the media server, never from a display hint.
     pub(crate) async fn from_addon(client: Client, url: Url, filename: &str) -> Result<Self> {
         let response = client
-            .get(url)
+            .get(url.clone())
             .header(header::RANGE, "bytes=0-")
             .header(header::ACCEPT_ENCODING, "identity")
             .send()
@@ -93,6 +98,11 @@ impl DebridStream {
             .filter(|e| e.len() <= 8 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
             .unwrap_or("bin");
         let mut media = Media {
+            signature: vec![],
+            renewal: (cdn(response.url()) && response.url() != &url)
+                .then_some(Renewal::Redirect(url)),
+            current: Arc::default(),
+            refresh: Default::default(),
             url: response.url().clone(),
             client,
             path: format!("/{}/video.{ext}", random_hex(16)),
@@ -194,7 +204,18 @@ impl Edges {
     }
 }
 
+// Retained only by the active reader. Never send provider credentials
+// or the original redirect URL to a paired server.
+enum Renewal {
+    File(Debrid, String),
+    Redirect(Url),
+}
+
 struct Media {
+    signature: Vec<u8>,
+    renewal: Option<Renewal>,
+    current: Arc<Mutex<Option<Url>>>,
+    refresh: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     initial: Mutex<Option<InitialRead>>,
     edges: Mutex<Edges>,
     client: Client,
@@ -241,7 +262,11 @@ impl Debrid {
             .filter(|ext| ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
             .unwrap_or("bin");
         let mut media = Media {
+            signature: vec![],
             client,
+            renewal: Some(Renewal::File(self.clone(), link.to_owned())),
+            current: Arc::default(),
+            refresh: Default::default(),
             url: self.unrestrict(link).await?,
             path: format!("/{}/video.{ext}", random_hex(16)),
             size: video.bytes,
@@ -267,10 +292,10 @@ impl Media {
         }
     }
 
-    async fn fetch(&self, range: Option<(u64, u64)>) -> Result<Response> {
+    async fn fetch(&self, url: &Url, range: Option<(u64, u64)>) -> Result<Response> {
         let mut get = self
             .client
-            .get(self.url.clone())
+            .get(url.clone())
             .header(header::ACCEPT_ENCODING, "identity");
         if let Some((start, end)) = range {
             get = get.header(header::RANGE, format!("bytes={start}-{end}"));
@@ -317,7 +342,7 @@ impl Media {
         if self.size == 0 {
             return Err("rd_file");
         }
-        let response = self.fetch(Some((0, self.size - 1))).await?;
+        let response = self.fetch(&self.url, Some((0, self.size - 1))).await?;
         self.validate(response).await
     }
 
@@ -388,6 +413,9 @@ impl Media {
         }
         // Keep the final HTTPS location after redirects; never forward a
         // redirect, cookie or the original signed path to the player.
+        // Preserve a bounded sample of the actual container. A provider
+        // can redirect the same selection to another file of equal length.
+        self.signature = prefix[..prefix.len().min(1024)].to_vec();
         self.url = response.url().clone();
         if full && complete_prefix {
             *self.initial.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(InitialRead {
@@ -407,7 +435,8 @@ impl Media {
             listener.local_addr().map_err(|_| "rd_local")?,
             self.path
         );
-        let cast_link = cdn(&self.url).then(|| self.url.clone());
+        let current = self.current.clone();
+        *current.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.url.clone());
         let failure = self.failure.clone();
         let media = Arc::new(self);
         // A cancelled or superseded open may never send its first GET.
@@ -437,14 +466,86 @@ impl Media {
         });
         Ok(DebridStream {
             local,
-            cast_link,
+            current,
             task,
             failure,
         })
     }
 
+    fn latest(&self) -> Url {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| self.url.clone())
+    }
+
+    async fn read_or_renew(&self, range: Option<(u64, u64)>) -> Result<Response> {
+        let old = self.latest();
+        let stale = match self.fetch(&old, range).await {
+            Err(code @ ("rd_access" | "rd_expired")) => code,
+            result => return result,
+        };
+        let Some(source) = &self.renewal else {
+            return Err(stale);
+        };
+        // Video, subtitle extraction and seeking may fail together. Share
+        // renewal only, not the actual responses or byte offsets.
+        let mut last = self.refresh.lock().await;
+        let current = self.latest();
+        if current != old {
+            drop(last);
+            return self.fetch(&current, range).await;
+        }
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(30)) {
+            return Err(stale);
+        }
+        *last = Some(tokio::time::Instant::now());
+        let next = match source {
+            Renewal::File(api, link) => api.unrestrict(link).await?,
+            Renewal::Redirect(original) => original.clone(),
+        };
+        let next = if self.signature.is_empty() {
+            next
+        } else {
+            let mut probe = self
+                .fetch(&next, Some((0, self.signature.len() as u64 - 1)))
+                .await?;
+            if cdn(&old) && !cdn(probe.url()) {
+                return Err("rd_access");
+            }
+            let mut expected = self.signature.as_slice();
+            while !expected.is_empty() {
+                let chunk = probe
+                    .chunk()
+                    .await
+                    .map_err(|_| "rd_network")?
+                    .ok_or("rd_content")?;
+                let count = chunk.len().min(expected.len());
+                if expected[..count] != chunk[..count] {
+                    return Err("rd_file");
+                }
+                expected = &expected[count..];
+            }
+            probe.url().clone()
+        };
+        // Require the original size, range and file selection. Never
+        // splice a new full body into a partially delivered response.
+        let response = self
+            .fetch(&next, Some(range.unwrap_or((0, self.size - 1))))
+            .await?;
+        if response.status() == StatusCode::OK && response.content_length() != Some(self.size) {
+            return Err("rd_content");
+        }
+        if cdn(&old) && !cdn(response.url()) {
+            return Err("rd_access");
+        }
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Some(response.url().clone());
+        Ok(response)
+    }
+
     async fn request(&self, range: Option<(u64, u64)>) -> Result<Response> {
-        let result = self.fetch(range).await;
+        let result = self.read_or_renew(range).await;
         *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = result.as_ref().err().copied();
         result
     }
@@ -633,7 +734,11 @@ mod tests {
         });
         (
             Media {
+                signature: vec![],
                 client: Client::builder().no_proxy().build().unwrap(),
+                renewal: None,
+                current: Arc::default(),
+                refresh: Default::default(),
                 url,
                 path: "/test/video.mkv".into(),
                 size: 10,
@@ -951,6 +1056,187 @@ mod tests {
         );
         assert_eq!(stream.failure(), Some("rd_access"));
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn expired_during_a_seek_renews_exact_range_and_reuses_location() {
+        let (mut original, old_server) = media(vec![(
+            "range: bytes=4-6",
+            "410 Gone\r\nContent-Length: 0\r\n\r\n",
+        )])
+        .await;
+        let (fresh, new_server) = media(vec![
+            ("range: bytes=4-6", "206 Partial Content\r\nContent-Range: bytes 4-6/10\r\nContent-Length: 3\r\n\r\n456"),
+            ("range: bytes=7-9", "206 Partial Content\r\nContent-Range: bytes 7-9/10\r\nContent-Length: 3\r\n\r\n789"),
+        ]).await;
+        original.renewal = Some(Renewal::Redirect(fresh.url.clone()));
+        let get = async |range| {
+            original
+                .request(Some(range))
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        };
+        assert_eq!(get((4, 6)).await, "456");
+        assert_eq!(original.latest(), fresh.url);
+        assert_eq!(get((7, 9)).await, "789");
+        old_server.await.unwrap();
+        new_server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn never_splice_another_edition_after_renewal() {
+        let (mut original, old_server) = media(vec![(
+            "range: bytes=4-6",
+            "403 Forbidden\r\nContent-Length: 0\r\n\r\n",
+        )])
+        .await;
+        let (fresh, new_server) = media(vec![(
+            "range: bytes=4-6",
+            "206 Partial Content\r\nContent-Range: bytes 4-6/99\r\nContent-Length: 3\r\n\r\n456",
+        )])
+        .await;
+        original.renewal = Some(Renewal::Redirect(fresh.url));
+        assert_eq!(
+            original.request(Some((4, 6))).await.unwrap_err(),
+            "rd_range"
+        );
+        assert_eq!(original.latest(), original.url);
+        old_server.await.unwrap();
+        new_server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn renewal_rejects_another_header_even_at_the_same_length() {
+        let (mut original, old_server) = media(vec![(
+            "range: bytes=4-6",
+            "410 Gone\r\nContent-Length: 0\r\n\r\n",
+        )])
+        .await;
+        original.signature = b"0123".to_vec();
+        let (fresh, new_server) = media(vec![(
+            "range: bytes=0-3",
+            "206 Partial Content\r\nContent-Range: bytes 0-3/10\r\nContent-Length: 4\r\n\r\nABCD",
+        )])
+        .await;
+        original.renewal = Some(Renewal::Redirect(fresh.url));
+        assert_eq!(original.request(Some((4, 6))).await.unwrap_err(), "rd_file");
+        assert_eq!(original.latest(), original.url);
+        old_server.await.unwrap();
+        new_server.await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "scripts/check-stream-clock.py starts the isolated HTTPS fixture"]
+    async fn https_rd_episode() {
+        let cert = std::fs::read(std::env::var("KINORA_CLOCK_CERT").unwrap()).unwrap();
+        let port = std::env::var("KINORA_CLOCK_PORT")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        let base = Url::parse(&format!("https://127.0.0.1:{port}/")).unwrap();
+        let client = Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .add_root_certificate(reqwest::Certificate::from_pem(&cert).unwrap())
+            .build()
+            .unwrap();
+        let (mut reader, _) = media(Vec::new()).await;
+        reader.client = client;
+        reader.size = std::fs::metadata(std::env::var("KINORA_CAST_CLOCK").unwrap())
+            .unwrap()
+            .len();
+        reader.url = base.join("old").unwrap();
+        let fresh = base.join("new").unwrap();
+        reader.renewal = Some(Renewal::Redirect(fresh.clone()));
+        reader.probe().await.unwrap();
+        let stream = reader.listen().await.unwrap();
+        // Force a real seek beyond the retained prefix. The old link
+        // expires after the probe and must be replaced for this read.
+        let output = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-rw_timeout",
+                "15000000",
+                "-ss",
+                "1740",
+                "-i",
+                stream.url(),
+                "-map",
+                "0:v",
+                "-frames:v",
+                "1",
+                "-vf",
+                "crop=16:16:16:24",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .kill_on_drop(true)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success()
+                && output.stdout.len() == 256
+                && output.stdout.iter().all(|v| *v >= 243)
+        );
+        assert_eq!(*stream.current.lock().unwrap(), Some(fresh));
+        assert!(stream.cast_link().is_none());
+        let output = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-rw_timeout",
+                "15000000",
+                "-i",
+                stream.url(),
+                "-t",
+                "3600",
+                "-map",
+                "0:v",
+                "-map",
+                "0:4",
+                "-c",
+                "copy",
+                "-progress",
+                "pipe:1",
+                "-f",
+                "null",
+                "-",
+                "-t",
+                "3600",
+                "-map",
+                "0:2",
+                "-f",
+                "webvtt",
+                "pipe:1",
+            ])
+            .kill_on_drop(true)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(out.contains("Svenska 29:00"));
+        assert!(
+            out.lines()
+                .filter_map(|line| line.strip_prefix("out_time_us=")?.parse::<i64>().ok())
+                .any(|us| us >= 3599900000)
+        );
     }
 
     #[tokio::test]

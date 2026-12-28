@@ -106,7 +106,7 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
     const next = id ? `${id}:${video.season}:${video.episode}` : videoIdFor(meta, meta, video);
     if (!addon || !next) return null;
     signal.throwIfAborted();
-    const results = await addonSources(addon, next);
+    const results = await addonSources(addon, next, false, signal);
     signal.throwIfAborted();
     const matching = similarSources(current, results.filter((s) => s.kind === current.kind
       && (!current.stremio?.cached || s.stremio?.cached)));
