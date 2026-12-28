@@ -68,7 +68,12 @@ async fn range_byte(url: &str, position: u64) {
     let mut data = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut data))
         .await
-        .unwrap()
+        .unwrap_or_else(|_| {
+            panic!(
+                "timed out reading byte {position}, received {} bytes",
+                data.len()
+            )
+        })
         .unwrap();
     assert!(data.starts_with(b"HTTP/1.1 206") && data.ends_with(b"\r\n\r\n\0"));
 }
@@ -194,7 +199,10 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
         .open_inner(Some((1740000, 3600000)), seed.listen_addr())
         .await
         .unwrap();
+    // The first HTTP range immediately replaces the estimated seek. A
+    // second seek back to the header must still work with just one seed.
     range_byte(cast.url(), playing.size * 29 / 60).await;
+    range_byte(cast.url(), 0).await;
     drop(cast);
     sender.retire(&playing.url).await;
 

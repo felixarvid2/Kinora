@@ -332,15 +332,32 @@ impl TorrentService {
         let handle = torrent.clone();
         let index = picked.0;
         let offset = resume::estimate(picked.2, progress);
+        // Cast has no selected files. Activate its reader before exposing
+        // the URL, as the first real range request can cancel the hint.
+        let cast_reader = if self.cast_only {
+            Some(startup::demand_reader(&inner.session, &handle, index, offset).await?)
+        } else {
+            None
+        };
+        let size = picked.2;
         let prime = tokio::spawn(async move {
             let timeout = Duration::from_secs(if offset.is_some() { 4 } else { 8 });
-            let _ = tokio::time::timeout(timeout, startup::prime(handle, index, offset)).await;
+            let prepare = async {
+                if let Some(reader) = cast_reader {
+                    return startup::prime(handle, index, reader, size).await;
+                }
+                let mut reader = handle.clone().stream(index).await?;
+                if let Some(pos) = offset {
+                    reader.seek(std::io::SeekFrom::Start(pos)).await?;
+                }
+                startup::prime(handle, index, reader, size).await
+            };
+            let _ = tokio::time::timeout(timeout, prepare).await;
         });
         let entry_id = inner
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let filename = picked.1;
-        let size = picked.2;
         inner
             .entries
             .lock()
@@ -651,13 +668,12 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     if method == "HEAD" || length == 0 || name.is_empty() {
         return Ok(());
     }
-    // The demuxer has now located the real keyframe. Drop the estimate so
-    // it cannot compete for peers on a variable bitrate file.
-    if start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint {
-        prime.abort();
-    }
+    let replace_hint = start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint;
     let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
     if start > end {
+        if replace_hint {
+            prime.abort();
+        }
         return Ok(());
     }
     let mut stream = torrent
@@ -666,6 +682,11 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     if start > 0 {
         stream.seek(std::io::SeekFrom::Start(start)).await?;
+    }
+    // Register the real keyframe before dropping the estimate. An empty
+    // reader set can disconnect the only seed of a demand-driven Cast.
+    if replace_hint {
+        prime.abort();
     }
     let mut remaining = end - start + 1;
     let mut buf = vec![0u8; CHUNK];

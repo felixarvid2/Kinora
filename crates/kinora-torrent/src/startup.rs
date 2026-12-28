@@ -72,20 +72,37 @@ impl Startup {
     }
 }
 
-// Active rqbit readers receive piece priority. On resume the player already
-// requests the header, so place a reader near the saved time instead.
-// Keep a second reader near the end for indexes (e.g. MP4 moov).
-// Peers transfer whole pieces and may read ahead of both targets.
+// With an empty file selection rqbit can consider the torrent complete,
+// disconnect its only seed or sleep for five seconds before noticing a
+// reader. Register the exact window while paused. rqbit carries readers
+// over into the live state. The caller holds the promotion lock.
+pub(super) async fn demand_reader(
+    session: &Arc<Session>,
+    torrent: &Arc<ManagedTorrent>,
+    index: usize,
+    offset: Option<u64>,
+) -> Result<impl tokio::io::AsyncRead + Unpin + use<>, TorrentError> {
+    let error = |e: anyhow::Error| TorrentError::Add(format!("{e:#}"));
+    let mut reader = torrent.clone().stream(index).await.map_err(error)?;
+    if let Some(pos) = offset {
+        reader
+            .seek(std::io::SeekFrom::Start(pos))
+            .await
+            .map_err(|e| TorrentError::Stream(e.to_string()))?;
+    }
+    if torrent.is_paused() {
+        session.unpause(torrent).await.map_err(error)?;
+    }
+    Ok(reader)
+}
+
+// Read around the saved time and near the end for indexes (e.g. MP4 moov).
 pub(super) async fn prime(
     torrent: Arc<ManagedTorrent>,
     index: usize,
-    offset: Option<u64>,
+    head: impl tokio::io::AsyncRead + Unpin,
+    size: u64,
 ) -> anyhow::Result<()> {
-    let mut head = torrent.clone().stream(index).await?;
-    if let Some(pos) = offset {
-        head.seek(std::io::SeekFrom::Start(pos)).await?;
-    }
-    let size = head.len();
     let first = async {
         let mut head = head.take(2 * 1024 * 1024);
         tokio::io::copy(&mut head, &mut tokio::io::sink()).await?;
@@ -117,32 +134,6 @@ fn metered_start(offset: u64, length: u64, piece: u64, limit: u64) -> Option<u64
             .checked_mul(piece)?
             .saturating_sub(offset),
     )
-}
-
-async fn prepare(
-    torrent: Arc<ManagedTorrent>,
-    index: usize,
-    tail: Option<u64>,
-) -> anyhow::Result<()> {
-    let Some(offset) = tail else {
-        return prime(torrent, index, None).await;
-    };
-    let mut reader = torrent.clone().stream(index).await?;
-    reader.seek(std::io::SeekFrom::Start(offset)).await?;
-    // rqbit reconnects idle peers *before* registering its first reader.
-    // With no files selected a fast peer can be marked idle in that gap.
-    // Reopen the same window with the original reader still registered.
-    let mut first = [0; 1];
-    if let Ok(result) = tokio::time::timeout(Duration::from_secs(1), reader.read(&mut first)).await
-    {
-        result?;
-    } else {
-        let mut retry = torrent.stream(index).await?;
-        retry.seek(std::io::SeekFrom::Start(offset)).await?;
-        reader = retry;
-    }
-    tokio::io::copy(&mut reader, &mut tokio::io::sink()).await?;
-    Ok(())
 }
 
 #[test]
@@ -188,6 +179,7 @@ impl TorrentService {
                     AddTorrent::from_bytes(listed.torrent_bytes.clone()),
                     Some(AddTorrentOptions {
                         // With no selection rqbit downloads only for active readers.
+                        paused: play.is_none(),
                         only_files: Some(play.into_iter().collect()),
                         initial_peers: Some(listed.seen_peers.clone()),
                         trackers,
@@ -229,7 +221,7 @@ impl TorrentService {
                 .await
                 .map_err(error)?;
         }
-        if handle.is_paused() {
+        if play.is_some() && handle.is_paused() {
             session.unpause(&handle).await.map_err(error)?;
         }
         Ok((handle, guard))
@@ -351,7 +343,7 @@ impl TorrentService {
             slot = self.startup.background.lock() => slot,
         };
         let inner = self.inner().await?;
-        let (listed, (index, _, _)) = tokio::select! {
+        let (listed, (index, _, size)) = tokio::select! {
             biased;
             _ = &mut cancelled => return Ok(()),
             result = Self::list(&inner.session, request, Some(self)) => result?,
@@ -368,13 +360,17 @@ impl TorrentService {
         } else {
             None
         };
-        let (handle, _) = self.start(&inner.session, request, &listed, None).await?;
-        // Pausing rqbit during its initial disk check can leave subsequent
-        // readers waiting forever. No files are selected by a new preload.
-        handle
-            .wait_until_initialized()
-            .await
-            .map_err(|e| TorrentError::Add(format!("{e:#}")))?;
+        let (handle, guard) = self.start(&inner.session, request, &listed, None).await?;
+        let mut reader = demand_reader(&inner.session, &handle, index, tail).await?;
+        drop(guard);
+        let prepare = async {
+            if tail.is_some() {
+                tokio::io::copy(&mut reader, &mut tokio::io::sink()).await?;
+                Ok(())
+            } else {
+                prime(handle.clone(), index, reader, size).await
+            }
+        };
         let budget = async {
             // If one slow piece stalls the read, stop other read-ahead too.
             let downloaded = || handle.live().map_or(0, |live| live.get_downloaded_bytes());
@@ -387,7 +383,7 @@ impl TorrentService {
             biased;
             _ = &mut cancelled => {},
             _ = budget => {},
-            _ = tokio::time::timeout(Duration::from_secs(15), prepare(handle.clone(), index, tail)) => {},
+            _ = tokio::time::timeout(Duration::from_secs(15), prepare) => {},
         }
         let _guard = self.startup.promotion.lock().await;
         if handle.only_files().is_some_and(|ids| ids.is_empty()) && !handle.is_paused() {
