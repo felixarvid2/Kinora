@@ -875,6 +875,26 @@ async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
         sync(&a, json!([point])).send().await.unwrap().status(),
         StatusCode::OK
     );
+    let exchange = |who: &str, points: Value| {
+        f.send(
+            Method::POST,
+            who,
+            "/api/me/catalogue/exchange",
+            json!({"points":points,"base":[]}),
+        )
+    };
+    for (who, expected) in [(&paired.token, json!([point])), (&b, json!([]))] {
+        assert_eq!(
+            exchange(who, json!([]))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap(),
+            expected
+        );
+    }
     let mut stale = point.clone();
     stale["updatedAt"] = json!(900);
     stale["positionMs"] = json!(2300000);
@@ -942,6 +962,14 @@ async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
         .await
         .unwrap();
         assert_eq!(
+            exchange(&paired.token, json!([]))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            status
+        );
+        assert_eq!(
             f.get(&paired.token, "/api/me")
                 .send()
                 .await
@@ -950,4 +978,39 @@ async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
             status
         );
     }
+}
+
+#[tokio::test]
+async fn stream_cast_requires_login_and_rejects_non_rd_links_and_disabled_swarms() {
+    let f = start().await;
+    let token = f.token("Ada", "ada password").await;
+    let request =
+        |owner: &str, source: Value| {
+            f.send(reqwest::Method::POST,owner,"/api/cast/streams",json!({
+        "target":{"receiver":"192.168.10.8","durationMs":3600000,"subtitle":2,"audio":1},
+        "height":720,"positionMs":1740000,"language":"sv","source":source
+    }))
+        };
+    let rd = json!({"kind":"rd","link":"https://127.0.0.1/d/never-open"});
+    let torrent = json!({"kind":"torrent","torrent":{"hash":"bad","index":1,"info":"bad"}});
+    assert_eq!(
+        request("invalid", rd.clone())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = request(&token, rd).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(!response.text().await.unwrap().contains("never-open"));
+    assert_eq!(
+        request(&token, torrent).send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let unexpected = json!({"kind":"rd","link":"https://127.0.0.1","token":"private"});
+    assert_eq!(
+        request(&token, unexpected).send().await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
 }

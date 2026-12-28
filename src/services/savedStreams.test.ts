@@ -46,3 +46,16 @@ it.each(["back", "load error"])("retires an unclaimed torrent URL after %s", asy
   }
   expect(retire).toHaveBeenCalledExactlyOnceWith(url);
 });
+
+it.each(["tt1234567:1:3", "tt1234567:2:2", "tt1234567", "tt7654321:1:2"])(
+  "rejects a stale add-on identity %s before touching the player or history", async (video) => {
+    const play = vi.spyOn(backend, "stremioPlay");
+    const start = openCatalogueStream({
+      location: "kinora-stream://v1/demo/series/tt1234567/1/2", source: "stremio:source",
+      stremio: { kind: "stremio", addon: "id", video, key: "key", filename: "file.mp4", cached: true },
+      torrent: false, filename: "file.mp4", title: "Test", year: null, images: [], kind: "direct", quality: "720p",
+    }, new AbortController().signal);
+    await expect(start).rejects.toThrow("different episode");
+    expect(play).not.toHaveBeenCalled();
+  },
+);

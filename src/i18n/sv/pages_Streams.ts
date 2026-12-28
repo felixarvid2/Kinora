@@ -1,4 +1,9 @@
 export default {
+  "Saved position · {time}": "Sparad position · {time}",
+  "This Real-Debrid source is no longer available. Choose another source.": "Den här Real-Debrid-källan är inte längre tillgänglig. Välj en annan källa.",
+  "Only RD+ results are shown. Kinora checks the video when you select it.": "Här visas bara RD+-träffar. Kinora kontrollerar videon när du väljer den.",
+  "Refresh RD+": "Uppdatera RD+",
+  "Show all sources": "Visa alla källor",
   "Source order": "Sortera källor",
   "Default order": "Standardordning",
   "RD+ first": "RD+ först",

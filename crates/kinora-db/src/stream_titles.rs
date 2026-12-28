@@ -140,6 +140,47 @@ pub struct StreamActivity {
 }
 
 impl Database {
+    /// Apply a whole season atomically. Keep history and saved sources even
+    /// when a viewer changes their mind about completion.
+    pub async fn set_stream_watched(
+        &self,
+        series: &str,
+        episodes: &[(u32, u32)],
+        watched: bool,
+    ) -> DbResult<()> {
+        validate(series)?;
+        if series.split('/').nth(4) != Some("series")
+            || episodes.is_empty()
+            || episodes.len() > 10000
+        {
+            return Err(DbError::Invalid("invalid series or episode list".into()));
+        }
+        let mut tx = self.write_tx().await?;
+        let stamp = now();
+        for (season, number) in episodes {
+            let location = format!("{series}/{season}/{number}");
+            if watched {
+                sqlx::query(
+                    "INSERT INTO watch_history (user_id, location, started_at, ended_at, completed)
+                    SELECT ?1, ?2, ?3, ?3, 1 WHERE NOT EXISTS
+                    (SELECT 1 FROM watch_history WHERE user_id=?1 AND location=?2 AND completed=1)",
+                )
+                .bind(self.user_id)
+                .bind(&location)
+                .bind(stamp)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query("UPDATE playback_positions SET position_ms=0, updated_at=? WHERE user_id=? AND location=?")
+                    .bind(stamp).bind(self.user_id).bind(&location).execute(&mut *tx).await?;
+            } else {
+                sqlx::query("UPDATE watch_history SET completed=0 WHERE user_id=? AND location=? AND completed=1")
+                    .bind(self.user_id).bind(&location).execute(&mut *tx).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Update the known episode list independently of the user's bookmarks.
     pub async fn remember_stream_catalogue(&self, entry: &StreamCatalogueEntry) -> DbResult<()> {
         let item = &entry.item;
@@ -203,6 +244,48 @@ impl Database {
 mod tests {
     use super::*;
     use crate::PositionUpdate;
+
+    #[tokio::test]
+    async fn edits_one_episode_or_a_season_only_for_the_current_profile() {
+        let db = Database::open_in_memory().await.unwrap();
+        let series = "kinora-stream://v1/demo/series/42";
+        let key = format!("{series}/1/1");
+        db.save_position(&crate::PositionUpdate {
+            location: &key,
+            position_ms: 74000,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        db.set_stream_watched(series, &[(1, 1), (1, 2), (1, 1)], true)
+            .await
+            .unwrap();
+        assert_eq!(db.all_history().await.unwrap().len(), 2);
+        assert!(
+            db.stream_progress(series)
+                .await
+                .unwrap()
+                .iter()
+                .all(|p| p.watched && p.position_ms == 0)
+        );
+        assert!(
+            db.for_user(42)
+                .stream_progress(series)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        db.set_stream_watched(series, &[(1, 2)], false)
+            .await
+            .unwrap();
+        assert_eq!(db.stream_progress(series).await.unwrap().len(), 1);
+        assert_eq!(db.all_history().await.unwrap().len(), 2);
+        assert!(
+            db.set_stream_watched("kinora-stream://v1/demo/movie/42", &[(1, 1)], true)
+                .await
+                .is_err()
+        );
+    }
 
     #[tokio::test]
     async fn whole_series_link_and_history_survive_reopening_and_removing_a_link() {

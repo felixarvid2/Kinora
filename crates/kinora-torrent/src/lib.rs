@@ -6,6 +6,10 @@
 //! other URL. Nothing runs outside Kinora.
 
 mod cached;
+mod cast;
+pub use cast::{CastStream, CastTorrent};
+mod episode;
+pub use episode::Episode;
 mod offline;
 mod resume;
 mod startup;
@@ -36,6 +40,8 @@ pub enum TorrentError {
     Add(String),
     #[error("the torrent has no playable video file")]
     NoVideo,
+    #[error("wrong_episode")]
+    WrongEpisode,
     #[error("the torrent stream failed: {0}")]
     Stream(String),
 }
@@ -83,6 +89,7 @@ struct Entry {
 type Entries = Arc<Mutex<HashMap<u64, Entry>>>;
 
 struct Inner {
+    listener: tokio::task::AbortHandle,
     session: Arc<Session>,
     entries: Entries,
     addr: SocketAddr,
@@ -92,6 +99,7 @@ struct Inner {
 
 pub struct TorrentService {
     cache_dir: PathBuf,
+    cast_only: bool,
     inner: tokio::sync::Mutex<Option<Arc<Inner>>>,
     startup: startup::Startup,
 }
@@ -100,6 +108,7 @@ impl TorrentService {
     pub fn new(cache_dir: PathBuf) -> Self {
         Self {
             cache_dir,
+            cast_only: false,
             inner: tokio::sync::Mutex::new(None),
             startup: Default::default(),
         }
@@ -132,7 +141,12 @@ impl TorrentService {
         tokio::fs::create_dir_all(&self.cache_dir)
             .await
             .map_err(|e| TorrentError::Stream(format!("cache folder: {e}")))?;
-        let opts = Self::session_options();
+        let mut opts = Self::session_options();
+        if self.cast_only {
+            opts.disable_trackers = true;
+            opts.disable_local_service_discovery = true;
+            opts.peer_limit = Some(50);
+        }
         let session = Session::new_with_opts(self.cache_dir.clone(), opts)
             .await
             .map_err(|e| TorrentError::Stream(format!("{e:#}")))?;
@@ -146,7 +160,7 @@ impl TorrentService {
         let entries: Entries = Arc::new(Mutex::new(HashMap::new()));
         let server_secret = secret.clone();
         let server_entries = Arc::clone(&entries);
-        tokio::spawn(async move {
+        let listener_task = tokio::spawn(async move {
             loop {
                 let Ok((sock, peer)) = listener.accept().await else {
                     continue;
@@ -164,6 +178,7 @@ impl TorrentService {
             }
         });
         let inner = Arc::new(Inner {
+            listener: listener_task.abort_handle(),
             session,
             entries,
             addr,
@@ -247,7 +262,14 @@ impl TorrentService {
         let metadata = cell
             .get_or_try_init(|| Self::resolve(session, &source, cache))
             .await?;
-        let picked = select_video(&metadata.videos, request).ok_or(TorrentError::NoVideo)?;
+        let picked = select_video(&metadata.videos, request).ok_or_else(|| {
+            if request.season.is_some() && request.episode.is_some() && !metadata.videos.is_empty()
+            {
+                TorrentError::WrongEpisode
+            } else {
+                TorrentError::NoVideo
+            }
+        })?;
         Ok((metadata.listed.clone(), picked))
     }
 
@@ -292,7 +314,12 @@ impl TorrentService {
         let ((inner, listed, picked, info_hash), progress) =
             tokio::try_join!(prepare, async { Ok(progress.await) })?;
         let (torrent, _registration) = self
-            .start(&inner.session, request, &listed, Some(picked.0))
+            .start(
+                &inner.session,
+                request,
+                &listed,
+                (!self.cast_only).then_some(picked.0),
+            )
             .await?;
         // Never block the playback URL on a disk write or a peer.
         if let Some(hash) = info_hash.clone() {
@@ -305,15 +332,52 @@ impl TorrentService {
         let handle = torrent.clone();
         let index = picked.0;
         let offset = resume::estimate(picked.2, progress);
+        // Cast has no selected files. Activate its reader before exposing
+        // the URL, as the first real range request can cancel the hint.
+        let cast_reader = if self.cast_only {
+            // Register the container header alongside the resume window.
+            // Otherwise a probe after the first seek can leave rqbit idle
+            // until its next five-second peer poll. Only the seek hint
+            // should be cancelled when the real keyframe is requested.
+            if offset.is_some() {
+                let reader = handle
+                    .clone()
+                    .stream(index)
+                    .await
+                    .map_err(|e| TorrentError::Stream(e.to_string()))?;
+                let cancel = inner.session.cancellation_token().clone();
+                tokio::spawn(async move {
+                    let mut header = reader.take(128 * 1024);
+                    let mut sink = tokio::io::sink();
+                    tokio::select! {
+                        _ = cancel.cancelled() => {},
+                        _ = tokio::time::timeout(Duration::from_secs(4), tokio::io::copy(&mut header, &mut sink)) => {},
+                    }
+                });
+            }
+            Some(startup::demand_reader(&inner.session, &handle, index, offset).await?)
+        } else {
+            None
+        };
+        let size = picked.2;
         let prime = tokio::spawn(async move {
             let timeout = Duration::from_secs(if offset.is_some() { 4 } else { 8 });
-            let _ = tokio::time::timeout(timeout, startup::prime(handle, index, offset)).await;
+            let prepare = async {
+                if let Some(reader) = cast_reader {
+                    return startup::prime(handle, index, reader, size).await;
+                }
+                let mut reader = handle.clone().stream(index).await?;
+                if let Some(pos) = offset {
+                    reader.seek(std::io::SeekFrom::Start(pos)).await?;
+                }
+                startup::prime(handle, index, reader, size).await
+            };
+            let _ = tokio::time::timeout(timeout, prepare).await;
         });
         let entry_id = inner
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let filename = picked.1;
-        let size = picked.2;
         inner
             .entries
             .lock()
@@ -387,19 +451,30 @@ fn select_video(
     videos: &[(usize, String, u64)],
     request: &TorrentRequest,
 ) -> Option<(usize, String, u64)> {
+    let wanted = request
+        .season
+        .zip(request.episode)
+        .map(|(season, number)| Episode { season, number });
+    let compatible = |name: &str| wanted.is_none_or(|ep| ep.matches_filename(name) != Some(false));
+    // A pin is exact. Never switch to a different file if the pin is stale.
     if let Some(index) = selected_index(&request.source) {
-        return videos.iter().find(|(i, _, _)| *i == index).cloned();
+        return videos
+            .iter()
+            .find(|(i, name, _)| *i == index && compatible(name))
+            .cloned();
     }
-    // A replay carries the exact path originally returned by librqbit.
     let source = request.source.trim();
     if source.len() == 40
         && source.bytes().all(|b| b.is_ascii_hexdigit())
         && let Some(path) = request.filename.as_deref()
     {
-        return videos.iter().find(|(_, name, _)| name == path).cloned();
+        return videos
+            .iter()
+            .find(|(_, name, _)| name == path && compatible(name))
+            .cloned();
     }
-    if videos.is_empty() {
-        return None;
+    if videos.len() == 1 {
+        return compatible(&videos[0].1).then(|| videos[0].clone());
     }
     let hint = request
         .filename
@@ -407,51 +482,53 @@ fn select_video(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|hint| {
-            let wanted = hint.to_lowercase();
-            let base = wanted.rsplit(['/', '\\']).next().unwrap_or(&wanted);
-            videos.iter().find(|(_, name, _)| {
-                let n = name.to_lowercase();
-                n == wanted || n.ends_with(&format!("/{base}")) || n == base
-            })
-        });
-    if let (Some(season), Some(episode)) = (request.season, request.episode)
-        && videos.len() > 1
-    {
-        // A season pack can have the same filename hint for every episode.
-        // Prefer explicit episode markers before loose numeric forms (e.g.
-        // the "1.2" in "S01E01.2160p" must never select episode two).
-        let markers = [
-            format!("s{season:02}e{episode:02}"),
-            format!("s{season}e{episode:02}"),
-            format!("s{season:02}e{episode}"),
-            format!("s{season}e{episode}"),
-            format!("{season:02}x{episode:02}"),
-            format!("{season}x{episode:02}"),
-            format!("{season}.{episode}"),
-            format!("{season}-{episode}"),
-        ];
-        for marker in markers {
-            let matches = |name: &str| {
-                let lower = name.to_lowercase();
-                lower.match_indices(&marker).any(|(i, _)| {
-                    !lower[..i].ends_with(|c: char| c.is_ascii_digit())
-                        && !lower[i + marker.len()..].starts_with(|c: char| c.is_ascii_digit())
+            let base = hint.rsplit(['/', '\\']).next()?;
+            videos
+                .iter()
+                .find(|(_, name, _)| name.eq_ignore_ascii_case(hint))
+                .or_else(|| {
+                    let mut matching = videos.iter().filter(|(_, name, _)| {
+                        name.rsplit(['/', '\\'])
+                            .next()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(base))
+                    });
+                    let first = matching.next()?;
+                    matching.next().is_none().then_some(first)
                 })
-            };
-            if let Some(found) = hint
-                .filter(|(_, name, _)| matches(name))
-                .or_else(|| videos.iter().find(|(_, name, _)| matches(name)))
-            {
-                return Some(found.clone());
-            }
-        }
-        // Do not jump to the largest (possibly unrelated) episode.
-        return hint.cloned();
-    }
-    if let Some(found) = hint {
+        });
+    let Some(ep) = wanted else {
+        return hint
+            .or_else(|| videos.iter().max_by_key(|(_, _, len)| *len))
+            .cloned();
+    };
+    // A shared pack hint can refer to the first episode. Prefer the actual
+    // requested episode, even when another filename contains "1.2" or "1-2".
+    if let Some(found) = hint
+        .into_iter()
+        .chain(videos)
+        .find(|(_, name, _)| ep.matches_filename(name) == Some(true))
+    {
         return Some(found.clone());
     }
-    videos.iter().max_by_key(|(_, _, len)| *len).cloned()
+    let markers = [
+        format!("{}.{}", ep.season, ep.number),
+        format!("{}-{}", ep.season, ep.number),
+    ];
+    hint.into_iter()
+        .chain(videos)
+        .find(|(_, name, _)| {
+            let file = name.rsplit(['/', '\\']).next().unwrap_or_default();
+            compatible(file)
+                && markers.iter().any(|marker| {
+                    file.match_indices(marker).any(|(i, _)| {
+                        !file[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+                            && !file[i + marker.len()..]
+                                .starts_with(|c: char| c.is_ascii_alphanumeric())
+                    })
+                })
+        })
+        .or_else(|| hint.filter(|(_, name, _)| compatible(name)))
+        .cloned()
 }
 
 fn random_hex(n: usize) -> String {
@@ -611,13 +688,12 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     if method == "HEAD" || length == 0 || name.is_empty() {
         return Ok(());
     }
-    // The demuxer has now located the real keyframe. Drop the estimate so
-    // it cannot compete for peers on a variable bitrate file.
-    if start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint {
-        prime.abort();
-    }
+    let replace_hint = start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint;
     let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
     if start > end {
+        if replace_hint {
+            prime.abort();
+        }
         return Ok(());
     }
     let mut stream = torrent
@@ -626,6 +702,11 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     if start > 0 {
         stream.seek(std::io::SeekFrom::Start(start)).await?;
+    }
+    // Register the real keyframe before dropping the estimate. An empty
+    // reader set can disconnect the only seed of a demand-driven Cast.
+    if replace_hint {
+        prime.abort();
     }
     let mut remaining = end - start + 1;
     let mut buf = vec![0u8; CHUNK];
@@ -673,6 +754,9 @@ mod tests {
         };
         assert_eq!(pick_file(&files, &request).unwrap().0, 1);
         assert!(pick_file(&files[..1], &request).is_none());
+        request.episode = Some(3);
+        assert!(pick_file(&files, &request).is_none());
+        request.episode = Some(2);
         request.filename = Some(files[2].1.clone());
         assert!(pick_file(&files, &request).is_none());
     }
@@ -693,8 +777,12 @@ mod tests {
         assert_eq!(pick_file(&files, &request).unwrap().0, 2);
         request.filename = None;
         assert!(pick_file(&files[..2], &request).is_none());
-        assert_eq!(pick_file(&files[..1], &request).unwrap().0, 0);
+        assert!(pick_file(&files[..1], &request).is_none());
+        request.filename = Some(files[0].1.clone());
+        assert!(pick_file(&files[..2], &request).is_none());
         request.source = format!("magnet:?xt=urn:btih:{}&so=0", "a".repeat(40));
+        assert!(pick_file(&files, &request).is_none());
+        request.episode = Some(1);
         assert_eq!(pick_file(&files, &request).unwrap().0, 0);
         request.source.push('9');
         assert!(pick_file(&files, &request).is_none());

@@ -5,16 +5,17 @@ import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { episodeCode } from "@/services/openStreams";
-import type { LibraryStream } from "@/services/streamLibrary";
+import { quickPlay, type LibraryStream } from "@/services/streamLibrary";
 import { backend } from "@/services/backend";
 import { parseStreamTitle } from "@/services/streamResume";
+import { playDownloaded } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
 import { toast } from "@/stores/toasts";
 import type { StreamTitle } from "@/types/api";
 import { StreamPoster } from "./StreamPoster";
 import { Button, ErrorState, Section } from "./ui";
 
-export function SaveStreamTitle({ item }: { item: StreamTitle }) {
+export function SaveStreamTitle({ item, onSave }: { item: StreamTitle; onSave?: () => void }) {
   const { data, error, reload } = useLoad(() => backend.streamTitles(item.location), [item.location]);
   const [busy, setBusy] = useState(false);
   const saved = !!data?.some((s) => s.location === item.location);
@@ -24,6 +25,7 @@ export function SaveStreamTitle({ item }: { item: StreamTitle }) {
     setBusy(true);
     try {
       await backend.setStreamTitle(item, !saved);
+      if (!saved) onSave?.();
       await reload();
       toast.info(saved ? t("Removed from library") : series ? t("Saved to TV Shows") : t("Saved to Movies"));
     } catch (e) {
@@ -67,6 +69,25 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
     time && resume?.durationMs ? t("{position} of {duration}", { position: time, duration: formatTime(resume.durationMs / 1000) }) : time,
   ].filter(Boolean).join(" · ");
 
+  const start = async () => {
+    setBusy(true);
+    try {
+      if (episode) {
+        const key = location + "/" + episode.season + "/" + episode.episode;
+        const copies = await backend.downloads().catch(() => []);
+        const copy = copies.find(d => d.streamLocation === key && d.status === "done");
+        if (copy) {
+          await playDownloaded(copy.id, key);
+          navigate("/player");
+          return;
+        }
+      }
+      navigate("/streams", { state: { streamTitle: quickPlay(item) } });
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally { setBusy(false); }
+  };
+
   const save = async () => {
     setBusy(true);
     try {
@@ -97,10 +118,18 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
         <span className="mt-1 flex items-center gap-1.5 text-xs text-muted">
           <Popcorn size={13} aria-hidden />
           {total ? t("{seen} of {total} episodes watched", { seen: completed ?? 0, total })
-            : item.automatic && !status ? t("Continue watching")
+            : item.automatic && !status && item.watchedWithoutCatalogue ? t("Continue watching")
             : [year, series ? t("TV series") : t("Film")].filter(Boolean).join(" · ")}
         </span>
       </button>
+      {series && (episode || total == null || !total) && (
+        <Button className="mt-2 w-full text-xs" disabled={busy} onClick={() => void start()}>
+          {resume ? t("Resume") : t("Play next episode")}
+        </Button>
+      )}
+      {item.localId && <Button className="mt-2 w-full text-xs" onClick={() => navigate("/item/" + item.localId)}>
+        {t("Open local copy")}
+      </Button>}
       {item.automatic && (
         <button type="button" disabled={busy} onClick={() => void save()}
           className="absolute top-2 right-2 grid size-11 place-items-center rounded-full bg-black/80 text-white hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"

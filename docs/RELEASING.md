@@ -60,6 +60,10 @@ notes. The workflow then uses those and asks for no approval.
 
 ## Upgrade and rollback checks
 
+Use emulators, virtual machines and the [simulated Cast receiver](CAST.md#local-startup-and-interruption-tests-for-20)
+for release validation. Physical device tests are optional. Identify the
+test environment when reporting playback results.
+
 Run `scripts/check-android-upgrade.py preview1.apk preview2.apk stable.apk`
 with two or more official packages of the same ABI, oldest first. This
 requires Android build tools (`aapt` and `apksigner`). The check validates

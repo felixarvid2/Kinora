@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setMeasuring, startupTimes } from "@/services/startupTimes";
 import { backend } from "@/services/backend";
 import { emit, mockCall } from "@/services/mock";
 import { renderApp, resetStores } from "@/test/app";
@@ -42,10 +43,11 @@ it("allows a manual address when multicast is blocked and shows load failures", 
 
 it("shows the remote controls instead of local track settings while casting", async () => {
   const snapshot = await backend.playerState();
-  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom" });
+  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom", castServer: "Home" });
   const control = vi.spyOn(backend, "player").mockResolvedValue();
   renderApp("/player");
   expect(await screen.findByText("Casting to Bedroom")).toBeInTheDocument();
+  expect(await screen.findByText("Video from Home")).toBeVisible();
   act(() => emit("cast-subtitles-missing", null));
   expect(await screen.findByText(/The TV did not load the subtitles/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
@@ -114,4 +116,64 @@ it("reports progress while preparing the TV and lets the user cancel", async () 
   expect(screen.getByText("Waiting for the TV to load the video…")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(command).toHaveBeenCalledWith({ type: "stop" });
+});
+
+it("records Cast phases from the dialog without retaining the device or media address", async () => {
+  const tv = { name: "Bedroom", address: "192.168.10.2" };
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  vi.spyOn(backend, "castStart").mockImplementation(async () => {
+    emit("cast-progress", "video");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    emit("cast-progress", "load");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  setMeasuring(true);
+  try {
+    renderApp("/player");
+    fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Bedroom/ }));
+    await waitFor(() => expect(startupTimes().samples).toHaveLength(1));
+    const [sample] = startupTimes().samples;
+    expect(sample?.stages?.video).toBeGreaterThan(0);
+    expect(sample?.stages?.load).toBeGreaterThan(0);
+    expect(JSON.stringify(sample)).not.toMatch(/Bedroom|192\.168|secret/);
+  } finally {
+    setMeasuring(false);
+  }
+});
+
+it("shows the chosen audio and prevents Original quality silently dropping its timing", async () => {
+  localStorage.setItem("kinora.cast.quality", "original");
+  const snapshot = await backend.playerState();
+  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, audioDelay: -0.25 });
+  const tv = { name: "Living room", address: "192.168.10.2" };
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  expect(await screen.findByText(/Audio on TV · English.*-250 ms/)).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: /Living room/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose Automatic");
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Cast quality"), { target: { value: "auto" } });
+  fireEvent.click(screen.getByRole("button", { name: /Living room/ }));
+  expect(start).toHaveBeenCalledWith(tv, location, "auto");
+});
+
+it.each(["rd", "torrent"] as const)("only hands %s to the explicitly selected login in Automatic", async kind => {
+  const tv = { name: "Den", address: "192.168.10.2" };
+  const identity = { id: 8, username: "Ada", url: "http://nas:8686", createdAt: 123 };
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  vi.spyOn(backend, "castStreamKind").mockResolvedValue(kind);
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([{ ...identity, name: "Home", streamMaxHeight: null }]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  const select = await screen.findByLabelText("Play from");
+  expect(select).toHaveValue("");
+  fireEvent.change(select, { target: { value: "8" } });
+  expect(screen.getByText(kind === "rd" ? /temporary RD/ : /public torrent/)).toBeInTheDocument();
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
+  expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind } }, location, "auto");
 });

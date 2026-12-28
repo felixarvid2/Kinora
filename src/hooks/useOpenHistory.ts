@@ -3,16 +3,15 @@ import { useNavigate } from "react-router";
 import { cloudFile, debridError, playCloudFile } from "@/services/debrid";
 import { toast } from "@/stores/toasts";
 import { backend } from "@/services/backend";
-import { parseStreamLocation, streamResume } from "@/services/streamResume";
-import { replaySelection } from "@/services/savedStreams";
-import { isActive, playCatalogueStream, usePlayer } from "@/stores/player";
+import { type CloudFailure, parseStreamLocation, streamResume } from "@/services/streamResume";
+import { replaySelection, UnavailableCloudSource } from "@/services/savedStreams";
+import { isActive, playCatalogueStream, playDownloaded, usePlayer } from "@/stores/player";
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
 
-export async function playOffline(id: number) {
+export async function playOffline(id: number, location: string) {
   try {
-    await backend.playDownload(id);
-    await usePlayer.getState().refresh();
+    await playDownloaded(id, location);
     return true;
   } catch {
     // The local copy may have been deleted outside Kinora.
@@ -55,6 +54,7 @@ export function useOpenHistory({ chooseSource = false } = {}) {
       }
       return;
     }
+    let cloudFailure: CloudFailure | undefined;
     if (!choose && parseStreamLocation(location)) {
       // Resolve local history while checking for a completed download.
       // Only start a stream if the offline copy cannot play.
@@ -62,7 +62,7 @@ export function useOpenHistory({ chooseSource = false } = {}) {
       const copies = downloads.status === "fulfilled" ? downloads.value : [];
       if (signal.aborted) return;
       const copy = copies.find((d) => d.streamLocation === location && d.status === "done");
-      if (copy && await playOffline(copy.id)) {
+      if (copy && await playOffline(copy.id, location)) {
         showPlayer();
         return;
       }
@@ -76,13 +76,15 @@ export function useOpenHistory({ chooseSource = false } = {}) {
         }
       } catch (e) {
         if (signal.aborted) return;
-        toast.info(e instanceof Error && e.message ? e.message : t("The saved source could not be opened. Choose another source."));
+        if (e instanceof UnavailableCloudSource) cloudFailure = e.failure;
+        else toast.info(e instanceof Error && e.message ? e.message : t("The saved source could not be opened. Choose another source."));
       }
     }
     if (signal.aborted) return;
     const resume = await streamResume(location, positionMs ?? 0, title);
     if (signal.aborted) return;
     if (resume) {
+      if (cloudFailure) resume.cloudFailure = cloudFailure;
       if (positionMs == null) {
         const point = await backend.playbackPosition(location).catch(() => null);
         resume.positionMs = point?.positionMs ?? 0;

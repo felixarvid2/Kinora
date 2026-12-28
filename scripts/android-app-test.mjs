@@ -913,6 +913,53 @@ await part("A film over BitTorrent", async () => {
   }
 });
 
+// Exercise offline playback through the installed app on the emulator only.
+// Use the same episode key before and after the network transition.
+if (shell("getprop ro.kernel.qemu") === "1" || shell("getprop ro.boot.qemu") === "1") {
+  await part("offline episode and watch status after reconnect", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "kinora-offline-"));
+    const filename = "Demo.S01E01.mkv";
+    copyFileSync(join(films, "Gräns (2018).mkv"), join(folder, filename));
+    const share = await shareTorrent(folder, { host: "10.0.2.2", port: 8092, peerPort: 6892 });
+    const series = "kinora-stream://v1/demo/series/offline";
+    const location = series + "/1/1";
+    let id;
+    try {
+      const stream = { location, title: "Offline · S01E01", year: null, poster: null,
+        filename, quality: "720p", kind: "torrent", source: share.magnet };
+      ({ id } = await invoke("download_stream", { stream, url: share.magnet }));
+      await until("the copy is complete", 90, async () =>
+        (await invoke("downloads")).find(d => d.id === id)?.status === "done");
+    } finally {
+      share.stop();
+    }
+    const airplane = () => shell("settings get global airplane_mode_on");
+    const wifi = shell("settings get global wifi_on") === "1";
+    check(airplane() === "0", "emulator starts online");
+    const watched = async () => (await invoke("stream_progress", { location: series }))
+      .some(p => p.location === location && p.watched);
+    try {
+      shell("cmd connectivity airplane-mode enable");
+      shell("svc wifi disable");
+      await until("airplane mode with Wi-Fi off", 15, () =>
+        airplane() === "1" && shell("settings get global wifi_on") === "0");
+      await invoke("play_download", { id });
+      await until("local video plays offline", 30, async () => {
+        const s = await state();
+        return s?.location === location && s.hasVideo && s.position > 2;
+      });
+      await invoke("player_command", { command: { type: "seek_to", seconds: 54 } });
+      await until("episode completes offline", 30, watched);
+    } finally {
+      shell("cmd connectivity airplane-mode disable");
+      shell("svc wifi " + (wifi ? "enable" : "disable"));
+    }
+    await until("emulator reconnects", 30, () => airplane() === "0" && evaluate("navigator.onLine"));
+    await invoke("remove_download", { id });
+    check(await watched(), "episode remains watched after reconnect and cleanup");
+  });
+}
+
 await part("Swedish, and every page", async () => {
   const settings = await invoke("get_settings");
   settings.interface.language = "sv";

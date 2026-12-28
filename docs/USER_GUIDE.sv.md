@@ -133,6 +133,21 @@ eller öppna en sparad HTTPS-adress. När en torrent öppnas kan andra
 fildelare se din IP-adress. Listknappen på kortet låter dig byta källa direkt.
 För äldre poster kan du behöva välja källa en gång till. Tiden följer med.
 
+Om Kinora känner till båda speltiderna och de skiljer sig med minst
+30 sekunder får du välja var du vill fortsätta. Det gäller också om din
+sparade tid ligger vid eller efter slutet på den nya videon. Förslaget
+utgår från hur stor del du sett. Om du sett 29 minuter av en timme blir
+förslaget 24:10 i en 50 minuter lång version. Scenerna kan ha flyttats.
+Justera med reglaget eller knapparna för tio sekunder. **Avbryt** behåller
+din tidigare position.
+
+Om en RD+-källa i Strömmar har gått ut hämtar Kinora nya träffar för
+samma film eller avsnitt. Om uppspelningen redan har startat, tryck på
+**Välj en annan källa**. RD+ visar vad leverantören rapporterar som
+cachat. Kinora kontrollerar videon när du väljer den. Med **Uppdatera RD+**
+gör du en ny sökning. **Visa alla källor** visar även andra alternativ.
+Kinora startar ingen lokal torrent när en RD+-länk slutar fungera.
+
 **Hoppa över intro** och **Hoppa över eftertexter** finns i spelaren och
 i mobilens Cast-vy. Kinora använder namngivna kapitel i filen. Om uppslag
 på nätet är aktiverade kan Kinora också fråga IntroDB efter tider med
@@ -178,9 +193,22 @@ undertexter stöds inte. För att byta ljudspår behöver du avbryta castingen,
 välja spår och casta igen.
 
 Med automatisk uppspelning kan nästa strömmade avsnitt starta på samma tv.
-Du kan avbryta under de sista tio sekunderna. Kinora minns dina val av språk
-för ljud och undertexter per serie på enheten. Ett påbörjat avsnitt behåller
-sina egna inställningar för undertext och tidsförskjutning.
+Du kan avbryta under de sista tio sekunderna. Nästa avsnitt ärver språk
+och tidsförskjutning för ljud och text. Ett påbörjat avsnitt har förtur
+för sina egna sparade val. Kinora minns även ljudspåret för en film
+från Strömmar när du byter källa eller öppnar en nedladdad kopia.
+
+Kinora använder spårens språk och namn för att skilja vanligt ljud från
+syntolkning och kommentarspår. Om rätt ljud saknas eller språket är
+okänt stannar videon i pausläge. Välj ett av de tillgängliga spåren för
+att fortsätta eller välj en annan källa. På Android lämnar bakåtknappen
+videon pausad. Du kan också stänga av undertexterna. SDH och CC beskriver
+även ljud och vem som talar. **Bara vissa repliker** visas på spår som
+bara översätter delar av dialogen eller text i bilden.
+
+Välj **Automatisk** för att behålla ett alternativt ljudspår eller en
+ljudförskjutning när du castar. Vid behov bearbetar Kinora ljudet före
+överföringen. En kompatibel H.264-videoström kan då kopieras direkt.
 
 Välj **Automatisk** när du strömmar en video med inbyggda undertexter.
 Kinora skickar då videon och det valda textspåret i korta delar från
@@ -391,6 +419,39 @@ version, och du väljer vilken som spelas.
 
 ![En films sida: uppgifter, åtgärder, medverkande och filen med sina spår](images/film.webp)
 
+### Serier och nedladdningar i utvecklingsversionen
+
+Välj **Spela upp nästa avsnitt** på seriekortet. En påbörjad ström har
+förtur. Om nästa avsnitt finns i **Nedladdningar** öppnar Kinora kopian
+direkt. Med en aktiv Cast-mottagare kan du fortsätta på samma tv.
+I **Strömmar** kan du markera ett avsnitt med bocken eller ändra hela
+den valda säsongen. En markering rensar avsnittets sparade position.
+Biblioteket och sökningen visar ett gemensamt kort med **Öppna lokal kopia**
+när titel, typ och år stämmer och träffen är entydig.
+
+I **Sortera källor** prioriterar **Snabb start** cacheträffar och direktlänkar.
+**Originalkvalitet** prioriterar remux och hög upplösning. **Spara batteri**
+föredrar filer som sannolikt går att spela direkt. Det är uppskattningar.
+Kinora visar skälen vid första träffen, sorterar bort filer märkta med fel
+avsnitt och väger in ljudspråket före upplösningen.
+
+I Android används bara wifi för förladdning som standard. Under
+**Inställningar → Uppspelning** kan du tillåta källsökning med mobildata
+eller även förbereda slutet av torrentfilen där sökindex ofta ligger.
+Målet är 2 eller 8 MiB per försök. Metadata och pågående överföringar kan
+tillkomma. Byte av serie avbryter förladdningen.
+
+Välj antal (1–3), ljud och undertexter under **Antal avsnitt att ladda ner
+efter detta**. Tryck sedan på **Köa nästa avsnitt** vid en HTTPS- eller
+BitTorrent-källa. Kön hoppar över sedda och redan köade avsnitt. Den sparar
+hela filer och använder språkvalen när spåren finns. Tillfälliga länkar
+och privata tilläggslänkar kan inte köas för senare användning.
+
+**Nedladdningar** visar ledigt utrymme. När du startar om appen fortsätter
+kön med varaktiga källor. Manuellt pausade hämtningar väntar. Om du aktiverar
+**Ta bort färdigtittade avsnitt automatiskt** raderas den nedladdade kopian
+när uppspelningen av den når slutet. Tittarstatus finns kvar i profilen.
+
 ## Samlingar, spellistor och kön
 
 - **Samlingar** är handplockade, eller *smarta* samlingar som bestäms av regler
@@ -482,13 +543,70 @@ Alla som använder appen kan byta profil.
    enheterna om du vill fortsätta där du slutade. Det kräver en server
    som också har den nya funktionen.
 
-Synkronisering är avstängd från början. En profil kan synkronisera med
-ett konto i taget. Kinora jämför upp till 150 senaste stödda filmer och
-avsnitt ungefär en gång i minuten när appen är öppen. Senaste ändringen
-gäller. Vid exakt samma tid prioriteras färdigtittat, därefter längst sedd
-tid. Servern får titelns id, tidsuppgifter och tittarstatus. Länkar till
-uppspelning och uppgifter för strömningstjänster stannar på enheten.
-Du kan behöva välja en källa på den andra enheten.
+### Fortsätt på en annan skärm
+
+Synkronisering av Strömmar är avstängd från början. Varje profil kan välja
+ett konto. Uppdatera servern och båda apparna. Aktivera synkronisering på
+båda enheterna enligt stegen ovan.
+
+1. Pausa en film eller ett avsnitt i Open Streams, eller välj **Fortsätt på
+   en annan skärm** i spelaren. Knappen pausar och inväntar svar från servern.
+2. Öppna Kinora på den andra enheten och välj samma titel. Du kan behöva
+   välja en källa. Vid behov väljer du **Synkronisera nu** under **Enheter
+   och synkronisering**.
+3. Har båda enheterna ändrat positionen sedan förra synkroniseringen får
+   du välja mellan **Den här enheten** och **Server**. Stänger du frågan
+   ligger båda valen kvar till nästa manuella synkronisering.
+
+Kinora jämför upp till 150 aktuella filmer och avsnitt när appen får fokus,
+nätet återkommer och ungefär en gång i minuten. Servern får titelns id,
+tidsuppgifter och tittarstatus. Uppspelningslänkar och inloggningsuppgifter
+stannar på enheten. För filmer i serverns eget bibliotek sparas positionen
+på serverkontot även när synkronisering av Strömmar är avstängd.
+
+### Casta från hemmaservern
+
+Öppna en lokal videofil från den parkopplade Kinora-serverns bibliotek med
+**Originalkvalitet**. Välj **Automatisk** i Cast-dialogen. Tv:n måste nå
+servern direkt på hemnätverket. Servern behöver FFmpeg. Den levererar två
+kvaliteter upp till 480p respektive 1080p, begränsade av källfilen och
+serverns inställningar. Tv:n väljer kvalitet. Valt inbäddat textspår
+skickas som WebVTT.
+
+Håll Kinora öppet för att styra uppspelningen. Om direktuppspelning från
+servern misslyckas försöker Kinora via telefonen vid den senaste bekräftade
+positionen. Externa undertexter och justerad ljudfördröjning använder
+fortfarande den sändande enheten. En lång paus kan göra att tv:ns
+tillfälliga länk löper ut.
+
+### RD+ och publika torrents via hemmaservern
+
+1. Uppdatera appen och Kinora-servern. Parkoppla servern under **Nätverk**.
+   För publika torrents behöver serverägaren starta servern med
+   `--allow-torrent-cast`. Andra deltagare kan se serverns IP-adress.
+   RD+ fungerar utan den flaggan.
+2. Starta filmen eller avsnittet på telefonen. Öppna **Casta till Chromecast**
+   och välj **Automatisk**. Välj hemmaservern under **Spela från** och tryck
+   på tv:n. **Den här enheten** är förvalt. Valet följer med till nästa
+   avsnitt för samma källtyp och konto.
+3. **Video från** följt av serverns namn visar att tv:n hämtar videon där.
+   Servern sköter hämtning och omkodning. Inbäddade textspår hämtas i
+   korta segment runt scenen du tittar på. Behåll appen öppen för styrning
+   och reservuppspelning.
+
+**RD+** gäller videor där Kinora kan identifiera en direkt nedladdningslänk
+från Real-Debrid, även från ett kompatibelt Stremio-tillägg. Servern får
+en tillfällig länk till filen. API-nyckeln stannar i appen. Använd en
+betrodd server på samma nät och med samma publika IP-adress som telefonen.
+HTTP överför länken i klartext. Använd HTTPS där det är möjligt.
+
+**BitTorrent** kräver en publik torrent med tillgängliga deltagare. Appen
+skickar filindex, infohash och torrentens publika filmetadata. Servern
+söker deltagare via DHT och lagrar hämtade delar tillfälligt. Privata
+torrents och källor som kräver en särskild tracker får spelas via telefonen.
+Kinora växlar aldrig från RD+ till BitTorrent vid ett serverfel.
+
+### Hämtningar via wifi
 
 På Android finns **Hämta bara via wifi** under **Hämtningar**. När wifi
 försvinner köas hämtningen och fortsätter när wifi återkommer medan appen

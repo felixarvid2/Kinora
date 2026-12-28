@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "kinora"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "gtk",
  "jni 0.21.1",
@@ -3335,7 +3335,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-cast"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3357,7 +3357,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-core"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "directories",
  "serde",
@@ -3371,7 +3371,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-db"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "kinora-core",
  "serde",
@@ -3386,7 +3386,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-library"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "kinora-core",
  "kinora-db",
@@ -3403,7 +3403,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-media"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "hunch",
  "kinora-core",
@@ -3419,7 +3419,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-metadata"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "kinora-core",
  "kinora-db",
@@ -3437,7 +3437,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-network"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "getrandom 0.3.4",
  "httpdate",
@@ -3461,7 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-playback"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "kinora-core",
  "libmpv2",
@@ -3476,7 +3476,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-plugins"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -3493,7 +3493,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-server"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3508,6 +3508,7 @@ dependencies = [
  "kinora-media",
  "kinora-metadata",
  "kinora-network",
+ "kinora-torrent",
  "reqwest",
  "rpassword",
  "serde",
@@ -3525,13 +3526,15 @@ dependencies = [
 
 [[package]]
 name = "kinora-torrent"
-version = "1.9.3"
+version = "2.5.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "getrandom 0.3.4",
  "librqbit",
  "librqbit-sha1-wrapper",
  "percent-encoding",
+ "regex",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

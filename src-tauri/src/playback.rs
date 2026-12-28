@@ -34,6 +34,7 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 
 enum OpenMode {
     Normal,
+    Paused,
     Seek(f64),
     Stream(StreamSource, bool),
 }
@@ -74,6 +75,7 @@ struct Session {
     history_id: tokio::sync::oneshot::Receiver<i64>,
     last_saved: Instant,
     paused_at: Option<f64>,
+    audio_delay: Option<f64>,
     // mpv clears track-list before the end event. Keep the last usable choice.
     subtitle: Option<SubtitleState>,
 }
@@ -93,10 +95,17 @@ impl Session {
             changed = self.subtitle.is_some() || snapshot.paused;
             self.subtitle = Some(current);
         }
+        if stream && !snapshot.idle && !snapshot.tracks.is_empty() {
+            changed |= self
+                .audio_delay
+                .replace(snapshot.audio_delay)
+                .is_some_and(|old| old != snapshot.audio_delay);
+        }
         let due = changed
             || if snapshot.paused {
                 // A seek while paused (including on Cast) is also a checkpoint.
-                stream
+                (stream
+                    || self.location.contains("/api/items/") && self.location.ends_with("/stream"))
                     && self
                         .paused_at
                         .is_none_or(|p| (p - snapshot.position).abs() >= 1.0)
@@ -382,11 +391,28 @@ impl PlaybackService {
         start: usize,
         resume: bool,
     ) -> CommandResult<OpenResult> {
+        self.play_queue_with_pause(app, entries, start, resume, false)
+            .await
+    }
+
+    pub async fn play_queue_with_pause(
+        &self,
+        app: &AppHandle,
+        entries: Vec<QueueEntry>,
+        start: usize,
+        resume: bool,
+        paused: bool,
+    ) -> CommandResult<OpenResult> {
         let entry = self
             .edit_queue(app, |q| q.replace(entries, start).cloned())
             .ok_or_else(|| CommandError::Invalid("nothing to play".into()))?;
         let title = entry.given_title();
-        self.open_inner(app, entry.location, title, resume, true, OpenMode::Normal)
+        let mode = if paused {
+            OpenMode::Paused
+        } else {
+            OpenMode::Normal
+        };
+        self.open_inner(app, entry.location, title, resume, true, mode)
             .await
     }
 
@@ -517,6 +543,10 @@ impl PlaybackService {
             });
             if (catalog_stream || resumable) && position > 0.0 {
                 options.start = Some(position);
+                if catalog_stream && matches!(&mode, OpenMode::Stream(..)) {
+                    options.resume_duration =
+                        p.duration_ms.filter(|d| *d > 0).map(|d| d as f64 / 1000.);
+                }
             }
             // Track IDs are local to the selected encode.
             if !catalog_stream {
@@ -537,14 +567,22 @@ impl PlaybackService {
             && let Some(s) = self.snapshot()
             && s.location.as_ref() == Some(&location)
             && s.position > 0.0
+            && !s.checking_resume
+            && s.resume_review.is_none()
         {
             options.start = Some(s.position);
+            options.resume_duration = s.duration.filter(|d| *d > 0.).or(options.resume_duration);
+            options.audio_delay = s.audio_delay;
+            options.subtitle_delay = s.subtitle_delay;
             if let Some(subtitle) = SubtitleState::capture(&s) {
                 let same_file = self.lock().session.as_ref().is_some_and(|session| {
                     session.location == location && source.same_file(session.replay.as_ref())
                 });
                 subtitle.restore(&mut options, same_file);
             }
+        }
+        if matches!(mode, OpenMode::Paused) {
+            options.paused = true;
         }
         if let OpenMode::Seek(at) = mode {
             options.start = Some(at);
@@ -773,6 +811,13 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
         PlayerEvent::State(snapshot) => {
             {
                 let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if snapshot.resume_review.is_some()
+                    && !snapshot.paused
+                    && let Some(player) = &guard.player
+                    && player.snapshot().resume_review.is_some()
+                {
+                    let _ = player.pause();
+                }
                 if guard.cast.is_some() {
                     // mpv can be unpaused directly in its own window.
                     if !snapshot.paused
@@ -815,6 +860,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     history_id,
                     last_saved: Instant::now(),
                     paused_at: None,
+                    audio_delay: None,
                     subtitle: None,
                 });
                 title
@@ -1040,9 +1086,12 @@ async fn save_position(
     let state = app.state::<AppState>();
     if let Err(e) = save_position_with(&state.db, location, snapshot, replay, subtitle).await {
         tracing::warn!(error = %e, "could not save resume point");
+    } else if snapshot.paused && location.starts_with("kinora-stream://") {
+        let _ = app.emit("player://paused-checkpoint", location);
     }
     drop(done);
-    app.state::<crate::remote::RemoteService>()
+    let sent = app
+        .state::<crate::remote::RemoteService>()
         .report(
             &state.db,
             &state.paths,
@@ -1052,6 +1101,9 @@ async fn save_position(
             false,
         )
         .await;
+    if sent && snapshot.paused && location.starts_with("http") {
+        let _ = app.emit("player://paused-checkpoint", location);
+    }
 }
 
 async fn save_position_with(
@@ -1078,8 +1130,11 @@ async fn save_position_with(
                     .map_or(s.subtitle_track, |sub| sub.id)
                     .unwrap_or(-1),
             ),
-            subtitle_delay_ms: (subtitle.map_or(s.subtitle_delay, |sub| sub.delay) * 1000.0) as i64,
-            audio_delay_ms: (s.audio_delay * 1000.0) as i64,
+            // mpv can expose a single-precision value, e.g. 0.699999988.
+            // Truncating it loses a millisecond on every resume.
+            subtitle_delay_ms: (subtitle.map_or(s.subtitle_delay, |sub| sub.delay) * 1000.0).round()
+                as i64,
+            audio_delay_ms: (s.audio_delay * 1000.0).round() as i64,
         },
         replay,
         choice.as_deref(),
@@ -1204,6 +1259,7 @@ mod tests {
             history_id: tokio::sync::oneshot::channel().1,
             last_saved: Instant::now(),
             paused_at: None,
+            audio_delay: None,
             subtitle: None,
         };
         let mut snap = PlaybackSnapshot {
@@ -1221,6 +1277,9 @@ mod tests {
         assert!(session.checkpoint_due(&snap));
         snap.subtitle_delay = -0.25;
         assert!(session.checkpoint_due(&snap));
+        snap.audio_delay = f64::from(0.7_f32);
+        assert!(session.checkpoint_due(&snap));
+        assert!(!session.checkpoint_due(&snap));
         // mpv can clear the tracks just before emitting the stop event.
         snap.tracks.clear();
         snap.subtitle_track = None;
@@ -1236,6 +1295,7 @@ mod tests {
         .unwrap();
         let (p, source, choice) = db.resume_checkpoint(key).await.unwrap().unwrap();
         assert_eq!(p.position_ms, 1_740_000);
+        assert_eq!(p.audio_delay_ms, 700);
         assert_eq!(source, session.replay);
         let mut options = LoadOptions::default();
         SubtitleState::saved(

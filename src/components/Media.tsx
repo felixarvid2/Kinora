@@ -5,7 +5,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Link } from "react-router";
 import { Check, Disc3, Heart, Mic2, Play, TriangleAlert } from "lucide-react";
 import type { ItemSummary } from "@/types/api";
-import { artUrl } from "@/services/backend";
+import { useLoad } from "@/hooks/useLoad";
+import { usePlayItem } from "@/hooks/usePlayItem";
+import { episodeCode } from "@/lib/items";
+import { artUrl, backend } from "@/services/backend";
 import { artShape, hueOf, progressOf, subtitleOf, type ArtShape } from "@/lib/items";
 import { usePhone } from "@/lib/device";
 import { t } from "@/i18n";
@@ -108,8 +111,19 @@ export function PosterCard({ item, shape, onPlay, linkFor }: { item: ItemSummary
         <div className="mt-2.5 truncate text-sm font-medium" title={item.title}>{item.title}</div>
         <div className="truncate text-xs text-muted">{subtitleOf(item) || " "}</div>
       </Link>
+      {item.kind === "show" && !linkFor && <div className="h-11 pt-1"><NextLocal key={item.id} show={item} /></div>}
     </div>
   );
+}
+
+export function NextLocal({ show }: { show: Pick<ItemSummary, "id" | "unwatchedCount"> }) {
+  const { data } = useLoad(() => backend.nextForShow(show.id), [show.id, show.unwatchedCount]);
+  const play = usePlayItem();
+  if (!data) return null;
+  return <button type="button" className="flex min-h-10 w-full items-center gap-1.5 rounded-lg bg-surface-2 px-2 text-xs font-semibold text-accent hover:bg-accent-soft"
+    aria-label={t("Play next episode") + " · " + episodeCode(data)} onClick={() => void play(data)}>
+    <Play size={15} aria-hidden />{episodeCode(data)}
+  </button>;
 }
 
 const MIN_WIDTH: Record<ArtShape, number> = { poster: 150, square: 160, wide: 240 };

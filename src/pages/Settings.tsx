@@ -1,3 +1,4 @@
+import { mobileBudget, setMobileBudget, type MobileBudget } from "@/services/preloadPolicy";
 import { CustomPages } from "@/components/CustomPages";
 import { Profiles } from "@/components/Profiles";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -5,7 +6,7 @@ import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
-import { setMeasuring, startupTimes } from "@/services/startupTimes";
+import { type CastStage, setMeasuring, startupTimes } from "@/services/startupTimes";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { useSettings } from "@/stores/settings";
@@ -222,6 +223,7 @@ function InterfaceTab({ s }: { s: AppSettings }) {
 function PlaybackTab({ s }: { s: AppSettings }) {
   const update = useSettings((x) => x.update);
   const p = s.playback;
+  const [budget, setBudget] = useState(mobileBudget);
   return (
     <>
       <Group title={t("Video")}>
@@ -263,6 +265,16 @@ function PlaybackTab({ s }: { s: AppSettings }) {
           checked={p.preload_stream_episodes}
           onChange={(v) => update((d) => void (d.playback.preload_stream_episodes = v))}
         />}
+        {isAndroid() && p.autoplay_stream_episodes && p.preload_stream_episodes &&
+          <Field label={t("Preload on mobile data")} description={t("Torrent target per preload. Metadata and in-flight pieces can use additional data.")}>
+            <Select<MobileBudget> label={t("Preload on mobile data")} value={budget}
+              onChange={(v) => { setMobileBudget(v); setBudget(v); }}
+              options={[
+                { value: "off", label: t("Wi-Fi only") },
+                { value: "metadata", label: t("Source lookup only") },
+                { value: "2", label: "2 MiB" }, { value: "8", label: "8 MiB" },
+              ]} />
+          </Field>}
         <Field label={t("Volume")} description={t("Starting volume for new players (0–150).")}>
           <LazyInput label={t("Default volume")} type="number" min={0} max={150} className="w-24" value={String(p.default_volume)} onCommit={(v) => update((d) => void (d.playback.default_volume = Math.round(Number(v))))} />
         </Field>
@@ -622,6 +634,14 @@ function RestoreField() {
 
 function SessionTimings() {
   const [timings, setTimings] = useState(startupTimes);
+  const labels: Record<CastStage, string> = {
+    connect: t("Connecting"),
+    receiver: t("Opening receiver"),
+    video: t("Preparing video"),
+    subtitles: t("Preparing subtitles"),
+    fallback: t("Compatibility retry"),
+    load: t("Waiting for TV"),
+  };
   return (
     <div className="mb-5">
       <Toggle label={t("Measure stream and Cast startup")}
@@ -629,9 +649,14 @@ function SessionTimings() {
         checked={timings.active} onChange={(on) => { setMeasuring(on); setTimings(startupTimes()); }} />
       {timings.active && (
         <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
-          {timings.samples.map(({ category, ms }, i) => (
-            <li className="flex justify-between border-t border-line py-2" key={i}>
-              <span>{category}</span><span>{ms} ms</span>
+          {timings.samples.map(({ category, ms, stages }, i) => (
+            <li className="border-t border-line py-2" key={i}>
+              <div className="flex justify-between"><span>{category}</span><span>{ms} ms</span></div>
+              {stages && (Object.keys(stages) as CastStage[]).map((stage) => (
+                <div className="flex justify-between gap-2 pl-3 text-xs text-muted" key={stage}>
+                  <span>{labels[stage]}</span><span>{stages[stage]} ms</span>
+                </div>
+              ))}
             </li>
           ))}
         </ol>

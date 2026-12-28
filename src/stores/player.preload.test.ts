@@ -4,7 +4,11 @@ import { emit } from "@/services/mock";
 import * as episodes from "@/services/streamEpisodes";
 import type { Selection } from "@/services/savedStreams";
 import type { PlaybackSnapshot } from "@/types/api";
-import { usePlayer } from "./player";
+import { playDownloaded, rememberReceiver, usePlayer } from "./player";
+import { rememberTrack } from "@/services/seriesTracks";
+
+import * as device from "@/lib/device";
+import { setMobileBudget } from "@/services/preloadPolicy";
 import { useSettings } from "./settings";
 
 const first = "kinora-stream://v1/demo/series/show/1/1";
@@ -19,6 +23,7 @@ const result = { title: choice.title, location: second, choices: [choice] };
 let off: (() => void) | undefined;
 afterEach(() => {
   off?.();
+  localStorage.clear();
   usePlayer.setState({ episode: null, upcoming: null });
   vi.restoreAllMocks();
 });
@@ -81,6 +86,23 @@ it.each([{ viaDebrid: true }, { torrent: false }])("does not start local P2P for
   await Promise.resolve();
   expect(warm).not.toHaveBeenCalled();
 });
+
+it.each(["rd_expired", "rd_access", "rd_pending", "rd_limit", "rd_network"])(
+  "offers RD+ replacements only for a source failure during autoplay (%s)", async (code) => {
+    const { tick, lookup, end, warm, open } = await setup({ viaDebrid: true });
+    const cloud = { ...choice, viaDebrid: true, source: choice.source + "&tr=private" };
+    lookup.mockResolvedValue({ ...result, choices: [cloud] });
+    const prepare = vi.spyOn(backend, "debridPlayTorrent").mockRejectedValue(new Error(code));
+    tick();
+    end();
+    await vi.waitFor(() => expect(usePlayer.getState().upcoming?.failed).toBe(true));
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(warm).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(usePlayer.getState().cloudFailure).toEqual(code === "rd_expired"
+      ? { location: second, key: "a".repeat(40) } : undefined);
+  },
+);
 
 it("retries a failed speculative lookup only when the current episode finishes", async () => {
   const { tick, end, lookup, open } = await setup();
@@ -147,6 +169,36 @@ it("remembers default audio through EOF and cancels an outdated preload when it 
   await vi.waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second));
   expect(lookup).toHaveBeenCalledTimes(2);
   expect(usePlayer.getState().snapshot?.paused).toBe(true);
+});
+
+it.each([false, true])("waits for the new runtime decision before autoplay (Cast %s)", async (casting) => {
+  const { tick } = await setup();
+  const player = vi.spyOn(backend, "player");
+  const castStart = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  const read = backend.playerState.bind(backend);
+  const review = { id: 3, saved: 720, suggested: 600, previousDuration: 1800, duration: 1500 };
+  vi.spyOn(backend, "playerState").mockImplementation(async () => {
+    const s = await read();
+    return s?.location === second ? { ...s, paused: true, resumeReview: review } : s;
+  });
+  const cast = casting ? { address: "192.168.10.5", name: "TV", quality: "auto" } : undefined;
+  tick({ castDevice: cast?.name });
+  emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
+  await vi.waitFor(() => expect(usePlayer.getState().snapshot?.resumeReview).toEqual(review));
+  expect(castStart).not.toHaveBeenCalled();
+  expect(player).not.toHaveBeenCalledWith({ type: "play" });
+  const accepted = { ...usePlayer.getState().snapshot, resumeReview: undefined, position: 610 };
+  emit(PLAYER_STATE_EVENT, { ...accepted, buffering: true });
+  await Promise.resolve();
+  expect(castStart).not.toHaveBeenCalled();
+  expect(player).not.toHaveBeenCalledWith({ type: "play" });
+  emit(PLAYER_STATE_EVENT, { ...accepted, buffering: false });
+  if (casting) {
+    await vi.waitFor(() => expect(castStart).toHaveBeenCalledOnce());
+    expect(player).not.toHaveBeenCalledWith({ type: "play" });
+  } else {
+    await vi.waitFor(() => expect(player).toHaveBeenCalledWith({ type: "play" }));
+  }
 });
 
 it.each([false, true])("sets the right track before local playback or Cast (Cast %s)", async (casting) => {
@@ -223,4 +275,141 @@ it("uses a single filename hint if the playing track has no language", async () 
   expect(lookup.mock.calls[0]![0].audioLanguage).toBeUndefined();
   expect(commands).not.toHaveBeenCalledWith({ type: "play" });
   expect(usePlayer.getState().snapshot?.paused).toBe(true);
+});
+
+it("lists the available language once and keeps the new episode paused if the dub changed", async () => {
+  const { tick, end } = await setup();
+  const commands = vi.spyOn(backend, "player");
+  const read = backend.playerState.bind(backend);
+  vi.spyOn(backend, "playerState").mockImplementation(async () => {
+    const s = await read();
+    if (s?.location === second) {
+      s.tracks = s.tracks.map((t) => t.kind === "audio" ? { ...t, language: "ita" } : t);
+    }
+    return s;
+  });
+  tick();
+  end();
+  await vi.waitFor(() => expect(usePlayer.getState().audioReview?.language).toBe("en"));
+  expect(usePlayer.getState().snapshot?.paused).toBe(true);
+  expect(commands).not.toHaveBeenCalledWith({ type: "play" });
+  usePlayer.getState().audioReview!.choose(1);
+  await vi.waitFor(() => expect(commands).toHaveBeenLastCalledWith({ type: "play" }));
+  expect(commands).toHaveBeenCalledWith({ type: "set_audio_track", id: 1 });
+  expect(usePlayer.getState().audioReview).toBeUndefined();
+});
+
+it("restores the original episode language offline without arming online autoplay", async () => {
+  const { lookup } = await setup();
+  const snapshot = usePlayer.getState().snapshot!;
+  const tracks = snapshot.tracks.map((t) =>
+    t.kind === "audio" && t.id === 2 ? { ...t, language: "swe", title: "Swedish" } : t);
+  const local = { ...snapshot, tracks, audioTrack: 1, position: 720, buffering: false };
+  rememberTrack(local, { type: "set_audio_track", id: 2 });
+  rememberTrack({ ...local, location: second }, { type: "set_audio_track", id: 1 });
+  vi.spyOn(backend, "playDownload").mockResolvedValue({ location: first, start: 720 });
+  vi.spyOn(backend, "playerState").mockResolvedValue(local);
+  const player = vi.spyOn(backend, "player");
+  try {
+    await playDownloaded(42, first);
+    expect(backend.playDownload).toHaveBeenCalledWith(42, true);
+    await vi.waitFor(() => expect(player).toHaveBeenLastCalledWith({ type: "play" }));
+    expect(player).toHaveBeenNthCalledWith(1, { type: "set_audio_track", id: 2 });
+    expect(usePlayer.getState().episode).toBeNull();
+    emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof" });
+    expect(lookup).not.toHaveBeenCalled();
+  } finally {
+    localStorage.clear();
+  }
+});
+
+it("waits for subtitle and delay acknowledgements before handing a new episode to Cast", async () => {
+  const { tick } = await setup();
+  const castStart = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  const commands = vi.spyOn(backend, "player").mockResolvedValue(undefined);
+  const cast = { address: "192.168.10.5", name: "TV", quality: "auto" };
+  tick({ castDevice: "TV", subtitleTrack: 2, audioDelay: -0.3, subtitleDelay: 1.4 });
+  tick({ tracks: [], audioTrack: null, subtitleTrack: null, position: 1800 });
+  emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
+  await vi.waitFor(() => expect(commands).toHaveBeenCalledWith({ type: "set_subtitle_track", id: 2 }));
+  expect(commands).toHaveBeenCalledWith({ type: "set_audio_delay", seconds: -0.3 });
+  expect(commands).toHaveBeenCalledWith({ type: "set_subtitle_delay", seconds: 1.4 });
+  const next = usePlayer.getState().snapshot!;
+  expect(next.paused).toBe(true);
+  expect(castStart).not.toHaveBeenCalled();
+  emit(PLAYER_STATE_EVENT, { ...next, audioDelay: -0.3, subtitleTrack: 2 });
+  await Promise.resolve();
+  expect(castStart).not.toHaveBeenCalled();
+  emit(PLAYER_STATE_EVENT, { ...next, audioDelay: -0.3, subtitleTrack: 2, subtitleDelay: 1.4 });
+  await vi.waitFor(() => expect(castStart).toHaveBeenCalledOnce());
+  expect(commands).not.toHaveBeenCalledWith({ type: "play" });
+});
+
+it("never plays an unlabelled dub on the TV when the viewer dismisses the choice", async () => {
+  const { tick } = await setup();
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  const read = backend.playerState.bind(backend);
+  vi.spyOn(backend, "playerState").mockImplementation(async () => {
+    const s = await read();
+    if (s?.location === second) s.tracks = s.tracks.map((t) => ({ ...t, title: null, language: null }));
+    return s;
+  });
+  const cast = { address: "192.168.10.5", name: "TV", quality: "auto" };
+  tick({ castDevice: "TV" });
+  emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
+  await vi.waitFor(() => expect(usePlayer.getState().audioReview?.language).toBe("en"));
+  usePlayer.getState().audioReview!.choose();
+  await Promise.resolve();
+  expect(start).not.toHaveBeenCalled();
+  expect(usePlayer.getState().snapshot?.paused).toBe(true);
+});
+
+it.each(["off", "metadata", "2", "8"] as const)("respects mobile preloading policy %s", async (policy) => {
+  const { lookup, warm, tick } = await setup();
+  vi.spyOn(device, "isAndroid").mockReturnValue(true);
+  const network = vi.spyOn(backend, "preloadWifi").mockResolvedValue(false);
+  if (policy !== "off") setMobileBudget(policy);
+  tick();
+  await network.mock.results[0]!.value;
+  if (policy === "off") {
+    expect(lookup).not.toHaveBeenCalled();
+    return;
+  }
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+  if (policy === "metadata") expect(warm).not.toHaveBeenCalled();
+  else {
+    await vi.waitFor(() => expect(warm).toHaveBeenCalledWith(expect.anything(), expect.any(AbortSignal), Number(policy)));
+    setMobileBudget("off");
+    expect(warm.mock.calls[0]![1].aborted).toBe(true);
+  }
+});
+
+it("opens the next library episode paused and matches audio and subtitles before casting", async () => {
+  await setup();
+  const cast = { name: "Den TV", address: "192.168.10.8", quality: "auto" as const };
+  rememberReceiver(cast);
+  const queue = usePlayer.getState().queue!;
+  const entries = [1, 2].map(itemId => ({
+    ...queue.entries[0]!, itemId, kind: "episode", location: "/series/episode-" + itemId + ".mkv",
+  }));
+  const before = { ...usePlayer.getState().snapshot!, location: entries[0]!.location,
+    castDevice: cast.name, audioTrack: 1, subtitleTrack: 1, hasVideo: true, buffering: false,
+    tracks: [{ id: 1, kind: "audio", language: "eng" }, { id: 1, kind: "subtitle", language: "swe" }] as PlaybackSnapshot["tracks"] };
+  usePlayer.setState({ episode: null, queue: { ...queue, entries, current: 0 }, snapshot: before });
+  const location = entries[1]!.location;
+  const after = { ...before, location, castDevice: undefined, paused: true, subtitleTrack: null,
+    tracks: before.tracks.map(t => ({ ...t, id: 3 })) };
+  vi.spyOn(backend, "playItem").mockResolvedValue({ location, start: 0 });
+  vi.spyOn(backend, "playerState").mockResolvedValue(after);
+  vi.spyOn(backend, "queueState").mockResolvedValue({ ...queue, entries, current: 1 });
+  const player = vi.spyOn(backend, "player").mockResolvedValue(undefined);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  await usePlayer.getState().playItem(2);
+  expect(backend.playItem).toHaveBeenCalledWith(2, true, true);
+  await vi.waitFor(() => expect(player).toHaveBeenCalledWith({ type: "set_subtitle_track", id: 3 }));
+  expect(player).toHaveBeenCalledWith({ type: "set_audio_track", id: 3 });
+  expect(start).not.toHaveBeenCalled();
+  emit(PLAYER_STATE_EVENT, { ...after, audioTrack: 3, subtitleTrack: 3 });
+  await vi.waitFor(() => expect(start).toHaveBeenCalledWith({ name: cast.name, address: cast.address }, location, "auto", true));
+  expect(player).not.toHaveBeenCalledWith({ type: "play" });
 });

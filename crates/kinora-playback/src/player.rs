@@ -27,6 +27,8 @@ const STEP_EXPIRES: Duration = Duration::from_secs(10);
 pub struct LoadOptions {
     /// Start position in seconds.
     pub start: Option<f64>,
+    /// Compare the actual runtime against the original before allowing playback.
+    pub resume_duration: Option<f64>,
     pub paused: bool,
     /// mpv track ids to select; `Some(None)` turns the track type off.
     pub audio_track: Option<Option<i64>>,
@@ -227,7 +229,13 @@ impl Player {
 
     /// The latest known state.
     pub fn snapshot(&self) -> PlaybackSnapshot {
-        lock(&self.shared.snapshot).clone()
+        let mut snapshot = lock(&self.shared.snapshot).clone();
+        // A replacement may reuse the same catalogue key. Do not hand its
+        // predecessor's tracks to an immediate player_state query.
+        if !lock(&self.shared.queue).is_empty() {
+            snapshot.checking_resume = true;
+        }
+        snapshot
     }
 
     /// Replace whatever is playing with `location` (a path or URL).
@@ -252,7 +260,7 @@ impl Player {
             .filter(|s| *s > 0.0)
             .map_or("none".to_string(), |s| format!("{s:.3}"));
         self.set("start", start.as_str())?;
-        self.set("pause", options.paused)?;
+        self.set("pause", options.paused || options.resume_duration.is_some())?;
         self.set("force-media-title", options.title.as_deref().unwrap_or(""))?;
         self.set(
             "http-header-fields",
@@ -293,6 +301,31 @@ impl Player {
 
     pub fn stop(&self) -> PlaybackResult<()> {
         self.command("stop", &[])
+    }
+
+    /// A reply belongs to exactly one load, even if a different file for the
+    /// same catalogue item has opened while the dialog was on screen.
+    pub fn resolve_resume(&self, id: u32, seconds: Option<f64>) -> PlaybackResult<()> {
+        let mut s = lock(&self.shared.snapshot);
+        let review = s
+            .resume_review
+            .filter(|review| review.id == id)
+            .filter(|_| lock(&self.shared.queue).is_empty())
+            .ok_or_else(|| PlaybackError::Invalid("resume request expired".into()))?;
+        let Some(seconds) = seconds else {
+            // EndFile clears the pending review without starting a session.
+            return self.stop();
+        };
+        if !seconds.is_finite() || !(0.0..review.duration).contains(&seconds) {
+            return Err(PlaybackError::Invalid("outside video".into()));
+        }
+        self.command("seek", &[&format!("{seconds:.3}"), "absolute+exact"])?;
+        if !review.keep_paused {
+            self.play()?;
+        }
+        s.position = seconds;
+        s.resume_review = None;
+        Ok(())
     }
 
     /// Seek to an absolute position in seconds.
@@ -625,12 +658,26 @@ const OBSERVED: &[(&str, Format)] = &[
 
 fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
     let mut current: Option<(String, LoadOptions)> = None;
+    let mut deferred_load = false;
     let mut dirty = false;
     let mut urgent = false;
     let mut last_emit = Instant::now() - STATE_INTERVAL;
 
     while !shared.stop.load(Ordering::Acquire) {
         let event = events::wait(mpv, 0.05);
+        // Only an accepted review clears this field while the file is open.
+        // Defer FileLoaded so no history row or paused checkpoint can replace
+        // the original before the user chooses a position.
+        if deferred_load && lock(&shared.snapshot).resume_review.is_none() {
+            deferred_load = false;
+            if let Some((location, _)) = &current {
+                sink(PlayerEvent::FileLoaded {
+                    location: location.clone(),
+                });
+            }
+            dirty = true;
+            urgent = true;
+        }
         if let Some(event) = &event {
             follow_step(mpv, shared, event);
         }
@@ -692,21 +739,60 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                     .filter(|t| t.is_finite() && *t >= 0.)
                     .unwrap_or_default();
                 s.duration = current.as_ref().and_then(|(_, o)| o.duration);
+                s.checking_resume = current
+                    .as_ref()
+                    .is_some_and(|(_, o)| o.paused || o.resume_duration.is_some());
+                s.resume_review = None;
                 dirty = true;
                 urgent = true;
             }
             Some(RawEvent::FileLoaded) => {
                 if let Some((location, options)) = &current {
                     apply_load_options(mpv, options);
-                    sink(PlayerEvent::FileLoaded {
-                        location: location.clone(),
-                    });
+                    if let Some(previous) = options.resume_duration {
+                        let review =
+                            mpv.get_property::<f64>("duration")
+                                .ok()
+                                .and_then(|duration| {
+                                    crate::ResumeReview::compare(
+                                        options.start?,
+                                        previous,
+                                        duration,
+                                        options.paused,
+                                    )
+                                });
+                        deferred_load = review.is_some();
+                        {
+                            let mut s = lock(&shared.snapshot);
+                            s.checking_resume = false;
+                            s.resume_review = review;
+                        }
+                        if !deferred_load && !options.paused && lock(&shared.queue).is_empty() {
+                            let _ = mpv.set_property("pause", false);
+                        }
+                        dirty = true;
+                        urgent = true;
+                    }
+                    if options.paused && options.resume_duration.is_none() {
+                        lock(&shared.snapshot).checking_resume = false;
+                        dirty = true;
+                        urgent = true;
+                    }
+                    if !deferred_load {
+                        sink(PlayerEvent::FileLoaded {
+                            location: location.clone(),
+                        });
+                    }
                 }
                 // `start` applies to this file only.
                 let _ = mpv.set_property("start", "none");
             }
             Some(RawEvent::EndFile { reason, error }) => {
-                let reason = EndReason::from_mpv(reason);
+                let reason = match EndReason::from_mpv(reason) {
+                    EndReason::Eof if deferred_load => EndReason::Stopped,
+                    reason => reason,
+                };
+                deferred_load = false;
                 // mpv documents the error code for reason == ERROR only; any
                 // other code (e.g. a missing sound card) is not fatal.
                 let message = (error < 0).then(|| events::error_text(error));
@@ -800,6 +886,8 @@ fn end_file(
         let mut s = lock(&shared.snapshot);
         let out = (s.position, s.duration);
         s.location = None;
+        s.checking_resume = false;
+        s.resume_review = None;
         s.tracks.clear();
         s.chapters.clear();
         out
@@ -831,8 +919,9 @@ fn apply_load_options(mpv: &Mpv, o: &LoadOptions) {
         (Some(choice), id) if id != Some(None) => mpv
             .get_property::<String>("track-list")
             .ok()
-            .and_then(|list| choice.resolve(&parse_tracks(&list), id.flatten()))
-            .map(Some),
+            // An unmatched saved language must not leave an unrelated
+            // automatic (or forced-only) subtitle visible.
+            .map(|list| choice.resolve(&parse_tracks(&list), id.flatten())),
         _ => o.subtitle_track,
     };
     if let Some(sid) = sid {

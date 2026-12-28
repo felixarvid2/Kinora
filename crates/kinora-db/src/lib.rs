@@ -18,7 +18,9 @@ mod network;
 mod organise;
 mod people;
 mod playback;
-pub use catalogue_sync::CataloguePoint;
+pub use catalogue_sync::{
+    CatalogueBatch, CatalogueConflict, CatalogueDecision, CataloguePoint, CatalogueResult,
+};
 mod plugins;
 #[cfg(test)]
 mod query_plans;

@@ -1,12 +1,13 @@
 import { profileKey } from "@/lib/profile";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
 import { backend, on } from "@/services/backend";
 import { measureStartup } from "@/services/startupTimes";
-import { usePlayer } from "@/stores/player";
+import { rememberReceiver, usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
 import { t } from "@/i18n";
-import type { PlaybackSnapshot } from "@/types/api";
+import { toast } from "@/stores/toasts";
+import type { PlaybackSnapshot, RemoteServer } from "@/types/api";
 import { Dialog } from "./Dialog";
 import { Button, IconButton, Select, TextInput } from "./ui";
 
@@ -39,18 +40,48 @@ export function CastFailure() {
 export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const [quality, setQuality] = useState<Quality>(savedQuality);
   const [open, setOpen] = useState(false);
+  const [servers, setServers] = useState<RemoteServer[]>([]);
+  const [streamKind, setStreamKind] = useState<"rd" | "torrent" | null>(null);
+  const [selected, setSelected] = useState("");
+  useEffect(() => {
+    if (!open || !s.location) return;
+    let active = true;
+    setSelected("");
+    setServers([]);
+    setStreamKind(null);
+    void backend.castStreamKind(s.location).then(async kind => {
+      if (!kind || !active) return;
+      const list = await backend.remoteServers();
+      if (active) {
+        setStreamKind(kind);
+        setServers(list);
+      }
+    }).catch(() => { /* Keep device casting available while offline. */ });
+    return () => { active = false; };
+  }, [open, s.location]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [address, setAddress] = useState("");
   const [searching, setSearching] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const timing = useRef<ReturnType<typeof measureStartup> | null>(null);
   const [phase, setPhase] = useState("connect");
   useEffect(() => {
     if (!open) return;
-    const subscription = on<string>("cast-progress", setPhase);
+    const subscription = on<string>("cast-progress", (value) => {
+      if (typeof value !== "string") return;
+      timing.current?.(value);
+      setPhase(value);
+      if (value === "phone") toast.info(t("Server playback unavailable. Trying this device…"));
+    });
     return () => { void subscription.then((unsubscribe) => unsubscribe()); };
   }, [open]);
   const [error, setError] = useState("");
+  const audio = s.tracks.find((v) => v.kind === "audio" && v.id === s.audioTrack);
+  const needsAudioMix = audio && (s.audioDelay !== 0 || s.tracks.find((v) => v.kind === "audio") !== audio);
   const track = s.tracks.find((v) => v.kind === "subtitle" && v.id === s.subtitleTrack);
+
+  const canOffload = quality === "auto" && !s.audioDelay && !track?.external && !!streamKind && servers.length > 0;
+  const server = canOffload ? servers.find(v => String(v.id) === selected) : undefined;
 
   async function search() {
     setSearching(true);
@@ -66,13 +97,23 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
 
   async function start(device: Device) {
     if (!s.location || connecting) return;
+    if (quality === "original" && needsAudioMix) {
+      setError(t("Choose Automatic to keep your audio track and timing."));
+      return;
+    }
     setPhase("connect");
     setConnecting(true);
     setError("");
     try {
-      const record = measureStartup("Chromecast");
-      await backend.castStart(device, s.location, quality);
-      record();
+      timing.current = measureStartup("Chromecast");
+      const target: Parameters<typeof backend.castStart>[0] = { ...device };
+      if (server && streamKind) {
+        const { id, url, username, createdAt } = server;
+        target.streamServer = { id, url, username, createdAt, kind: streamKind };
+      }
+      await backend.castStart(target, s.location, quality);
+      rememberReceiver({ ...target, quality });
+      timing.current();
       setOpen(false);
     } catch (e) {
       const message = (e as Error).message;
@@ -83,6 +124,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
           : message });
       }
     } finally {
+      timing.current = null;
       setConnecting(false);
     }
   }
@@ -100,13 +142,17 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       }} />
       <Dialog open={open} title={t("Cast to Chromecast")} onClose={close}>
         <p className="mb-3 text-sm text-muted">{t("Keep Kinora open on the same Wi-Fi as your Chromecast.")}</p>
+        {audio && <p className="mb-2 text-sm">{t("Audio on TV · {track}", { track: trackLabel(audio) })}
+          {!!s.audioDelay && " · " + Math.round(s.audioDelay * 1000) + " ms"}</p>}
         <p className="mb-4 text-sm">{track ? t("Subtitles on TV · {track}", { track: trackLabel(track) })
           : t("No subtitles selected. Choose a track in the player before casting.")}</p>
         {connecting ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p role="status" className="flex items-center gap-2">
               <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
-              {phase === "subtitles" ? t("Preparing subtitles…")
+              {phase === "server" ? t("Starting adaptive video on your Kinora server…")
+                : phase === "phone" ? t("Server playback unavailable. Trying this device…")
+                : phase === "subtitles" ? t("Preparing subtitles…")
                 : phase === "fallback" ? t("The TV rejected the format. Retrying at 720p…")
                 : phase === "video" ? t("Preparing the first video segments…")
                 : phase === "receiver" ? t("Opening the Chromecast receiver…")
@@ -121,6 +167,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
             <div className="pointer-events-auto mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("Cast quality")}</span>
               <Select<Quality> label={t("Cast quality")} value={quality} onChange={(value) => {
+                setError("");
                 setQuality(value);
                 try { localStorage.setItem(preference, value); } catch { /* Use for this session. */ }
               }} options={[
@@ -130,9 +177,22 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
                 { value: "720p", label: t("Convert to 720p") },
               ]} />
             </div>
-            <p className="mb-3 text-xs text-muted">{quality === "original"
+            {canOffload && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium">{t("Play from")}</span>
+              <Select<string> label={t("Play from")} value={selected} onChange={setSelected}
+                options={[{ value: "", label: t("This device") },
+                  ...servers.map(v => ({ value: String(v.id), label: v.name + " · " + v.username }))]} />
+              {server && <p className="w-full break-words text-xs text-muted">{server.url}</p>}
+            </div>}
+            <p className="mb-3 text-xs text-muted">{server
+              ? streamKind === "torrent"
+                ? t("This server joins the public torrent. Peers can see its IP address. Start the server with --allow-torrent-cast.")
+                : t("The server receives a temporary RD+ video link. Use a trusted network and the same public IP for both devices.")
+              : quality === "original"
               ? t("Your Chromecast must support the original file.")
-              : t("Converting video uses more battery. Try 720p if playback stutters.")}</p>
+              : quality === "auto" && s.location?.includes("/api/items/") && s.location.endsWith("/stream")
+                ? t("Kinora will try adaptive video from your home server first. Keep this device connected for playback controls and fallback.")
+                : t("Converting video uses more battery. Try 720p if playback stutters.")}</p>
             <div className="flex items-center justify-between gap-2">
               <p role="status" className="text-sm text-muted">
                 {searching ? t("Looking for devices…") : devices.length ? t("Choose a device") : t("No Chromecast found. Try its IP address.")}

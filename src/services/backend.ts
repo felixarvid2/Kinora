@@ -127,7 +127,8 @@ export function toError(e: unknown): Error {
   if (e instanceof Error) return e;
   if (typeof e === "object" && e !== null && "message" in e) {
     const ce = e as CommandError;
-    const err = new Error(ce.message);
+    const err = new Error(ce.message === "wrong_episode"
+      ? t("This file is for a different episode. Choose another source.") : ce.message);
     err.name = ce.kind ?? "error";
     return err;
   }
@@ -198,6 +199,11 @@ export const backend = {
   rememberStreamCatalogue: (entry: StreamCatalogueEntry) => call<void>("remember_stream_catalogue", { entry }),
   streamTitles: (location?: string) => call<StreamTitle[]>("stream_titles", { location }),
   setStreamTitle: (item: StreamTitle, saved: boolean) => call<void>("set_stream_title", { item, saved }),
+  nextForShow: (id: number) => call<ItemSummary | null>("next_for_show", { id }),
+  setStreamWatched: (location: string, episodes: [number, number][], watched: boolean) =>
+    call<void>("set_stream_watched", { location, episodes, watched }),
+  downloadSpace: () => call<number | null>("download_space"),
+  preloadWifi: () => call<boolean>("preload_wifi"),
   streamProgress: (location: string) => call<StreamProgress[]>("stream_progress", { location }),
   savedStreams: (location?: string) => call<SavedStream[]>("saved_streams", { location }),
   saveStream: (stream: SavedStream) => call<void>("save_stream", { stream }),
@@ -216,7 +222,7 @@ export const backend = {
   person: (id: number) => call<PersonDetail>("person", { id }),
   itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),
   homeRows: () => call<HomeRows>("home_rows"),
-  playItem: (id: number, resume = true) => call<OpenResult>("play_item", { id, resume }),
+  playItem: (id: number, resume = true, startPaused?: boolean) => call<OpenResult>("play_item", { id, resume, startPaused }),
   playVersion: (id: number, fileId: number, resume = true) => call<OpenResult>("play_version", { id, fileId, resume }),
   setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
@@ -299,7 +305,8 @@ export const backend = {
   deviceInvite: (id:number) => call<{code:string}>("device_action",{id,action:"invite"}),
   cancelInvite: (id:number) => call<void>("device_action",{id,action:"cancel"}),
   revokeDevice: (id:number,device:number) => call<void>("device_action",{id,action:"revoke",device}),
-  syncCatalogue: (id:number) => call<number>("device_action",{id,action:"sync"}),
+  syncCatalogue: (id:number, decision?: import("./catalogueSync").Decision) =>
+    call<import("./catalogueSync").SyncResult>("device_action",{id,action:"sync",decision}),
   remoteServers: () => call<RemoteServer[]>("remote_servers"),
   addRemoteServer: (name: string, address: string, username: string, password: string) =>
     call<RemoteServer>("add_remote_server", { name, address, username, password }),
@@ -356,14 +363,14 @@ export const backend = {
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
     call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
   inspectStreamTorrent: (request: StreamTorrentRequest) => call<string>("inspect_stream_torrent", { request }),
-  preloadStreamTorrent: async (request: StreamTorrentRequest, signal: AbortSignal) => {
+  preloadStreamTorrent: async (request: StreamTorrentRequest, signal: AbortSignal, budgetMiB?: number) => {
     signal.throwIfAborted();
     if (!inTauri()) return;
     const requestId = ++preloadRequest;
     const cancel = () => void emit(`preload-cancel-${requestId}`).catch(() => {});
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      await call<void>("preload_stream_torrent", { request, requestId });
+      await call<void>("preload_stream_torrent", { request, requestId, budgetMib: budgetMiB });
     } finally {
       signal.removeEventListener("abort", cancel);
     }
@@ -387,12 +394,14 @@ export const backend = {
   pauseDownload: (id: number) => call<Download>("pause_download", { id }),
   resumeDownload: (id: number) => call<Download>("resume_download", { id }),
   removeDownload: (id: number) => call<void>("remove_download", { id }),
-  playDownload: (id: number) => call<OpenResult>("play_download", { id }),
+  playDownload: (id: number, startPaused?: boolean) => call<OpenResult>("play_download", { id, startPaused }),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),
-  castStart: (device: { name: string; address: string }, location: string, quality: "auto" | "original" | "1080p" | "720p", autoplay?: boolean) =>
+  castStreamKind: (location: string) => call<"rd" | "torrent" | null>("cast_stream_kind", { location }),
+  castStart: (device: { name: string; address: string; streamServer?: Pick<RemoteServer,"id"|"url"|"username"|"createdAt"> & { kind: "rd" | "torrent" } }, location: string, quality: "auto" | "original" | "1080p" | "720p", autoplay?: boolean) =>
     call<void>("cast_start", { ...device, location, quality, autoplay }),
+  sendServerPosition: (location: string) => call<boolean>("send_server_position", { location }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),

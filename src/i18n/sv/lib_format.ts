@@ -1,4 +1,5 @@
 export default {
+  "Selected dialogue only": "Bara vissa repliker",
   "Default track": "Standardspår",
   Forced: "Tvingad",
   External: "Extern",

@@ -26,6 +26,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub struct DownloadService {
+    slot: Arc<tokio::sync::Mutex<()>>,
     wifi_only: Arc<AtomicBool>,
     running: Arc<Mutex<HashMap<i64, JoinHandle<()>>>>,
     // Session-bound links (e.g. signed URLs) must never be persisted.
@@ -106,6 +107,27 @@ pub fn wifi_downloads(
     Ok(downloads.wifi_only.load(Ordering::Relaxed))
 }
 
+#[tauri::command]
+pub fn preload_wifi() -> bool {
+    connected()
+}
+
+#[tauri::command]
+pub fn download_space(state: tauri::State<'_, crate::AppState>) -> Option<u64> {
+    let dir = state.paths.root();
+    #[cfg(unix)]
+    if let Ok(fs) = rustix::fs::statvfs(dir)
+        && fs.f_frsize != 0
+        && fs.f_blocks != 0
+    {
+        return Some(fs.f_bavail.saturating_mul(fs.f_frsize));
+    }
+    #[cfg(windows)]
+    return windows_available(dir);
+    #[cfg(not(windows))]
+    None
+}
+
 fn connected() -> bool {
     #[cfg(target_os = "android")]
     return crate::android::wifi_connected();
@@ -114,6 +136,31 @@ fn connected() -> bool {
 }
 
 impl DownloadService {
+    /// A signed URL exists only in memory. Never substitute another file
+    /// for the bytes of a partial download when restarting.
+    pub async fn restart(
+        &self,
+        db: &Database,
+        paths: &AppPaths,
+        remote: &RemoteService,
+    ) -> CommandResult<()> {
+        for d in db.list_downloads().await?.into_iter().rev() {
+            if !matches!(d.status.as_str(), "queued" | "downloading") {
+                continue;
+            }
+            let id = d.id;
+            let result = if d.stream_location.is_some() {
+                self.resume_stream(db, paths, d, None).await
+            } else {
+                self.resume(db, paths, remote, id).await
+            };
+            if result.is_err() {
+                db.set_download_status(id, "paused", None).await?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn for_profile(paths: &AppPaths) -> Self {
         let saved =
             std::fs::read_to_string(paths.root().join("wifi-downloads")).is_ok_and(|s| s == "1");
@@ -255,29 +302,19 @@ impl DownloadService {
         db.set_download_status(id, "downloading", None).await?;
         self.launch(db, id, move || {
             let (database, source, file) = (database.clone(), source.clone(), file.clone());
-            let (location, kind, filename) = (
-                d.stream_location.clone(),
-                d.kind.clone(),
-                d.stream_filename.clone(),
-            );
+            let location = d.stream_location.clone();
+            let filename = d.stream_filename.clone();
             async move {
-                // The local add-on exposes a ready-to-read HTTP video, while
-                // native torrents are fetched directly into the staging folder.
+                // Use the same episode identity as online playback on every retry.
+                let episode = location
+                    .as_deref()
+                    .and_then(kinora_torrent::Episode::from_location);
                 if torrent && (source.starts_with("magnet:?") || source.starts_with("https://")) {
-                    let mut parts = location.as_deref().unwrap_or_default().rsplit('/');
-                    let (episode, season) = if kind == "episode" {
-                        (
-                            parts.next().and_then(|n| n.parse().ok()),
-                            parts.next().and_then(|n| n.parse().ok()),
-                        )
-                    } else {
-                        (None, None)
-                    };
                     let request = TorrentRequest {
                         source,
                         filename,
-                        season,
-                        episode,
+                        season: episode.map(|e| e.season),
+                        episode: episode.map(|e| e.number),
                     };
                     let part = part_of(&file);
                     let ready = TorrentService::download(&request, &part, |received, size| {
@@ -290,6 +327,11 @@ impl DownloadService {
                         .map_err(|e| e.to_string())?;
                     let _ = tokio::fs::remove_dir_all(part).await;
                     return Ok(());
+                }
+                if episode.is_some_and(|e| e.matches_url(&source) == Some(false)) {
+                    return Err(
+                        "The file is for a different episode. Choose another source.".into(),
+                    );
                 }
                 let have = partial_size(&file).await?;
                 let transfer = ServerClient::stream_transfer(&source, have, torrent)
@@ -318,6 +360,7 @@ impl DownloadService {
         connected: impl Fn() -> bool + Send + Sync + 'static,
     ) {
         let db = db.clone();
+        let slot = self.slot.clone();
         let wifi_only = self.wifi_only.clone();
         let temporary = self.temporary.clone();
         let running = self.running.clone();
@@ -329,6 +372,15 @@ impl DownloadService {
                 return;
             }
             let handle = tokio::spawn(async move {
+                let _permit = match slot.try_lock() {
+                    Ok(permit) => permit,
+                    Err(_) => {
+                        let _ = db.set_download_status(id, "queued", None).await;
+                        let permit = slot.lock().await;
+                        let _ = db.set_download_status(id, "downloading", None).await;
+                        permit
+                    }
+                };
                 let wait = || wifi_only.load(Ordering::Relaxed) && !connected();
                 let result = loop {
                     if wait() {
@@ -1074,6 +1126,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pausing_the_first_transfer_releases_the_next_queued_episode() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, paths, _, first) = download_of(dir.path(), "https://example.test", None).await;
+        let next = db
+            .add_stream_download(&kinora_db::SavedStream {
+                location: "kinora-stream://v1/demo/series/42/1/2".into(),
+                title: "Series · S01E02".into(),
+                year: None,
+                poster: None,
+                kind: "direct".into(),
+                quality: "720p".into(),
+                filename: "next.mp4".into(),
+                source: Some("https://example.test/next.mp4".into()),
+            })
+            .await
+            .unwrap();
+        let service = DownloadService::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let started = tx.clone();
+        service.launch(&db, first.id, move || {
+            started.send(1).unwrap();
+            std::future::pending()
+        });
+        assert_eq!(rx.recv().await, Some(1));
+        db.set_download_status(next.id, "downloading", None)
+            .await
+            .unwrap();
+        service.launch(&db, next.id, move || {
+            tx.send(2).unwrap();
+            std::future::ready(Ok(()))
+        });
+        assert_eq!(finished(&db, next.id).await.status, "queued");
+        assert!(rx.try_recv().is_err());
+        service.pause(&db, &paths, first.id).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), rx.recv())
+                .await
+                .unwrap(),
+            Some(2)
+        );
+        assert_eq!(finished(&db, next.id).await.status, "done");
+        assert_eq!(db.get_download(first.id).await.unwrap().status, "paused");
+    }
+
+    #[tokio::test]
+    async fn restart_continues_the_partial_file_but_leaves_manual_pauses_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, ranges) = answers(vec![(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\n\r\n".into(),
+            b"def".to_vec(), 1
+        )]).await;
+        let (db, paths, remote, d) = download_of(dir.path(), &url, Some(b"abc")).await;
+        let service = DownloadService::default();
+        service.restart(&db, &paths, &remote).await.unwrap();
+        assert!(!service.is_running(d.id));
+        assert_eq!(db.get_download(d.id).await.unwrap().status, "paused");
+        db.set_download_status(d.id, "downloading", None)
+            .await
+            .unwrap();
+        db.close().await;
+        let db = Database::open(&paths.database()).await.unwrap();
+        service.restart(&db, &paths, &remote).await.unwrap();
+        assert_eq!(finished(&db, d.id).await.status, "done");
+        assert_eq!(std::fs::read(paths.root().join(d.path)).unwrap(), b"abcdef");
+        assert_eq!(ranges.lock().unwrap().as_slice(), [Some("bytes=3-".into())]);
+    }
+
+    #[tokio::test]
     async fn stream_copy_resumes_and_plays_after_proxy_shutdown() {
         let dir = tempfile::tempdir().unwrap();
         let (url, ranges) = answers(vec![(
@@ -1126,8 +1246,26 @@ mod tests {
                 .ends_with("Hej!")
         );
         assert!(!part_of(&file).exists());
+        // Offline and online playback address one logical episode, even
+        // after closing the application and deleting its local media copy.
+        let history = db
+            .start_history(offline_key, Some(&stream.title))
+            .await
+            .unwrap();
+        db.finish_history(history, 60_000, Some(60_000), true, None)
+            .await
+            .unwrap();
+        db.close().await;
+        let db = Database::open(&paths.database()).await.unwrap();
         service.remove(&db, &paths, id).await.unwrap();
         assert!(!file.exists());
+        let progress = db
+            .stream_progress("kinora-stream://v1/demo/series/42")
+            .await
+            .unwrap();
+        assert_eq!(progress.len(), 1);
+        assert!(progress[0].watched);
+        assert_eq!(progress[0].location, offline_key);
         assert_eq!(db.saved_streams(None).await.unwrap().len(), 1);
     }
 

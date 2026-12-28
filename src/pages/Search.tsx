@@ -4,6 +4,7 @@ import { Search as SearchIcon } from "lucide-react";
 import { Button, EmptyState, ErrorState, PageHeader, Section } from "@/components/ui";
 import { StreamSearchResults } from "@/components/StreamSearchResults";
 import { useStreamSearch } from "@/hooks/useStreamSearch";
+import { combineLibrary, libraryStreams } from "@/services/streamLibrary";
 import { streamLocation } from "@/services/streamResume";
 import { StreamTitles } from "@/components/StreamTitles";
 import { SavedStreams } from "@/components/SavedStreams";
@@ -95,21 +96,33 @@ export function SearchPage() {
   }
 
   const saved = useLoad(() => backend.savedStreams(), []);
-  const titles = useLoad(() => backend.streamTitles(), []);
+  const titles = useLoad(async () => libraryStreams(await backend.streamTitles(), await backend.streamActivity(), null), []);
   const linked = q ? (titles.data ?? []).filter((s) => s.title.toLocaleLowerCase().includes(q.toLocaleLowerCase())) : [];
   const matches = q ? (saved.data ?? []).filter((s) => s.title.toLocaleLowerCase().includes(q.toLocaleLowerCase())) : [];
   const existing = new Set([...linked, ...matches].map((item) => item.location));
   const unseen = (items: typeof streams.movie) => items.filter((m) => !existing.has(streamLocation(streams.provider, m, null)));
-  const remote = { ...streams, movie: unseen(streams.movie), series: unseen(streams.series) };
+
   const current = results?.q === q ? results : null;
-  const items = current?.items ?? [];
+  const local = current?.items ?? [];
+  const movie = unseen(streams.movie);
+  const series = unseen(streams.series);
+  const candidates = [...movie, ...series].map((m) => ({
+    automatic: true, location: streamLocation(streams.provider, m, null), title: m.name, poster: m.poster ?? null,
+    year: Number(m.releaseInfo?.match(/\d{4}/)?.[0]) || null,
+  }));
+  const combined = combineLibrary(local, [...linked, ...candidates]);
+  const cards = combined.linked.filter((s,i) => i < linked.length || s.localId);
+  const mergedLinks = new Set(cards.map((s) => s.location));
+  const distinct = (m: typeof movie[number]) => !mergedLinks.has(streamLocation(streams.provider, m, null));
+  const remote = { ...streams, movie: movie.filter(distinct), series: series.filter(distinct) };
+  const items = combined.items;
   const counts = current?.counts ?? {};
-  const total = linked.length + matches.length + Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
+  const total = cards.length - combined.merged.size + matches.length + Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
   // Groups in the order of their best result, so the closest match is on top.
   const groups = GROUPS.map((g) => ({
     ...g,
     items: items.filter((i) => g.kinds.includes(i.kind)),
-    count: g.kinds.reduce((n, k) => n + (counts[k] ?? 0), 0),
+    count: g.kinds.reduce((n, k) => n + (counts[k] ?? 0), 0) - local.filter((i) => combined.merged.has(i.id) && g.kinds.includes(i.kind)).length,
     page: current?.pages[g.title] ?? 0,
   }))
     .filter((g) => g.items.length || g.count > 0)
@@ -137,14 +150,14 @@ export function SearchPage() {
       {q && failed?.q === q && <ErrorState error={failed.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {q && saved.error && <ErrorState error={saved.error} onRetry={saved.reload} />}
       {q && titles.error && <ErrorState error={titles.error} onRetry={titles.reload} />}
-      <StreamTitles items={linked} />
+      <StreamTitles items={cards} />
       <SavedStreams items={matches} reload={saved.reload} />
       <StreamSearchResults key={q} results={remote} onOpen={(item) => {
         const streamTitle = { title: item.name, location: streamLocation(streams.provider, item, null),
           year: Number(item.releaseInfo?.match(/\d{4}/)?.[0]) || null, poster: item.poster ?? null };
         navigate("/streams", { state: { streamTitle } });
       }} />
-      {q && !streams.pending && !streams.failed && !remote.movie.length && !remote.series.length && current && titles.data && !linked.length && saved.data && !matches.length && items.length === 0 && (
+      {q && !streams.pending && !streams.failed && !remote.movie.length && !remote.series.length && current && titles.data && !cards.length && saved.data && !matches.length && items.length === 0 && (
         <EmptyState icon={SearchIcon} title={t("Nothing found")}>
           {t("No results for “{q}”. Try a shorter title or check the spelling.", { q })}
         </EmptyState>

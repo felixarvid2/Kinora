@@ -31,13 +31,15 @@ pointing a name it controls at the server).
 
 Limits that apply to every request:
 
-- The body may be at most 64 KiB; a larger one is `413 Payload Too Large`.
+- The body limit is 64 KiB by default. The limits are 192 KiB for
+  `POST /api/me/catalogue/exchange` and 6 MiB for `POST /api/cast/streams`.
+  Larger requests get `413 Payload Too Large`.
 - A request must be complete within 60 seconds (`408 Request Timeout`); a
   streamed response body may then take as long as it needs. A client has 15
   seconds to send a request's headers (including on an idle kept-alive
   connection); past that the connection is closed without an answer.
-- Requests are not answered across origins: no CORS headers are sent, so another
-  web page in a browser cannot read an answer.
+- Only the receiver media route allows cross-origin requests. Its CORS
+  preflight provides no access to the rest of the API.
 - Every answer carries `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: no-referrer`; `Cache-Control: no-store` is added unless
   the route sets its own cache header.
@@ -48,7 +50,8 @@ header naming the methods it does serve.
 
 ## Signing in
 
-All routes except `GET /api/health`, `POST /api/auth/login` and `POST /api/auth/pair` require this header.
+All routes except `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/pair`
+and receiver media under `/api/cast/{key}/{file}` require this header.
 
 ```
 Authorization: Bearer <token>
@@ -118,6 +121,12 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `GET` | `/api/me/devices` | account |
 | `DELETE` | `/api/me/devices/{id}` | account |
 | `POST` | `/api/me/catalogue` | account |
+| `POST` | `/api/me/catalogue/exchange` | account |
+| `POST` | `/api/items/{id}/cast` | account |
+| `POST` | `/api/cast/streams` | account |
+| `DELETE` | `/api/cast/{key}` | issuing session |
+| `GET` | `/api/cast/{key}/{file}` | receiver key and address |
+| `OPTIONS` | `/api/cast/{key}/{file}` | CORS preflight |
 | `POST` | `/api/auth/logout` | account |
 | `GET` | `/api/me` | account |
 | `POST` | `/api/me/password` | account |
@@ -200,13 +209,70 @@ normal login reply. Treat the new token as a full account session.
 `[id, client, lastUsedAt]` tuples (Unix seconds). Revoke one with
 `DELETE /api/me/devices/{id}`. Revocation and cancellation return 204.
 
-`POST /api/me/catalogue` merges up to 150 progress records and returns up
+The legacy `POST /api/me/catalogue` merges up to 150 progress records and returns up
 to 150 recent records. An empty array pulls without uploading. Each record
 has a `location` (built-in Open Streams movie or episode key with IMDb
 or Internet Archive identifier), `positionMs`, nullable `durationMs`,
 `updatedAt` (Unix seconds) and `completed` (boolean). A completed record has
 a zero position. A later timestamp wins, then completion, then the greater
 position. Other fields, playback URLs and unknown providers are rejected.
+
+New clients use `POST /api/me/catalogue/exchange` with `points` and `base`
+arrays of up to 150 records each. Each base record is the last server
+snapshot acknowledged for that key. The server inserts missing items and
+only replaces an existing record when its snapshot still matches the base.
+It returns the current records for submitted keys plus up to 150 recent
+records, deduplicated. A changed local and remote position requires an
+explicit choice. To keep the local position send the displayed server
+snapshot as its base. To keep the server position check both snapshots
+again before applying it locally. A concurrent change requires a new choice.
+
+### Cast from the home server
+
+`POST /api/items/{id}/cast` accepts a local library item, the receiver's
+private IPv4 address and the duration in milliseconds. Optional `audio`
+and `subtitle` are FFmpeg stream indices. `delayMs` adjusts WebVTT timing.
+
+```json
+{"receiver":"192.168.1.55","durationMs":3600000,"audio":1,"subtitle":2,"delayMs":250}
+```
+
+The response contains a random `key`. Give the receiver only the URL
+`/api/cast/{key}/master.m3u8` and, for selected embedded text,
+`/api/cast/{key}/captions.vtt`. Treat these URLs as private. Avoid logging
+them in reverse proxies. The receiver chooses between `low.m3u8` and
+`high.m3u8`. Both playlists use aligned four-second MPEG-TS segments.
+A request can start at any segment. FFmpeg reads only the server's own
+file. The receiver must reach the server directly from the selected address.
+
+The key expires after five minutes without a media request, on session
+revocation, replacement for the same receiver, server restart or
+`DELETE /api/cast/{key}` by the issuing session. Invalid grants return 404.
+
+### `POST /api/cast/streams`
+
+A signed-in sender can request a receiver key for the stream it is
+playing. The body contains `target` (same fields as a library Cast
+request), `height`, `positionMs`, optional `language` and one `source`.
+Use a trusted network. Do not log request bodies or receiver paths.
+
+- `kind: "rd"` accepts `link` only for a final HTTPS Real-Debrid CDN
+  download under `/d/`. Redirects, credentials, query strings, custom
+  ports and private DNS results are blocked. The server validates media
+  through its own seekable reader. The client keeps its RD API key.
+- `kind: "torrent"` accepts a `torrent` object containing `hash`, a
+  zero-based `index` and `info` (standard Base64 of the public v1 info
+  dictionary, up to 4 MiB decoded). Requires `--allow-torrent-cast`.
+  Kinora verifies the hash and file selection before discovery. It
+  accepts no tracker addresses, seed URLs or client-specified peers.
+  Each grant uses a separate temporary directory. Limits are 4,096
+  files, 512 GiB per torrent and 128 GiB for the video.
+
+The response and key restrictions match library Cast. With a selected
+text stream the receiver gets `text.m3u8` and `text-{index}.vtt` from
+the master playlist. FFmpeg reads only from the server's loopback
+range readers. Expiration and revocation also retire idle readers.
+The sender can fall back to the same source at the last confirmed time.
 
 ### `POST /api/me/password`
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StreamActivity } from "@/types/api";
-import { libraryStreams } from "./streamLibrary";
+import { combineLibrary, consumeQuickPlay, libraryStreams, quickPlay } from "./streamLibrary";
 
 const location = "kinora-stream://v1/addon/series/test%2F1";
 const title = { location, title: "Series", year: 2026, poster: null };
@@ -36,4 +36,26 @@ describe("stream library", () => {
       { location, title: "Series", watchedWithoutCatalogue: [location + "/1/1"] },
     ]);
   });
+});
+
+it("offers the first episode on a pinned show before playback and only starts once per click", async () => {
+  const [entry] = await libraryStreams([title], {
+    playback: [], catalogue: [{ ...title, episodes: [[1, 2], [1, 1]] }],
+  }, null);
+  expect(entry?.episode).toEqual({ season: 1, episode: 1 });
+  const click = quickPlay(entry!);
+  expect(consumeQuickPlay({ ...click, location: "another" })).toBe(false);
+  expect(consumeQuickPlay(click)).toBe(true);
+  expect(consumeQuickPlay(click)).toBe(false);
+});
+
+it("only folds an unambiguous title, kind and year into a dual-source card", () => {
+  const show = { id: 1, title: " SERIES ", kind: "show" as const, year: 2026 };
+  const remake = { ...show, id: 2, year: 2005 };
+  const movie = { ...show, id: 3, kind: "movie" as const };
+  const result = combineLibrary([show, remake, movie], [title]);
+  expect(result.linked[0]?.localId).toBe(1);
+  expect(result.items).toEqual([remake, movie]);
+  expect(combineLibrary([show], [title, title]).items).toEqual([show]);
+  expect(combineLibrary([show], [{ ...title, year: null }]).items).toEqual([show]);
 });

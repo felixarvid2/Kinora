@@ -280,11 +280,22 @@ pub struct Transcoder {
     formats: std::sync::OnceLock<Option<String>>,
     max_jobs: usize,
     jobs: Mutex<HashMap<String, Job>>,
+    casting: Mutex<Vec<i64>>,
     /// The server is stopping: no session starts any more.
     closed: std::sync::atomic::AtomicBool,
     /// The video encoder; back to libx264 for good after a hardware
     /// encoder fails a stream.
     encoder: Mutex<Encoder>,
+}
+
+pub(crate) struct CastSlot<'a>(&'a Transcoder, i64);
+impl Drop for CastSlot<'_> {
+    fn drop(&mut self) {
+        let mut active = self.0.casting.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = active.iter().position(|u| *u == self.1) {
+            active.swap_remove(i);
+        }
+    }
 }
 
 fn new_id() -> String {
@@ -304,6 +315,7 @@ impl Transcoder {
             formats: std::sync::OnceLock::new(),
             max_jobs: max_jobs.max(1),
             jobs: Mutex::new(HashMap::new()),
+            casting: Mutex::new(Vec::new()),
             closed: std::sync::atomic::AtomicBool::new(false),
             encoder: Mutex::new(Encoder::Software),
         }
@@ -334,9 +346,24 @@ impl Transcoder {
     }
 
     fn full(&self, jobs: &HashMap<String, Job>, user_id: i64) -> bool {
+        let active = self.casting.lock().unwrap_or_else(|e| e.into_inner());
         self.closed.load(std::sync::atomic::Ordering::SeqCst)
-            || jobs.len() >= self.max_jobs
-            || jobs.values().filter(|j| j.user_id == user_id).count() >= self.per_user()
+            || jobs.len() + active.len() >= self.max_jobs
+            || jobs.values().filter(|j| j.user_id == user_id).count()
+                + active.iter().filter(|id| **id == user_id).count()
+                >= self.per_user()
+    }
+
+    pub(crate) fn reserve_cast(&self, user: i64) -> Option<CastSlot<'_>> {
+        let jobs = self.lock();
+        if self.full(&jobs, user) {
+            return None;
+        }
+        self.casting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(user);
+        Some(CastSlot(self, user))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Job>> {

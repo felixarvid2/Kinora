@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { Button, Toggle } from "./ui";
 import { Dialog } from "./Dialog";
 import { backend } from "@/services/backend";
-import { chooseSync, enabledFor, syncNow } from "@/services/catalogueSync";
+import { chooseSync, enabledFor, syncNow, useSyncStatus } from "@/services/catalogueSync";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { t } from "@/i18n";
@@ -36,13 +36,17 @@ export function ServerDevices({ server, close }: { server: RemoteServer; close: 
     finally { setBusy(false); }
   };
   const synchronise = () => run(async () => {
-    if (await syncNow() !== undefined) toast.success(t("Progress synced"));
+    const result = await syncNow();
+    if (result?.conflicts.length) {
+      close();
+      useSyncStatus.setState({ show: true });
+    } else if (result) toast.success(t("Progress synced"));
   });
   return <Dialog open title={t("Devices and sync")} onClose={close}>
     <div className="space-y-4">
       <p className="break-all text-sm">{server.username} · {server.url}</p>
       <Toggle label={t("Sync Streams progress")} checked={sync}
-        description={t("Share the last 150 supported catalogue positions with this account only. The latest update wins. Playback links and credentials stay on this device.")}
+        description={t("Share the last 150 supported catalogue positions with this account only. Choose which position to keep when changes conflict. Playback links and credentials stay on this device.")}
         onChange={v => { chooseSync(server, v); setSync(v); if (v) void synchronise(); }} />
       {sync && <Button disabled={busy} onClick={() => void synchronise()}>{t("Sync now")}</Button>}
       {error && <p role="alert" className="text-sm text-danger">{error.message}</p>}

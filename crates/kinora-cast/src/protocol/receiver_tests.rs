@@ -1,5 +1,6 @@
 //! Exercise the real Cast V2 control channel, TLS and LAN HTTP relay
-//! on an ephemeral loopback port. Pixel decoding is tested separately.
+//! on an ephemeral loopback port.
+mod startup;
 use super::*;
 use std::net::Ipv4Addr;
 use tokio::net::TcpListener;
@@ -165,8 +166,7 @@ async fn television(listener: TcpListener, tls: TlsAcceptor) -> Result<()> {
     }
 }
 
-#[tokio::test]
-async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
+async fn test_tls() -> Result<TlsAcceptor> {
     let dir = tempfile::tempdir()?;
     let cert = dir.path().join("cert.pem");
     let key = dir.path().join("key.pem");
@@ -184,7 +184,13 @@ async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
     let cert = std::fs::read(cert)?;
     let key = std::fs::read(key)?;
     let identity = native_tls::Identity::from_pkcs8(&cert, &key)?;
-    let tls = TlsAcceptor::from(native_tls::TlsAcceptor::new(identity)?);
+    Ok(TlsAcceptor::from(native_tls::TlsAcceptor::new(identity)?))
+}
+
+#[tokio::test]
+async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let tls = test_tls().await?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
     let file = dir.path().join("movie.mp4");
@@ -230,5 +236,185 @@ async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
         tokio::try_join!(sender, television(listener, tls))
     })
     .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn brief_outage_during_playback_survives_a_failed_reconnect() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("movie.mp4");
+    std::fs::write(&file, b"movie")?;
+    let tls = test_tls().await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let movie = Movie {
+        source: file.display().to_string(),
+        title: "Test".into(),
+        paused: false,
+        position: 720.,
+        subtitles: None,
+    };
+    let sender = async {
+        let session = Session::start(
+            address,
+            &movie,
+            "video/mp4",
+            None,
+            None,
+            Some(3600.),
+            |_| {},
+        )
+        .await?;
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut rejoined = false;
+        let end = session
+            .run(&mut rx, |s| {
+                assert!(s.position >= 720.);
+                if s.position >= 723. {
+                    rejoined = true;
+                    let _ = tx.try_send(Command::Stop);
+                }
+            })
+            .await?;
+        ensure!(rejoined && end == SessionEnd::Stopped);
+        Ok::<(), anyhow::Error>(())
+    };
+    let receiver = async {
+        let mut tv = Receiver::accept(&listener, &tls).await?;
+        let load = tv.media_request().await?;
+        tv.load(&load, 720.).await?;
+        tv.time = 720.;
+        tv.status(&load["requestId"]).await?;
+        let play = tv.media_request().await?;
+        ensure!(play["type"] == "PLAY");
+        tv.state = "PLAYING";
+        tv.status(&play["requestId"]).await?;
+        tv.time += 0.25;
+        tv.status(&json!(0)).await?;
+        ensure!(tv.media_request().await?["type"] == "GET_STATUS");
+        let url = tv.movie.clone();
+        tv.channel.socket.shutdown().await?;
+        drop(tv);
+
+        // The network is still down when the sender first reconnects.
+        let mut failed = Receiver::accept(&listener, &tls).await?;
+        ensure!(failed.media_request().await?["type"] == "GET_STATUS");
+        failed.channel.socket.shutdown().await?;
+        drop(failed);
+
+        let mut tv = Receiver::accept(&listener, &tls).await?;
+        let poll = tv.media_request().await?;
+        ensure!(poll["type"] == "GET_STATUS");
+        tv.movie = url;
+        tv.state = "PLAYING";
+        tv.time = 723.;
+        tv.status(&poll["requestId"]).await?;
+        ensure!(tv.media_request().await?["type"] == "STOP");
+        Ok::<(), anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(15), async {
+        tokio::try_join!(sender, receiver)
+    })
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn paired_server_load_keeps_absolute_time_and_text_without_a_phone_relay() -> Result<()> {
+    let tls = test_tls().await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let movie = Movie {
+        source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
+        title: "Example".into(),
+        position: 1740.,
+        paused: false,
+        subtitles: Some(crate::Subtitles {
+            source: "private".into(),
+            index: Some(2),
+            language: "sv".into(),
+            delay: 0.,
+        }),
+    };
+    let sender = Session::start(address, &movie, HLS, None, None, Some(3600.), |_| {});
+    let receiver = async {
+        let mut tv = Receiver::accept(&listener, &tls).await?;
+        let load = tv.media_request().await?;
+        assert_eq!(load["media"]["contentId"], movie.source);
+        assert_eq!(
+            load["media"]["tracks"][0]["trackContentId"],
+            "http://192.168.10.2:7000/api/cast/grant/captions.vtt"
+        );
+        assert_eq!(load["media"]["tracks"][0]["language"], "sv");
+        assert!(!load.to_string().contains("private"));
+        assert_eq!(load["currentTime"], 1740.);
+        tv.movie = movie.source.clone();
+        tv.time = 1740.;
+        tv.status(&load["requestId"]).await?;
+        while tv.state == "PAUSED" {
+            let cmd = tv.media_request().await?;
+            if cmd["type"] == "PLAY" {
+                tv.state = "PLAYING";
+            }
+            tv.status(&cmd["requestId"]).await?;
+        }
+        tv.time += 0.25;
+        tv.status(&json!(0)).await?;
+        Ok::<_, anyhow::Error>(tv)
+    };
+    let (session, _) = tokio::try_join!(sender, receiver)?;
+    assert!(session.relay.is_server_backed());
+    assert_eq!(session.status.position, 1740.25);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_server_uses_receiver_text_id_after_resume() -> Result<()> {
+    let tls = test_tls().await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let movie = Movie {
+        source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
+        title: "Example".into(),
+        position: 1740.,
+        paused: false,
+        subtitles: None,
+    };
+    let sender = Session::start(address, &movie, HLS, None, None, Some(3600.), |_| {});
+    let receiver = async {
+        let mut tv = Receiver::accept(&listener, &tls).await?;
+        let load = tv.media_request().await?;
+        assert_eq!(load["media"]["contentId"], movie.source);
+        assert!(load["media"]["tracks"].is_null());
+        assert_eq!(load["currentTime"], 1740.);
+        tv.movie = movie.source.clone();
+        tv.time = 1740.;
+        tv.send(MEDIA,json!({"type":"MEDIA_STATUS","requestId":load["requestId"],"status":[{
+            "mediaSessionId":tv.id,"playerState":"PAUSED","currentTime":tv.time,
+            "media":{"contentId":tv.movie,"tracks":[{"type":"AUDIO","trackId":1},{"type":"TEXT","trackId":7}]}
+        }]})).await?;
+        let mut selected = false;
+        while tv.state == "PAUSED" {
+            let cmd = tv.media_request().await?;
+            match cmd["type"].as_str() {
+                Some("EDIT_TRACKS_INFO") => {
+                    assert_eq!(cmd["activeTrackIds"], json!([7]));
+                    selected = true;
+                }
+                Some("PLAY") => tv.state = "PLAYING",
+                _ => {}
+            }
+            tv.status(&cmd["requestId"]).await?;
+        }
+        assert!(selected);
+        tv.time += 0.25;
+        tv.status(&json!(0)).await?;
+        Ok::<_, anyhow::Error>(tv)
+    };
+    let (session, _) = timeout(Duration::from_secs(12), async {
+        tokio::try_join!(sender, receiver)
+    })
+    .await??;
+    assert!(session.relay.is_server_backed());
     Ok(())
 }

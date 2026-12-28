@@ -24,6 +24,7 @@ export async function playCloudFile(id: string, fileId: number, name?: string | 
 
 export function debridError(error: unknown) {
   switch ((error as Error)?.message) {
+    case "rd_episode": return t("This file is for a different episode. Choose another source.");
     case "rd_access": return t("Real-Debrid denied access. Check your account and whether your VPN or IP address is allowed.");
     case "rd_expired": return t("The Real-Debrid link has expired. Open the file again in My torrents.");
     case "rd_network": return t("Could not read the video from Real-Debrid. Check your connection and try again.");

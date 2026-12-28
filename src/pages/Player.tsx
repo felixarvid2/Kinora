@@ -24,6 +24,7 @@ import { SkipSegment } from "@/components/SkipSegment";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
+import { ScreenHandoff } from "@/components/ScreenHandoff";
 import { CastButton } from "@/components/CastButton";
 import { WatchScreen } from "@/components/WatchScreen";
 import { parseStreamLocation, streamResume } from "@/services/streamResume";
@@ -51,13 +52,14 @@ function ChangeStreamSource({ location, title }: { location: string; title: stri
     return <Button onClick={() => navigate("/streams", { state: { debrid: true } })}>Real-Debrid</Button>;
   }
   const choose = async () => {
-    const { snapshot, send } = usePlayer.getState();
+    const { snapshot, send, cloudFailure } = usePlayer.getState();
     const active = isActive(snapshot) && snapshot.location === location;
     if (active && !snapshot.paused) await send({ type: "pause" });
     const positionMs = active && snapshot.position > 0
       ? Math.round(snapshot.position * 1000)
       : (await backend.playbackPosition(location).catch(() => null))?.positionMs ?? 0;
     const resume = await streamResume(location, positionMs, title);
+    if (resume && cloudFailure?.location === location) resume.cloudFailure = cloudFailure;
     navigate("/streams", { state: { resume }, replace: !active });
   };
   return <Button variant="primary" onClick={() => void choose()}>{t("Choose another source")}</Button>;
@@ -136,7 +138,9 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
       <Card>
         <div className="mx-auto flex max-w-2xl flex-col items-center gap-5 py-6">
           <Cast size={44} className="text-accent" />
-          <p className="text-accent">{t("Casting to {device}", { device: s.castDevice })}</p>
+          <p className="max-w-full break-words text-center text-accent">{t("Casting to {device}", { device: s.castDevice })}
+            {s.castServer && <span className="block text-sm text-muted">{t("Video from {server}", { server: s.castServer })}</span>}
+          </p>
           <h1 className="max-w-full truncate text-2xl font-semibold">{title}</h1>
           {sub && <p className="text-sm text-muted">{t("Subtitles on TV · {track}", { track: trackLabel(sub) })}</p>}
           {s.buffering && (
@@ -158,7 +162,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             <SubtitleMenu s={s} />
           </div>
           {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}
-          <Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
+          <ScreenHandoff s={s} /><Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
         </div>
       </Card>
     );
@@ -177,7 +181,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             {s.hasVideo ? <Film size={56} strokeWidth={1.5} /> : <Music2 size={56} strokeWidth={1.5} />}
           </div>
           <div className="min-w-0 flex-1">
-            {s.hasVideo && <div className="float-right"><CastButton key={s.location} s={s} /></div>}
+            {s.hasVideo && <div className="float-right"><ScreenHandoff s={s} /><CastButton key={s.location} s={s} /></div>}
             <div className="mb-1 text-xs font-semibold tracking-[0.1em] text-accent uppercase">
               {s.buffering ? t("Buffering") : s.paused ? t("Paused") : t("Now playing")}
             </div>

@@ -17,11 +17,54 @@ use tokio::{
 
 pub struct DebridStream {
     local: String,
+    cast_link: Option<Url>,
     failure: Arc<Mutex<Option<&'static str>>>,
     task: JoinHandle<()>,
 }
 
+// Only the final RD CDN response may be handed to the paired server.
+// Never transport add-on redirects, API endpoints, credentials or arbitrary URLs.
+fn cdn(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url
+            .host_str()
+            .is_some_and(|host| host.ends_with(".real-debrid.com") && host != "api.real-debrid.com")
+        && url
+            .path()
+            .strip_prefix("/d/")
+            .is_some_and(|path| !path.is_empty() && !path.starts_with('/'))
+        && url.as_str().len() <= 8192
+}
+
 impl DebridStream {
+    pub fn cast_link(&self) -> Option<&str> {
+        self.cast_link.as_ref().map(Url::as_str)
+    }
+
+    pub async fn from_cast_link(link: &str) -> Result<Self> {
+        let url = Url::parse(link).map_err(|_| "rd_access")?;
+        if !cdn(&url) {
+            return Err("rd_access");
+        }
+        let client = Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .dns_resolver(Arc::new(crate::stremio::PublicDns))
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .user_agent(super::AGENT)
+            .connect_timeout(Duration::from_secs(8))
+            .read_timeout(Duration::from_secs(25))
+            .build()
+            .map_err(|_| "rd_network")?;
+        Self::from_addon(client, url, "video.bin").await
+    }
+
     /// Resolve a provider's HTTPS link without exporting it to mpv or the UI.
     /// The actual size comes from the media server, never from a display hint.
     pub(crate) async fn from_addon(client: Client, url: Url, filename: &str) -> Result<Self> {
@@ -364,6 +407,7 @@ impl Media {
             listener.local_addr().map_err(|_| "rd_local")?,
             self.path
         );
+        let cast_link = cdn(&self.url).then(|| self.url.clone());
         let failure = self.failure.clone();
         let media = Arc::new(self);
         // A cancelled or superseded open may never send its first GET.
@@ -393,6 +437,7 @@ impl Media {
         });
         Ok(DebridStream {
             local,
+            cast_link,
             task,
             failure,
         })
@@ -530,6 +575,30 @@ impl Media {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_final_real_debrid_cdn_urls_can_be_shared() {
+        assert!(cdn(&Url::parse(
+            "https://20.download.real-debrid.com/d/opaque/episode.mkv"
+        )
+        .unwrap()));
+        for link in [
+            "http://20.download.real-debrid.com/d/test",
+            "https://api.real-debrid.com/d/opaque",
+            "https://20.download.real-debrid.com.invalid/d/test",
+            "https://20.download.real-debrid.com:8443/d/test",
+            "https://user:pass@20.download.real-debrid.com/d/test",
+            "https://20.download.real-debrid.com/d/test?key=private",
+            "https://torrentio.strem.fun/secret/play/test",
+            "https://127.0.0.1/d/opaque",
+            "file:///etc/hosts",
+        ] {
+            assert!(matches!(
+                DebridStream::from_cast_link(link).await,
+                Err("rd_access")
+            ));
+        }
+    }
     use tokio::io::AsyncReadExt;
 
     async fn media(replies: Vec<(&'static str, &str)>) -> (Media, JoinHandle<()>) {

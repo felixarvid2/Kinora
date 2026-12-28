@@ -184,8 +184,10 @@ fn plays_seeks_and_reports_tracks() {
 
     // Seeking while paused.
     p.seek_to(4.0).unwrap();
-    wait_state(&rx, "seek to 4s", |s| (s.position - 4.0).abs() < 0.2);
-    assert_eq!(p.snapshot().chapter, Some(1));
+    // mpv can publish the new time before the chapter change.
+    wait_state(&rx, "seek to 4s in the second chapter", |s| {
+        (s.position - 4.0).abs() < 0.2 && s.chapter == Some(1)
+    });
 
     // Track selection and delays.
     p.set_audio_track(Some(2)).unwrap();
@@ -916,6 +918,7 @@ fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change()
         paused: true,
         start: Some(1740.0),
         subtitle_delay: 0.25,
+        audio_delay: -0.3,
         ..Default::default()
     };
     let saved = {
@@ -949,13 +952,15 @@ fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change()
         LoadOptions {
             stream_url: Some(replacement),
             subtitle_choice: Some(serde_json::from_str(&saved).unwrap()),
-            ..common
+            ..common.clone()
         },
     )
     .unwrap();
     let s = wait_state(&rx, "Swedish at 29:00 on the new file", |s| {
         s.paused
             && (s.position - 1740.0).abs() < 0.5
+            && !s.checking_resume
+            && (s.audio_delay + 0.3).abs() < 0.0005
             && s.subtitle_delay == 0.25
             && s.tracks.iter().any(|t| {
                 t.kind == TrackKind::Subtitle
@@ -966,4 +971,99 @@ fn resumes_at_29_minutes_with_the_same_embedded_subtitle_after_a_source_change()
     });
     assert_eq!(s.subtitle_track, Some(1));
     assert_eq!(s.location.as_deref(), Some(key));
+    let unrelated = clip("unrelated.mkv", ["eng", "ita"]);
+    p.load(
+        key,
+        LoadOptions {
+            stream_url: Some(unrelated),
+            subtitle_choice: Some(serde_json::from_str(&saved).unwrap()),
+            ..common
+        },
+    )
+    .unwrap();
+    wait_event(&rx, "replacement loaded", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    wait_state(&rx, "no unrelated subtitle fallback", |s| {
+        s.paused
+            && !s.checking_resume
+            && s.subtitle_track.is_none()
+            && s.tracks
+                .iter()
+                .any(|t| t.language.as_deref() == Some("ita"))
+    });
+}
+
+#[test]
+fn different_cut_waits_for_confirmation_before_starting_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    let location = "kinora-stream://v1/demo/series/123/1/1";
+    let open = |start, previous, paused| {
+        p.load(
+            location,
+            LoadOptions {
+                stream_url: Some(clip.display().to_string()),
+                start: Some(start),
+                resume_duration: Some(previous),
+                paused,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    let review = || {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let event = rx
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap();
+            match event {
+                PlayerEvent::FileLoaded { .. } => panic!("premature history"),
+                PlayerEvent::Ended { reason, .. } => panic!("unexpected end: {reason:?}"),
+                PlayerEvent::State(s) if s.paused && s.resume_review.is_some() => {
+                    break s.resume_review.unwrap();
+                }
+                _ => {}
+            }
+        }
+    };
+    // The old timestamp is past the end of the shorter replacement.
+    open(29., 60., false);
+    let first = review();
+    assert_eq!(first.saved, 29.);
+    assert_eq!(first.suggested, 3.);
+    assert!(p.resolve_resume(first.id, Some(99.)).is_err());
+    p.resolve_resume(first.id, None).unwrap();
+    wait_event(&rx, "cancel", |event| {
+        assert!(!matches!(event, PlayerEvent::FileLoaded { .. }));
+        matches!(
+            event,
+            PlayerEvent::Ended {
+                reason: EndReason::Stopped,
+                ..
+            }
+        )
+    });
+    open(2., 60., false);
+    let second = review();
+    assert!(p.resolve_resume(first.id, Some(3.)).is_err());
+    p.resolve_resume(second.id, Some(3.5)).unwrap();
+    wait_event(&rx, "accepted resume", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    wait_state(&rx, "playing from adjusted point", |s| {
+        !s.paused && s.resume_review.is_none() && (3.4..4.5).contains(&s.position)
+    });
+    open(1., 6., false);
+    wait_event(&rx, "same duration", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    wait_state(&rx, "automatic resume", |s| {
+        !s.paused
+            && !s.checking_resume
+            && s.resume_review.is_none()
+            && (0.9..2.).contains(&s.position)
+    });
 }

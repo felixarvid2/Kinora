@@ -126,6 +126,8 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
       {(close) => (
         <>
           <MenuLabel>{t("Subtitles")}</MenuLabel>
+          {tracks.some((track) => track.hearingImpaired || /\b(SDH|CC)\b/i.test(track.title ?? "")) &&
+            <p className="px-3 pb-2 text-xs text-muted">{t("SDH and CC include sounds and speaker names.")}</p>}
           <MenuItem selected={s.subtitleTrack === null} onClick={() => { void send({ type: "set_subtitle_track", id: null }); close(); }}>
             {t("Off")}
           </MenuItem>

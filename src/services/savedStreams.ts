@@ -9,7 +9,7 @@ import type { AddonMeta, AddonStream } from "./openStreams";
 import { torrentHash } from "./rdPlus";
 import { measureStartup } from "./startupTimes";
 import { rememberArtwork, streamCard } from "./resumeArtwork";
-import { parseStreamLocation } from "./streamResume";
+import { type CloudFailure, parseStreamLocation } from "./streamResume";
 import { rememberStream } from "./subtitleMatch";
 
 // The downloader needs a whole file, not a playlist of segments.
@@ -59,6 +59,35 @@ export interface Selection {
   images: (string | undefined)[];
 }
 
+export function cloudSourceKey(stream: Pick<AddonStream, "stremio" | "kind" | "url"> | Selection) {
+  const { stremio, kind } = stream;
+  if (stremio) return JSON.stringify([stremio.addon, stremio.key]);
+  return torrentHash({ kind, url: "source" in stream ? stream.source : stream.url });
+}
+
+export class UnavailableCloudSource extends Error {
+  readonly failure: CloudFailure;
+  constructor(selection: Selection) {
+    super(t("This Real-Debrid source is no longer available. Choose another source."));
+    this.failure = { location: selection.location, key: cloudSourceKey(selection) };
+  }
+}
+
+export function isCloudSourceError(code: string) {
+  return ["addon_source", "rd_expired", "rd_file", "rd_episode", "rd_content", "rd_range"].includes(code);
+}
+
+function cloudError(selection: Selection, error: unknown) {
+  const code = error instanceof Error ? error.message : "";
+  // Authentication, rate limits and connection problems need their own
+  // remedies. Only a source-specific failure warrants a new lookup.
+  if ((selection.stremio?.cached || selection.debridFile || selection.viaDebrid)
+    && isCloudSourceError(code)) {
+    return new UnavailableCloudSource(selection);
+  }
+  return new Error(selection.stremio ? addonError(error) : debridError(error));
+}
+
 /** Both the library and Streams must start a fresh torrent session and
  * report the same catalogue identity for resume, Cast and subtitle matching. */
 export async function openCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string, startPaused = false) {
@@ -73,8 +102,15 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   const record = measureStartup(selection.viaDebrid || file || selection.stremio?.cached
     ? "Real-Debrid" : selection.stremio ? "Stremio" : torrent ? "BitTorrent" : "HTTPS");
   if (selection.stremio) {
+    // An add-on replay identifies the episode separately from its display
+    // filename. Reject stale entries even when the file has an opaque name.
+    const [imdb, season, episode, extra] = selection.stremio.video.split(":");
+    if (extra != null || (/^tt\d+$/.test(key.itemId) && imdb !== key.itemId)
+        || (key.episode ? season !== String(key.episode.season) || episode !== String(key.episode.episode) : season != null)) {
+      throw new Error(t("This file is for a different episode. Choose another source."));
+    }
     result = await backend.stremioPlay(selection.stremio, location, title, previous, signal, startPaused)
-      .catch((e) => { throw new Error(addonError(e)); });
+      .catch((e) => { throw cloudError(selection, e); });
   } else if (selection.viaDebrid || file) {
     try {
       const opened = file
@@ -84,7 +120,7 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
       filename = opened.filename || filename;
       size = opened.size;
     } catch (e) {
-      throw new Error(debridError(e));
+      throw cloudError(selection, e);
     }
   } else {
     let replay: StreamReplay | undefined;
@@ -116,7 +152,7 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
     year: year ?? undefined, imdbId: /^tt\d{5,10}$/.test(key.itemId) ? key.itemId : undefined,
     ...key.episode,
   });
-  if (!signal.aborted && result.start > 1) toast.info(t("Resuming at {time}", { time: formatTime(result.start) }));
+  if (!signal.aborted && result.start > 1) toast.info(t("Saved position · {time}", { time: formatTime(result.start) }));
   return { ...result, filename };
 }
 

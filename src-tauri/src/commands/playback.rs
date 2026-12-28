@@ -20,6 +20,16 @@ pub async fn cast_devices() -> CommandResult<Vec<kinora_cast::Device>> {
 }
 
 #[tauri::command]
+pub async fn cast_stream_kind(
+    playback: State<'_, PlaybackService>,
+    torrents: State<'_, kinora_torrent::TorrentService>,
+    location: String,
+) -> CommandResult<Option<&'static str>> {
+    Ok(playback.cast_stream_kind(&location, &torrents).await)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn cast_start(
     app: AppHandle,
     playback: State<'_, PlaybackService>,
@@ -28,6 +38,7 @@ pub async fn cast_start(
     location: String,
     quality: Option<kinora_cast::Quality>,
     autoplay: Option<bool>,
+    stream_server: Option<crate::remote::StreamServer>,
 ) -> CommandResult<()> {
     playback
         .cast(
@@ -35,8 +46,11 @@ pub async fn cast_start(
             address,
             name,
             location,
-            quality.unwrap_or_default(),
-            autoplay.unwrap_or_default(),
+            (
+                quality.unwrap_or_default(),
+                autoplay.unwrap_or_default(),
+                stream_server,
+            ),
         )
         .await
 }
@@ -70,6 +84,7 @@ pub enum PlayerCommand {
     Pause,
     TogglePause,
     Stop,
+    ResolveResume { id: u32, seconds: Option<f64> },
     SeekTo { seconds: f64 },
     SeekBy { seconds: f64 },
     FrameStep,
@@ -144,6 +159,7 @@ pub async fn player_command(
         _ => {}
     }
     playback.with_player(|p| match &command {
+        C::ResolveResume { id, seconds } => p.resolve_resume(*id, *seconds),
         C::Play => p.play(),
         C::Pause => p.pause(),
         C::TogglePause => p.toggle_pause(),
@@ -273,6 +289,15 @@ mod tests {
 
     #[test]
     fn commands_deserialise_from_frontend_json() {
+        let c: PlayerCommand =
+            serde_json::from_str(r#"{"type":"resolve_resume","id":13,"seconds":null}"#).unwrap();
+        assert!(matches!(
+            c,
+            PlayerCommand::ResolveResume {
+                id: 13,
+                seconds: None
+            }
+        ));
         let c: PlayerCommand = serde_json::from_str(r#"{"type":"seek_by","seconds":-10}"#).unwrap();
         assert!(matches!(c, PlayerCommand::SeekBy { seconds } if seconds == -10.0));
         let c: PlayerCommand =

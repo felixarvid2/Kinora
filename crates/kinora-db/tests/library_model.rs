@@ -187,9 +187,18 @@ async fn tv_hierarchy_watched_state_and_next_up() {
     assert_eq!(s1.len(), 3);
     assert_eq!(s1[0].parent_title.as_deref(), Some("Show"));
 
+    // The series card also works before the viewer has any history.
+    assert_eq!(
+        db.next_for_show(shows[0].id).await.unwrap().unwrap().id,
+        eps[0]
+    );
     // Nothing watched → no next up.
     assert!(db.next_up(10).await.unwrap().is_empty());
     db.set_watched(eps[0], true).await.unwrap();
+    assert_eq!(
+        db.next_for_show(shows[0].id).await.unwrap().unwrap().id,
+        eps[1]
+    );
     let next = db.next_up(10).await.unwrap();
     assert_eq!(next[0].id, eps[1]);
 
@@ -197,6 +206,10 @@ async fn tv_hierarchy_watched_state_and_next_up() {
     db.set_watched(seasons[0].id, true).await.unwrap();
     let next = db.next_up(10).await.unwrap();
     assert_eq!(next[0].id, eps[3], "continues into season 2");
+    assert_eq!(
+        db.next_for_show(shows[0].id).await.unwrap().unwrap().id,
+        eps[3]
+    );
     let show = db.item_summary(shows[0].id).await.unwrap();
     assert_eq!(show.unwatched_count, 1);
     db.set_watched(shows[0].id, false).await.unwrap();

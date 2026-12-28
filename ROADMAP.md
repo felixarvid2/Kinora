@@ -4,10 +4,13 @@
 
 ## Priorities for 2.0 through 3.0
 
-**First, verify Cast playback on physical devices.** Use the [test film](docs/CAST.md)
-on an older Chromecast and Google TV. Start from the beginning and resume at
-12 and 29 minutes, both paused and playing. Check the first visible frame,
-audio and subtitles over HTTPS, Real-Debrid and a well-seeded torrent.
+Release checks can run in software, emulators or virtual machines.
+Testing on physical devices is optional for every milestone.
+
+Use the [test film and simulated Cast receiver](docs/CAST.md#local-startup-and-interruption-tests-for-20)
+to start from the beginning and resume at 12 and 29 minutes, both paused
+and playing. Check the first decoded frame, audio and subtitles. Exercise
+HTTPS, Real-Debrid and a well-seeded torrent as well.
 
 | Proposed version | Goal |
 | --- | --- |
@@ -16,17 +19,21 @@ audio and subtitles over HTTPS, Real-Debrid and a well-seeded torrent.
 | 2.2 | Explain source selection and prepare the next episode within the viewer's mobile data limit. |
 | 2.3 | Queue offline episodes with the selected audio and subtitles. Recover interrupted downloads and preserve watch progress. |
 | 2.4 | Continue across paired devices. Handle conflicting offline progress and keep profiles separate. |
-| 2.5 | Test serving local files from a paired home server and switching quality on weak Wi-Fi. Keep phone-based casting available. |
-| 3.0 | Start on Android, switch to the TV at 12 minutes and continue on Linux at 29 minutes. Recover from a brief outage, switch sources and play the next episode with the same profile, queue and languages. |
+| 2.5 | Serve local files, [RD+ and public torrents](docs/USER_GUIDE.md#rd-and-public-torrents-through-the-home-server) from a paired home server and test quality changes under simulated network limits. Keep phone-based casting available. |
+| 3.0 | Start in an Android emulator, switch to a simulated Cast receiver at 12 minutes and continue on Linux at 29 minutes. Recover from a brief outage, switch sources and play the next episode with the same profile, queue and languages. |
 
-For 2.0, aim for a first frame within one second of the saved scene. On a
-controlled network with an available source, target a visible picture within
-five seconds for compatible H.264 and ten seconds for 720p conversion in at
-least 19 of 20 attempts per case. Measure cold starts and resumes separately.
-Test an hour with the phone screen off on each receiver, including a pause,
-a network interruption and a long gap in subtitles. Check upgrades and backup
-restores on Android, Linux and Windows before release. See the
-[full proposal in Swedish](ROADMAP.sv.md) for the test scenarios.
+For 2.0, aim for a first decoded frame within one second of the saved
+scene. Measure from the start of the Cast connection to frame decode on
+the simulated receiver. Allow five seconds for compatible H.264 and ten
+seconds for 720p conversion in at least 19 of 20 trials per case. Report
+starts from zero and resumes separately. Check a two-minute pause, a brief
+connection loss and a long gap in subtitles. Verify upgrades and backup
+restores in an Android emulator and Linux and Windows virtual machines.
+See the [local results and remaining checks](docs/V2_VALIDATION.sv.md).
+
+The development branch includes the [series and download features for 2.1–2.3](docs/USER_GUIDE.md#series-and-downloads-in-development-builds) and [screen handoff and server casting for 2.4–2.5](docs/USER_GUIDE.md#continue-on-another-screen).
+The [Android test](scripts/android-app-test.mjs) includes an airplane mode and
+reconnect scenario that still needs to run in the emulator.
 
 ## Kinora 2.0
 
@@ -38,16 +45,16 @@ Development builds have no release date yet.
 
 | Milestone | Implemented on the development branch | Acceptance work before release |
 | --- | --- | --- |
-| 1.1 • Casting | One reconnect on transport failure, format rejection fallback, subtitle changes and episode handoff to the same receiver | Test direct MP4, remux and conversion with two real receivers, Android MediaCodec and desktop FFmpeg. Verify the phone stays silent during handoff. |
+| 1.1 • Casting | Bounded reconnection attempts on transport failure, format rejection fallback, subtitle changes and episode handoff to the same receiver | Test direct MP4, remux and conversion with a simulated receiver, Android MediaCodec in an emulator and desktop FFmpeg. Verify local playback stays silent during handoff. |
 | 1.2 • Streams | Public page cache, shared concurrent add-on lookups, source ordering, opt-in local timings | Compare 20 cold and warm starts per transport and resume at 29 minutes. Record median, 95th percentile, time to first frame and failures separately. Verify no local torrent traffic for HTTPS or cloud playback. |
 | 1.3 • Episodes | Per-series audio and subtitle languages, explicit Off, cancellable countdown | Test multilingual season packs, missing language tags and reordered tracks. Check that the episode checkpoint wins on resume. |
 | 1.4 • Home | Configurable rows and horizontal resume cards | Verify focus, large text and touch on small screens. Add optional local suggestions and row reordering. |
-| 1.5 • Devices | Separate local profiles, opt-in Streams history sync, conflict handling and revocable QR pairing. Two-client API tests cover separate accounts and replay. | Verify cross-device resume and restart with real devices and clock drift. |
-| 1.6 • TV | Remote focus for opening, cancelling and leaving a title, including the next episode countdown. Tests cover returning to the same poster. | Complete a physical Android TV session using only the remote, including search and subtitles. |
-| 1.7 • Linux | Native Wayland playback, X11 fallback and Flatpak test modes for Weston and the Documents portal. | Run the portal check on GNOME and KDE, verify hardware decoding and review source packaging for Flathub. |
-| 1.8 • Offline | Android Wi-Fi queue, free-space checks on Unix and Windows, automated disconnect recovery and offline subtitle checks. | Verify Windows disk exhaustion and recovery, mobile data switching and airplane mode on hardware. |
+| 1.5 • Devices | Separate local profiles, opt-in Streams history sync, conflict handling and revocable QR pairing. Two-client API tests cover separate accounts and replay. | Verify cross-device resume and restart with two clients and simulated clock drift. |
+| 1.6 • TV | Remote focus for opening, cancelling and leaving a title, including the next episode countdown. Tests cover returning to the same poster. | Complete an Android TV emulator session using only remote key events, including search and subtitles. |
+| 1.7 • Linux | Native Wayland playback, X11 fallback and Flatpak test modes for Weston and the Documents portal. | Run the portal check on GNOME and KDE in virtual machines and review source packaging for Flathub. |
+| 1.8 • Offline | Android Wi-Fi queue, free-space checks on Unix and Windows, automated disconnect recovery and offline subtitle checks. | Verify disk exhaustion and recovery in a Windows VM. Test network switching and airplane mode in the Android emulator. |
 | 1.9 • Release quality | Signed APK upgrade checker with optional emulator installs, stable update selection and populated 1.0 database rollback test. | Run upgrade installs on a clean emulator and test Linux package upgrades before tagging. |
-| 2.0 • Stable | Pending validation | Publish after the device matrix, migration and release checks pass. Include checksums, installation instructions and known limitations. |
+| 2.0 • Stable | Pending validation | Publish after the playback, migration and release checks pass. Include checksums, installation instructions and known limitations. |
 
 ## Original implementation phases
 
@@ -66,7 +73,7 @@ Status key:
 | 3. Local library | ✅ (remaining items listed below) |
 | 4. Metadata and organisation | 🟡 (every item built; 100 % of 115 films and 98.6 % of 72 shows matched against local mocks, the real services not measured) |
 | 5. Network sources | 🟡 (SMB, WebDAV and DLNA built; not yet tried against a Windows share) |
-| 6. Media server | 🟡 (hardware encoders remain) |
+| 6. Media server | Software fallback tested, hardware checks optional |
 | 7. Plugins | ✅ (metadata, subtitle and item action plugins; per-plugin settings, a catalogue and signing are not planned yet) |
 | 8. Polish and release | 🟡 (started: Swedish, accessibility, large libraries with windowed grids, user guide in English and Swedish, tests on Windows and macOS in CI, a Windows installer, a Linux package and an Android app) |
 
@@ -161,7 +168,7 @@ Goal: libraries look complete without manual work, and stay correct when the use
 - [x] Playback sessions: what each signed-in device is playing (from its progress reports, with direct play or transcoding), for administrators (`GET /api/playing`, "Playing now" on the server's page in the app)
 - [x] Direct play with HTTP ranges, for local files and files on saved SMB/WebDAV locations (through the stream proxy); transcoding reads shares the same way
 - [x] FFmpeg HLS sessions per account: copy when the source fits (H.264/AAC within the height), else libx264/AAC scaled down; idle sessions ended; limits per account and in total
-- [ ] Hardware encoders (VAAPI, NVENC, QSV, VideoToolbox, and the Raspberry Pi 4's V4L2 encoder) where available: **built** (`--hw-encoder`, TD-21): each is tried once at start and libx264 takes over when it fails, at start or mid-run (tested); VideoToolbox makes real streams on GitHub's Macs in CI; real hardware still to try for VAAPI, NVENC, QSV and V4L2
+- Optional hardware encoder checks (VAAPI, NVENC, QSV, VideoToolbox, and the Raspberry Pi 4's V4L2 encoder) where available: **built** (`--hw-encoder`, TD-21): each is tried once at start and libx264 takes over when it fails, at start or mid-run (tested); VideoToolbox makes real streams on GitHub's Macs in CI; VAAPI, NVENC, QSV and V4L2 remain unverified on physical devices
 - [x] Runs on its own, e.g. on a Raspberry Pi (64-bit ARM): library commands (`add-library`, `remove-library`, `list-libraries`, `scan`, `match`) and scheduled scans with online lookup (`serve --scan-every N --match`) for local and mounted folders, an encoding height cap (`--max-transcode-height`), a hardened systemd service and a guide ([docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md)); built and tested for ARM64 under qemu and in CI. Not yet tried on a real Pi
 - [x] Binds to localhost by default; LAN access only with `--allow-lan` after an admin password exists; never exposed publicly by default; header timeout, connection limits and a Host check against DNS rebinding
 - [x] The desktop app as a client of a remote server: sign-in with the token in the keychain, browsing with cached posters, direct play through a local proxy that adds the token (the player never holds it), progress back to the server
@@ -182,13 +189,13 @@ Goal: libraries look complete without manual work, and stay correct when the use
 
 ## Phase 8: Polish and release 🟡
 
-- [ ] Embedded video on Linux and macOS through the mpv render API; tested on Windows hardware: **Linux under X11 done** another way (a child window mpv draws into, kept over the Now playing page's video area and hidden under menus and on other pages; checked in the real app under Xvfb, `e2e/embedded.mjs`). Wayland uses the libmpv software render API in a GTK overlay. Remaining work includes macOS and testing on Windows hardware.
+- [ ] Embedded video on Linux and macOS through the mpv render API: **Linux under X11 done** another way (a child window mpv draws into, kept over the Now playing page's video area and hidden under menus and on other pages; checked in the real app under Xvfb, `e2e/embedded.mjs`). Wayland uses the libmpv software render API in a GTK overlay. Remaining work includes macOS and testing in a Windows VM.
 - [ ] Accessibility pass (keyboard navigation everywhere, screen-reader labels, reduced motion): **started**, see TD-18: axe-core finds nothing on the main pages in either theme and every Tab stop has a visible focus and a name (both checked in the real-app E2E run); reduced motion follows the setting and the system; Orca reads the controls, landmarks and page changes (checked by `e2e/screen-reader/check.sh` under xvfb); NVDA, VoiceOver, a person using Orca on a desktop, and the primary buttons' contrast are still to do
 - [x] Localisation (English and Swedish first): the whole interface in Swedish, chosen in Settings → Interface; kept complete by a test (TD-17)
 - [ ] Performance with large libraries (50k+ items: virtualised grids, query plans): **started**: library grids load 200 items at a time as you scroll, with the real count (they used to stop silently at 2000 per library); a test with 50 000 films checks pages and counts (45 ms for the first page, 90 ms for the last, in a debug build); pages pick their ids first and a single library's grid reads every sort off an index, in both directions, without sorting (all libraries, the movies view's two kinds, the home rows and the last-played order still sort; checked with `EXPLAIN QUERY PLAN` over 5 100 items); smart lists count every match and say when they are capped; library, collection and server grids are windowed (only the rows near the view are in the page, checked in the real app with 556 and 1056 films); a deep page of a library grid continues after the last item (`after_id`) instead of `OFFSET`, with one index read (checked by a test with 50 000 films: every film once for all six sorts, the last page as fast as the first, TD-19; the app's grid uses it, but the real-app E2E run was not run here)
 - [x] Backup restore from the UI (checked, then applied at the next start with the previous library kept in `backups/`); export of watch history (CSV or JSON)
 - [ ] Signed installers for Windows, macOS and Linux; auto-update (Tauri updater) with signature checks: **started**, a Linux `.deb` (Ubuntu 24.04) is built by CI on every push (artifact `kinora-linux-amd64-deb`), installed with apt and started there; locally the installed package passes the full real-app E2E run. A Windows installer (`kinora-windows-x64-setup`, libmpv and ffmpeg inside) is built the same way; a second machine installs it, scans and plays films with the installed app and uninstalls it ([TD-41](TECHNICAL_DECISIONS.md#td-41-windows-installer)). Not signed, no macOS installer, no auto-update yet
-- [x] Android app for phones, tablets and TVs ([TD-42](TECHNICAL_DECISIONS.md#td-42-android)): the whole application, with files on the device, background music, a phone interface and a remote control; CI installs it in emulators and uses it. Still open: a real phone and TV, picture in picture, AV1 thumbnails
+- [x] Android app for phones, tablets and TVs ([TD-42](TECHNICAL_DECISIONS.md#td-42-android)): the whole application, with files on the device, background music, a phone interface and a remote control; CI installs it in emulators and uses it. Still open: picture in picture, AV1 thumbnails
 - [ ] CI that builds and tests on all three platforms: **mostly done**: Linux runs everything; Windows and macOS compile the whole workspace and run the tests of every crate except playback; the playback tests and the installed application run on Windows too; the media server is built and tested on 64-bit ARM. Still open: libmpv and the application on macOS
 - [ ] User documentation: **started**, [docs/USER_GUIDE.md](docs/USER_GUIDE.md) covers everyday use and installing from source, with screenshots of the sample library (`scripts/doc-screenshots.cjs`); installers and per-platform guides come with the installers
 

@@ -7,6 +7,7 @@ import { takeScreenshot } from "@/hooks/usePlayerShortcuts";
 import type { PlaybackSnapshot } from "@/types/api";
 import { t } from "@/i18n";
 import { AudioMenu, QueueMenu, SpeedMenu, SubtitleMenu } from "./PlayerControls";
+import { ScreenHandoff } from "@/components/ScreenHandoff";
 import { CastButton } from "./CastButton";
 import { Dialog } from "./Dialog";
 import { SeekBar } from "./SeekBar";
@@ -147,7 +148,7 @@ export function WatchScreen({ s, title, subtitle, children }: { s: PlaybackSnaps
               <h1 className="truncate text-base font-semibold">{title}</h1>
               {subtitle && <p className="truncate text-xs text-white/75">{subtitle}</p>}
             </div>
-            <CastButton key={s.location} s={s} />
+            <ScreenHandoff s={s} /><CastButton key={s.location} s={s} />
           </div>
           <div className="flex items-center justify-center gap-4">
             {inQueue && <IconButton icon={SkipBack} size={24} className={round} label={t("Previous")} onClick={() => void usePlayer.getState().previous()} />}

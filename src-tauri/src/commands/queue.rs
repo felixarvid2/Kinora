@@ -47,6 +47,7 @@ pub async fn play_item(
     playback: State<'_, PlaybackService>,
     id: i64,
     resume: Option<bool>,
+    start_paused: Option<bool>,
 ) -> CommandResult<OpenResult> {
     let (rows, start) = state.db.queue_for_item(id).await?;
     if rows.is_empty() {
@@ -56,7 +57,13 @@ pub async fn play_item(
     }
     let entries = rows.into_iter().map(entry).collect();
     playback
-        .play_queue(&app, entries, start, resume.unwrap_or(true))
+        .play_queue_with_pause(
+            &app,
+            entries,
+            start,
+            resume.unwrap_or(true),
+            start_paused.unwrap_or(false),
+        )
         .await
 }
 
@@ -155,6 +162,12 @@ pub(super) async fn play_catalogue(
     let http = |url: &str| url.starts_with("http://") || url.starts_with("https://");
     if !location.starts_with("kinora-stream://v1/") || !http(source.url()) {
         return Err(CommandError::Invalid("invalid stream".into()));
+    }
+    // Validate before moving a legacy checkpoint or replacing the queue.
+    if let Some(episode) = kinora_torrent::Episode::from_location(&location)
+        && episode.matches_url(source.url()) == Some(false)
+    {
+        return Err(CommandError::Invalid("wrong_episode".into()));
     }
     if let Some(old) = previous.filter(|s| http(s)) {
         app.state::<AppState>()

@@ -5,6 +5,7 @@ use kinora_playback::TrackKind;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::remote::StreamServer;
 
 pub(super) struct Casting {
     pub snapshot: PlaybackSnapshot,
@@ -14,10 +15,50 @@ pub(super) struct Casting {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct CastTarget {
     address: Ipv4Addr,
     name: String,
     quality: kinora_cast::Quality,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_server: Option<StreamServer>,
+}
+
+struct Origin {
+    location: String,
+    stream: StreamSource,
+    choice: Option<StreamServer>,
+}
+
+impl StreamSource {
+    fn cast_kind(&self) -> Option<&'static str> {
+        match self {
+            Self::Debrid(
+                stream,
+                StreamReplay::Debrid { .. } | StreamReplay::Stremio { cached: true, .. },
+            ) if stream.cast_link().is_some() => Some("rd"),
+            Self::Direct(url, _) if url.starts_with("http://127.0.0.1:") && url.contains("/t/") => {
+                Some("torrent")
+            }
+            _ => None,
+        }
+    }
+
+    async fn cast_descriptor(&self, app: &AppHandle) -> Option<serde_json::Value> {
+        match (self.cast_kind()?, self) {
+            ("rd", Self::Debrid(stream, _)) => {
+                Some(serde_json::json!({"kind":"rd","link":stream.cast_link()?}))
+            }
+            ("torrent", Self::Direct(url, _)) => {
+                let torrent = app
+                    .state::<kinora_torrent::TorrentService>()
+                    .cast_source(url)
+                    .await?;
+                Some(serde_json::json!({"kind":"torrent","torrent":torrent}))
+            }
+            _ => None,
+        }
+    }
 }
 
 fn invalid(message: &str) -> CommandError {
@@ -59,6 +100,75 @@ fn selected_subtitles(s: &PlaybackSnapshot, source: &str) -> CommandResult<Optio
     }))
 }
 
+// Keep the grant alive exactly as long as this receiver is using it.
+// A phone-only session, external subtitle or unsupported audio mix uses
+// the original relay without ever sending its source to the server.
+async fn start_delivery(
+    app: &AppHandle,
+    origin: &Origin,
+    movie: &Movie,
+    media: &kinora_cast::Media,
+    address: Ipv4Addr,
+    try_server: bool,
+) -> CommandResult<(kinora_cast::Session, Option<crate::remote::CastGrant>)> {
+    let progress = |phase: &'static str| {
+        let _ = app.emit("cast-progress", phase);
+    };
+    let stream = origin.choice.as_ref();
+    let library = origin.location.starts_with("http") && origin.location.contains("/api/items/");
+    if try_server
+        && (library || stream.is_some())
+        && media.quality == kinora_cast::Quality::Auto
+        && media.audio_delay == 0.
+        && movie.subtitles.as_ref().is_none_or(|s| s.index.is_some())
+    {
+        let target = serde_json::json!({
+            "receiver":address,"durationMs":(media.duration.unwrap_or_default()*1000.).round() as u64,
+            "audio":media.audio_index, "subtitle":movie.subtitles.as_ref().and_then(|s|s.index),
+            "delayMs":movie.subtitles.as_ref().map_or(0,|s|(s.delay*1000.).round() as i64)
+        });
+        let remote = app.state::<crate::remote::RemoteService>();
+        let state = app.state::<AppState>();
+        progress("server");
+        let open = async {
+            if let Some(choice) = stream {
+                let source = origin.stream.cast_descriptor(app).await?;
+                let request = serde_json::json!({"target":target,"source":source,
+                    "positionMs":(movie.position*1000.).round() as u64,"height":media.height,
+                    "language":movie.subtitles.as_ref().map(|s|&s.language)});
+                remote.cast_stream_grant(&state.db, choice, &request).await
+            } else {
+                remote
+                    .cast_grant(&state.db, &origin.location, &target)
+                    .await
+            }
+        };
+        if let Ok(Some(grant)) = tokio::time::timeout(
+            Duration::from_secs(if stream.is_some() { 14 } else { 4 }),
+            open,
+        )
+        .await
+            && let Ok(session) = movie
+                .cast_from_server(
+                    address,
+                    &grant.base(),
+                    media.duration,
+                    stream.is_some(),
+                    progress,
+                )
+                .await
+        {
+            return Ok((session, Some(grant)));
+        }
+        progress("phone");
+    }
+    movie
+        .cast_with_progress(address, media.clone(), progress)
+        .await
+        .map(|session| (session, None))
+        .map_err(|e| invalid(&e.to_string()))
+}
+
 impl PlaybackService {
     pub fn cast_control(&self, control: Control) -> CommandResult<()> {
         let inner = self.lock();
@@ -93,19 +203,38 @@ impl PlaybackService {
             .map_err(|_| invalid("Chromecast is busy"))
     }
 
+    pub async fn cast_stream_kind(
+        &self,
+        location: &str,
+        torrents: &kinora_torrent::TorrentService,
+    ) -> Option<&'static str> {
+        let source = self
+            .lock()
+            .source
+            .as_ref()
+            .filter(|(key, _)| key == location)?
+            .1
+            .clone();
+        let kind = source.cast_kind()?;
+        if kind == "torrent" && !torrents.can_cast(source.url()).await {
+            return None;
+        }
+        Some(kind)
+    }
+
     pub async fn cast(
         &self,
         app: AppHandle,
         address: Ipv4Addr,
         name: String,
         location: String,
-        quality: kinora_cast::Quality,
-        autoplay: bool,
+        options: (kinora_cast::Quality, bool, Option<StreamServer>),
     ) -> CommandResult<()> {
+        let (quality, autoplay, choice) = options;
         let (tx, mut rx) = mpsc::channel(32);
         let token = tx.downgrade();
         let (cancel_load, mut cancelled) = tokio::sync::watch::channel(false);
-        let (mut movie, mut media) = {
+        let (mut movie, mut media, origin) = {
             let mut inner = self.lock();
             if inner.cast.is_some() || inner.transcoded.is_some() {
                 return Err(invalid("Cannot cast this session"));
@@ -115,12 +244,16 @@ impl PlaybackService {
                 .as_ref()
                 .ok_or_else(|| invalid("Nothing is playing"))?;
             let mut snapshot = player.snapshot();
-            let source = inner
+            if snapshot.checking_resume || snapshot.resume_review.is_some() {
+                return Err(invalid("Confirm the resume position before casting"));
+            }
+            let stream = inner
                 .source
                 .as_ref()
                 .filter(|(key, _)| *key == location && snapshot.location.as_ref() == Some(key))
-                .map(|(_, source)| source.url().to_owned())
+                .map(|(_, source)| source.clone())
                 .ok_or_else(|| invalid("The movie changed"))?;
+            let source = stream.url().to_owned();
             if !snapshot.has_video || snapshot.idle {
                 return Err(invalid("No video is playing"));
             }
@@ -143,6 +276,7 @@ impl PlaybackService {
                 height: snapshot.height.unwrap_or_default(),
                 video_index: video.and_then(|t| t.ff_index),
                 audio_index: audio.and_then(|t| t.ff_index),
+                audio_delay: snapshot.audio_delay,
                 audio: audio.and_then(|t| t.codec.clone()),
                 channels: audio.and_then(|t| t.channels),
                 alternate_audio: audio.is_some_and(|t| {
@@ -155,6 +289,16 @@ impl PlaybackService {
                 duration: snapshot.duration,
                 cache: app.state::<AppState>().paths.root().join("cache/cast"),
             };
+            if media.alternate_audio && media.audio_index.is_none() {
+                return Err(invalid("Cannot identify the selected audio track"));
+            }
+            if media.quality == kinora_cast::Quality::Original
+                && (media.alternate_audio || media.audio_delay != 0.)
+            {
+                return Err(invalid(
+                    "Choose Automatic to keep your audio track and timing.",
+                ));
+            }
             let movie = Movie {
                 subtitles: selected_subtitles(&snapshot, &source)?,
                 source,
@@ -177,7 +321,15 @@ impl PlaybackService {
                 cancel_load,
                 finished: None,
             });
-            (movie, media)
+            (
+                movie,
+                media,
+                Origin {
+                    location,
+                    stream,
+                    choice,
+                },
+            )
         };
         // The first seek can outlive the display timeout. Start the
         // Android relay lease without dismissing the cancellable dialog.
@@ -186,35 +338,46 @@ impl PlaybackService {
             crate::android::show_playing(&app, &snapshot);
         }
         let session = tokio::select! {
-            result = movie.cast_with_progress(address, media.clone(), |phase| { let _ = app.emit("cast-progress", phase); }) => result.map_err(|e| invalid(&e.to_string())),
+            result = start_delivery(&app,&origin,&movie,&media,address,true) => result,
             _ = cancelled.changed() => Err(invalid("Casting cancelled")),
         };
-        let session = match session {
+        let (session, mut grant) = match session {
             Ok(session) => session,
             Err(error) => {
                 self.end_cast(&app, &token, true);
                 return Err(error);
             }
         };
-        self.cast_status(&app, &token, session.status);
+        self.cast_status(&app, &token, session.status, grant.as_ref());
         tauri::async_runtime::spawn(async move {
             let service = app.state::<PlaybackService>();
             let mut session = session;
             let mut retried = false;
-            let error =
-                loop {
-                    let retry_format =
-                        media.quality == kinora_cast::Quality::Auto && session.can_retry_format();
-                    let outcome = session
-                        .run_until(
-                            &mut rx,
-                            async {
-                                let _ = cancelled.changed().await;
-                            },
-                            |s| service.cast_status(&app, &token, s),
-                        )
+            let error = loop {
+                let retry_format =
+                    media.quality == kinora_cast::Quality::Auto && session.can_retry_format();
+                let offloaded = grant.is_some() && origin.stream.cast_kind() == Some("torrent");
+                if offloaded {
+                    app.state::<kinora_torrent::TorrentService>()
+                        .set_cast_offloaded(&movie.source, true)
                         .await;
-                    let selection = match outcome {
+                }
+                let outcome = session
+                    .run_until(
+                        &mut rx,
+                        async {
+                            let _ = cancelled.changed().await;
+                        },
+                        |s| service.cast_status(&app, &token, s, grant.as_ref()),
+                    )
+                    .await;
+                if offloaded {
+                    app.state::<kinora_torrent::TorrentService>()
+                        .set_cast_offloaded(&movie.source, false)
+                        .await;
+                }
+                let selection =
+                    match outcome {
                         Ok(SessionEnd::Stopped) => break None,
                         Ok(SessionEnd::Finished) => {
                             let mut inner = service.lock();
@@ -227,6 +390,7 @@ impl PlaybackService {
                                 address,
                                 name,
                                 quality,
+                                stream_server: origin.choice.clone(),
                             });
                             cast.snapshot.position =
                                 cast.snapshot.duration.unwrap_or(cast.snapshot.position);
@@ -237,6 +401,11 @@ impl PlaybackService {
                             break None;
                         }
                         Ok(SessionEnd::Subtitle(id)) => Some(id),
+                        Err(_) if grant.is_some() => {
+                            // Fall back once at the last confirmed TV position.
+                            grant.take();
+                            None
+                        }
                         Err(e) if retry_format && e.is::<kinora_cast::LoadRejected>() => {
                             media.quality = kinora_cast::Quality::Mobile;
                             None
@@ -251,58 +420,58 @@ impl PlaybackService {
                         }
                         Err(e) => break Some(e.to_string()),
                     };
-                    let snapshot =
-                        {
-                            let mut inner = service.lock();
-                            let Some(cast) = inner.cast.as_mut().filter(|c| {
-                                token.upgrade().is_some_and(|tx| tx.same_channel(&c.tx))
-                            }) else {
-                                return;
-                            };
-                            cast.snapshot.buffering = true;
-                            cast.snapshot.cache_seconds = None;
-                            cast.snapshot.clone()
-                        };
-                    movie.position = snapshot.position;
-                    movie.paused = snapshot.paused;
-                    let mut next = snapshot.clone();
-                    if let Some(id) = selection {
-                        next.subtitle_track = id;
-                        match selected_subtitles(&next, &movie.source) {
-                            Ok(sub) => movie.subtitles = sub,
-                            Err(e) => break Some(e.to_string()),
-                        }
-                    }
-                    if selection.is_none() {
-                        let _ = app.emit("cast-retrying", ());
-                    }
-                    publish(&app, &service.inner, snapshot);
-                    let restart = movie.cast_with_progress(address, media.clone(), |phase| {
-                        let _ = app.emit("cast-progress", phase);
-                    });
-                    session = tokio::select! {
-                        result = restart => match result {
-                            Ok(s) => s,
-                            Err(e) => break Some(e.to_string()),
-                        },
-                        _ = cancelled.changed() => break None,
+                let snapshot = {
+                    let mut inner = service.lock();
+                    let Some(cast) = inner
+                        .cast
+                        .as_mut()
+                        .filter(|c| token.upgrade().is_some_and(|tx| tx.same_channel(&c.tx)))
+                    else {
+                        return;
                     };
-                    if let Some(id) = selection {
-                        let mut inner = service.lock();
-                        let Some(cast) = inner
-                            .cast
-                            .as_mut()
-                            .filter(|c| token.upgrade().is_some_and(|tx| tx.same_channel(&c.tx)))
-                        else {
-                            return;
-                        };
-                        cast.snapshot.subtitle_track = id;
-                        if let Some(p) = &inner.player {
-                            let _ = p.set_subtitle_track(id);
-                        }
-                    }
-                    service.cast_status(&app, &token, session.status);
+                    cast.snapshot.buffering = true;
+                    cast.snapshot.cache_seconds = None;
+                    cast.snapshot.clone()
                 };
+                movie.position = snapshot.position;
+                movie.paused = snapshot.paused;
+                let mut next = snapshot.clone();
+                if let Some(id) = selection {
+                    next.subtitle_track = id;
+                    match selected_subtitles(&next, &movie.source) {
+                        Ok(sub) => movie.subtitles = sub,
+                        Err(e) => break Some(e.to_string()),
+                    }
+                }
+                if selection.is_none() {
+                    let _ = app.emit("cast-retrying", ());
+                }
+                publish(&app, &service.inner, snapshot);
+                let try_server = grant.take().is_some() && selection.is_some();
+                let restart = start_delivery(&app, &origin, &movie, &media, address, try_server);
+                (session, grant) = tokio::select! {
+                    result = restart => match result {
+                        Ok(s) => s,
+                        Err(e) => break Some(e.to_string()),
+                    },
+                    _ = cancelled.changed() => break None,
+                };
+                if let Some(id) = selection {
+                    let mut inner = service.lock();
+                    let Some(cast) = inner
+                        .cast
+                        .as_mut()
+                        .filter(|c| token.upgrade().is_some_and(|tx| tx.same_channel(&c.tx)))
+                    else {
+                        return;
+                    };
+                    cast.snapshot.subtitle_track = id;
+                    if let Some(p) = &inner.player {
+                        let _ = p.set_subtitle_track(id);
+                    }
+                }
+                service.cast_status(&app, &token, session.status, grant.as_ref());
+            };
             if service.end_cast(&app, &token, false)
                 && let Some(message) = error
             {
@@ -312,7 +481,13 @@ impl PlaybackService {
         Ok(())
     }
 
-    fn cast_status(&self, app: &AppHandle, token: &mpsc::WeakSender<Control>, status: Status) {
+    fn cast_status(
+        &self,
+        app: &AppHandle,
+        token: &mpsc::WeakSender<Control>,
+        status: Status,
+        grant: Option<&crate::remote::CastGrant>,
+    ) {
         let snapshot = {
             let mut inner = self.lock();
             let Some(cast) = inner
@@ -323,6 +498,7 @@ impl PlaybackService {
                 return;
             };
             let s = &mut cast.snapshot;
+            s.cast_server = grant.map(|g| g.name.clone());
             s.position = status.position;
             s.buffering = status.buffering;
             s.cache_seconds = status.ready_seconds;

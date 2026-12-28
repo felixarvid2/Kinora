@@ -180,6 +180,13 @@ pub async fn download_stream(
     if !valid || stream.source.as_ref().is_some_and(|link| link != &url) {
         return Err(CommandError::Invalid("invalid download source".into()));
     }
+    if stream.kind != "torrent"
+        && let Some(episode) = kinora_torrent::Episode::from_location(&stream.location)
+        && (episode.matches_filename(&stream.filename) == Some(false)
+            || episode.matches_url(&url) == Some(false))
+    {
+        return Err(CommandError::Invalid("wrong_episode".into()));
+    }
     let d = state.db.add_stream_download(&stream).await?;
     downloads
         .resume_stream(&state.db, &state.paths, d, Some(url))
@@ -227,6 +234,7 @@ pub async fn play_download(
     app: AppHandle,
     playback: State<'_, PlaybackService>,
     id: i64,
+    start_paused: Option<bool>,
 ) -> CommandResult<OpenResult> {
     let (location, title) = {
         let state = app.state::<AppState>();
@@ -253,7 +261,9 @@ pub async fn play_download(
             .ok()
             .flatten();
         let source = crate::playback::StreamSource::Direct(location, replay);
-        return playback.play_stream(&app, entry, source, false).await;
+        return playback
+            .play_stream(&app, entry, source, start_paused.unwrap_or_default())
+            .await;
     }
     super::queue::play_locations(app, playback, vec![location], Some(0), Some(vec![title])).await
 }
@@ -276,6 +286,40 @@ pub async fn device_action(
     id: i64,
     action: String,
     device: Option<i64>,
+    decision: Option<kinora_db::CatalogueDecision>,
 ) -> CommandResult<Value> {
-    remote.device_action(&state.db, id, &action, device).await
+    remote
+        .device_action(&state.db, id, &action, device, decision.as_ref())
+        .await
+}
+
+/// Retry even an already paused server item after the network comes back.
+/// Never accept an item, URL or position from the webview for the report.
+#[tauri::command]
+pub async fn send_server_position(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    playback: State<'_, PlaybackService>,
+    location: String,
+) -> CommandResult<bool> {
+    let Some(snapshot) = playback.snapshot().filter(|s| {
+        s.paused
+            && s.position > 0.
+            && s.location.as_ref() == Some(&location)
+            && location.starts_with("http")
+            && location.ends_with("/stream")
+            && location.contains("/api/items/")
+    }) else {
+        return Ok(false);
+    };
+    Ok(remote
+        .report(
+            &state.db,
+            &state.paths,
+            &location,
+            snapshot.position,
+            snapshot.duration,
+            false,
+        )
+        .await)
 }

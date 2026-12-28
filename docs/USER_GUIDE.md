@@ -129,6 +129,20 @@ IP address to peers. Use the list button on the card to choose a different
 source directly. Older entries may need one more source selection.
 Your position carries over.
 
+When Kinora knows both runtimes and they differ by at least 30 seconds,
+you can choose where to resume. This also happens if your saved time is
+at or beyond the new ending. The suggestion uses the percentage watched.
+For example, 29 minutes into an hour becomes 24:10 in a 50-minute cut.
+Scenes can move between cuts. Use the slider or ten-second buttons to
+adjust the time. **Cancel** keeps your previous position.
+
+When an RD+ source in Streams expires, Kinora looks for fresh results
+for the same film or episode. If playback already started, tap **Choose
+another source**. RD+ reflects the provider’s cache reports. Kinora checks
+the video when you select it. Use **Refresh RD+** to check again or
+**Show all sources** to include other options. Kinora never starts a local
+torrent as a fallback for a failed RD+ link.
+
 **Skip intro** and **Skip credits** appear in the player and on your phone
 while casting. Kinora uses named chapters in the file. With online metadata
 enabled it can also ask IntroDB for timestamps using the IMDb ID and, for
@@ -174,8 +188,21 @@ stop casting, select the track and cast again.
 
 When a streamed episode finishes, autoplay can send the next one to the
 same TV. Cancel during the last ten seconds to stop after this episode.
-Kinora remembers explicit audio and subtitle languages for the series on
-this device. Resuming an episode keeps its own subtitle and timing.
+A new episode inherits audio and subtitle languages and timing. A resumed
+episode keeps its own saved choices. Kinora also remembers a streamed
+film’s audio selection across source changes and downloaded copies.
+
+Kinora uses track tags and names to distinguish dialogue, audio description
+and commentary. If the requested audio cannot be matched, playback stays
+paused. Choose an available track to continue or select a different source.
+On Android, Back dismisses the choice and leaves playback paused. You can
+also turn subtitles off. SDH and CC include sounds and speaker names.
+**Selected dialogue only** marks tracks covering parts of the dialogue
+or translating text on screen.
+
+Use **Automatic** to keep an alternate audio track or an audio offset
+when casting. Kinora processes audio as needed and can copy compatible
+H.264 video without encoding it again.
 
 Choose **Automatic** when streaming a video with embedded subtitles.
 Kinora sends the video and the selected text track in short segments
@@ -380,6 +407,35 @@ each version, and you can choose which one plays.
 
 ![A film's page: details, actions, cast and crew, and the file with its streams](images/film.webp)
 
+### Series and downloads in development builds
+
+Use **Play next episode** on a series card. Streams gives unfinished playback
+priority and opens a downloaded episode directly when available. You can
+continue on the current Cast receiver. On the episode list, use the check
+button or mark the selected season watched or unwatched. Marking an episode
+watched clears its resume point. Search and library cards offer **Open local
+copy** for a unique match by title, media type and year.
+
+Under **Source order**, choose **Fast start** for cached and direct sources,
+**Original quality** for remuxes and higher resolutions, or **Save battery**
+for likely direct playback. These are estimates. Check the reasons below
+the top suggestion. Files labelled as a different episode are excluded, and
+audio language takes priority over resolution.
+
+Android preloads on Wi-Fi by default. In **Settings → Playback**, allow source
+lookups on mobile data or also prepare the end of a torrent file where the
+seek index often lives. The 2 or 8 MiB target applies per attempt. Metadata
+and transfers in flight can use extra data. Switching shows cancels preloading.
+
+Expand **Download after this episode** to choose 1–3 episodes, audio and
+subtitles. Press **Queue next episodes** on an HTTPS or BitTorrent source.
+The queue skips watched episodes and existing copies and uses durable
+links only. The entire file is saved. Language choices apply when present.
+**Downloads** shows free space. Interrupted jobs with reusable sources
+resume after restart. Manually paused jobs stay paused. Enable **Remove
+finished offline episodes** to remove a copy when offline playback reaches
+the end. The profile keeps its watch history.
+
 ## Collections, playlists and the queue
 
 - **Collections** are hand-picked, or *smart* collections defined by rules
@@ -466,12 +522,66 @@ app can switch profiles.
 3. In **Devices and sync**, revoke other sessions or enable **Sync Streams
    progress** on both devices. These features require an updated server.
 
-Sync is off by default. Each profile can select one account. While open,
-Kinora checks up to 150 recent supported movies and episodes about once
-a minute. The latest update wins. Ties favour completion, then the furthest
-position. Only catalogue identifiers, timing and completion are exchanged.
-Playback URLs and provider credentials remain local. You may need to pick
-a source on the second device.
+### Continue on another screen
+
+Streams sync is off by default. Each profile can select one account. Update
+both apps and the server, then enable sync on both devices as described above.
+
+1. Pause a supported Open Streams movie or episode, or choose **Continue on
+   another screen** in the player to pause and wait for server confirmation.
+2. Open Kinora on the second device and select the same title. You may need
+   to pick a source. Use **Devices and sync → Sync now** to refresh manually.
+3. If both sides changed since the last exchange, choose **This device** or
+   **Server** to keep one position. Dismiss the dialog to decide later with
+   **Sync now**.
+
+Kinora compares up to 150 recent supported movies and episodes when the app
+regains focus, when connectivity returns and about once a minute. Only
+catalogue identifiers, timing and completion are exchanged. Playback URLs
+and provider credentials remain local. Items opened from a server library
+save their position to that account independently of Streams sync.
+
+### Cast from the home server
+
+Open a local file from your paired Kinora server library at **Original
+quality** and choose **Automatic** in the Cast dialog. The TV needs a direct
+network route to the server, which needs FFmpeg. The TV chooses between
+two variants up to 480p and 1080p, capped by the source and server settings.
+Selected embedded text is delivered as WebVTT.
+
+Keep Kinora open for controls. If direct delivery fails, Kinora tries the
+sending device at the last confirmed position. External subtitles and audio
+delay adjustments continue to use the sending device. A long pause can
+expire the TV's temporary link.
+
+### RD+ and public torrents through the home server
+
+1. Update both the app and server. Pair the server under **Network**. For
+   public torrents the operator must start the server with
+   `--allow-torrent-cast`. Peers can see the server's IP. RD+ works
+   without this option.
+2. Play the movie or episode on the phone. Open **Cast to Chromecast**
+   and select **Automatic**. Choose the server under **Play from** and
+   select the TV. The default is **This device**. Autoplay retains the
+   selection for the same source type and server login.
+3. **Video from** followed by the server name confirms direct delivery.
+   The server fetches and transcodes the video and serves embedded text
+   in short segments near the current scene. Keep the app open for
+   controls and fallback.
+
+**RD+** requires an identifiable direct Real-Debrid media link, including
+links from compatible cached Stremio sources. The paired server gets
+temporary access to the selected video. The API key remains in the app.
+Use a trusted server on the same network with the same public IP address.
+HTTP sends the temporary link in clear text. Prefer HTTPS when available.
+
+**BitTorrent** requires a public torrent with available peers. The sender
+shares the file index, info hash and public torrent file metadata. The
+server discovers peers via DHT and stores pieces temporarily. Private
+torrents or sources requiring specific trackers still need the sender.
+An RD+ failure never switches the session to BitTorrent.
+
+### Wi-Fi downloads
 
 On Android, enable **Download on Wi-Fi only** under **Downloads**. Transfers
 queue when Wi-Fi disconnects and resume when it returns while Kinora is open.

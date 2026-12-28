@@ -9,7 +9,7 @@ import { useLoad } from "@/hooks/useLoad";
 import { parseStreamLocation, parseStreamTitle } from "@/services/streamResume";
 import { VirtualMediaGrid } from "@/components/Media";
 import { backend, on } from "@/services/backend";
-import { libraryStreams } from "@/services/streamLibrary";
+import { combineLibrary, libraryStreams } from "@/services/streamLibrary";
 import { isActive, usePlayer } from "@/stores/player";
 import type { ItemKind, ItemQuery, ItemSort, ItemSummary, LibraryKind } from "@/types/api";
 import { useLibraries } from "@/stores/libraries";
@@ -202,7 +202,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     if (section === "music") return [];
     const [links, activity] = await Promise.all([backend.streamTitles(), backend.streamActivity()]);
     return libraryStreams(links, activity, usePlayer.getState().snapshot);
-  }, [section, playing]);
+  }, [section, playing, revision]);
   const reloadTitles = titles.reload;
   useEffect(() => {
     if (section === "music") return;
@@ -231,10 +231,11 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     visible.reverse();
     visibleTitles.reverse();
   }
-  const visibleCount = visible.length + visibleTitles.length;
+  const combined = combineLibrary(items ?? [], visibleTitles);
+  const visibleCount = visible.length + visibleTitles.length - combined.merged.size;
   const savedSection = (
     <>
-      {titles.error ? <ErrorState error={titles.error} onRetry={titles.reload} /> : <StreamTitles items={visibleTitles} reload={reloadTitles} />}
+      {titles.error ? <ErrorState error={titles.error} onRetry={titles.reload} /> : <StreamTitles items={combined.linked} reload={reloadTitles} />}
       {saved.error ? <ErrorState error={saved.error} onRetry={saved.reload} />
         : <SavedStreams items={visible} reload={saved.reload} row={!!libraries.length && !!items?.length} />}
     </>
@@ -358,7 +359,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         )
       ) : (
         <>
-          <VirtualMediaGrid items={items} onPlay={kinds.some((k) => ["movie", "video", "track"].includes(k)) ? (i) => void play(i) : undefined} />
+          <VirtualMediaGrid items={combined.items} onPlay={kinds.some((k) => ["movie", "video", "track"].includes(k)) ? (i) => void play(i) : undefined} />
           {items.length < total && <MorePages shown={items.length} total={total} loading={loadingMore} onMore={loadMore} />}
         </>
       )}

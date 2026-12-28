@@ -134,13 +134,16 @@ pub async fn preload_stream_torrent(
     torrents: State<'_, kinora_torrent::TorrentService>,
     request: kinora_torrent::TorrentRequest,
     request_id: u32,
+    budget_mib: Option<u32>,
 ) -> CommandResult<()> {
     use tauri::Listener;
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let listener = app.once(format!("preload-cancel-{request_id}"), move |_| {
         let _ = cancel.send(());
     });
-    let result = torrents.preload(&request, cancelled).await;
+    let result = torrents
+        .preload_with_limit(&request, cancelled, budget_mib)
+        .await;
     app.unlisten(listener);
     result.map_err(|e| crate::CommandError::Invalid(e.to_string()))
 }

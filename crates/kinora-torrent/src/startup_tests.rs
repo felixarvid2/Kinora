@@ -68,7 +68,12 @@ async fn range_byte(url: &str, position: u64) {
     let mut data = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut data))
         .await
-        .unwrap()
+        .unwrap_or_else(|_| {
+            panic!(
+                "timed out reading byte {position}, received {} bytes",
+                data.len()
+            )
+        })
         .unwrap();
     assert!(data.starts_with(b"HTTP/1.1 206") && data.ends_with(b"\r\n\r\n\0"));
 }
@@ -89,6 +94,10 @@ async fn replay_uses_managed_torrent_and_keeps_seekable_ranges() {
         .session
         .with_torrents(|items| items.next().unwrap().1.clone());
     handle.wait_until_initialized().await.unwrap();
+    service.set_cast_offloaded(&first.url, true).await;
+    assert_eq!(handle.only_files(), Some(vec![]));
+    service.set_cast_offloaded(&first.url, false).await;
+    assert_eq!(handle.only_files(), Some(vec![0]));
     request.source = first.info_hash.unwrap();
     request.filename = Some(first.filename);
     let mut samples = Vec::new();
@@ -174,6 +183,32 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
     handle.wait_until_initialized().await.unwrap();
     assert!(handle.stats().finished);
 
+    // Hand the same verified public metadata to a second, isolated
+    // session. Only this test injects a peer, never the network protocol.
+    let sender = TorrentService::new(seed_dir.path().to_owned());
+    let (source, _) = fixture(count).await;
+    let playing = sender.open(&source).await.unwrap();
+    assert!(
+        sender
+            .cast_source(&(playing.url.clone() + "-fake"))
+            .await
+            .is_none()
+    );
+    // A cold Cast may receive a header probe before or after the seek.
+    // Use fresh sessions to ensure neither order relies on cached pieces.
+    let resume_byte = playing.size * 29 / 60;
+    for ranges in [[resume_byte, 0], [0, resume_byte]] {
+        let selection = sender.cast_source(&playing.url).await.unwrap();
+        let cast = selection
+            .open_inner(Some((1740000, 3600000)), seed.listen_addr())
+            .await
+            .unwrap();
+        for position in ranges {
+            range_byte(cast.url(), position).await;
+        }
+    }
+    sender.retire(&playing.url).await;
+
     let service = TorrentService::new(dir.path().into());
     let inner = service.inner().await.unwrap();
     let AddTorrentResponse::ListOnly(mut listed) = inner
@@ -203,6 +238,20 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
         .set(startup::Metadata::new(listed))
         .ok()
         .unwrap();
+    let (_cancel, rx) = tokio::sync::oneshot::channel();
+    service
+        .preload_with_limit(&request, rx, Some(2))
+        .await
+        .unwrap();
+    let mobile = inner
+        .session
+        .with_torrents(|items| items.next().unwrap().1.clone());
+    assert!(mobile.is_paused());
+    let saved = mobile.stats().file_progress[0];
+    assert!(
+        saved > 0 && saved <= 2 * 1024 * 1024,
+        "metered bytes: {saved}"
+    );
     let (_cancel, rx) = tokio::sync::oneshot::channel();
     service.preload(&request, rx).await.unwrap();
     assert!(inner.entries.lock().unwrap().is_empty());

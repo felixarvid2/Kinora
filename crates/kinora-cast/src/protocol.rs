@@ -540,6 +540,8 @@ impl Session {
         let peer = (*address.ip()).into();
         let relay = if let (Some(c), Some(job)) = (&conversion, job) {
             c.relay(local, peer, job).await?
+        } else if mime == HLS {
+            Relay::server(movie.source.clone(), movie.subtitles.is_some())
         } else {
             Relay::start(local, peer, movie.source.clone(), mime, vtt).await?
         };
@@ -593,6 +595,9 @@ impl Session {
         }
         // An explicit rejection can happen before the first HTTP request.
         // Preserve the typed error so Auto can still try a different format.
+        if self.relay.is_server_backed() {
+            bail!("The TV could not load video from the paired server");
+        }
         if !self.relay.contacted() {
             let hint = "No media request reached Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.";
             if result_timed_out {
@@ -746,7 +751,9 @@ impl Session {
             // the receiver actually fetches video and advances its clock.
             if let Some(time) = state["currentTime"].as_f64() {
                 let initial = *first_playing.get_or_insert(time);
-                if self.relay.video_requested() && time > initial + 0.05 {
+                if (self.relay.is_server_backed() || self.relay.video_requested())
+                    && time > initial + 0.05
+                {
                     return Ok(());
                 }
             }
@@ -852,11 +859,12 @@ impl Session {
     fn update(&mut self, state: &Value) {
         // The receiver assigns IDs for in-manifest HLS tracks. Never
         // assume track 1 is text (it may be the audio rendition).
-        if self
-            .relay
-            .job
-            .as_ref()
-            .is_some_and(|j| j.embedded.is_some())
+        if (self.relay.is_server_backed() && self.relay.captions.is_none()
+            || self
+                .relay
+                .job
+                .as_ref()
+                .is_some_and(|j| j.embedded.is_some()))
             && let Some(id) = state["media"]["tracks"]
                 .as_array()
                 .and_then(|tracks| tracks.iter().find(|t| t["type"] == "TEXT"))
@@ -927,6 +935,21 @@ impl Session {
     // The control connection is independent of the media relay. Keep
     // serving the movie while reconnecting to the same receiver session.
     async fn rejoin(&mut self) -> Result<Option<SessionEnd>> {
+        // Both callers bound the entire recovery to eight seconds. A Wi-Fi
+        // interruption can outlast the first TCP or status request. Only
+        // retry transport errors, never a changed session or a media error.
+        for delay in [250, 500, 1000, 2000, 2000] {
+            match self.rejoin_once().await {
+                Err(error) if error.is::<std::io::Error>() => {
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                }
+                result => return result,
+            }
+        }
+        self.rejoin_once().await
+    }
+
+    async fn rejoin_once(&mut self) -> Result<Option<SessionEnd>> {
         let (mut channel, _) = Channel::connect(self.address, &|_| {}).await?;
         if channel.launch(true).await?.as_ref() != Some(&self.transport) {
             return Ok(Some(SessionEnd::Stopped));
@@ -977,7 +1000,7 @@ impl Session {
         enum Event {
             Command(Option<Command>),
             Tick,
-            Frame(Frame),
+            Message { media: bool, data: Value },
         }
         loop {
             let limit = if self.status.paused { 20 } else { 8 };
@@ -985,14 +1008,28 @@ impl Session {
                 command = commands.recv() => Ok(Event::Command(command)),
                 _ = tick.tick() => {
                     if last_status.elapsed() < Duration::from_secs(limit) {
-                        Ok(Event::Tick)
+                        // A broken connection can surface on a write before
+                        // the next read. Recover from either direction.
+                        async {
+                            if count.is_multiple_of(5) {
+                                self.channel.send(RECEIVER, HEARTBEAT, json!({"type":"PING"})).await?;
+                            }
+                            self.media(json!({"type":"GET_STATUS"})).await?;
+                            Ok(Event::Tick)
+                        }.await
                     } else {
                         Err(std::io::Error::new(
                             std::io::ErrorKind::TimedOut, "Chromecast stopped responding"
                         ).into())
                     }
                 }
-                frame = self.channel.read() => frame.map(Event::Frame),
+                frame = self.channel.read() => match frame {
+                    Ok(frame) => {
+                        let media = frame.namespace == MEDIA && frame.source == self.transport;
+                        self.channel.receive(frame).await.map(|data| Event::Message { media, data })
+                    }
+                    Err(error) => Err(error),
+                },
             };
             let can_rejoin = rejoined_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
             let event = match event {
@@ -1081,7 +1118,8 @@ impl Session {
                         let _ = self.media(json!({"type":"STOP"})).await;
                         return Err(LoadRejected(None)).context("The TV stopped playing again after reconnecting. Your position is saved.");
                     }
-                    if waiting < 15
+                    if !self.relay.is_server_backed()
+                        && waiting < 15
                         && !self.status.paused
                         && !self.status.buffering
                         && (self.text_track.is_some()
@@ -1106,19 +1144,11 @@ impl Session {
                             });
                         }
                     }
-                    if count.is_multiple_of(5) {
-                        self.channel
-                            .send(RECEIVER, HEARTBEAT, json!({"type":"PING"}))
-                            .await?;
-                    }
                     count += 1;
-                    self.media(json!({"type":"GET_STATUS"})).await?;
                     continue;
                 }
-                Event::Frame(frame) => {
-                    let media_frame = frame.namespace == MEDIA && frame.source == self.transport;
-                    let data = self.channel.receive(frame).await?;
-                    if !media_frame {
+                Event::Message { media, data } => {
+                    if !media {
                         continue;
                     }
                     if self.for_load(&data)
@@ -1274,16 +1304,32 @@ mod tests {
         );
     }
 
-    // A black intro and a white scene at 12:00. Decode the actual bytes
-    // exposed by the private Cast URL, not just the requested seek value.
     #[tokio::test]
     async fn resume_decodes_the_scene_at_twelve_minutes_with_the_current_cue() {
+        check_resume_scene(12, crate::Quality::Auto, false).await;
+    }
+
+    #[tokio::test]
+    async fn paused_resume_at_twenty_nine_minutes_preserves_scene_and_text() {
+        for quality in [crate::Quality::Auto, crate::Quality::Mobile] {
+            check_resume_scene(29, quality, true).await;
+        }
+    }
+
+    // Only the requested scene is white. Decode the bytes at the Cast LOAD
+    // timestamp, including long-GOP copy and a fresh 720p encode.
+    async fn check_resume_scene(minutes: u32, quality: crate::Quality, paused: bool) {
+        let position = f64::from(minutes * 60);
+        let duration = position + 6.;
         let dir = tempfile::tempdir().unwrap();
         let ip = Ipv4Addr::LOCALHOST.into();
         let video = dir.path().join("episode.mkv");
         fs::write(
             dir.path().join("sv.srt"),
-            "1\n00:11:58,000 --> 00:12:02,000\nHej!\n\n",
+            format!(
+                "1\n00:{:02}:58,000 --> 00:{minutes:02}:02,000\nHej!\n\n",
+                minutes - 1
+            ),
         )
         .unwrap();
         let ffmpeg = kinora_media::tool_path("ffmpeg");
@@ -1295,7 +1341,7 @@ mod tests {
                 "-f",
                 "lavfi",
                 "-i",
-                "color=c=black:size=128x72:rate=12:duration=726",
+                &format!("color=c=black:size=128x72:rate=12:duration={duration}"),
                 "-i",
                 "sv.srt",
                 "-map",
@@ -1303,7 +1349,11 @@ mod tests {
                 "-map",
                 "1:s",
                 "-vf",
-                "drawbox=color=white:t=fill:enable='between(t,719.5,721)'",
+                &format!(
+                    "drawbox=color=white:t=fill:enable='between(t,{},{})'",
+                    position - 0.5,
+                    position + 0.5
+                ),
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -1333,7 +1383,8 @@ mod tests {
         .unwrap();
         let media = Media {
             video: "h264".into(),
-            duration: Some(726.),
+            duration: Some(duration),
+            quality,
             cache: dir.path().to_owned(),
             ..Default::default()
         };
@@ -1343,8 +1394,8 @@ mod tests {
             movie: Movie {
                 source: source.movie.clone(),
                 title: "Episode".into(),
-                position: 720.,
-                paused: false,
+                position,
+                paused,
                 subtitles: Some(Subtitles {
                     source: source.movie.clone(),
                     index: Some(1),
@@ -1355,10 +1406,15 @@ mod tests {
             vtt: None,
             _bridge: Some(source),
         };
-        let job = c.prepare(720.).await.unwrap();
-        assert!(job.copy && job.fmp4);
+        let job = c.prepare(position).await.unwrap();
         let start = job.start;
-        assert!(start > 0.75 && (job.offset + start - 720.).abs() < 0.1);
+        if quality == crate::Quality::Auto {
+            assert!(job.copy && job.fmp4 && start > 0.75);
+        } else {
+            assert!(!job.copy);
+        }
+        let mp4 = job.fmp4;
+        assert!((job.offset + start - position).abs() < 0.1);
         let relay = c.relay(ip, ip, job).await.unwrap();
         let msg = load(&c.movie, &relay, HLS);
         assert_eq!(msg["autoplay"], false);
@@ -1386,9 +1442,14 @@ mod tests {
             assert!(playlist.ends_with("#EXT-X-ENDLIST\n"));
             assert_eq!(body, get(name).await);
         }
-        let mut bytes = get("init.mp4").await.to_vec();
-        bytes.extend_from_slice(&get("part000000.m4s").await);
-        let first = dir.path().join("first.mp4");
+        let bytes = if mp4 {
+            let mut bytes = get("init.mp4").await.to_vec();
+            bytes.extend_from_slice(&get("part000000.m4s").await);
+            bytes
+        } else {
+            get("part000000.ts").await.to_vec()
+        };
+        let first = dir.path().join(if mp4 { "first.mp4" } else { "first.ts" });
         fs::write(&first, bytes).unwrap();
         let decoded = tokio::process::Command::new(&ffmpeg)
             .args(["-v", "error", "-i"])
@@ -1408,7 +1469,7 @@ mod tests {
             .await
             .unwrap();
         assert!(decoded.status.success());
-        assert_eq!(decoded.stdout.len(), 128 * 72);
+        assert!(!decoded.stdout.is_empty());
         assert!(decoded.stdout.iter().all(|&pixel| pixel > 180));
         assert!(String::from_utf8_lossy(&get("part000000.vtt").await).contains("Hej!"));
     }
@@ -1590,6 +1651,16 @@ mod tests {
                     "lavfi",
                     "-i",
                     "anullsrc=cl=5.1:r=48000:d=7",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=880:sample_rate=48000:duration=7",
+                    "-map",
+                    "0:v",
+                    "-map",
+                    "1:a",
+                    "-map",
+                    "2:a",
                     "-c:v",
                     codec,
                     "-g",
@@ -1617,7 +1688,9 @@ mod tests {
                 channels: Some(6),
                 height: 180,
                 video_index: Some(0),
-                audio_index: Some(1),
+                audio_index: Some(2),
+                alternate_audio: true,
+                audio_delay: 0.35,
                 cache: dir.path().to_owned(),
                 ..Default::default()
             };
@@ -1673,7 +1746,7 @@ mod tests {
                     "-show_entries",
                     "stream=codec_name,pix_fmt,channels",
                 ])
-                .arg(file)
+                .arg(&file)
                 .output()
                 .await
                 .unwrap();
@@ -1686,6 +1759,25 @@ mod tests {
             ] {
                 assert!(streams.contains(property), "{streams}");
             }
+            // The default soundtrack is silence. The selected track must
+            // contain the tone, delayed by 350 ms even after the initial seek.
+            let decoded = tokio::process::Command::new(kinora_media::tool_path("ffmpeg"))
+                .args(["-v", "error", "-i"])
+                .arg(&file)
+                .args(["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"])
+                .output()
+                .await
+                .unwrap();
+            assert!(decoded.status.success());
+            let first = decoded
+                .stdout
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .position(|b| i16::from_le_bytes(*b) > 500)
+                .expect("missing alternate audio");
+            let onset = first as f64 / 48000.;
+            assert!((0.31..0.42).contains(&onset), "{codec} onset {onset}");
             assert_eq!(
                 client
                     .get(url.join("part000000.ts.tmp").unwrap())

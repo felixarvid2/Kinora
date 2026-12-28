@@ -1,0 +1,88 @@
+# Kinora v2.0 – stabilitet och prestanda
+
+**Lokalt resultat** Alla 240 Cast-starter gav rätt bildmarkör och svensk text i första segmentet. Alla klarade även tidsgränsen för sin grupp. Mätningarna gäller den simulerade mottagaren. Tiden tills en fysisk tv visar bilden har inte mätts. Prov med fysisk utrustning är frivilliga enligt [färdplanen](../ROADMAP.sv.md).
+
+## Tid till avkodad bild på Linux
+
+Testet kördes på Linux med fyra virtuella processorkärnor och FFmpeg 7.1.5. En lokal HTTP-server levererade en 61 minuter lång syntetisk MKV-fil i 1280 × 720 med H.264, AAC och två textspår. Varje försök startade en ny Cast-session och en ny FFmpeg-process. Filen, operativsystemets cache och programprocessen var gemensamma för försöken. Andra byggjobb på datorn kan påverka enskilda mätningar.
+
+Klockan startade när Kinora påbörjade anslutningen. En simulerad mottagare tog emot Cast-kommandot över TLS, hämtade spellistor, video och WebVTT över HTTP och avkodade bilden vid den begärda tiden. Varje startpunkt har en egen markör som bara syns inom 0,75 sekunder från rätt tid. Filmen har en enkel bild som är lätt att koda om.
+
+Tiderna anges i millisekunder. P95 är det näst långsammaste försöket av 20. Gränsen är 5 000 ms för H.264 utan omkodning och 10 000 ms för omkodning till 720p.
+
+| Video | Start | Läge | Median | P95 | Längst | Inom gränsen |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| H.264 | 00:00 | Spelar | 343 | 447 | 537 | 20/20 |
+| H.264 | 00:00 | Pausad | 324 | 379 | 382 | 20/20 |
+| H.264 | 12:00 | Spelar | 449 | 549 | 641 | 20/20 |
+| H.264 | 12:00 | Pausad | 447 | 488 | 512 | 20/20 |
+| H.264 | 29:00 | Spelar | 387 | 437 | 441 | 20/20 |
+| H.264 | 29:00 | Pausad | 384 | 452 | 461 | 20/20 |
+| 720p | 00:00 | Spelar | 669 | 912 | 958 | 20/20 |
+| 720p | 00:00 | Pausad | 716 | 859 | 868 | 20/20 |
+| 720p | 12:00 | Spelar | 827 | 1274 | 1694 | 20/20 |
+| 720p | 12:00 | Pausad | 796 | 949 | 953 | 20/20 |
+| 720p | 29:00 | Spelar | 762 | 844 | 943 | 20/20 |
+| 720p | 29:00 | Pausad | 751 | 858 | 921 | 20/20 |
+
+## Avbrott och bibliotek
+
+- **Styranslutning** Under pågående uppspelning bröts TLS-anslutningen två gånger i följd. Före ändringen avslutade Kinora sessionen efter det första misslyckade återanslutningsförsöket. Efter ändringen fortsatte mottagaren från 12:03 i samma session utan ett nytt laddningskommando. Testet klarade även tio omkörningar i följd.
+- **Paus och gles textning** Testet tog 246 sekunder i realtid. Det började vid 58:00 och pausade i två minuter efter tio sekunders uppspelning. Bufferten höll sig inom gränsen vid pausens slut. En ny HTTP-anslutning hämtade om föregående segment med identiska byte. Den svenska texten återkom vid 60:00 och spelaren rensade gamla segment.
+- **Databas** Ett testbibliotek med schema 21 från v1.9.3 öppnades direkt och återställdes sedan från en kopia. Båda vägarna bevarade sparad serie, sett avsnitt, påbörjat avsnitt vid 29:00, RD-filens identitet, spårval, tidsförskjutningar och sökväg till en läsbar extern svensk undertext. Undertextfilen låg kvar på disken. Databaskopian innehåller sökvägen.
+- **Stort bibliotek** Testet med 50 000 filmer kontrollerade sidindelning, dubbletter och svarstid för sena sidor i biblioteket.
+
+## Återstår före stabil version
+
+- Kontrollera ljudsynk, språk och uppspelning med sökbar HTTPS, verifierad RD+ och en torrent med tillgängliga delar i testmiljön. Mät även tiden tills det går att byta från en torrent utan tillgängliga delar.
+- Uppgradera installerade appar med befintliga bibliotek i en Android-emulator och i virtuella Linux- och Windows-miljöer. Verifiera återställning från säkerhetskopia. Kontrollera även Flatpak i en Wayland-session och det separata Linux-paketet.
+
+[Kommandon för lokal omkörning](CAST.md#local-startup-and-interruption-tests-for-20)
+
+## v2.4 Skärmbyte och konflikter
+
+- Synkronisering av Open Streams väntar på att pausens position har sparats. Gränssnittstestet skickar först en händelse för fel avsnitt och kontrollerar att den ignoreras.
+- Databastestet börjar vid 12 minuter. En enhet fortsätter till 29 minuter medan en annan ändrar samma avsnitt. Båda valen måste bevaras tills användaren väljer. Om servern hinner ändras igen ska frågan visa den nya positionen. Testerna täcker även ett färdigtittat avsnitt och ett äldre avsnitt som fallit utanför de senaste 150.
+- En separat användare saknar tillgång till tittarhistoriken. Den parkopplade enhetens synkanrop nekas efter återkallad inloggning. Biblioteksfiler på servern använder sitt befintliga konto för att skicka position vid paus. Konfliktvalet gäller Open Streams.
+
+## v2.5 Server och sändare
+
+Tre lokala körningar per alternativ på Linux med samma tio sekunder långa testbild i 1280 × 720, 24 bilder/s och AAC. Båda använde FFmpeg i mjukvara. Sändaren använde Kinoras plan för omkodning till 720p. Starttiden är uppmätt bearbetning fram till första segmentet plus beräknad överföringstid. För servern ingår även lokal HTTP-trafik och skapandet av en tillfällig länk. Siffrorna säger inget säkert om hur snabbt en viss telefon eller tv visar första bilden.
+
+| Leverans | Start i ms | Median | Simulerad buffring efter start | Videodata med ljud | Bildlikhet (SSIM) |
+| --- | --- | ---: | ---: | ---: | --- |
+| Server, 4 s per segment | 847, 744, 745 | 745 ms | 0 s | 417 360 byte | 0,9989 / 0,9661 / 0,9990 |
+| Sändare, 2 s per segment | 1 298, 948, 858 | 948 ms | 0 s | 1 328 408 byte | 0,9993 |
+
+Mottagaren i testet väljer högsta annonserade bithastighet med 20 procent marginal. Kapaciteten är 10 Mbit/s de första fyra sekunderna, 2 Mbit/s i fyra sekunder och sedan 10 Mbit/s igen. Servern levererade 720p → 480p → 720p. FFprobe bekräftade upplösning, H.264 och tidsstämplar för varje segment. I en riktig Cast-session väljer tv:ns HLS-spelare kvalitet. Den får uppskatta nätets hastighet själv.
+
+SSIM jämför de avkodade bilderna med källan. 1 betyder identiska bilder. Servervärdena gäller vart och ett av de tre segmenten efter skalning till 720p, sändarens värde gäller hela klippet. Servern skickade mindre data och tappade bilddetaljer vid 480p. Klippet innehåller lite rörelse och är för kort för att bedöma buffring under ett helt avsnitt.
+
+Ytterligare tester kontrollerar en simulerad Cast-start vid 29 minuter, svensk WebVTT med 750 ms fördröjning, fel mottagaradress, spärrad inloggning och avslutad delning. Tv:n får en tidsbegränsad länk till en fil. Inloggningsuppgifterna stannar i appen.
+
+### Kör om jämförelsen
+
+Kör från projektroten med FFmpeg och FFprobe på sökvägen. Upprepa de två Cargo-kommandona tre gånger för att ta medianen.
+
+```bash
+export KINORA_CAST_BENCH="$(mktemp -d)"
+cargo test --locked -p kinora-server --test transcode receiver_switches -- --nocapture
+cargo test --locked -p kinora-cast --lib compare_sender_conversion -- --ignored --nocapture
+cd "$KINORA_CAST_BENCH"
+for file in high-0 low-1 high-2 sender; do
+    start=0
+    case "$file" in low-1) start=4;; high-2) start=8;; esac
+    ffmpeg -ss "$start" -i input.mkv -i "$file.ts" \
+      -filter_complex "[0:v]setpts=PTS-STARTPTS[ref];[1:v]scale=1280:720:flags=bicubic,setpts=PTS-STARTPTS[test];[test][ref]ssim=shortest=1" \
+      -f null - 2>&1 | grep 'All:'
+done
+```
+
+## Hemmaserver med RD+ och BitTorrent
+
+- **Torrenter** En lokal BitTorrent-källa delar en genererad testfil. Två nya sessioner på serversidan öppnar samma publika filindex. Den ena läser först vid en position motsvarande 29 av 60 minuter och sedan vid filens början. Den andra läser i omvänd ordning. Varje läsning ska ge rätt byte inom fem sekunder. Testet använder en lokalt angiven deltagare och stänger av extern sökning. Fel hash, fel filindex, privata torrents och metadata med extra fält utanför info-delen avvisas. När servern tar över slutar telefonen schemalägga hämtning av hela filen. Testet kontrollerar att valet återställs vid återgång.
+- **RD+** Kontroll av tillåtna slutlänkar, lokala HTTP-svar med byteintervall, återförsök efter avbrott och spärr mot privata adresser. Testerna använder inget aktivt Real-Debrid-konto.
+- **Server** En lokal HTTP-källa levererar en genererad 30 sekunder lång MKV-fil. Testet begär först text vid 16 sekunder, sedan föregående segment. Båda innehåller samma överlappande text med 500 ms fördröjning. Ett senare segment är tomt. FFprobe bekräftar H.264 och AAC vid 16 sekunder med högst 200 ms avvikelse. En återkallad session får ingen ny text.
+- **Cast** Vid 29:00 tilldelar en simulerad mottagare ljudet spår 1 och texten spår 7. Kinora väljer spår 7 och kontrollerar att uppspelningen går framåt. Gränssnittstesterna kontrollerar att servern väljs aktivt för respektive källa och att servernamnet visas under uppspelning.
+
+Testerna täcker delarna var för sig. De mäter varken hastighet i ett publikt torrentnät eller uppspelning från en aktiv RD+-länk till en fysisk tv.

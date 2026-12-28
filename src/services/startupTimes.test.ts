@@ -23,3 +23,33 @@ it("records only opted-in samples and drops late results when reset", () => {
     clock.mockRestore();
   }
 });
+
+it("counts Cast phases once, including retries, without recording arbitrary event text", () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    setMeasuring(true);
+    const record = measureStartup("Chromecast");
+    clock.mockReturnValue(20);
+    record("receiver");
+    clock.mockReturnValue(100);
+    record("video");
+    clock.mockReturnValue(120);
+    record("https://example.test/secret");
+    clock.mockReturnValue(450);
+    record("load");
+    clock.mockReturnValue(500);
+    record("fallback");
+    clock.mockReturnValue(600);
+    record("load");
+    clock.mockReturnValue(720);
+    record();
+    record();
+    expect(startupTimes().samples).toEqual([{
+      category: "Chromecast", ms: 720,
+      stages: { connect: 20, receiver: 80, video: 350, load: 170, fallback: 100 },
+    }]);
+  } finally {
+    setMeasuring(false);
+    clock.mockRestore();
+  }
+});

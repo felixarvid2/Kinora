@@ -71,10 +71,6 @@ pub fn run() {
         })
         .setup(move |app| {
             let state = tauri::async_runtime::block_on(AppState::initialise(paths.clone()))?;
-            // Downloads cut off by the last exit wait for the user to resume them.
-            if let Err(e) = tauri::async_runtime::block_on(state.db.pause_interrupted_downloads()) {
-                tracing::warn!(error = %e, "could not mark interrupted downloads");
-            }
             // Artwork and thumbnails are served from the data directory only.
             app.asset_protocol_scope()
                 .allow_directory(paths.root(), true)?;
@@ -93,8 +89,17 @@ pub fn run() {
             app.manage(metadata);
             app.manage(network);
             app.manage(dlna::MediaServers::default());
-            app.manage(remote::RemoteService::default());
-            app.manage(downloads::DownloadService::for_profile(&paths));
+            let remote = remote::RemoteService::default();
+            let downloads = downloads::DownloadService::for_profile(&paths);
+            if let Err(e) = tauri::async_runtime::block_on(downloads.restart(
+                &app.state::<AppState>().db,
+                &paths,
+                &remote,
+            )) {
+                tracing::warn!(error = %e, "could not resume interrupted downloads");
+            }
+            app.manage(remote);
+            app.manage(downloads);
             app.manage(kinora_torrent::TorrentService::new(
                 paths.root().join("cache").join("torrents"),
             ));

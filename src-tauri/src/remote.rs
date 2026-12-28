@@ -20,10 +20,51 @@ use kinora_network::{
     CredentialStore, KeyringStore, NetworkError, ServerClient, ServerProxy, new_reference,
 };
 use serde::Serialize;
+
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
 use crate::{CommandError, CommandResult};
+
+/// Bind consent to one paired login and one kind of stream, including
+/// when autoplay opens another episode.
+#[derive(Clone, serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StreamServer {
+    id: i64,
+    url: String,
+    username: String,
+    created_at: i64,
+    pub kind: String,
+}
+
+pub(crate) struct CastGrant {
+    pub name: String,
+    client: ServerClient,
+    token: String,
+    server: String,
+    path: String,
+}
+
+impl CastGrant {
+    pub fn base(&self) -> String {
+        format!("{}{}", self.server, self.path)
+    }
+}
+
+impl Drop for CastGrant {
+    fn drop(&mut self) {
+        let (client, server, token, path) = (
+            self.client.clone(),
+            self.server.clone(),
+            self.token.clone(),
+            self.path.clone(),
+        );
+        tauri::async_runtime::spawn(async move {
+            let _ = client.delete(&server, &token, &path).await;
+        });
+    }
+}
 
 /// Posters are fetched again after this long, in case they changed.
 const IMAGE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -171,6 +212,7 @@ impl RemoteService {
         id: i64,
         action: &str,
         device: Option<i64>,
+        decision: Option<&kinora_db::CatalogueDecision>,
     ) -> CommandResult<Value> {
         let server = db.get_remote_server(id).await?;
         match action {
@@ -191,13 +233,16 @@ impl RemoteService {
                     .map_err(|e| self.failed(&server, e))
             }
             "sync" => {
-                let points = db.catalogue_points().await?;
+                let batch = db.catalogue_batch(&server, decision).await?;
                 let response = self
-                    .post(&server, "/api/me/catalogue", &json!(points))
+                    .post(&server, "/api/me/catalogue/exchange", &json!(batch))
                     .await?;
                 let points: Vec<kinora_db::CataloguePoint> = serde_json::from_value(response)
                     .map_err(|_| CommandError::Invalid("invalid catalogue progress".into()))?;
-                Ok(json!(db.merge_catalogue(&points).await?))
+                Ok(json!(
+                    db.accept_catalogue(&server, &batch, &points, decision)
+                        .await?
+                ))
             }
             _ => Err(CommandError::Invalid("unknown device action".into())),
         }
@@ -541,6 +586,61 @@ impl RemoteService {
             .find_map(|s| item_of(&s.url, location).map(|item| (s, item)))
     }
 
+    /// Only the exact library item of an existing login may request a
+    /// server handoff. Never send a local path, torrent or third-party URL.
+    pub(crate) async fn cast_grant(
+        &self,
+        db: &Database,
+        location: &str,
+        target: &Value,
+    ) -> Option<CastGrant> {
+        let (server, item) = self.server_of(db, location).await?;
+        self.issue_grant(server, &format!("/api/items/{item}/cast"), target)
+            .await
+    }
+
+    pub(crate) async fn cast_stream_grant(
+        &self,
+        db: &Database,
+        choice: &StreamServer,
+        request: &Value,
+    ) -> Option<CastGrant> {
+        let server = db.get_remote_server(choice.id).await.ok()?;
+        if choice.username != server.username
+            || choice.url != server.url
+            || choice.created_at != server.created_at
+            || request["source"]["kind"].as_str() != Some(choice.kind.as_str())
+        {
+            return None;
+        }
+        self.issue_grant(server, "/api/cast/streams", request).await
+    }
+
+    async fn issue_grant(
+        &self,
+        server: RemoteServer,
+        path: &str,
+        target: &Value,
+    ) -> Option<CastGrant> {
+        let (client, token) = self.access(&server).ok()?;
+        let response = client.post(&server.url, &token, path, target).await.ok()?;
+        let key = response.get("key")?.as_str()?;
+        if key.len() != 43
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            return None;
+        }
+        Some(CastGrant {
+            name: server.name,
+            client,
+            token,
+            server: server.url,
+            path: format!("/api/cast/{key}"),
+        })
+    }
+
     /// The local proxy, started the first time.
     async fn proxy(&self) -> CommandResult<&Arc<ServerProxy>> {
         self.proxy
@@ -691,13 +791,13 @@ impl RemoteService {
         position: f64,
         duration: Option<f64>,
         finished: bool,
-    ) {
+    ) -> bool {
         let found = match self.server_of(db, location).await {
             Some(f) => Some(f),
             None => self.download_of(db, paths, location).await,
         };
         let Some((server, item)) = found else {
-            return;
+            return false;
         };
         let body = json!({
             "positionMs": (position.max(0.0) * 1000.0) as i64,
@@ -709,7 +809,9 @@ impl RemoteService {
             .await
         {
             tracing::warn!(server = %server.name, error = %e, "could not send progress to the server");
+            return false;
         }
+        true
     }
 }
 
@@ -878,6 +980,30 @@ mod tests {
         let local = db.get_position(&locations[1]).await.unwrap().unwrap();
         assert_eq!(local.position_ms, 120_000);
         assert!(db.get_position(&locations[0]).await.unwrap().is_none());
+
+        let target = json!({"receiver":"127.0.0.1","durationMs":600000});
+        assert!(
+            service
+                .cast_grant(&db, "https://other.invalid/api/items/1/stream", &target)
+                .await
+                .is_none()
+        );
+        let grant = service
+            .cast_grant(&db, &locations[0], &target)
+            .await
+            .unwrap();
+        assert!(
+            grant
+                .base()
+                .starts_with(&format!("http://{addr}/api/cast/"))
+        );
+        assert!(!grant.base().contains(&token));
+        drop(grant);
+        let sync = service
+            .device_action(&db, server.id, "sync", None, None)
+            .await
+            .unwrap();
+        assert_eq!(sync, json!({"changed":0,"conflicts":[]}));
 
         // The player gets a local proxy URL, never the token; the proxy
         // adds it for this server's stream URLs only.

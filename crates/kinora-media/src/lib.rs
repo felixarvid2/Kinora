@@ -16,6 +16,7 @@ mod start;
 pub mod subtitles;
 pub mod thumbnail;
 mod tools;
+pub mod webvtt;
 
 pub use identify::{Identification, identify};
 pub use probe::{MediaProbe, ProbeError, StreamInfo, StreamKind, probe};

@@ -96,6 +96,13 @@ pub(super) async fn revoke(s: Session, UrlPath(id): UrlPath<i64>) -> ApiResult<S
     s.db.revoke_device(id, &s.token_hash).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+pub(super) async fn exchange(
+    s: Session,
+    Json(batch): Json<kinora_db::CatalogueBatch>,
+) -> ApiResult<Json<Vec<CataloguePoint>>> {
+    Ok(Json(s.db.exchange_catalogue(&batch).await?))
+}
+
 pub(super) async fn sync(
     s: Session,
     Json(points): Json<Vec<CataloguePoint>>,
