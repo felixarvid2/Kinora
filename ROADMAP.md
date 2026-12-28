@@ -26,7 +26,7 @@ HTTPS, Real-Debrid and a well-seeded torrent as well.
 | 2.9 | Sync the queue and language preferences per profile, reconcile offline changes and verify upgrades from 2.5.0. |
 | 3.0 | Start in an Android emulator, switch to a simulated Cast receiver at 12 minutes and continue on Linux at 29 minutes. Recover from a brief outage, switch sources and play the next episode with the same profile, queue and languages. |
 
-See the [proposed 2.6–3.0 acceptance tests in Swedish](ROADMAP.sv.md#plan-för-v26-till-v30).
+See the [2.6–3.0 acceptance tests](ROADMAP.sv.md#plan-för-v26-till-v30) and [2.6–2.7 development results](docs/V2_VALIDATION.sv.md#v26-och-v27-i-utvecklingsgrenen) in Swedish.
 
 For 2.0, aim for a first decoded frame within one second of the saved
 scene. Measure from the start of the Cast connection to frame decode on

@@ -86,3 +86,106 @@ done
 - **Cast** Vid 29:00 tilldelar en simulerad mottagare ljudet spår 1 och texten spår 7. Kinora väljer spår 7 och kontrollerar att uppspelningen går framåt. Gränssnittstesterna kontrollerar att servern väljs aktivt för respektive källa och att servernamnet visas under uppspelning.
 
 Testerna täcker delarna var för sig. De mäter varken hastighet i ett publikt torrentnät eller uppspelning från en aktiv RD+-länk till en fysisk tv.
+
+## v2.6 och v2.7 i utvecklingsgrenen
+
+### Start och återanslutning
+
+Vi körde samma rörliga 720p-film mot taggen `v2.5.0` och utvecklingsgrenen.
+Filmen är 61 minuter lång med två AAC-spår och gles svensk och engelsk text.
+Mottagaren hämtar första fragmentet och kontrollerar både den avkodade
+bildmarkören och den svenska texten. Markören syns inom 0,75 sekunder
+från den begärda tiden.
+
+Varje rad omfattar 20 starter i vart och ett av sex fall. Vi startade vid
+0, 12 och 29 minuter, både pausat och med uppspelning. Alla grupper klarade
+20 av 20 försök inom 5 sekunder för H.264 och 10 sekunder vid omkodning.
+Tiderna anges i millisekunder. p95 är det 114:e värdet av 120 i stigande ordning.
+
+| Version | Video | Median | p95 | Längsta tid |
+|---|---|---:|---:|---:|
+| v2.5.0 | Kopierad H.264 | 856 | 1 332 | 2 373 |
+| Utvecklingsgren | Kopierad H.264 | 756 | 1 074 | 1 306 |
+| v2.5.0 | Omkodad 720p | 1 755 | 2 875 | 3 607 |
+| Utvecklingsgren | Omkodad 720p | 1 496 | 2 349 | 3 112 |
+
+Belastningen från andra tester varierade. Värdena visar att tidsgränserna
+höll i båda körningarna. De räcker inte för att förutsäga en viss
+hastighetsvinst på en telefon.
+
+- **Avsändare.** En lokal mottagare läste minst 1 800 fMP4-fragment med
+  tillhörande WebVTT. Efter fem sekunders avbrott vid 29:00 återkom rätt
+  avkodad bild och svensk text efter 1,34 sekunder. För att korta provtiden
+  höjdes FFmpegs inläsningstakt till 15 gånger normal hastighet i testmiljön.
+  Ett separat prov pausade i två minuter i realtid. Ett annat bröt
+  styranslutningen två gånger och kontrollerade att samma session fortsatte.
+- **Hemmaserver.** När Kinora bad FFmpeg 7.1.5 om tolv sekunders
+  text vid 29:00 läste det tidigare 182 MB från filen eftersom nästa
+  textrad låg långt fram. Nu följer läsningen videons tidsstämplar. I serverprovet
+  levererade den lokala HTTP-källan 14,2 MB för den första textförfrågan
+  vid 29:00, inklusive text för upp till fyra segment. Testet kräver mindre
+  än 32 MiB med just den här testfilen.
+- **En timme via servern.** Alla 900 fyrasekunderssegment gick igenom.
+  Vi kontrollerade MPEG-TS-paket, svensk WebVTT och ett nytt anrop efter
+  avbrottet. Modellen växlade tolv gånger mellan 720p och 480p med
+  10 respektive 2 Mbit/s. Med högst 24 sekunders buffert blev väntan
+  efter start 0,00 sekunder inklusive ett simulerat avbrott på fem sekunder.
+  Modellen summerar faktisk bearbetningstid och beräknad överföringstid
+  till mottagaren. Källan var lokal. Den levererade totalt 12,26 GB till
+  FFmpeg för en fil på 346 MB eftersom segmenten öppnas separat och
+  läsningarna överlappar. Det är en kvarstående kostnad. Mätningen säger
+  inte hur mycket data en extern leverantör skickar via Kinoras cache.
+- **Mätning i appen.** Cast-protokollet visar när mottagaren rapporterar
+  att klockan går framåt. Den faktiska bildkontrollen görs i testmottagaren.
+  Appens frivilliga rapport innehåller tider, räknare och fasta kategorier.
+  Testet för rapporten kontrollerar att privata värden utelämnas.
+
+### Källor och källbyte
+
+- **HTTPS och simulerad RD+.** En lokal TLS-server med tillfälligt certifikat
+  tillhandahåller samma film. En direktlänk och en länk som löper ut efter
+  första anropet provas var för sig. FFmpeg avkodar markören vid 29:00 och
+  läser en timme med video, andra ljudspåret och svensk text. Ytterligare
+  prov avvisar fel byteintervall, ändrad storlek och avvikande filhuvud.
+- **En fildelare.** En lokal BitTorrent-session delar testfilen. En separat
+  Cast-läsare hämtar scenen vid 29:00 och läser sedan en timme från början.
+  Vid upprepade prov tappades delar i skarven mellan två läsningar.
+  Med en läsare parkerad vid filslutet klarade sex körningar i följd hela
+  förloppet. Ett separat prov utan fildelare kontrollerar att en väntande
+  läsning vid 29:00 stängs inom en sekund när källan tas bort.
+- **Spelare.** Fyra prov med libmpv och genererade mediefiler kontrollerade
+  bland annat att rätt avsnitt öppnades vid 29:00. Svensk text följde med
+  från spår 2 till spår 1 när filen byttes. Vid en annan klippning väntade
+  spelaren på bekräftelse innan den skrev ny historik.
+- **Gränssnitt.** Ett tillägg som aldrig svarar får fördröja den första
+  användbara träffen med högst 500 ms jämfört med en ensam snabb leverantör.
+  Vid avsnittsbyte avbryts sökningen. En simulerad klocka kontrollerar att
+  källbyte blir synligt efter tre sekunders buffring i helskärm.
+
+Testerna mäter källor, Cast-styrning och medieleverans i separata steg.
+De använder varken en fysisk Chromecast, ett publikt torrentnät eller
+ett aktivt Real-Debrid-konto.
+
+### Kör lokalt
+
+Kör från projektroten på Linux med FFmpeg, libmpv, OpenSSL, Python 3, Rust och
+installerade npm-beroenden. Lägg testfilen på en disk med plats för både
+original och torrentkopia. Kör de tidskänsliga proven i tur och ordning.
+
+```sh
+export KINORA_CAST_CLOCK="$(mktemp -d)/clock.mkv"
+sh scripts/cast-clock.sh "$KINORA_CAST_CLOCK" --720p
+cargo test --locked -p kinora-cast --lib cast_startup_matrix -- --ignored --nocapture
+cargo test --locked -p kinora-cast --lib cast_pause_and_sparse_subtitles -- --ignored --nocapture
+cargo test --locked -p kinora-cast --lib sender_episode -- --ignored --nocapture
+cargo test --locked -p kinora-server --lib server_episode -- --ignored --nocapture
+python3 scripts/check-stream-clock.py
+cargo test --locked -p kinora-torrent --lib one_peer_episode -- --ignored --nocapture
+cargo test --locked -p kinora-cast -p kinora-server -p kinora-network -p kinora-torrent --lib
+cargo test --locked -p kinora-playback --test mpv_playback -- --test-threads=1 resumes_at_29 different_cut a_replacement_stream resumes_from_start_position
+npm test -- --maxWorkers=2
+```
+
+Utan särskild FFmpeg-konfiguration tar `sender_episode` ungefär en timme.
+För jämförelsen med v2.5.0 kör du endast `cast_startup_matrix` på den
+taggen med samma genererade fil.
