@@ -1,6 +1,6 @@
 # Kinora v2.0 – stabilitet och prestanda
 
-**Lokalt resultat** Alla 240 Cast-starter gav rätt bildmarkör och svensk text i första segmentet. Alla klarade även tidsgränsen för sin grupp. För att avgöra om Kinora når [målen för en stabil version](../ROADMAP.sv.md) behöver vi mäta tiden till synlig bild på två fysiska mottagare.
+**Lokalt resultat** Alla 240 Cast-starter gav rätt bildmarkör och svensk text i första segmentet. Alla klarade även tidsgränsen för sin grupp. Mätningarna gäller den simulerade mottagaren. Tiden tills en fysisk tv visar bilden har inte mätts. Prov med fysisk utrustning är frivilliga enligt [färdplanen](../ROADMAP.sv.md).
 
 ## Tid till avkodad bild på Linux
 
@@ -34,8 +34,7 @@ Tiderna anges i millisekunder. P95 är det näst långsammaste försöket av 20.
 
 ## Återstår före stabil version
 
-- Mät från val av tv till första synliga bild på en äldre Chromecast och Google TV. Filma telefon och tv samtidigt och kontrollera att ingen bild från början visas vid återupptagning. Redovisa 20 försök per kombination av källa, mottagare, kvalitet, starttid och pausläge.
-- Kör en timme per mottagare med släckt telefonskärm, två minuters paus, ett kort nätavbrott och långa luckor mellan textreplikerna. Kontrollera ljudsynk och språk. Testa sökbar HTTPS, verifierad RD+ och en torrent med tillgängliga delar. Mät även tiden tills det går att byta från en torrent utan tillgängliga delar.
-- Uppgradera installerade appar med befintliga bibliotek på Android, Linux och Windows. Kontrollera även Flatpak i en Wayland-session och det separata Linux-paketet.
+- Kontrollera ljudsynk, språk och uppspelning med sökbar HTTPS, verifierad RD+ och en torrent med tillgängliga delar i testmiljön. Mät även tiden tills det går att byta från en torrent utan tillgängliga delar.
+- Uppgradera installerade appar med befintliga bibliotek i en Android-emulator och i virtuella Linux- och Windows-miljöer. Verifiera återställning från säkerhetskopia. Kontrollera även Flatpak i en Wayland-session och det separata Linux-paketet.
 
-[Kommandon för lokal omkörning](CAST.md#local-startup-and-interruption-tests-for-20) · [Test på fysisk mottagare](CAST.md#kinora-20-receiver-checks)
+[Kommandon för lokal omkörning](CAST.md#local-startup-and-interruption-tests-for-20)

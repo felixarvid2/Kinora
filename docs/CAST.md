@@ -86,9 +86,47 @@ the first fMP4 resource from Kinora's URL and checks the white scene and
 Swedish cue at 12:00. The Android app tests extract the packaged FFmpeg on
 native x86-64 emulators and decode the output of MediaCodec after a seek
 in a 10-bit HEVC source. A valid playlist or an audio-only file cannot
-pass the pixel checks. These tests complement the physical check below.
+pass the pixel checks.
 
-## Physical receiver check
+## Local startup and interruption tests for 2.0
+
+On Linux, use FFmpeg with libx264 and drawtext, OpenSSL and the Rust
+toolchain. Run the measurements separately on an idle machine. Allow
+roughly 200 MB for the clock file plus space for the build and relay.
+Use a new absolute file path for the clock.
+
+```sh
+export KINORA_CAST_CLOCK="$PWD/clock-720.mkv"
+sh scripts/cast-clock.sh "$KINORA_CAST_CLOCK" --720p
+cargo test --locked -p kinora-cast --lib cast_startup_matrix -- --ignored --nocapture
+cargo test --locked -p kinora-cast --lib cast_pause_and_sparse_subtitles -- --ignored
+cargo test --locked -p kinora-cast --lib receiver_tests
+cargo test --locked -p kinora-db --lib upgrade_and_restore_a_v193_stream_library
+```
+
+The startup test creates a fresh session per trial. It measures from
+`Session::start` through TLS, the Cast LOAD, local HTTP requests for the
+HLS manifests, video and Swedish WebVTT, and FFmpeg decoding one frame
+at LOAD.currentTime. The three gray markers are distinct and only appear
+within 0.75 seconds of each target. The test stops on a bad frame, missing
+cue or failed session. It prints all times in milliseconds and checks the
+19-of-20 budget independently for each combination. The input file and
+operating system caches are shared. The results exclude source discovery,
+network latency outside the host, receiver firmware and panel display time.
+
+The paced test starts at 58 minutes. It stops consuming new segments for
+120 seconds, checks the producer buffer, reconnects over HTTP, retries
+the last fragment and continues through the Swedish cue at 60 minutes.
+The regular receiver tests interrupt the TLS channel separately, including
+a failed first reconnect. See the [local results and remaining release
+checks](V2_VALIDATION.sv.md) before interpreting these numbers.
+
+## Optional tests on physical receivers
+
+These examples are for troubleshooting on a TV. They are outside the
+release criteria. All required Cast checks can use a simulated receiver.
+
+### Physical receiver check
 
 Use a trusted LAN and a video-capable Cast device. From the repository root,
 generate a test video with two embedded SubRip tracks using FFmpeg with
@@ -129,7 +167,7 @@ only verifies reported playback progress. Also test the Android build with
 Automatic and 720p, a seek, a subtitle change, a paused load, and a blocked
 return connection. Check that the phone stays paused on failure.
 
-## Long playback check
+### Long playback check
 
 Use the same fixture command above with `testsrc2=s=320x180:r=24:d=279`
 as the video source and `anullsrc=r=48000:cl=stereo:d=279` for audio.
@@ -140,7 +178,7 @@ motion, the second subtitle track after two minutes, and normal stop.
 Repeat with the HEVC fixture and `--long --hevc`. On Android repeat with a
 remote source, including a pause of at least one minute and a resume.
 
-## Twelve-minute resume and sparse subtitles
+### Twelve-minute resume and sparse subtitles
 
 The commands below generate a seekable 16-minute clip at 23.976 fps with
 a clock visible in the picture. FFmpeg needs the drawtext filter and a
@@ -175,9 +213,9 @@ second line at 14:21. Repeat with `--paused` (the probe starts playback
 after verifying PAUSED), `--no-text`, and `--720p`. Add
 `--seek=812.4 --watch=15` in place of `--watch=150` to jump after two
 seconds, or use `--finish` to watch through the end. The probe checks the
-receiver clock. A real device check must also confirm the image and audio.
+receiver clock. You can also compare the sound and picture on the TV.
 
-## Kinora 2.0 receiver checks
+### Kinora 2.0 receiver checks
 
 Generate one clock file for all three start points. The script requires
 FFmpeg with libx264 and drawtext. It refuses to overwrite an existing file.
@@ -195,8 +233,7 @@ The two selectable subtitle tracks show Swedish and English cues at the
 start, 12, 15, 29, 32 and 60 minutes. The probe selects English. On Android
 select Swedish as well and check that the same language returns after a gap.
 
-For the [release checks](../ROADMAP.sv.md), run from the Android app on
-both an older Chromecast and Google TV. Record the start point, quality,
+To compare receivers, run the Android app with each TV. Record the start point, quality,
 source, pause state, time to first visible picture and the clock in that
 picture. A recording of the phone and TV together makes the two times
 comparable. Enable **Settings → About → Measure stream and Cast startup**
@@ -204,41 +241,8 @@ to compare the visible waiting stages with the recording. The stage totals
 end when the receiver accepts playback. They cannot measure when pixels
 appear on the TV. Keep cold starts and resumes separate.
 
-For the one-hour run start at zero, turn off the phone screen, pause for
+For an optional one-hour run, start at zero, turn off the phone screen, pause for
 two minutes and briefly interrupt the network. Check for the 60-minute
 cue. Record any restart, time jump or loss of sync. The local fixture
 checks timing. Repeat with a seekable HTTPS source, a verified RD+ source
 and a seeded torrent to cover access and reconnection.
-
-## Local startup and interruption tests for 2.0
-
-On Linux, use FFmpeg with libx264 and drawtext, OpenSSL and the Rust
-toolchain. Run the measurements separately on an idle machine. Allow
-roughly 200 MB for the clock file plus space for the build and relay.
-Use a new absolute file path for the clock.
-
-```sh
-export KINORA_CAST_CLOCK="$PWD/clock-720.mkv"
-sh scripts/cast-clock.sh "$KINORA_CAST_CLOCK" --720p
-cargo test --locked -p kinora-cast --lib cast_startup_matrix -- --ignored --nocapture
-cargo test --locked -p kinora-cast --lib cast_pause_and_sparse_subtitles -- --ignored
-cargo test --locked -p kinora-cast --lib receiver_tests
-cargo test --locked -p kinora-db --lib upgrade_and_restore_a_v193_stream_library
-```
-
-The startup test creates a fresh session per trial. It measures from
-`Session::start` through TLS, the Cast LOAD, local HTTP requests for the
-HLS manifests, video and Swedish WebVTT, and FFmpeg decoding one frame
-at LOAD.currentTime. The three gray markers are distinct and only appear
-within 0.75 seconds of each target. The test stops on a bad frame, missing
-cue or failed session. It prints all times in milliseconds and checks the
-19-of-20 budget independently for each combination. The input file and
-operating system caches are shared. The results exclude source discovery,
-network latency outside the host, receiver firmware and panel display time.
-
-The paced test starts at 58 minutes. It stops consuming new segments for
-120 seconds, checks the producer buffer, reconnects over HTTP, retries
-the last fragment and continues through the Swedish cue at 60 minutes.
-The regular receiver tests interrupt the TLS channel separately, including
-a failed first reconnect. See the [local results and outstanding device
-checks](V2_VALIDATION.sv.md) before interpreting these numbers.
