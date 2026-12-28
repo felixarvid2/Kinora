@@ -1,3 +1,4 @@
+import { SyncConflicts } from "@/components/ScreenHandoff";
 import { useCatalogueSync } from "@/services/catalogueSync";
 import { useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
@@ -93,6 +94,7 @@ export function AppLayout() {
       <DevicePicker />
       <Toasts />
       <CastFailure />
+      <SyncConflicts />
       <ResumeDialog />
       <AudioChoiceDialog />
       {/* A new element for each page: WebKitGTK reports an added element in a

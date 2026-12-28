@@ -104,7 +104,8 @@ impl Session {
         let due = changed
             || if snapshot.paused {
                 // A seek while paused (including on Cast) is also a checkpoint.
-                stream
+                (stream
+                    || self.location.contains("/api/items/") && self.location.ends_with("/stream"))
                     && self
                         .paused_at
                         .is_none_or(|p| (p - snapshot.position).abs() >= 1.0)
@@ -1085,9 +1086,12 @@ async fn save_position(
     let state = app.state::<AppState>();
     if let Err(e) = save_position_with(&state.db, location, snapshot, replay, subtitle).await {
         tracing::warn!(error = %e, "could not save resume point");
+    } else if snapshot.paused && location.starts_with("kinora-stream://") {
+        let _ = app.emit("player://paused-checkpoint", location);
     }
     drop(done);
-    app.state::<crate::remote::RemoteService>()
+    let sent = app
+        .state::<crate::remote::RemoteService>()
         .report(
             &state.db,
             &state.paths,
@@ -1097,6 +1101,9 @@ async fn save_position(
             false,
         )
         .await;
+    if sent && snapshot.paused && location.starts_with("http") {
+        let _ = app.emit("player://paused-checkpoint", location);
+    }
 }
 
 async fn save_position_with(

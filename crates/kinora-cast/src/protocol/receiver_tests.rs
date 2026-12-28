@@ -318,3 +318,52 @@ async fn brief_outage_during_playback_survives_a_failed_reconnect() -> Result<()
     .await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn paired_server_load_keeps_absolute_time_and_text_without_a_phone_relay() -> Result<()> {
+    let tls = test_tls().await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let movie = Movie {
+        source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
+        title: "Example".into(),
+        position: 1740.,
+        paused: false,
+        subtitles: Some(crate::Subtitles {
+            source: "private".into(),
+            index: Some(2),
+            language: "sv".into(),
+            delay: 0.,
+        }),
+    };
+    let sender = Session::start(address, &movie, HLS, None, None, Some(3600.), |_| {});
+    let receiver = async {
+        let mut tv = Receiver::accept(&listener, &tls).await?;
+        let load = tv.media_request().await?;
+        assert_eq!(load["media"]["contentId"], movie.source);
+        assert_eq!(
+            load["media"]["tracks"][0]["trackContentId"],
+            "http://192.168.10.2:7000/api/cast/grant/captions.vtt"
+        );
+        assert_eq!(load["media"]["tracks"][0]["language"], "sv");
+        assert!(!load.to_string().contains("private"));
+        assert_eq!(load["currentTime"], 1740.);
+        tv.movie = movie.source.clone();
+        tv.time = 1740.;
+        tv.status(&load["requestId"]).await?;
+        while tv.state == "PAUSED" {
+            let cmd = tv.media_request().await?;
+            if cmd["type"] == "PLAY" {
+                tv.state = "PLAYING";
+            }
+            tv.status(&cmd["requestId"]).await?;
+        }
+        tv.time += 0.25;
+        tv.status(&json!(0)).await?;
+        Ok::<_, anyhow::Error>(tv)
+    };
+    let (session, _) = tokio::try_join!(sender, receiver)?;
+    assert!(session.relay.is_server_backed());
+    assert_eq!(session.status.position, 1740.25);
+    Ok(())
+}

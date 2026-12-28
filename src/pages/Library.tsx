@@ -202,7 +202,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     if (section === "music") return [];
     const [links, activity] = await Promise.all([backend.streamTitles(), backend.streamActivity()]);
     return libraryStreams(links, activity, usePlayer.getState().snapshot);
-  }, [section, playing]);
+  }, [section, playing, revision]);
   const reloadTitles = titles.reload;
   useEffect(() => {
     if (section === "music") return;

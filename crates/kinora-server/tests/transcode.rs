@@ -80,6 +80,10 @@ async fn start() -> Option<Fixture> {
 
 /// A server that encodes no taller than `cap` lines.
 async fn start_with(cap: Option<u32>) -> Option<Fixture> {
+    start_clip(cap, false).await
+}
+
+async fn start_clip(cap: Option<u32>, captions: bool) -> Option<Fixture> {
     if !have("ffmpeg") || !have("ffprobe") {
         eprintln!("skipped: ffmpeg and ffprobe are needed");
         return None;
@@ -91,20 +95,34 @@ async fn start_with(cap: Option<u32>) -> Option<Fixture> {
     let media = dir.path().join("media");
     std::fs::create_dir_all(&media).unwrap();
     let file = media.join("Clip (2020).mkv");
-    let ok = std::process::Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc=size=1280x720:rate=24:duration=10",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:duration=10",
-        ])
+    let mut ffmpeg = std::process::Command::new("ffmpeg");
+    ffmpeg.args([
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=1280x720:rate=24:duration=10",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=10",
+    ]);
+    if captions {
+        let sub = dir.path().join("test.srt");
+        std::fs::write(
+            &sub,
+            "1
+00:00:02,000 --> 00:00:05,000
+Svensk text
+
+",
+        )
+        .unwrap();
+        ffmpeg.arg("-i").arg(sub).args(["-c:s", "srt"]);
+    }
+    let ok = ffmpeg
         .args([
             "-c:v",
             "libx264",
@@ -116,7 +134,8 @@ async fn start_with(cap: Option<u32>) -> Option<Fixture> {
             "48",
             "-c:a",
             "aac",
-            "-shortest",
+            "-t",
+            "10",
         ])
         .arg(&file)
         .status()
@@ -142,7 +161,7 @@ async fn start_with(cap: Option<u32>) -> Option<Fixture> {
             modified_at: 1,
             kind: "video".into(),
             height: Some(720),
-            streams: vec![
+            streams: [
                 StreamRecord {
                     stream_index: 0,
                     kind: "video".into(),
@@ -158,7 +177,15 @@ async fn start_with(cap: Option<u32>) -> Option<Fixture> {
                     codec: Some("aac".into()),
                     ..Default::default()
                 },
-            ],
+            ]
+            .into_iter()
+            .chain(captions.then(|| StreamRecord {
+                stream_index: 2,
+                kind: "subtitle".into(),
+                codec: Some("subrip".into()),
+                ..Default::default()
+            }))
+            .collect(),
             ..Default::default()
         })
         .await
@@ -766,4 +793,200 @@ async fn a_hardware_encoder_makes_a_stream() {
         "it fell back to libx264"
     );
     eprintln!("{} made a 360-line H.264 stream", encoder.codec());
+}
+
+#[tokio::test]
+async fn receiver_switches_server_quality_and_loses_access_on_revocation() {
+    let Some(f) = start().await else { return };
+    let token = f.token("Ada", "ada password").await;
+    let grant = async |ip: &str| {
+        let reply = f
+            .http
+            .post(format!("{}/api/items/{}/cast", f.base, f.item))
+            .bearer_auth(&token)
+            .json(&json!({"receiver":ip,"durationMs":10000,"audio":1}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let key = reply["key"].as_str().unwrap();
+        assert_ne!(key, token);
+        format!("{}/api/cast/{key}", f.base)
+    };
+    let wrong = grant("192.168.10.11").await;
+    assert_eq!(
+        f.http
+            .get(format!("{wrong}/master.m3u8"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let expired = grant("127.0.0.1").await;
+    let begin = std::time::Instant::now();
+    let base = grant("127.0.0.1").await;
+    assert_eq!(
+        f.http
+            .get(format!("{expired}/low-0.ts"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let get = async |file: &str| f.http.get(format!("{base}/{file}")).send().await.unwrap();
+    let response = get("master.m3u8").await;
+    assert_eq!(response.headers()["access-control-allow-origin"], "*");
+    let master = response.text().await.unwrap();
+    assert!(!master.contains(&token));
+    let variants: Vec<_> = master
+        .lines()
+        .filter(|l| l.starts_with("#EXT-X-STREAM-INF"))
+        .zip(master.lines().filter(|l| l.ends_with(".m3u8")))
+        .map(|(tag, file)| {
+            (
+                tag.split("BANDWIDTH=")
+                    .nth(1)
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap(),
+                file,
+            )
+        })
+        .collect();
+    assert_eq!(variants.len(), 2);
+    let mut buffer = 0.0_f64;
+    let mut stalls = 0.0_f64;
+    let mut startup = 0.0;
+    let mut bytes = Vec::new();
+    for (i, (capacity, height)) in [(10_000_000, 720), (2_000_000, 480), (10_000_000, 720)]
+        .into_iter()
+        .enumerate()
+    {
+        // Simulated receiver chooses the highest advertised bitrate with
+        // 20% headroom using the current link estimate.
+        let (_, file) = variants
+            .iter()
+            .filter(|(rate, _)| *rate <= capacity * 8 / 10)
+            .max()
+            .unwrap();
+        let before = std::time::Instant::now();
+        let list = get(file).await.text().await.unwrap();
+        assert!(list.ends_with("#EXT-X-ENDLIST\n") && list.contains("#EXTINF:2.000,"));
+        let part = list.lines().filter(|l| l.ends_with(".ts")).nth(i).unwrap();
+        let segment = get(part)
+            .await
+            .error_for_status()
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let transfer = 8. * segment.len() as f64 / capacity as f64;
+        if i == 0 {
+            startup = begin.elapsed().as_secs_f64() + transfer;
+        } else {
+            let time = before.elapsed().as_secs_f64() + transfer;
+            stalls += (time - buffer).max(0.);
+            buffer = (buffer - time).max(0.);
+        }
+        buffer += if i == 2 { 2. } else { 4. };
+        let path = f.dir.path().join(part);
+        std::fs::write(&path, &segment).unwrap();
+        assert_eq!(video_of(&path), (height, "h264".into()));
+        assert!((start_of(&path) - i as f64 * 4.).abs() < 0.2);
+        bytes.extend_from_slice(&segment);
+    }
+    eprintln!(
+        "Server VOD startup {startup:.3} s, simulated stalls {stalls:.3} s, bytes {}",
+        bytes.len()
+    );
+    if let Some(dir) = std::env::var_os("KINORA_CAST_BENCH") {
+        let dir = Path::new(&dir);
+        std::fs::copy(
+            f.dir.path().join("media/Clip (2020).mkv"),
+            dir.join("input.mkv"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("server.ts"), bytes).unwrap();
+        for part in ["high-0.ts", "low-1.ts", "high-2.ts"] {
+            std::fs::copy(f.dir.path().join(part), dir.join(part)).unwrap();
+        }
+    }
+    assert_eq!(get("high-3.ts").await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(get("captions.vtt").await.status(), StatusCode::NOT_FOUND);
+    f.state
+        .db
+        .delete_session(&auth::token_hash(&token))
+        .await
+        .unwrap();
+    assert_eq!(get("master.m3u8").await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(get("low-1.ts").await.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn server_cast_exports_the_selected_text_with_delay_and_only_owner_can_end_it() {
+    let Some(f) = start_clip(None, true).await else {
+        return;
+    };
+    let token = f.token("Ada", "ada password").await;
+    let other = f.token("Bea", "bea password").await;
+    let reply: Value = f
+        .http
+        .post(format!("{}/api/items/{}/cast", f.base, f.item))
+        .bearer_auth(&token)
+        .json(&json!({"receiver":"127.0.0.1","durationMs":10000,
+            "subtitle":2,"delayMs":750}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let grant = format!("{}/api/cast/{}", f.base, reply["key"].as_str().unwrap());
+    assert_eq!(
+        f.http
+            .delete(&grant)
+            .bearer_auth(other)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let url = format!("{grant}/captions.vtt");
+    let vtt = f
+        .http
+        .get(&url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    // The test muxer can add 23 ms of AAC priming.
+    assert!(
+        vtt.starts_with("WEBVTT") && vtt.contains("00:02.7") && vtt.contains("Svensk text"),
+        "{vtt}"
+    );
+    f.http
+        .delete(&grant)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        f.http.get(url).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
 }

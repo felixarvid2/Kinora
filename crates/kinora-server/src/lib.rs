@@ -8,13 +8,15 @@
 //!   ([`check_bind`]). It is never meant to be reachable from the internet.
 //! - Every endpoint except `/api/health` and the sign-in and pairing exchanges needs a
 //!   session token (`Authorization: Bearer …`). Tokens are not accepted in
-//!   URLs, so they do not end up in logs or browser history.
+//!   URLs. Cast media requests instead use a short-lived, receiver-bound
+//!   capability limited to one file. The login token stays on the sender.
 //! - Accounts: see [`auth`]. Per-user state (watched, resume points,
 //!   favourites, history) is kept per account through
 //!   [`kinora_db::Database::for_user`].
 //! - Non-administrators never see paths on the server's disk.
 
 pub mod auth;
+mod cast;
 mod devices;
 pub mod hwenc;
 pub mod libraries;
@@ -67,6 +69,7 @@ pub struct AppState {
     /// its progress reports.
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
     invitations: devices::Invitations,
+    casts: cast::Grants,
 }
 
 /// An item a device reported progress for.
@@ -115,6 +118,7 @@ impl AppState {
             max_transcode_height: None,
             playing: std::sync::Mutex::new(HashMap::new()),
             invitations: Default::default(),
+            casts: Default::default(),
         }
     }
 
@@ -1032,6 +1036,16 @@ pub fn router(state: Shared) -> Router {
         )
         .route("/api/auth/pair", post(devices::redeem))
         .route("/api/me/catalogue", post(devices::sync))
+        .route(
+            "/api/me/catalogue/exchange",
+            post(devices::exchange).layer(DefaultBodyLimit::max(192 * 1024)),
+        )
+        .route("/api/items/{id}/cast", post(cast::open))
+        .route("/api/cast/{key}", delete(cast::close))
+        .route(
+            "/api/cast/{key}/{file}",
+            get(cast::media).options(cast::options),
+        )
         .route("/api/me/password", post(change_password))
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/users/{id}", delete(delete_user))

@@ -31,14 +31,16 @@ pub(crate) struct Relay {
     requested: Arc<AtomicBool>,
     video_requested: Arc<AtomicBool>,
     last_segment: Arc<AtomicUsize>,
-    task: JoinHandle<()>,
+    task: Option<JoinHandle<()>>,
     pub job: Option<Job>,
 }
 
 impl Drop for Relay {
     fn drop(&mut self) {
         // Dropping the accept loop's JoinSet also closes in-flight requests.
-        self.task.abort();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
     }
 }
 
@@ -63,6 +65,27 @@ struct Routes {
 }
 
 impl Relay {
+    // Server VOD has no phone listener. Only a scoped media URL is
+    // exposed to the TV. Receiver status is the source of playback proof.
+    pub fn server(master: String, text: bool) -> Self {
+        let captions =
+            text.then(|| format!("{}/captions.vtt", master.trim_end_matches("/master.m3u8")));
+        Self {
+            movie: master,
+            captions,
+            task: None,
+            job: None,
+            fetched: Default::default(),
+            requested: Default::default(),
+            video_requested: Default::default(),
+            last_segment: Default::default(),
+        }
+    }
+
+    pub fn is_server_backed(&self) -> bool {
+        self.task.is_none()
+    }
+
     pub fn renew(&mut self, request: u64) {
         let original = self.movie.split('?').next().unwrap();
         self.movie = format!("{original}?load={request}");
@@ -217,7 +240,7 @@ impl Relay {
             requested,
             video_requested,
             last_segment,
-            task,
+            task: Some(task),
             job,
         })
     }

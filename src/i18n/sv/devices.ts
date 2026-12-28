@@ -7,7 +7,7 @@ export default {
   "Each profile has its own library, settings, downloads and history. Switching restarts Kinora.": "Varje profil har eget bibliotek, egna inställningar, hämtningar och historik. Kinora startas om när du byter.",
   "Devices and sync": "Enheter och synkronisering",
   "Sync Streams progress": "Synkronisera tittandet i Strömmar",
-  "Share the last 150 supported catalogue positions with this account only. The latest update wins. Playback links and credentials stay on this device.": "Dela de senaste 150 positionerna för titlar som stöds med bara detta konto. Senaste ändringen gäller. Uppspelningslänkar och inloggningsuppgifter stannar på enheten.",
+  "Share the last 150 supported catalogue positions with this account only. Choose which position to keep when changes conflict. Playback links and credentials stay on this device.": "Dela de senaste 150 positionerna för titlar som stöds med bara detta konto. Välj vilken position du vill behålla om uppgifterna krockar. Uppspelningslänkar och inloggningsuppgifter stannar på enheten.",
   "Sync now": "Synkronisera nu",
   "Progress synced": "Tittandet har synkroniserats",
   "Pair a device": "Parkoppla en enhet",

@@ -24,6 +24,7 @@ import { SkipSegment } from "@/components/SkipSegment";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
+import { ScreenHandoff } from "@/components/ScreenHandoff";
 import { CastButton } from "@/components/CastButton";
 import { WatchScreen } from "@/components/WatchScreen";
 import { parseStreamLocation, streamResume } from "@/services/streamResume";
@@ -159,7 +160,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             <SubtitleMenu s={s} />
           </div>
           {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}
-          <Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
+          <ScreenHandoff s={s} /><Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
         </div>
       </Card>
     );
@@ -178,7 +179,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             {s.hasVideo ? <Film size={56} strokeWidth={1.5} /> : <Music2 size={56} strokeWidth={1.5} />}
           </div>
           <div className="min-w-0 flex-1">
-            {s.hasVideo && <div className="float-right"><CastButton key={s.location} s={s} /></div>}
+            {s.hasVideo && <div className="float-right"><ScreenHandoff s={s} /><CastButton key={s.location} s={s} /></div>}
             <div className="mb-1 text-xs font-semibold tracking-[0.1em] text-accent uppercase">
               {s.buffering ? t("Buffering") : s.paused ? t("Paused") : t("Now playing")}
             </div>

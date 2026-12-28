@@ -875,6 +875,26 @@ async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
         sync(&a, json!([point])).send().await.unwrap().status(),
         StatusCode::OK
     );
+    let exchange = |who: &str, points: Value| {
+        f.send(
+            Method::POST,
+            who,
+            "/api/me/catalogue/exchange",
+            json!({"points":points,"base":[]}),
+        )
+    };
+    for (who, expected) in [(&paired.token, json!([point])), (&b, json!([]))] {
+        assert_eq!(
+            exchange(who, json!([]))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap(),
+            expected
+        );
+    }
     let mut stale = point.clone();
     stale["updatedAt"] = json!(900);
     stale["positionMs"] = json!(2300000);
@@ -941,6 +961,14 @@ async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
         .send()
         .await
         .unwrap();
+        assert_eq!(
+            exchange(&paired.token, json!([]))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            status
+        );
         assert_eq!(
             f.get(&paired.token, "/api/me")
                 .send()

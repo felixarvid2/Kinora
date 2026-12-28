@@ -540,6 +540,8 @@ impl Session {
         let peer = (*address.ip()).into();
         let relay = if let (Some(c), Some(job)) = (&conversion, job) {
             c.relay(local, peer, job).await?
+        } else if mime == HLS {
+            Relay::server(movie.source.clone(), movie.subtitles.is_some())
         } else {
             Relay::start(local, peer, movie.source.clone(), mime, vtt).await?
         };
@@ -593,6 +595,9 @@ impl Session {
         }
         // An explicit rejection can happen before the first HTTP request.
         // Preserve the typed error so Auto can still try a different format.
+        if self.relay.is_server_backed() {
+            bail!("The TV could not load video from the paired server");
+        }
         if !self.relay.contacted() {
             let hint = "No media request reached Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.";
             if result_timed_out {
@@ -746,7 +751,9 @@ impl Session {
             // the receiver actually fetches video and advances its clock.
             if let Some(time) = state["currentTime"].as_f64() {
                 let initial = *first_playing.get_or_insert(time);
-                if self.relay.video_requested() && time > initial + 0.05 {
+                if (self.relay.is_server_backed() || self.relay.video_requested())
+                    && time > initial + 0.05
+                {
                     return Ok(());
                 }
             }
@@ -1110,7 +1117,8 @@ impl Session {
                         let _ = self.media(json!({"type":"STOP"})).await;
                         return Err(LoadRejected(None)).context("The TV stopped playing again after reconnecting. Your position is saved.");
                     }
-                    if waiting < 15
+                    if !self.relay.is_server_backed()
+                        && waiting < 15
                         && !self.status.paused
                         && !self.status.buffering
                         && (self.text_track.is_some()

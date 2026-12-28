@@ -286,6 +286,40 @@ pub async fn device_action(
     id: i64,
     action: String,
     device: Option<i64>,
+    decision: Option<kinora_db::CatalogueDecision>,
 ) -> CommandResult<Value> {
-    remote.device_action(&state.db, id, &action, device).await
+    remote
+        .device_action(&state.db, id, &action, device, decision.as_ref())
+        .await
+}
+
+/// Retry even an already paused server item after the network comes back.
+/// Never accept an item, URL or position from the webview for the report.
+#[tauri::command]
+pub async fn send_server_position(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    playback: State<'_, PlaybackService>,
+    location: String,
+) -> CommandResult<bool> {
+    let Some(snapshot) = playback.snapshot().filter(|s| {
+        s.paused
+            && s.position > 0.
+            && s.location.as_ref() == Some(&location)
+            && location.starts_with("http")
+            && location.ends_with("/stream")
+            && location.contains("/api/items/")
+    }) else {
+        return Ok(false);
+    };
+    Ok(remote
+        .report(
+            &state.db,
+            &state.paths,
+            &location,
+            snapshot.position,
+            snapshot.duration,
+            false,
+        )
+        .await)
 }

@@ -277,3 +277,79 @@ async fn cast_pause_and_sparse_subtitles() -> Result<()> {
     ensure!(returned && !job.dir.path().join("part000000.m4s").exists());
     Ok(())
 }
+
+/// Compare the real sender-side software conversion with the same server
+/// fixture. Opt in by providing the directory produced by the server test.
+#[tokio::test]
+#[ignore = "uses the generated KINORA_CAST_BENCH fixture"]
+async fn compare_sender_conversion() -> Result<()> {
+    let root = std::env::var_os("KINORA_CAST_BENCH").context("benchmark fixture")?;
+    let dir = Path::new(&root);
+    let movie = Movie {
+        source: dir.join("input.mkv").to_string_lossy().into_owned(),
+        title: "Clip".into(),
+        position: 0.,
+        paused: false,
+        subtitles: None,
+    };
+    let media = Media {
+        quality: Quality::Mobile,
+        video: "h264".into(),
+        audio: Some("aac".into()),
+        height: 720,
+        width: 1280,
+        duration: Some(10.),
+        cache: dir.to_owned(),
+        ..Default::default()
+    };
+    let plan = Plan {
+        height: Some(720),
+        encode_audio: true,
+        fmp4: false,
+    };
+    let conversion = Conversion {
+        media,
+        plan,
+        movie,
+        vtt: None,
+        _bridge: None,
+    };
+    let begin = Instant::now();
+    let job = conversion.prepare(0.).await?;
+    let mut buffer = 0.0_f64;
+    let mut stalls = 0.0_f64;
+    let mut startup = 0.;
+    let mut bytes = Vec::new();
+    let mut network = 0.0_f64;
+    for (i, bps) in [10_000_000, 10_000_000, 2_000_000, 2_000_000, 10_000_000]
+        .into_iter()
+        .enumerate()
+    {
+        let file = job.dir.path().join(format!("part{i:06}.ts"));
+        timeout(Duration::from_secs(10), async {
+            while !file.is_file() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        let data = tokio::fs::read(file).await?;
+        let finished =
+            network.max(begin.elapsed().as_secs_f64()) + data.len() as f64 * 8. / bps as f64;
+        if i == 0 {
+            startup = finished;
+        } else {
+            let time = finished - network;
+            stalls += (time - buffer).max(0.);
+            buffer = (buffer - time).max(0.);
+        }
+        network = finished;
+        buffer += 2.;
+        bytes.extend(data);
+    }
+    eprintln!(
+        "Sender startup {startup:.3} s, simulated stalls {stalls:.3} s, bytes {}",
+        bytes.len()
+    );
+    std::fs::write(dir.join("sender.ts"), bytes)?;
+    Ok(())
+}

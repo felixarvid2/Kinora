@@ -263,9 +263,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let live = dir.path().join("library.db");
         let backup = dir.path().join("v1.db");
-        let db = Database::open(&live).await.unwrap();
-        // 1.0.0 ships migrations 1 through 21. Keep the fixture on that
-        // schema when adding a future migration.
+        // Create the backup with the original 1.0 schema, then let
+        // Database::open migrate the restored library.
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&live)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+        crate::MIGRATOR.run_to(21, &pool).await.unwrap();
+        let db = Database {
+            pool,
+            user_id: crate::LOCAL_USER_ID,
+        };
         assert_eq!(db.schema_version().await.unwrap(), 21);
         db.create_library("Films", kinora_core::LibraryKind::Movies)
             .await

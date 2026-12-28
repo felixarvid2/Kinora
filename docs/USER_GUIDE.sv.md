@@ -543,13 +543,43 @@ Alla som använder appen kan byta profil.
    enheterna om du vill fortsätta där du slutade. Det kräver en server
    som också har den nya funktionen.
 
-Synkronisering är avstängd från början. En profil kan synkronisera med
-ett konto i taget. Kinora jämför upp till 150 senaste stödda filmer och
-avsnitt ungefär en gång i minuten när appen är öppen. Senaste ändringen
-gäller. Vid exakt samma tid prioriteras färdigtittat, därefter längst sedd
-tid. Servern får titelns id, tidsuppgifter och tittarstatus. Länkar till
-uppspelning och uppgifter för strömningstjänster stannar på enheten.
-Du kan behöva välja en källa på den andra enheten.
+### Fortsätt på en annan skärm
+
+Synkronisering av Strömmar är avstängd från början. Varje profil kan välja
+ett konto. Uppdatera servern och båda apparna. Aktivera synkronisering på
+båda enheterna enligt stegen ovan.
+
+1. Pausa en film eller ett avsnitt i Open Streams, eller välj **Fortsätt på
+   en annan skärm** i spelaren. Knappen pausar och inväntar svar från servern.
+2. Öppna Kinora på den andra enheten och välj samma titel. Du kan behöva
+   välja en källa. Vid behov väljer du **Synkronisera nu** under **Enheter
+   och synkronisering**.
+3. Har båda enheterna ändrat positionen sedan förra synkroniseringen får
+   du välja mellan **Den här enheten** och **Server**. Stänger du frågan
+   ligger båda valen kvar till nästa manuella synkronisering.
+
+Kinora jämför upp till 150 aktuella filmer och avsnitt när appen får fokus,
+nätet återkommer och ungefär en gång i minuten. Servern får titelns id,
+tidsuppgifter och tittarstatus. Uppspelningslänkar och inloggningsuppgifter
+stannar på enheten. För filmer i serverns eget bibliotek sparas positionen
+på serverkontot även när synkronisering av Strömmar är avstängd.
+
+### Casta från hemmaservern
+
+Öppna en lokal videofil från den parkopplade Kinora-serverns bibliotek med
+**Originalkvalitet**. Välj **Automatisk** i Cast-dialogen. Tv:n måste nå
+servern direkt på hemnätverket. Servern behöver FFmpeg. Den levererar två
+kvaliteter upp till 480p respektive 1080p, begränsade av källfilen och
+serverns inställningar. Tv:n väljer kvalitet. Valt inbäddat textspår
+skickas som WebVTT.
+
+Håll Kinora öppet för att styra uppspelningen. Om direktuppspelning från
+servern misslyckas försöker Kinora via telefonen vid den senaste bekräftade
+positionen. Externa undertexter, justerad ljudfördröjning, vanlig torrent
+och RD+ använder fortfarande den sändande enheten. En lång paus kan göra
+att tv:ns tillfälliga länk löper ut.
+
+### Hämtningar via wifi
 
 På Android finns **Hämta bara via wifi** under **Hämtningar**. När wifi
 försvinner köas hämtningen och fortsätter när wifi återkommer medan appen

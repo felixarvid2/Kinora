@@ -522,12 +522,39 @@ app can switch profiles.
 3. In **Devices and sync**, revoke other sessions or enable **Sync Streams
    progress** on both devices. These features require an updated server.
 
-Sync is off by default. Each profile can select one account. While open,
-Kinora checks up to 150 recent supported movies and episodes about once
-a minute. The latest update wins. Ties favour completion, then the furthest
-position. Only catalogue identifiers, timing and completion are exchanged.
-Playback URLs and provider credentials remain local. You may need to pick
-a source on the second device.
+### Continue on another screen
+
+Streams sync is off by default. Each profile can select one account. Update
+both apps and the server, then enable sync on both devices as described above.
+
+1. Pause a supported Open Streams movie or episode, or choose **Continue on
+   another screen** in the player to pause and wait for server confirmation.
+2. Open Kinora on the second device and select the same title. You may need
+   to pick a source. Use **Devices and sync → Sync now** to refresh manually.
+3. If both sides changed since the last exchange, choose **This device** or
+   **Server** to keep one position. Dismiss the dialog to decide later with
+   **Sync now**.
+
+Kinora compares up to 150 recent supported movies and episodes when the app
+regains focus, when connectivity returns and about once a minute. Only
+catalogue identifiers, timing and completion are exchanged. Playback URLs
+and provider credentials remain local. Items opened from a server library
+save their position to that account independently of Streams sync.
+
+### Cast from the home server
+
+Open a local file from your paired Kinora server library at **Original
+quality** and choose **Automatic** in the Cast dialog. The TV needs a direct
+network route to the server, which needs FFmpeg. The TV chooses between
+two variants up to 480p and 1080p, capped by the source and server settings.
+Selected embedded text is delivered as WebVTT.
+
+Keep Kinora open for controls. If direct delivery fails, Kinora tries the
+sending device at the last confirmed position. External subtitles, audio
+delay adjustments, regular torrents and RD+ continue to use the sending
+device. A long pause can expire the TV's temporary link.
+
+### Wi-Fi downloads
 
 On Android, enable **Download on Wi-Fi only** under **Downloads**. Transfers
 queue when Wi-Fi disconnects and resume when it returns while Kinora is open.

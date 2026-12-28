@@ -305,7 +305,8 @@ export const backend = {
   deviceInvite: (id:number) => call<{code:string}>("device_action",{id,action:"invite"}),
   cancelInvite: (id:number) => call<void>("device_action",{id,action:"cancel"}),
   revokeDevice: (id:number,device:number) => call<void>("device_action",{id,action:"revoke",device}),
-  syncCatalogue: (id:number) => call<number>("device_action",{id,action:"sync"}),
+  syncCatalogue: (id:number, decision?: import("./catalogueSync").Decision) =>
+    call<import("./catalogueSync").SyncResult>("device_action",{id,action:"sync",decision}),
   remoteServers: () => call<RemoteServer[]>("remote_servers"),
   addRemoteServer: (name: string, address: string, username: string, password: string) =>
     call<RemoteServer>("add_remote_server", { name, address, username, password }),
@@ -399,6 +400,7 @@ export const backend = {
   castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),
   castStart: (device: { name: string; address: string }, location: string, quality: "auto" | "original" | "1080p" | "720p", autoplay?: boolean) =>
     call<void>("cast_start", { ...device, location, quality, autoplay }),
+  sendServerPosition: (location: string) => call<boolean>("send_server_position", { location }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),
   player: (command: PlayerCommand) => call<void>("player_command", { command }),
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),

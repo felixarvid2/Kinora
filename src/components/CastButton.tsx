@@ -121,7 +121,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p role="status" className="flex items-center gap-2">
               <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
-              {phase === "subtitles" ? t("Preparing subtitles…")
+              {phase === "server" ? t("Starting adaptive video on your Kinora server…")
+                : phase === "phone" ? t("Server playback unavailable. Trying this device…")
+                : phase === "subtitles" ? t("Preparing subtitles…")
                 : phase === "fallback" ? t("The TV rejected the format. Retrying at 720p…")
                 : phase === "video" ? t("Preparing the first video segments…")
                 : phase === "receiver" ? t("Opening the Chromecast receiver…")
@@ -148,7 +150,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
             </div>
             <p className="mb-3 text-xs text-muted">{quality === "original"
               ? t("Your Chromecast must support the original file.")
-              : t("Converting video uses more battery. Try 720p if playback stutters.")}</p>
+              : quality === "auto" && s.location?.includes("/api/items/") && s.location.endsWith("/stream")
+                ? t("Kinora will try adaptive video from your home server first. Keep this device connected for playback controls and fallback.")
+                : t("Converting video uses more battery. Try 720p if playback stutters.")}</p>
             <div className="flex items-center justify-between gap-2">
               <p role="status" className="text-sm text-muted">
                 {searching ? t("Looking for devices…") : devices.length ? t("Choose a device") : t("No Chromecast found. Try its IP address.")}

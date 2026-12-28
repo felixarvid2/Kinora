@@ -31,7 +31,7 @@ connection loss and a long gap in subtitles. Verify upgrades and backup
 restores in an Android emulator and Linux and Windows virtual machines.
 See the [local results and remaining checks](docs/V2_VALIDATION.sv.md).
 
-The development branch includes the [series and download features for 2.1–2.3](docs/USER_GUIDE.md#series-and-downloads-in-development-builds).
+The development branch includes the [series and download features for 2.1–2.3](docs/USER_GUIDE.md#series-and-downloads-in-development-builds) and [screen handoff and server casting for 2.4–2.5](docs/USER_GUIDE.md#continue-on-another-screen).
 The [Android test](scripts/android-app-test.mjs) includes an airplane mode and
 reconnect scenario that still needs to run in the emulator.
 

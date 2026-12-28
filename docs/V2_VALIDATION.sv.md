@@ -38,3 +38,42 @@ Tiderna anges i millisekunder. P95 är det näst långsammaste försöket av 20.
 - Uppgradera installerade appar med befintliga bibliotek i en Android-emulator och i virtuella Linux- och Windows-miljöer. Verifiera återställning från säkerhetskopia. Kontrollera även Flatpak i en Wayland-session och det separata Linux-paketet.
 
 [Kommandon för lokal omkörning](CAST.md#local-startup-and-interruption-tests-for-20)
+
+## v2.4 Skärmbyte och konflikter
+
+- Synkronisering av Open Streams väntar på att pausens position har sparats. Gränssnittstestet skickar först en händelse för fel avsnitt och kontrollerar att den ignoreras.
+- Databastestet börjar vid 12 minuter. En enhet fortsätter till 29 minuter medan en annan ändrar samma avsnitt. Båda valen måste bevaras tills användaren väljer. Om servern hinner ändras igen ska frågan visa den nya positionen. Testerna täcker även ett färdigtittat avsnitt och ett äldre avsnitt som fallit utanför de senaste 150.
+- En separat användare saknar tillgång till tittarhistoriken. Den parkopplade enhetens synkanrop nekas efter återkallad inloggning. Biblioteksfiler på servern använder sitt befintliga konto för att skicka position vid paus. Konfliktvalet gäller Open Streams.
+
+## v2.5 Server och sändare
+
+Tre lokala körningar per alternativ på Linux med samma tio sekunder långa testbild i 1280 × 720, 24 bilder/s och AAC. Båda använde FFmpeg i mjukvara. Sändaren använde Kinoras plan för omkodning till 720p. Starttiden är uppmätt bearbetning fram till första segmentet plus beräknad överföringstid. För servern ingår även lokal HTTP-trafik och skapandet av en tillfällig länk. Siffrorna säger inget säkert om hur snabbt en viss telefon eller tv visar första bilden.
+
+| Leverans | Start i ms | Median | Simulerad buffring efter start | Videodata med ljud | Bildlikhet (SSIM) |
+| --- | --- | ---: | ---: | ---: | --- |
+| Server, 4 s per segment | 847, 744, 745 | 745 ms | 0 s | 417 360 byte | 0,9989 / 0,9661 / 0,9990 |
+| Sändare, 2 s per segment | 1 298, 948, 858 | 948 ms | 0 s | 1 328 408 byte | 0,9993 |
+
+Mottagaren i testet väljer högsta annonserade bithastighet med 20 procent marginal. Kapaciteten är 10 Mbit/s de första fyra sekunderna, 2 Mbit/s i fyra sekunder och sedan 10 Mbit/s igen. Servern levererade 720p → 480p → 720p. FFprobe bekräftade upplösning, H.264 och tidsstämplar för varje segment. I en riktig Cast-session väljer tv:ns HLS-spelare kvalitet. Den får uppskatta nätets hastighet själv.
+
+SSIM jämför de avkodade bilderna med källan. 1 betyder identiska bilder. Servervärdena gäller vart och ett av de tre segmenten efter skalning till 720p, sändarens värde gäller hela klippet. Servern skickade mindre data och tappade bilddetaljer vid 480p. Klippet innehåller lite rörelse och är för kort för att bedöma buffring under ett helt avsnitt.
+
+Ytterligare tester kontrollerar en simulerad Cast-start vid 29 minuter, svensk WebVTT med 750 ms fördröjning, fel mottagaradress, spärrad inloggning och avslutad delning. Tv:n får en tidsbegränsad länk till en fil. Inloggningsuppgifterna stannar i appen.
+
+### Kör om jämförelsen
+
+Kör från projektroten med FFmpeg och FFprobe på sökvägen. Upprepa de två Cargo-kommandona tre gånger för att ta medianen.
+
+```bash
+export KINORA_CAST_BENCH="$(mktemp -d)"
+cargo test --locked -p kinora-server --test transcode receiver_switches -- --nocapture
+cargo test --locked -p kinora-cast --lib compare_sender_conversion -- --ignored --nocapture
+cd "$KINORA_CAST_BENCH"
+for file in high-0 low-1 high-2 sender; do
+    start=0
+    case "$file" in low-1) start=4;; high-2) start=8;; esac
+    ffmpeg -ss "$start" -i input.mkv -i "$file.ts" \
+      -filter_complex "[0:v]setpts=PTS-STARTPTS[ref];[1:v]scale=1280:720:flags=bicubic,setpts=PTS-STARTPTS[test];[test][ref]ssim=shortest=1" \
+      -f null - 2>&1 | grep 'All:'
+done
+```
