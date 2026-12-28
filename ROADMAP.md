@@ -20,7 +20,13 @@ HTTPS, Real-Debrid and a well-seeded torrent as well.
 | 2.3 | Queue offline episodes with the selected audio and subtitles. Recover interrupted downloads and preserve watch progress. |
 | 2.4 | Continue across paired devices. Handle conflicting offline progress and keep profiles separate. |
 | 2.5 | Serve local files, [RD+ and public torrents](docs/USER_GUIDE.md#rd-and-public-torrents-through-the-home-server) from a paired home server and test quality changes under simulated network limits. Keep phone-based casting available. |
+| 2.6 | Test an hour of Cast playback, resume accuracy and recovery from network interruptions with both sender and server delivery. |
+| 2.7 | Show usable sources as they arrive, refresh expired RD+ links and switch stalled torrents without losing the episode or position. |
+| 2.8 | Keep server playback running with the phone app closed. Rejoin as a remote and support external subtitles and audio delay. |
+| 2.9 | Sync the queue and language preferences per profile, reconcile offline changes and verify upgrades from 2.5.0. |
 | 3.0 | Start in an Android emulator, switch to a simulated Cast receiver at 12 minutes and continue on Linux at 29 minutes. Recover from a brief outage, switch sources and play the next episode with the same profile, queue and languages. |
+
+See the [proposed 2.6–3.0 acceptance tests in Swedish](ROADMAP.sv.md#plan-för-v26-till-v30).
 
 For 2.0, aim for a first decoded frame within one second of the saved
 scene. Measure from the start of the Cast connection to frame decode on
@@ -31,9 +37,8 @@ connection loss and a long gap in subtitles. Verify upgrades and backup
 restores in an Android emulator and Linux and Windows virtual machines.
 See the [local results and remaining checks](docs/V2_VALIDATION.sv.md).
 
-The development branch includes the [series and download features for 2.1–2.3](docs/USER_GUIDE.md#series-and-downloads-in-development-builds) and [screen handoff and server casting for 2.4–2.5](docs/USER_GUIDE.md#continue-on-another-screen).
-The [Android test](scripts/android-app-test.mjs) includes an airplane mode and
-reconnect scenario that still needs to run in the emulator.
+The [2.5.0 release](docs/releases/v2.5.0.md) includes the [series and download features for 2.1–2.3](docs/USER_GUIDE.md#series-and-downloads-in-development-builds) and [screen handoff and server casting for 2.4–2.5](docs/USER_GUIDE.md#continue-on-another-screen).
+The [Android test](scripts/android-app-test.mjs) includes an airplane mode and reconnect scenario.
 
 ## Kinora 2.0
 
