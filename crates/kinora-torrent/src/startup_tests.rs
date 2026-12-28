@@ -194,16 +194,19 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
             .await
             .is_none()
     );
-    let selection = sender.cast_source(&playing.url).await.unwrap();
-    let cast = selection
-        .open_inner(Some((1740000, 3600000)), seed.listen_addr())
-        .await
-        .unwrap();
-    // The first HTTP range immediately replaces the estimated seek. A
-    // second seek back to the header must still work with just one seed.
-    range_byte(cast.url(), playing.size * 29 / 60).await;
-    range_byte(cast.url(), 0).await;
-    drop(cast);
+    // A cold Cast may receive a header probe before or after the seek.
+    // Use fresh sessions to ensure neither order relies on cached pieces.
+    let resume_byte = playing.size * 29 / 60;
+    for ranges in [[resume_byte, 0], [0, resume_byte]] {
+        let selection = sender.cast_source(&playing.url).await.unwrap();
+        let cast = selection
+            .open_inner(Some((1740000, 3600000)), seed.listen_addr())
+            .await
+            .unwrap();
+        for position in ranges {
+            range_byte(cast.url(), position).await;
+        }
+    }
     sender.retire(&playing.url).await;
 
     let service = TorrentService::new(dir.path().into());

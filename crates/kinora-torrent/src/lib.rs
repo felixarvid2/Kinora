@@ -335,6 +335,26 @@ impl TorrentService {
         // Cast has no selected files. Activate its reader before exposing
         // the URL, as the first real range request can cancel the hint.
         let cast_reader = if self.cast_only {
+            // Register the container header alongside the resume window.
+            // Otherwise a probe after the first seek can leave rqbit idle
+            // until its next five-second peer poll. Only the seek hint
+            // should be cancelled when the real keyframe is requested.
+            if offset.is_some() {
+                let reader = handle
+                    .clone()
+                    .stream(index)
+                    .await
+                    .map_err(|e| TorrentError::Stream(e.to_string()))?;
+                let cancel = inner.session.cancellation_token().clone();
+                tokio::spawn(async move {
+                    let mut header = reader.take(128 * 1024);
+                    let mut sink = tokio::io::sink();
+                    tokio::select! {
+                        _ = cancel.cancelled() => {},
+                        _ = tokio::time::timeout(Duration::from_secs(4), tokio::io::copy(&mut header, &mut sink)) => {},
+                    }
+                });
+            }
             Some(startup::demand_reader(&inner.session, &handle, index, offset).await?)
         } else {
             None
