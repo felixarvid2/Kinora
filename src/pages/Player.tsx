@@ -138,7 +138,9 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
       <Card>
         <div className="mx-auto flex max-w-2xl flex-col items-center gap-5 py-6">
           <Cast size={44} className="text-accent" />
-          <p className="text-accent">{t("Casting to {device}", { device: s.castDevice })}</p>
+          <p className="max-w-full break-words text-center text-accent">{t("Casting to {device}", { device: s.castDevice })}
+            {s.castServer && <span className="block text-sm text-muted">{t("Video from {server}", { server: s.castServer })}</span>}
+          </p>
           <h1 className="max-w-full truncate text-2xl font-semibold">{title}</h1>
           {sub && <p className="text-sm text-muted">{t("Subtitles on TV · {track}", { track: trackLabel(sub) })}</p>}
           {s.buffering && (

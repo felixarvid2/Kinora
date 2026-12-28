@@ -20,6 +20,16 @@ pub async fn cast_devices() -> CommandResult<Vec<kinora_cast::Device>> {
 }
 
 #[tauri::command]
+pub async fn cast_stream_kind(
+    playback: State<'_, PlaybackService>,
+    torrents: State<'_, kinora_torrent::TorrentService>,
+    location: String,
+) -> CommandResult<Option<&'static str>> {
+    Ok(playback.cast_stream_kind(&location, &torrents).await)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn cast_start(
     app: AppHandle,
     playback: State<'_, PlaybackService>,
@@ -28,6 +38,7 @@ pub async fn cast_start(
     location: String,
     quality: Option<kinora_cast::Quality>,
     autoplay: Option<bool>,
+    stream_server: Option<crate::remote::StreamServer>,
 ) -> CommandResult<()> {
     playback
         .cast(
@@ -35,8 +46,11 @@ pub async fn cast_start(
             address,
             name,
             location,
-            quality.unwrap_or_default(),
-            autoplay.unwrap_or_default(),
+            (
+                quality.unwrap_or_default(),
+                autoplay.unwrap_or_default(),
+                stream_server,
+            ),
         )
         .await
 }

@@ -31,8 +31,9 @@ pointing a name it controls at the server).
 
 Limits that apply to every request:
 
-- The body limit is 64 KiB, or 192 KiB for the two snapshots in
-  `POST /api/me/catalogue/exchange`. Larger requests get `413 Payload Too Large`.
+- The body limit is 64 KiB by default. The limits are 192 KiB for
+  `POST /api/me/catalogue/exchange` and 6 MiB for `POST /api/cast/streams`.
+  Larger requests get `413 Payload Too Large`.
 - A request must be complete within 60 seconds (`408 Request Timeout`); a
   streamed response body may then take as long as it needs. A client has 15
   seconds to send a request's headers (including on an idle kept-alive
@@ -122,6 +123,7 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `POST` | `/api/me/catalogue` | account |
 | `POST` | `/api/me/catalogue/exchange` | account |
 | `POST` | `/api/items/{id}/cast` | account |
+| `POST` | `/api/cast/streams` | account |
 | `DELETE` | `/api/cast/{key}` | issuing session |
 | `GET` | `/api/cast/{key}/{file}` | receiver key and address |
 | `OPTIONS` | `/api/cast/{key}/{file}` | CORS preflight |
@@ -246,6 +248,31 @@ file. The receiver must reach the server directly from the selected address.
 The key expires after five minutes without a media request, on session
 revocation, replacement for the same receiver, server restart or
 `DELETE /api/cast/{key}` by the issuing session. Invalid grants return 404.
+
+### `POST /api/cast/streams`
+
+A signed-in sender can request a receiver key for the stream it is
+playing. The body contains `target` (same fields as a library Cast
+request), `height`, `positionMs`, optional `language` and one `source`.
+Use a trusted network. Do not log request bodies or receiver paths.
+
+- `kind: "rd"` accepts `link` only for a final HTTPS Real-Debrid CDN
+  download under `/d/`. Redirects, credentials, query strings, custom
+  ports and private DNS results are blocked. The server validates media
+  through its own seekable reader. The client keeps its RD API key.
+- `kind: "torrent"` accepts a `torrent` object containing `hash`, a
+  zero-based `index` and `info` (standard Base64 of the public v1 info
+  dictionary, up to 4 MiB decoded). Requires `--allow-torrent-cast`.
+  Kinora verifies the hash and file selection before discovery. It
+  accepts no tracker addresses, seed URLs or client-specified peers.
+  Each grant uses a separate temporary directory. Limits are 4,096
+  files, 512 GiB per torrent and 128 GiB for the video.
+
+The response and key restrictions match library Cast. With a selected
+text stream the receiver gets `text.m3u8` and `text-{index}.vtt` from
+the master playlist. FFmpeg reads only from the server's loopback
+range readers. Expiration and revocation also retire idle readers.
+The sender can fall back to the same source at the last confirmed time.
 
 ### `POST /api/me/password`
 

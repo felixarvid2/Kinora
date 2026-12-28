@@ -6,6 +6,8 @@
 //! other URL. Nothing runs outside Kinora.
 
 mod cached;
+mod cast;
+pub use cast::{CastStream, CastTorrent};
 mod episode;
 pub use episode::Episode;
 mod offline;
@@ -87,6 +89,7 @@ struct Entry {
 type Entries = Arc<Mutex<HashMap<u64, Entry>>>;
 
 struct Inner {
+    listener: tokio::task::AbortHandle,
     session: Arc<Session>,
     entries: Entries,
     addr: SocketAddr,
@@ -96,6 +99,7 @@ struct Inner {
 
 pub struct TorrentService {
     cache_dir: PathBuf,
+    cast_only: bool,
     inner: tokio::sync::Mutex<Option<Arc<Inner>>>,
     startup: startup::Startup,
 }
@@ -104,6 +108,7 @@ impl TorrentService {
     pub fn new(cache_dir: PathBuf) -> Self {
         Self {
             cache_dir,
+            cast_only: false,
             inner: tokio::sync::Mutex::new(None),
             startup: Default::default(),
         }
@@ -136,7 +141,12 @@ impl TorrentService {
         tokio::fs::create_dir_all(&self.cache_dir)
             .await
             .map_err(|e| TorrentError::Stream(format!("cache folder: {e}")))?;
-        let opts = Self::session_options();
+        let mut opts = Self::session_options();
+        if self.cast_only {
+            opts.disable_trackers = true;
+            opts.disable_local_service_discovery = true;
+            opts.peer_limit = Some(50);
+        }
         let session = Session::new_with_opts(self.cache_dir.clone(), opts)
             .await
             .map_err(|e| TorrentError::Stream(format!("{e:#}")))?;
@@ -150,7 +160,7 @@ impl TorrentService {
         let entries: Entries = Arc::new(Mutex::new(HashMap::new()));
         let server_secret = secret.clone();
         let server_entries = Arc::clone(&entries);
-        tokio::spawn(async move {
+        let listener_task = tokio::spawn(async move {
             loop {
                 let Ok((sock, peer)) = listener.accept().await else {
                     continue;
@@ -168,6 +178,7 @@ impl TorrentService {
             }
         });
         let inner = Arc::new(Inner {
+            listener: listener_task.abort_handle(),
             session,
             entries,
             addr,
@@ -303,7 +314,12 @@ impl TorrentService {
         let ((inner, listed, picked, info_hash), progress) =
             tokio::try_join!(prepare, async { Ok(progress.await) })?;
         let (torrent, _registration) = self
-            .start(&inner.session, request, &listed, Some(picked.0))
+            .start(
+                &inner.session,
+                request,
+                &listed,
+                (!self.cast_only).then_some(picked.0),
+            )
             .await?;
         // Never block the playback URL on a disk write or a peer.
         if let Some(hash) = info_hash.clone() {

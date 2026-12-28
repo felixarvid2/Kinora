@@ -1,11 +1,28 @@
 # Checking Chromecast playback
 
 A title on the TV confirms that the receiver got metadata. To confirm
-playback we also require a successful video GET and an advancing PLAYING
-clock for the same Cast media session. An intentional paused load can stay
-paused. The phone stays paused on failure.
+playback we require an advancing PLAYING clock for the same Cast media
+session. For sender delivery we also require a video GET. Only the server
+can observe that GET during direct server delivery. An intentional paused
+load can stay paused. The phone stays paused on failure.
 
-## How a resume works
+## Paired server delivery
+
+With Automatic selected, a paired server can deliver library files and
+[eligible Streams sources](USER_GUIDE.md#rd-and-public-torrents-through-the-home-server).
+The sender forwards only the final temporary RD media link or the public
+torrent info dictionary, hash and selected index to the chosen login.
+The TV receives a receiver-bound HLS URL. It never needs a login token.
+Check for **Video from** on the controller after the receiver starts.
+
+Test a nonzero resume with embedded text. The stream master references
+`text.m3u8`, the TV assigns the track ID and each four-second text
+segment overlaps the video timeline. Check a cue over a segment boundary
+and an interval with no dialogue. Disconnecting the server should
+eventually return delivery to the sender on the same source. Disabling
+torrent access on the server must leave RD delivery independent.
+
+## How a sender resume works
 
 1. Preserve the requested position between mpv opening a file and reporting
    its first time. Open the Default Media Receiver and prepare media in

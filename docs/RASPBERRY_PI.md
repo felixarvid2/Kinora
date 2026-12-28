@@ -215,6 +215,7 @@ folder. `kinora-server --help` prints the same.
 | Option for `serve` | What it does |
 | --- | --- |
 | `--bind ADDRESS:PORT` | Where to listen (default `127.0.0.1:8686`, this computer only). |
+| `--allow-torrent-cast` | Allow signed-in users to start public BitTorrent playback on the server. Peers see this server’s IP address. Leave off on untrusted networks. |
 | `--allow-lan` | Needed to listen on anything but this computer. Refused until an administrator exists. |
 | `--allow-host NAME` | Also answer to this name. IP addresses, `localhost`, names without dots and names ending in `.local`, `.home.arpa`, `.lan` or `.internal` always work. Can be given several times. |
 | `--max-transcodes N` | Streams encoded at the same time (default 3; the service uses 1). |

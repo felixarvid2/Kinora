@@ -235,6 +235,38 @@ impl TorrentService {
         Ok((handle, guard))
     }
 
+    /// After server LOAD, stop scheduling the whole video on the phone.
+    /// Keep range readers and verified pieces available for instant fallback.
+    pub async fn set_cast_offloaded(&self, url: &str, offloaded: bool) {
+        let Some(inner) = self.inner.lock().await.clone() else {
+            return;
+        };
+        let _guard = self.startup.promotion.lock().await;
+        let (handle, index) = {
+            let entries = inner.entries.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((id, entry)) = entries
+                .iter()
+                .find(|(id, e)| inner.entry_url(**id, e) == url)
+            else {
+                return;
+            };
+            // Don't change another playback's selection in the same pack.
+            if entries
+                .iter()
+                .any(|(i, e)| i != id && Arc::ptr_eq(&entry.torrent, &e.torrent))
+            {
+                return;
+            }
+            (entry.torrent.clone(), entry.file_index)
+        };
+        let selection = if offloaded {
+            HashSet::new()
+        } else {
+            HashSet::from([index])
+        };
+        let _ = inner.session.update_only_files(&handle, &selection).await;
+    }
+
     /// Retire a replaced playback URL. Offline downloads use another session.
     /// Keep verified pieces and the handle available for a later resume.
     pub async fn retire(&self, url: &str) {

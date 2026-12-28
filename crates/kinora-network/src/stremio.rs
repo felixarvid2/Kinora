@@ -33,7 +33,7 @@ fn public(ip: IpAddr) -> bool {
 }
 
 // Filter the actual connection addresses, including after media redirects.
-struct PublicDns;
+pub(crate) struct PublicDns;
 impl Resolve for PublicDns {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {

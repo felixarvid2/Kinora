@@ -575,6 +575,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r({ type: "skipped", reason: "the browser preview has no network lookups" });
     case "running_scans":
       return r([]);
+    case "cast_stream_kind":
+      return r(null);
     case "cast_devices":
       return r([]);
     case "cast_start":

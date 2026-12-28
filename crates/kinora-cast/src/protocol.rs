@@ -859,11 +859,12 @@ impl Session {
     fn update(&mut self, state: &Value) {
         // The receiver assigns IDs for in-manifest HLS tracks. Never
         // assume track 1 is text (it may be the audio rendition).
-        if self
-            .relay
-            .job
-            .as_ref()
-            .is_some_and(|j| j.embedded.is_some())
+        if (self.relay.is_server_backed() && self.relay.captions.is_none()
+            || self
+                .relay
+                .job
+                .as_ref()
+                .is_some_and(|j| j.embedded.is_some()))
             && let Some(id) = state["media"]["tracks"]
                 .as_array()
                 .and_then(|tracks| tracks.iter().find(|t| t["type"] == "TEXT"))

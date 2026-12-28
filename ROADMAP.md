@@ -19,7 +19,7 @@ HTTPS, Real-Debrid and a well-seeded torrent as well.
 | 2.2 | Explain source selection and prepare the next episode within the viewer's mobile data limit. |
 | 2.3 | Queue offline episodes with the selected audio and subtitles. Recover interrupted downloads and preserve watch progress. |
 | 2.4 | Continue across paired devices. Handle conflicting offline progress and keep profiles separate. |
-| 2.5 | Test serving local files from a paired home server and switching quality under simulated network limits. Keep phone-based casting available. |
+| 2.5 | Serve local files, [RD+ and public torrents](docs/USER_GUIDE.md#rd-and-public-torrents-through-the-home-server) from a paired home server and test quality changes under simulated network limits. Keep phone-based casting available. |
 | 3.0 | Start in an Android emulator, switch to a simulated Cast receiver at 12 minutes and continue on Linux at 29 minutes. Recover from a brief outage, switch sources and play the next episode with the same profile, queue and languages. |
 
 For 2.0, aim for a first decoded frame within one second of the saved

@@ -148,6 +148,7 @@ export interface PlaybackSnapshot {
   checkingResume?: boolean;
   resumeReview?: ResumeReview;
   castDevice?: string;
+  castServer?: string;
   location: string | null;
   mediaTitle: string | null;
   idle: boolean;

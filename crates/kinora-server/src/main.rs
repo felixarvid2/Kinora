@@ -13,7 +13,7 @@ const USAGE: &str = "\
 Usage:
   kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan] [--allow-host NAME]...
                 [--max-transcodes N] [--max-transcode-height LINES] [--hw-encoder KIND]
-                [--scan-every MINUTES [--match]] [--language TAG]
+                [--scan-every MINUTES [--match]] [--language TAG] [--allow-torrent-cast]
   kinora-server add-user NAME [--admin] [--password-stdin]
   kinora-server set-password NAME [--password-stdin]
   kinora-server delete-user NAME
@@ -23,6 +23,9 @@ Usage:
   kinora-server list-libraries [--json]
   kinora-server scan [NAME] [--no-thumbnails]
   kinora-server match [NAME] [--retry] [--language TAG]
+
+--allow-torrent-cast lets signed-in clients play public torrents through
+the server. Peers can see the server IP. Disabled by default.
 
 --max-transcode-height caps the picture height of streams the server has to
 encode (720 suits a Raspberry Pi); files it can send as they are, or copy
@@ -74,6 +77,7 @@ struct Args {
     name: Option<String>,
     bind: String,
     allow_lan: bool,
+    torrent_cast: bool,
     admin: bool,
     password_stdin: bool,
     data_dir: Option<String>,
@@ -98,6 +102,7 @@ fn parse_args() -> anyhow::Result<Args> {
         name: None,
         bind: DEFAULT_BIND.into(),
         allow_lan: false,
+        torrent_cast: false,
         admin: false,
         password_stdin: false,
         data_dir: None,
@@ -124,6 +129,7 @@ fn parse_args() -> anyhow::Result<Args> {
         match a.as_str() {
             "--bind" => args.bind = it.next().context("--bind needs ADDRESS:PORT")?,
             "--data-dir" => args.data_dir = Some(it.next().context("--data-dir needs a folder")?),
+            "--allow-torrent-cast" => args.torrent_cast = true,
             "--allow-lan" => args.allow_lan = true,
             "--allow-host" => args
                 .allowed_hosts
@@ -432,6 +438,7 @@ async fn main() -> anyhow::Result<()> {
             let state = Arc::new(
                 AppState::new(db.clone(), paths, args.max_transcodes)
                     .with_allowed_hosts(args.allowed_hosts)
+                    .with_torrent_cast(args.torrent_cast)
                     .with_max_transcode_height(args.max_transcode_height)
                     .with_video_encoder(encoder),
             );

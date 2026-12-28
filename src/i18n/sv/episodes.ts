@@ -1,4 +1,8 @@
 export default {
+  "Video from {server}": "Video från {server}",
+  "Play from": "Spela från",
+  "This server joins the public torrent. Peers can see its IP address. Start the server with --allow-torrent-cast.": "Servern ansluter till den publika torrenten. Andra deltagare kan se serverns IP-adress. Starta servern med --allow-torrent-cast.",
+  "The server receives a temporary RD+ video link. Use a trusted network and the same public IP for both devices.": "Servern får en tillfällig RD+-länk till videon. Använd ett betrott nätverk och samma publika IP-adress för båda enheterna.",
   "Starting adaptive video on your Kinora server…": "Startar video med automatisk kvalitet på Kinora-servern…",
   "Kinora will try adaptive video from your home server first. Keep this device connected for playback controls and fallback.": "Kinora försöker först strömma från hemmaservern med automatisk kvalitet. Håll enheten ansluten så att du kan styra uppspelningen och ta över om servern inte fungerar.",
   "Server playback unavailable. Trying this device…": "Servern kunde inte spela upp videon. Försöker med den här enheten…",

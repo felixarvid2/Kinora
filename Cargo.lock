@@ -3508,6 +3508,7 @@ dependencies = [
  "kinora-media",
  "kinora-metadata",
  "kinora-network",
+ "kinora-torrent",
  "reqwest",
  "rpassword",
  "serde",
@@ -3528,6 +3529,7 @@ name = "kinora-torrent"
 version = "1.9.3"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "getrandom 0.3.4",
  "librqbit",
  "librqbit-sha1-wrapper",

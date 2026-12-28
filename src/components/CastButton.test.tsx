@@ -43,10 +43,11 @@ it("allows a manual address when multicast is blocked and shows load failures", 
 
 it("shows the remote controls instead of local track settings while casting", async () => {
   const snapshot = await backend.playerState();
-  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom" });
+  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom", castServer: "Home" });
   const control = vi.spyOn(backend, "player").mockResolvedValue();
   renderApp("/player");
   expect(await screen.findByText("Casting to Bedroom")).toBeInTheDocument();
+  expect(await screen.findByText("Video from Home")).toBeVisible();
   act(() => emit("cast-subtitles-missing", null));
   expect(await screen.findByText(/The TV did not load the subtitles/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
@@ -157,4 +158,22 @@ it("shows the chosen audio and prevents Original quality silently dropping its t
   fireEvent.change(screen.getByLabelText("Cast quality"), { target: { value: "auto" } });
   fireEvent.click(screen.getByRole("button", { name: /Living room/ }));
   expect(start).toHaveBeenCalledWith(tv, location, "auto");
+});
+
+it.each(["rd", "torrent"] as const)("only hands %s to the explicitly selected login in Automatic", async kind => {
+  const tv = { name: "Den", address: "192.168.10.2" };
+  const identity = { id: 8, username: "Ada", url: "http://nas:8686", createdAt: 123 };
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  vi.spyOn(backend, "castStreamKind").mockResolvedValue(kind);
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([{ ...identity, name: "Home", streamMaxHeight: null }]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  const select = await screen.findByLabelText("Play from");
+  expect(select).toHaveValue("");
+  fireEvent.change(select, { target: { value: "8" } });
+  expect(screen.getByText(kind === "rd" ? /temporary RD/ : /public torrent/)).toBeInTheDocument();
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
+  expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind } }, location, "auto");
 });

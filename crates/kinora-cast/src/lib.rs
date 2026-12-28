@@ -179,11 +179,17 @@ impl Movie {
         address: Ipv4Addr,
         base: &str,
         duration: Option<f64>,
+        manifest_text: bool,
         progress: impl Fn(&'static str),
     ) -> Result<Session> {
         ensure!(local(address), "Enter the Chromecast's local IPv4 address");
         let mut movie = self.clone();
         movie.source = format!("{base}/master.m3u8");
+        // Stream grants deliver text through the HLS manifest. A separate
+        // full-length WebVTT request would read the entire torrent.
+        if manifest_text {
+            movie.subtitles = None;
+        }
         timeout(
             Duration::from_secs(32),
             Session::start(

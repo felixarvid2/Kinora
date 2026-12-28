@@ -558,8 +558,8 @@ async function startPrepared(location: string, start: number, signal: AbortSigna
       s?.location === location && !s.buffering && commands.every((c) => trackApplied(s, c)), 4000);
     if (!active()) return;
     if (!selected) throw new Error(t("Could not confirm audio and subtitles before casting."));
-    const { address, name, quality } = cast;
-    await backend.castStart({ address, name }, location, quality, true);
+    const { quality, ...target } = cast;
+    await backend.castStart(target, location, quality, true);
   } else {
     await backend.player({ type: "play" });
   }

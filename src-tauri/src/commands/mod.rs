@@ -174,6 +174,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         queue::queue_add,
         queue::queue_command,
         playback::cast_devices,
+        playback::cast_stream_kind,
         playback::cast_start,
         playback::player_open,
         playback::player_state,

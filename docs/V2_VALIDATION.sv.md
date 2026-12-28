@@ -77,3 +77,12 @@ for file in high-0 low-1 high-2 sender; do
       -f null - 2>&1 | grep 'All:'
 done
 ```
+
+## Hemmaserver med RD+ och BitTorrent
+
+- **Torrenter** En lokal BitTorrent-källa delar en genererad testfil. En separat session på serversidan öppnar samma publika filindex och läser en byte vid en position motsvarande 29 av 60 minuter. Testet använder en lokalt angiven deltagare och stänger av extern sökning. Fel hash, fel filindex, privata torrents och metadata med extra fält utanför info-delen avvisas. När servern tar över slutar telefonen schemalägga hämtning av hela filen. Testet kontrollerar att valet återställs vid återgång.
+- **RD+** Kontroll av tillåtna slutlänkar, lokala HTTP-svar med byteintervall, återförsök efter avbrott och spärr mot privata adresser. Testerna använder inget aktivt Real-Debrid-konto.
+- **Server** En lokal HTTP-källa levererar en genererad 30 sekunder lång MKV-fil. Testet begär först text vid 16 sekunder, sedan föregående segment. Båda innehåller samma överlappande text med 500 ms fördröjning. Ett senare segment är tomt. FFprobe bekräftar H.264 och AAC vid 16 sekunder med högst 200 ms avvikelse. En återkallad session får ingen ny text.
+- **Cast** Vid 29:00 tilldelar en simulerad mottagare ljudet spår 1 och texten spår 7. Kinora väljer spår 7 och kontrollerar att uppspelningen går framåt. Gränssnittstesterna kontrollerar att servern väljs aktivt för respektive källa och att servernamnet visas under uppspelning.
+
+Testerna täcker delarna var för sig. De mäter varken hastighet i ett publikt torrentnät eller uppspelning från en aktiv RD+-länk till en fysisk tv.

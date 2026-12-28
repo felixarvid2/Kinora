@@ -26,7 +26,20 @@ use tokio::task::JoinSet;
 
 use crate::{CommandError, CommandResult};
 
+/// Bind consent to one paired login and one kind of stream, including
+/// when autoplay opens another episode.
+#[derive(Clone, serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StreamServer {
+    id: i64,
+    url: String,
+    username: String,
+    created_at: i64,
+    pub kind: String,
+}
+
 pub(crate) struct CastGrant {
+    pub name: String,
     client: ServerClient,
     token: String,
     server: String,
@@ -582,16 +595,35 @@ impl RemoteService {
         target: &Value,
     ) -> Option<CastGrant> {
         let (server, item) = self.server_of(db, location).await?;
-        let (client, token) = self.access(&server).ok()?;
-        let response = client
-            .post(
-                &server.url,
-                &token,
-                &format!("/api/items/{item}/cast"),
-                target,
-            )
+        self.issue_grant(server, &format!("/api/items/{item}/cast"), target)
             .await
-            .ok()?;
+    }
+
+    pub(crate) async fn cast_stream_grant(
+        &self,
+        db: &Database,
+        choice: &StreamServer,
+        request: &Value,
+    ) -> Option<CastGrant> {
+        let server = db.get_remote_server(choice.id).await.ok()?;
+        if choice.username != server.username
+            || choice.url != server.url
+            || choice.created_at != server.created_at
+            || request["source"]["kind"].as_str() != Some(choice.kind.as_str())
+        {
+            return None;
+        }
+        self.issue_grant(server, "/api/cast/streams", request).await
+    }
+
+    async fn issue_grant(
+        &self,
+        server: RemoteServer,
+        path: &str,
+        target: &Value,
+    ) -> Option<CastGrant> {
+        let (client, token) = self.access(&server).ok()?;
+        let response = client.post(&server.url, &token, path, target).await.ok()?;
         let key = response.get("key")?.as_str()?;
         if key.len() != 43
             || !key
@@ -601,6 +633,7 @@ impl RemoteService {
             return None;
         }
         Some(CastGrant {
+            name: server.name,
             client,
             token,
             server: server.url,

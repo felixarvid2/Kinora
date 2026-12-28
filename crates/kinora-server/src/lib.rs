@@ -70,6 +70,8 @@ pub struct AppState {
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
     invitations: devices::Invitations,
     casts: cast::Grants,
+    torrent_cast: bool,
+    stream_slots: Arc<tokio::sync::Semaphore>,
 }
 
 /// An item a device reported progress for.
@@ -119,6 +121,8 @@ impl AppState {
             playing: std::sync::Mutex::new(HashMap::new()),
             invitations: Default::default(),
             casts: Default::default(),
+            torrent_cast: false,
+            stream_slots: Arc::new(tokio::sync::Semaphore::new(max_transcodes.clamp(1, 8))),
         }
     }
 
@@ -126,7 +130,12 @@ impl AppState {
         self.playing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Encode video with `encoder` (see [`hwenc::choose`]).
+    /// Allow signed-in clients to start a public swarm on this server.
+    pub fn with_torrent_cast(mut self, enabled: bool) -> Self {
+        self.torrent_cast = enabled;
+        self
+    }
+
     pub fn with_video_encoder(self, encoder: hwenc::Encoder) -> Self {
         self.transcoder.set_encoder(encoder);
         self
@@ -1041,6 +1050,10 @@ pub fn router(state: Shared) -> Router {
             post(devices::exchange).layer(DefaultBodyLimit::max(192 * 1024)),
         )
         .route("/api/items/{id}/cast", post(cast::open))
+        .route(
+            "/api/cast/streams",
+            post(cast::open_stream).layer(DefaultBodyLimit::max(6 * 1024 * 1024)),
+        )
         .route("/api/cast/{key}", delete(cast::close))
         .route(
             "/api/cast/{key}/{file}",

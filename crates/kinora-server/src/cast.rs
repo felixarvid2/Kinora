@@ -1,10 +1,43 @@
 //! Receiver-only HLS. The paired client chooses an item, never a path.
 //! Encode only requested intervals, so seeking to 29:00 costs one segment.
 use super::*;
+use kinora_network::debrid::DebridStream;
 use std::net::Ipv4Addr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
+
+enum Input {
+    Library {
+        item: i64,
+        file: i64,
+    },
+    Rd(DebridStream),
+    Torrent(kinora_torrent::CastStream),
+    #[cfg(test)]
+    TestReader(String),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum StreamSource {
+    Rd {
+        link: String,
+    },
+    Torrent {
+        torrent: kinora_torrent::CastTorrent,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct StreamRequest {
+    target: Target,
+    source: StreamSource,
+    position_ms: u64,
+    height: u32,
+    language: Option<String>,
+}
 
 const PART: u64 = 4000;
 const IDLE: Duration = Duration::from_secs(300);
@@ -24,8 +57,9 @@ pub(super) struct Target {
 struct Grant {
     target: Target,
     owner: Vec<u8>,
-    item: i64,
-    file: i64,
+    input: Arc<Input>,
+    language: Option<String>,
+    _permit: Option<Arc<tokio::sync::OwnedSemaphorePermit>>,
     height: u32,
     last: Instant,
     // Limit a receiver to one encoding at a time, even on parallel fetches.
@@ -50,14 +84,7 @@ pub(super) async fn open(
     UrlPath(id): UrlPath<i64>,
     Json(mut target): Json<Target>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let ip = target.receiver;
-    if !(ip.is_private() || ip.is_link_local() || ip.is_loopback())
-        || target.delay_ms.unsigned_abs() > 600000
-    {
-        return Err(ApiError::Invalid(
-            "invalid receiver or subtitle delay".into(),
-        ));
-    }
+    validate(&target)?;
     let (file, path) = s.db.playable_file(id).await?;
     if !Path::new(&path).is_absolute()
         || kinora_core::remote::is_remote(&path)
@@ -94,19 +121,144 @@ pub(super) async fn open(
             .filter(|h| *h > 0)
             .unwrap_or(1080),
     );
+    register(
+        &state,
+        s,
+        target,
+        Input::Library { item: id, file },
+        height,
+        None,
+        None,
+    )
+}
+
+fn validate(target: &Target) -> ApiResult<()> {
+    let ip = target.receiver;
+    if !(ip.is_private() || ip.is_link_local() || ip.is_loopback())
+        || target.delay_ms.unsigned_abs() > 600000
+        || target
+            .audio
+            .into_iter()
+            .chain(target.subtitle)
+            .any(|i| i > 1024)
+    {
+        return Err(ApiError::Invalid("invalid receiver or track".into()));
+    }
+    Ok(())
+}
+
+pub(super) async fn open_stream(
+    State(state): State<Shared>,
+    s: Session,
+    Json(req): Json<StreamRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    validate(&req.target)?;
+    let duration = req.target.duration_ms;
+    if !(1..=86400000).contains(&duration)
+        || req.position_ms > duration
+        || !(2..=16384).contains(&req.height)
+    {
+        return Err(ApiError::Invalid("invalid stream timeline".into()));
+    }
+    drop(state.casts.lock()); // Reap idle readers before taking a slot.
+    // Give a just-replaced grant time to process DELETE, even on a
+    // server configured for a single encoder.
+    let permit = tokio::time::timeout(
+        Duration::from_secs(1),
+        state.stream_slots.clone().acquire_owned(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(|| ApiError::Busy("Too many active streams".into()))?;
+    let input = tokio::time::timeout(Duration::from_secs(12), async {
+        match req.source {
+            StreamSource::Rd { link } => DebridStream::from_cast_link(&link)
+                .await
+                .map(Input::Rd)
+                .map_err(|_| missing()),
+            StreamSource::Torrent { torrent } => {
+                if !state.torrent_cast {
+                    return Err(ApiError::Forbidden("Torrent casting disabled on server"));
+                }
+                torrent
+                    .open(Some((req.position_ms as i64, duration as i64)))
+                    .await
+                    .map(Input::Torrent)
+                    .map_err(|_| missing())
+            }
+        }
+    })
+    .await
+    .map_err(|_| missing())??;
+    if s.db.session_user(&s.token_hash).await?.is_none() {
+        return Err(missing());
+    }
+    let height = state
+        .max_transcode_height
+        .unwrap_or(1080)
+        .min(1080)
+        .min(req.height)
+        & !1;
+    let language = req.target.subtitle.map(|_| {
+        req.language
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 24
+                    && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            })
+            .unwrap_or_else(|| "und".into())
+    });
+    register(&state, s, req.target, input, height, language, Some(permit))
+}
+
+fn register(
+    state: &Shared,
+    s: Session,
+    target: Target,
+    input: Input,
+    height: u32,
+    language: Option<String>,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let ip = target.receiver;
     let key = auth::new_token();
     let mut grants = state.casts.lock();
     grants.retain(|_, g| g.owner != s.token_hash || g.target.receiver != ip);
     if grants.len() >= 128 || grants.values().filter(|g| g.owner == s.token_hash).count() >= 3 {
         return Err(ApiError::Busy("Too many Cast sessions".into()));
     }
+    let hash = auth::token_hash(&key);
+    if permit.is_some() {
+        // A killed sender cannot send DELETE. Retire readers even if the
+        // receiver never makes another request, including after logout.
+        let weak = Arc::downgrade(state);
+        let owner = s.token_hash.clone();
+        let id = hash.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let Some(state) = weak.upgrade() else {
+                    break;
+                };
+                if !state.casts.lock().contains_key(&id) {
+                    break;
+                }
+                if !matches!(state.db.session_user(&owner).await, Ok(Some(_))) {
+                    state.casts.lock().remove(&id);
+                    break;
+                }
+            }
+        });
+    }
     grants.insert(
-        auth::token_hash(&key),
+        hash,
         Grant {
             target,
             owner: s.token_hash,
-            item: id,
-            file,
+            input: Arc::new(input),
+            language,
+            _permit: permit.map(Arc::new),
             height,
             last: Instant::now(),
             slot: Default::default(),
@@ -155,7 +307,8 @@ fn playlist(ms: u64, quality: &str) -> String {
     );
     for i in 0..ms.div_ceil(PART) {
         let length = (ms - i * PART).min(PART) as f64 / 1000.;
-        writeln!(out, "#EXTINF:{length:.3},\n{quality}-{i}.ts").unwrap();
+        let ext = if quality == "text" { "vtt" } else { "ts" };
+        writeln!(out, "#EXTINF:{length:.3},\n{quality}-{i}.{ext}").unwrap();
     }
     out.push_str("#EXT-X-ENDLIST\n");
     out
@@ -177,30 +330,104 @@ pub(super) async fn media(
         g.clone()
     };
     let user = state.db.session_user(&g.owner).await?.ok_or_else(missing)?;
-    let (file, path) = state.db.for_user(user.id).playable_file(g.item).await?;
-    if file != g.file || !Path::new(&path).is_absolute() || kinora_core::remote::is_remote(&path) {
-        return Err(missing());
-    }
+    let (path, protocols) = match &*g.input {
+        Input::Library { item, file } => {
+            let (current, path) = state.db.for_user(user.id).playable_file(*item).await?;
+            if current != *file
+                || !Path::new(&path).is_absolute()
+                || kinora_core::remote::is_remote(&path)
+            {
+                return Err(missing());
+            }
+            (path, "file")
+        }
+        // Only URLs minted by our own range readers may reach FFmpeg.
+        #[cfg(test)]
+        Input::TestReader(url) => (url.clone(), "http,tcp"),
+        Input::Rd(stream) => (stream.url().to_owned(), "http,tcp"),
+        Input::Torrent(stream) => (stream.url().to_owned(), "http,tcp"),
+    };
     let data =
         |mime, bytes: Vec<u8>| (cors(), [(header::CONTENT_TYPE, mime)], bytes).into_response();
     let ms = g.target.duration_ms;
     match name.as_str() {
-        "master.m3u8"=>return Ok(data(HLS,b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=1500000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=6000000\nhigh.m3u8\n".to_vec())),
-        "low.m3u8"|"high.m3u8"=>return Ok(data(HLS,playlist(ms,name.trim_end_matches(".m3u8")).into_bytes())),
-        _=>{}
+        "master.m3u8" => {
+            let mut list = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+            let subtitles = if let Some(language) = &g.language {
+                list.push_str(&format!("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"{language}\",LANGUAGE=\"{language}\",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"text.m3u8\"\n"));
+                ",SUBTITLES=\"subs\""
+            } else {
+                ""
+            };
+            for (quality, rate) in [("low", 1500000), ("high", 6000000)] {
+                list.push_str(&format!(
+                    "#EXT-X-STREAM-INF:BANDWIDTH={rate}{subtitles}\n{quality}.m3u8\n"
+                ));
+            }
+            return Ok(data(HLS, list.into_bytes()));
+        }
+        "low.m3u8" | "high.m3u8" => {
+            return Ok(data(
+                HLS,
+                playlist(ms, name.trim_end_matches(".m3u8")).into_bytes(),
+            ));
+        }
+        "text.m3u8" if g.language.is_some() => {
+            return Ok(data(HLS, playlist(ms, "text").into_bytes()));
+        }
+        _ => {}
     }
-    let captions = name == "captions.vtt" && g.target.subtitle.is_some();
+    let text_part = if g.language.is_some() {
+        name.strip_prefix("text-")
+            .and_then(|n| n.strip_suffix(".vtt"))
+            .and_then(|n| n.parse::<u64>().ok())
+            .filter(|n| *n < ms.div_ceil(PART))
+    } else {
+        None
+    };
+    let captions = name == "captions.vtt" && g.target.subtitle.is_some() && g.language.is_none();
     let mut command = tokio::process::Command::new(state.transcoder.ffmpeg());
     command.args([
         "-nostdin",
         "-v",
         "error",
         "-protocol_whitelist",
-        "file",
+        protocols,
         "-format_whitelist",
         "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,asf",
     ]);
-    if captions {
+    if let Some(index) = text_part {
+        // Read a bounded interval, including cues spanning a seek. Copy
+        // video to a null sink so sparse text cannot drive reads to EOF.
+        let end = ((index + 1) * PART) as i64 - g.target.delay_ms;
+        if end <= 0 || end > ms as i64 + 12000 {
+            return Ok(data("text/vtt", b"WEBVTT\n\n".to_vec()));
+        }
+        let start = (end - 12000).max(0);
+        command.args([
+            "-copyts",
+            "-ss",
+            &format!("{:.3}", start as f64 / 1000.),
+            "-t",
+            &format!("{:.3}", (end - start) as f64 / 1000.),
+            "-i",
+            &path,
+            "-map",
+            &format!("0:{}", g.target.subtitle.unwrap()),
+            "-c:s",
+            "webvtt",
+            "-f",
+            "webvtt",
+            "pipe:1",
+            "-map",
+            "0:v:0",
+            "-c:v",
+            "copy",
+            "-f",
+            "null",
+            "-",
+        ]);
+    } else if captions {
         command.args([
             "-copyts",
             "-itsoffset",
@@ -309,8 +536,176 @@ pub(super) async fn media(
     if !state.casts.lock().contains_key(&hash) || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
+    if let Some(index) = text_part {
+        let start = (index * PART) as f64 / 1000.;
+        let mut vtt = String::from("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n");
+        kinora_media::webvtt::append_cues(
+            &mut vtt,
+            &output,
+            -(g.target.delay_ms as f64) / 1000.,
+            start,
+            start + PART as f64 / 1000.,
+        );
+        return Ok(data("text/vtt", vtt.into_bytes()));
+    }
     Ok(data(
         if captions { "text/vtt" } else { "video/mp2t" },
         output,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn seekable_reader_cast_keeps_clock_audio_and_overlapping_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(dir.path().join("data"));
+        paths.ensure().unwrap();
+        let db = Database::open_in_memory().await.unwrap();
+        let user = db.create_user("test", "unused", false).await.unwrap();
+        let owner = auth::token_hash(&auth::new_token());
+        db.create_session(user.id, &owner, None, 3600)
+            .await
+            .unwrap();
+        let session = Session {
+            db: db.for_user(user.id),
+            user,
+            token_hash: owner.clone(),
+        };
+        let state = Arc::new(AppState::new(db, paths, 1));
+        let path = dir.path().join("video.mkv");
+        let text = dir.path().join("text.srt");
+        std::fs::write(&text,"1\n00:00:01,000 --> 00:00:03,000\nOpening\n\n2\n00:00:14,000 --> 00:00:17,000\nSwedish cue\n\n").unwrap();
+        let Ok(ok) = std::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=24:duration=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=30",
+                "-i",
+            ])
+            .arg(text)
+            .args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-g",
+                "48",
+                "-c:a",
+                "aac",
+                "-c:s",
+                "srt",
+            ])
+            .arg(&path)
+            .status()
+        else {
+            eprintln!("FFmpeg missing");
+            return;
+        };
+        assert!(ok.success());
+        let reader = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/private.bin", reader.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(
+                reader,
+                Router::new().route_service("/private.bin", ServeFile::new(path)),
+            )
+            .await
+            .unwrap();
+        });
+        let target = Target {
+            receiver: Ipv4Addr::LOCALHOST,
+            duration_ms: 30000,
+            audio: Some(1),
+            subtitle: Some(2),
+            delay_ms: 500,
+        };
+        let grant = register(
+            &state,
+            session,
+            target,
+            Input::TestReader(url),
+            180,
+            Some("sv".into()),
+            Some(state.stream_slots.clone().try_acquire_owned().unwrap()),
+        )
+        .unwrap();
+        let key = grant.0["key"].as_str().unwrap();
+        let get = async |name: &str| {
+            let response = media(
+                State(state.clone()),
+                ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+                UrlPath((key.to_owned(), name.to_owned())),
+            )
+            .await
+            .unwrap();
+            axum::body::to_bytes(response.into_body(), 12 * 1024 * 1024)
+                .await
+                .unwrap()
+        };
+        let list = String::from_utf8(get("master.m3u8").await.to_vec()).unwrap();
+        assert!(list.contains("LANGUAGE=\"sv\"") && !list.contains("private.bin"));
+        assert_eq!(list.matches("SUBTITLES=\"subs\"").count(), 2);
+        let captions = String::from_utf8(get("text.m3u8").await.to_vec()).unwrap();
+        assert!(captions.contains("text-4.vtt"));
+        for part in ["text-4.vtt", "text-3.vtt"] {
+            let cue = String::from_utf8(get(part).await.to_vec()).unwrap();
+            assert!(
+                cue.contains("00:00:14.5")
+                    && cue.contains("Swedish cue")
+                    && !cue.contains("Opening"),
+                "{cue}"
+            );
+        }
+        let empty = String::from_utf8(get("text-6.vtt").await.to_vec()).unwrap();
+        assert!(empty.starts_with("WEBVTT") && !empty.contains("-->"));
+        let ts = dir.path().join("check.ts");
+        std::fs::write(&ts, get("low-4.ts").await).unwrap();
+        let result = std::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name,start_time",
+                "-of",
+                "json",
+            ])
+            .arg(ts)
+            .output()
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(data["streams"][0]["codec_name"], "h264");
+        assert_eq!(data["streams"][1]["codec_name"], "aac");
+        for track in data["streams"].as_array().unwrap() {
+            assert!(
+                (track["start_time"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<f64>()
+                    .unwrap()
+                    - 16.)
+                    .abs()
+                    < 0.2
+            );
+        }
+        state.db.delete_session(&owner).await.unwrap();
+        assert!(
+            media(
+                State(state.clone()),
+                ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+                UrlPath((key.to_owned(), "text-3.vtt".into()))
+            )
+            .await
+            .is_err()
+        );
+    }
 }

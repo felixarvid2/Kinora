@@ -575,9 +575,36 @@ skickas som WebVTT.
 
 Håll Kinora öppet för att styra uppspelningen. Om direktuppspelning från
 servern misslyckas försöker Kinora via telefonen vid den senaste bekräftade
-positionen. Externa undertexter, justerad ljudfördröjning, vanlig torrent
-och RD+ använder fortfarande den sändande enheten. En lång paus kan göra
-att tv:ns tillfälliga länk löper ut.
+positionen. Externa undertexter och justerad ljudfördröjning använder
+fortfarande den sändande enheten. En lång paus kan göra att tv:ns
+tillfälliga länk löper ut.
+
+### RD+ och publika torrents via hemmaservern
+
+1. Uppdatera appen och Kinora-servern. Parkoppla servern under **Nätverk**.
+   För publika torrents behöver serverägaren starta servern med
+   `--allow-torrent-cast`. Andra deltagare kan se serverns IP-adress.
+   RD+ fungerar utan den flaggan.
+2. Starta filmen eller avsnittet på telefonen. Öppna **Casta till Chromecast**
+   och välj **Automatisk**. Välj hemmaservern under **Spela från** och tryck
+   på tv:n. **Den här enheten** är förvalt. Valet följer med till nästa
+   avsnitt för samma källtyp och konto.
+3. **Video från** följt av serverns namn visar att tv:n hämtar videon där.
+   Servern sköter hämtning och omkodning. Inbäddade textspår hämtas i
+   korta segment runt scenen du tittar på. Behåll appen öppen för styrning
+   och reservuppspelning.
+
+**RD+** gäller videor där Kinora kan identifiera en direkt nedladdningslänk
+från Real-Debrid, även från ett kompatibelt Stremio-tillägg. Servern får
+en tillfällig länk till filen. API-nyckeln stannar i appen. Använd en
+betrodd server på samma nät och med samma publika IP-adress som telefonen.
+HTTP överför länken i klartext. Använd HTTPS där det är möjligt.
+
+**BitTorrent** kräver en publik torrent med tillgängliga deltagare. Appen
+skickar filindex, infohash och torrentens publika filmetadata. Servern
+söker deltagare via DHT och lagrar hämtade delar tillfälligt. Privata
+torrents och källor som kräver en särskild tracker får spelas via telefonen.
+Kinora växlar aldrig från RD+ till BitTorrent vid ett serverfel.
 
 ### Hämtningar via wifi
 

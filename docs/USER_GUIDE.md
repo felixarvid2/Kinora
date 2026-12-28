@@ -550,9 +550,36 @@ two variants up to 480p and 1080p, capped by the source and server settings.
 Selected embedded text is delivered as WebVTT.
 
 Keep Kinora open for controls. If direct delivery fails, Kinora tries the
-sending device at the last confirmed position. External subtitles, audio
-delay adjustments, regular torrents and RD+ continue to use the sending
-device. A long pause can expire the TV's temporary link.
+sending device at the last confirmed position. External subtitles and audio
+delay adjustments continue to use the sending device. A long pause can
+expire the TV's temporary link.
+
+### RD+ and public torrents through the home server
+
+1. Update both the app and server. Pair the server under **Network**. For
+   public torrents the operator must start the server with
+   `--allow-torrent-cast`. Peers can see the server's IP. RD+ works
+   without this option.
+2. Play the movie or episode on the phone. Open **Cast to Chromecast**
+   and select **Automatic**. Choose the server under **Play from** and
+   select the TV. The default is **This device**. Autoplay retains the
+   selection for the same source type and server login.
+3. **Video from** followed by the server name confirms direct delivery.
+   The server fetches and transcodes the video and serves embedded text
+   in short segments near the current scene. Keep the app open for
+   controls and fallback.
+
+**RD+** requires an identifiable direct Real-Debrid media link, including
+links from compatible cached Stremio sources. The paired server gets
+temporary access to the selected video. The API key remains in the app.
+Use a trusted server on the same network with the same public IP address.
+HTTP sends the temporary link in clear text. Prefer HTTPS when available.
+
+**BitTorrent** requires a public torrent with available peers. The sender
+shares the file index, info hash and public torrent file metadata. The
+server discovers peers via DHT and stores pieces temporarily. Private
+torrents or sources requiring specific trackers still need the sender.
+An RD+ failure never switches the session to BitTorrent.
 
 ### Wi-Fi downloads
 

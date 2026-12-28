@@ -89,6 +89,10 @@ async fn replay_uses_managed_torrent_and_keeps_seekable_ranges() {
         .session
         .with_torrents(|items| items.next().unwrap().1.clone());
     handle.wait_until_initialized().await.unwrap();
+    service.set_cast_offloaded(&first.url, true).await;
+    assert_eq!(handle.only_files(), Some(vec![]));
+    service.set_cast_offloaded(&first.url, false).await;
+    assert_eq!(handle.only_files(), Some(vec![0]));
     request.source = first.info_hash.unwrap();
     request.filename = Some(first.filename);
     let mut samples = Vec::new();
@@ -173,6 +177,26 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
     };
     handle.wait_until_initialized().await.unwrap();
     assert!(handle.stats().finished);
+
+    // Hand the same verified public metadata to a second, isolated
+    // session. Only this test injects a peer, never the network protocol.
+    let sender = TorrentService::new(seed_dir.path().to_owned());
+    let (source, _) = fixture(count).await;
+    let playing = sender.open(&source).await.unwrap();
+    assert!(
+        sender
+            .cast_source(&(playing.url.clone() + "-fake"))
+            .await
+            .is_none()
+    );
+    let selection = sender.cast_source(&playing.url).await.unwrap();
+    let cast = selection
+        .open_inner(Some((1740000, 3600000)), seed.listen_addr())
+        .await
+        .unwrap();
+    range_byte(cast.url(), playing.size * 29 / 60).await;
+    drop(cast);
+    sender.retire(&playing.url).await;
 
     let service = TorrentService::new(dir.path().into());
     let inner = service.inner().await.unwrap();

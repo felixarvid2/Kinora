@@ -63,7 +63,7 @@ Bygg vidare på [befintliga profiler, parkoppling och synkronisering](docs/USER_
 
 ### v2.5 · Låt hemmaservern ta det tyngsta jobbet
 
-Prova att låta en parkopplad Kinora-server leverera video direkt till tv:n när servern har tillgång till filen. Börja med lokala filer och jämför starttid, buffring och bildkvalitet med telefonens omkodning. Testa automatisk växling mellan två kvaliteter med simulerad nätverksbegränsning. Behåll telefonen som uppspelningskälla för den som saknar server.
+Prova att låta en parkopplad Kinora-server leverera video direkt till tv:n när servern har tillgång till filen. Utvecklingsgrenen stöder även [RD+ och publika torrents](docs/USER_GUIDE.sv.md#rd-och-publika-torrents-via-hemmaservern). Börja med lokala filer och jämför starttid, buffring och bildkvalitet med telefonens omkodning. Testa automatisk växling mellan två kvaliteter med simulerad nätverksbegränsning. Behåll telefonen som uppspelningskälla för den som saknar server.
 
 ## v3.0 · Fortsätt på valfri skärm
 

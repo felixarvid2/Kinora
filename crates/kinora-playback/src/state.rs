@@ -47,6 +47,9 @@ pub struct PlaybackSnapshot {
     /// Set by the app while the receiver owns playback.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cast_device: Option<String>,
+    /// Confirmed server delivery. Cleared on sender fallback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cast_server: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
