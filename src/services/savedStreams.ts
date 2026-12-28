@@ -62,7 +62,13 @@ export interface Selection {
 export function cloudSourceKey(stream: Pick<AddonStream, "stremio" | "kind" | "url"> | Selection) {
   const { stremio, kind } = stream;
   if (stremio) return JSON.stringify([stremio.addon, stremio.key]);
-  return torrentHash({ kind, url: "source" in stream ? stream.source : stream.url });
+  const url = "source" in stream ? stream.source : stream.url;
+  const hash = torrentHash({ kind, url });
+  if (!hash) return;
+  // A reported cache hit applies to a whole pack. A successful or failed
+  // open applies only to the selected file. Do not retain tracker parameters.
+  const index = new URLSearchParams(url.slice(8)).get("so");
+  return index && /^\d+$/.test(index) ? hash + "/" + index : hash;
 }
 
 export class UnavailableCloudSource extends Error {

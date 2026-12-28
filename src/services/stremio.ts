@@ -35,8 +35,9 @@ export function asStream(addon: StremioAddon, video: string, s: StremioSource): 
   };
 }
 
-export async function addonSources(addon: StremioAddon, video: string, refresh = false) {
-  const sources = await backend.stremioStreams(addon.id, video, refresh);
+export async function addonSources(addon: StremioAddon, video: string, refresh = false, signal?: AbortSignal) {
+  const sources = await backend.stremioStreams(addon.id, video, refresh, signal);
+  signal?.throwIfAborted();
   return sources.map((s) => asStream(addon, video, s));
 }
 

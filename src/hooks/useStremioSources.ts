@@ -16,20 +16,20 @@ export function useStremioSources(addons: StremioAddon[], kind: string, video: s
   const [results, setResults] = useState<Results & { request: typeof request }>();
   useEffect(() => {
     if (!request.video || !request.addons.length) return;
-    let active = true;
+    const controller = new AbortController();
     const initial = { request, pending: request.addons.length, streams: [], errors: [] };
     setResults(initial);
     for (const addon of request.addons) {
       const receive = (streams: AddonStream[], error?: string) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setResults((old) => old?.request !== request ? old : {
           request, pending: old.pending - 1, streams: [...old.streams, ...streams],
           errors: error ? [...old.errors, addon.name + " · " + error] : old.errors,
         });
       };
-      addonSources(addon, request.video, request.run > 0).then((streams) => receive(streams), (e) => receive([], addonError(e)));
+      addonSources(addon, request.video, request.run > 0, controller.signal).then((streams) => receive(streams), (e) => receive([], addonError(e)));
     }
-    return () => { active = false; };
+    return () => controller.abort();
   }, [request]);
   const update = (source: AddonStream, replacement: AddonStream) => {
     setResults((old) => old && { ...old, streams: old.streams.map((s) => s === source ? replacement : s) });

@@ -283,6 +283,7 @@ let pending: { from: string; to?: string; controller: AbortController } | null =
 // This job holds only a source lookup and a cancellable read. It must not
 // change the player, queue, visible "Next episode" state or viewing history.
 let preload: {
+  casting: boolean;
   episode: EpisodeContext;
   controller: AbortController;
   lookup: Promise<Awaited<ReturnType<typeof resolveNextEpisode>> | undefined>;
@@ -309,8 +310,10 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   }
   // Give the current stream priority. A small remaining buffer is fine if
   // it already reaches the end of the episode.
+  const casting = !!s.castDevice;
+  if (preload && casting !== preload.casting) cancelPreload();
   const reserve = preload?.episode === episode ? 8 : 15;
-  if (!s.castDevice && s.cacheSeconds != null && s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
+  if (s.cacheSeconds == null || !Number.isFinite(s.cacheSeconds) || s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
     cancelPreload();
     return;
   }
@@ -337,7 +340,7 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
     }
     return resolveNextEpisode(episode, signal);
   })().catch(() => undefined);
-  preload = { episode, controller, lookup };
+  preload = { episode, controller, lookup, casting };
   void lookup.then((next) => {
     const first = next?.choices[0];
     // Never initiate P2P on behalf of an HTTPS or Real-Debrid viewer.

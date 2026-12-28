@@ -172,7 +172,9 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
     );
   }
   if (isAndroid() && s.hasVideo) {
-    return <WatchScreen s={s} title={title} subtitle={fromQueue?.subtitle}>{panels}</WatchScreen>;
+    return <WatchScreen s={s} title={title} subtitle={fromQueue?.subtitle}
+      stallAction={s.location && parseStreamLocation(s.location) ? <ChangeStreamSource location={s.location} title={title} /> : null}
+    >{panels}</WatchScreen>;
   }
 
   return (

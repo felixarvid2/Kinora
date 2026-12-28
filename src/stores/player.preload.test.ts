@@ -142,7 +142,10 @@ it("prepares Cast metadata without opening a second torrent and hands the next e
   const cast = { address: "192.168.10.5", name: "TV", quality: "auto" };
   const local = vi.spyOn(backend, "playStream");
   const start = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  tick({ cacheSeconds: null });
   tick({ castDevice: "TV", cacheSeconds: 0 });
+  expect(lookup).not.toHaveBeenCalled();
+  tick({ castDevice: "TV", cacheSeconds: 30 });
   await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
   expect(warm).not.toHaveBeenCalled();
   emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });

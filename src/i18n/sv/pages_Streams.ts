@@ -1,4 +1,6 @@
 export default {
+  "RD+ · Verified": "RD+ · Verifierad",
+  "RD+ · Reported": "RD+ · Rapporterad",
   "Saved position · {time}": "Sparad position · {time}",
   "This Real-Debrid source is no longer available. Choose another source.": "Den här Real-Debrid-källan är inte längre tillgänglig. Välj en annan källa.",
   "Only RD+ results are shown. Kinora checks the video when you select it.": "Här visas bara RD+-träffar. Kinora kontrollerar videon när du väljer den.",

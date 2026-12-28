@@ -78,3 +78,22 @@ it("only offers estimated distances without markers and rejects times from other
   expect(skipTarget({ ...s, position: 1750 }, null, true)).toEqual({ kind: "credits", seconds: 1798, estimate: true });
   expect(skipTarget({ ...s, position: 1750 }, markers, true)).toBeNull();
 });
+
+it("offers a source change after three seconds of buffering at 29 minutes, even with hidden controls", async () => {
+  useSettings.setState({ settings: defaultSettings() });
+  await backend.playStream(location, "https://example.test/episode.mp4", "A Series");
+  const s = { ...(await backend.playerState())!, position: 1740, duration: 2700, paused: false, buffering: true };
+  const view = (buffering: boolean) => <MemoryRouter><WatchScreen s={{ ...s, buffering }} title="A Series"
+    stallAction={<button>Choose another source</button>}>{null}</WatchScreen></MemoryRouter>;
+  vi.useFakeTimers();
+  try {
+    const { rerender } = render(view(true));
+    act(() => vi.advanceTimersByTime(2999));
+    expect(screen.queryByText("Choose another source")).toBeNull();
+    rerender(view(true));
+    act(() => vi.advanceTimersByTime(1001));
+    expect(screen.getByText("Choose another source")).toBeVisible();
+    rerender(view(false));
+    expect(screen.queryByText("Choose another source")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});

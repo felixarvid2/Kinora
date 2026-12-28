@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseStreams } from "./openStreams";
 import { backend } from "./backend";
-import { openCatalogueStream, permanentSource, sameSource } from "./savedStreams";
+import { cloudSourceKey, openCatalogueStream, permanentSource, sameSource } from "./savedStreams";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -13,6 +13,14 @@ describe("saved sources", () => {
   ])("retains the catalogue identity alone for %s", (url) => {
     const stream = parseStreams([{ url }]).streams[0]!;
     expect(permanentSource(stream, true)).toBeNull();
+  });
+
+  it("limits playback verification to one file without keeping tracker credentials", () => {
+    const hash = "b".repeat(40);
+    const url = "magnet:?xt=urn:btih:" + hash + "&tr=private&so=";
+    const key = (n: number) => cloudSourceKey({ kind: "torrent", url: url + n });
+    expect(key(0)).toBe(hash + "/0");
+    expect(key(1)).not.toBe(key(0));
   });
 
   it("distinguishes two files in a single torrent", () => {

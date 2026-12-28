@@ -657,7 +657,8 @@ en liknande källa. Vid lokal BitTorrent-uppspelning kan appen också
 börja hämta början av nästa video och indexdata nära slutet. Det använder
 extra surf och andra fildelare kan se din IP-adress. Paus, buffring eller
 ett hopp tillbaka utanför tidsintervallet avbryter förladdningen.
-Med HTTPS, Real-Debrid och vid casting förbereds bara källvalet. Stäng av reglaget för att vänta med allt detta
+Förladdningen väntar om bufferten är okänd eller för liten. Med HTTPS,
+Real-Debrid och vid casting förbereds bara källvalet. Stäng av reglaget för att vänta med allt detta
 tills avsnittet är slut.
 
 **Stremio-tillägg**. Öppna **Stremio-tillägg** under **Strömmar**. För att
@@ -673,6 +674,16 @@ nästa avsnitt får kompatibla installerade tillägg IMDb-id och avsnittsnummer.
 Tilläggen lägger till källor i den befintliga katalogen. Kinora stöder
 videofiler via HTTPS och infohashar för BitTorrent. Anpassade HTTP-huvuden
 och spellistor stöds inte.
+
+Kinora visar träffarna allt eftersom tilläggen svarar. **RD+ · Rapporterad**
+är en uppgift från leverantören. **RD+ · Verifierad** visar att den valda
+källan är aktiv i spelaren. Om en länk löper ut kan Kinora begära en ny
+för samma fil. Om storleken eller filhuvudet ändrats avbryts försöket.
+Kinora startar aldrig en lokal torrent som reserv efter ett RD-fel.
+
+Om öppningen dröjer, eller om videon buffrar i helskärm på Android, visas
+**Välj en annan källa** efter tre sekunder. Välj en fil för samma avsnitt.
+Kontrollera positionen om spelaren varnar för en annan klippning.
 
 Torrentios träffar med **RD+** visas först under **Källor**. Välj **RD+** för
 att filtrera på cacheträffar och välj vid behov en upplösning. Tillägget
@@ -779,6 +790,12 @@ starta casting och gå tillbaka hit för att se tiden det tog för spelaren
 eller tv:n att ta emot begäran. Buffringen kan fortsätta efteråt. Bara de
 senaste 20 lyckade mätningarna finns i minnet. De rensas när du stänger av
 mätningen eller avslutar appen.
+
+Vid casting ser du även hur snart mottagaren rapporterar att tiden går
+framåt, hur ofta videon buffrar, väntetid och återanslutningar. Tv:n kan
+visa första bilden vid en annan tidpunkt. **Kopiera anonyma mätvärden**
+kopierar tider, antal och uppspelningssätt till urklipp. Rapporten innehåller
+inga filnamn, adresser eller nycklar.
 
 Versionen, licensen och varifrån metadata kommer.
 
