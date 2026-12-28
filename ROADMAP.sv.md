@@ -42,8 +42,8 @@ Testmålen gäller den kontrollerade miljön. För en torrent utan tillräckligt
 
 ## Från v2.0 till v3.0
 
-Funktionerna för v2.1–v2.5 finns på utvecklingsgrenen. [Byta skärm och casta från servern](docs/USER_GUIDE.sv.md#fortsätt-på-en-annan-skärm) · [Mätningar för v2.5](docs/V2_VALIDATION.sv.md#v25-server-och-sändare). Se [guiden för serier och nedladdningar](docs/USER_GUIDE.sv.md#serier-och-nedladdningar-i-utvecklingsversionen).
-Automatiska tester täcker seriekort, språkval, simulerad Cast, källsortering, förladdning, omstart och sparad tittarstatus. Flygplanslägestestet i [Android-skriptet](scripts/android-app-test.mjs) återstår att köra i emulatorn.
+Utgångspunkten för nästa etapp är [v2.5.0](docs/releases/v2.5.0.md). [Byta skärm och casta från servern](docs/USER_GUIDE.sv.md#fortsätt-på-en-annan-skärm) · [Mätningar för v2.5](docs/V2_VALIDATION.sv.md#v25-server-och-sändare). Se [guiden för serier och nedladdningar](docs/USER_GUIDE.sv.md#serier-och-nedladdningar-i-utvecklingsversionen).
+Automatiska tester täcker seriekort, språkval, simulerad Cast, källsortering, förladdning, omstart och sparad tittarstatus. [Android-skriptet](scripts/android-app-test.mjs) innehåller även ett test för flygplansläge och återanslutning.
 
 ### v2.1 · Nästa avsnitt med en knapp
 
@@ -63,10 +63,54 @@ Bygg vidare på [befintliga profiler, parkoppling och synkronisering](docs/USER_
 
 ### v2.5 · Låt hemmaservern ta det tyngsta jobbet
 
-Prova att låta en parkopplad Kinora-server leverera video direkt till tv:n när servern har tillgång till filen. Utvecklingsgrenen stöder även [RD+ och publika torrents](docs/USER_GUIDE.sv.md#rd-och-publika-torrents-via-hemmaservern). Börja med lokala filer och jämför starttid, buffring och bildkvalitet med telefonens omkodning. Testa automatisk växling mellan två kvaliteter med simulerad nätverksbegränsning. Behåll telefonen som uppspelningskälla för den som saknar server.
+I v2.5.0 kan en parkopplad Kinora-server leverera lokala filer, [RD+ och publika torrenter](docs/USER_GUIDE.sv.md#rd-och-publika-torrents-via-hemmaservern) till tv:n. Telefonen är fortfarande standardvalet. Den första jämförelsen av kvalitetsväxling omfattade tio sekunder. Därför börjar nästa etapp med ett helt avsnitt.
+
+## Plan för v2.6 till v3.0
+
+**Målet är att kunna lämna telefonen, återvända till samma scen på en annan skärm och se nästa avsnitt med valda språk.** Börja med stabil uppspelning. Bygg sedan källbyte, självständig serveruppspelning och synkronisering ovanpå den.
+
+Mätvärdena nedan är föreslagna godkännandekrav. Använd samma testfilm och nätprofiler för v2.5.0 och varje ny version. En simulerad Cast-mottagare, lokala testkällor, emulatorer och virtuella maskiner räcker. Redovisa simulerad RD+ separat från eventuella prov med ett aktivt konto.
+
+### v2.6 · Chromecast som håller hela avsnittet
+
+- Kör ett 60 minuter långt avsnitt med rörelse, flera ljudspår och gles svensk text. Jämför telefon och server. Använd sökbar HTTPS, en simulerad RD+-länk och en lokal torrent med en enda fildelare.
+- Logga lokalt när första bilden avkodas, hur ofta videon buffrar och var väntan uppstår. Visa en konkret åtgärd i spelaren. Uteslut privata länkar, nycklar och filnamn ur exporterade rapporter.
+- Prova både pausad och pågående start vid 0, 12 och 29 minuter. Testa två minuters paus, växling mellan 10 och 2 Mbit/s och ett nätavbrott på fem sekunder. Kontrollera att en avsiktlig paus består.
+
+**Klart när** första bilden ligger inom en sekund från rätt scen i varje försök. Minst 19 av 20 starter per testfall ska ge bild inom fem sekunder för kompatibel H.264 och tio sekunder för omkodning till 720p. Vid tillgänglig källa ska avsnittet gå klart utan manuell omstart. Efter ett avbrott ska bild och rätt text återkomma inom tio sekunder från att nätet är tillbaka, om uppspelningen var igång.
+
+### v2.7 · Snabbare RD+ och torrenter med säkert källbyte
+
+- Visa de första användbara träffarna medan övriga tillägg söker. Skilj rapporterad RD+ från en länk som just har kontrollerats. Avbryt gamla sökningar när användaren byter titel.
+- Förnya en utgången medielänk och kontrollera avsnitt, fil och språk. Vid en annan klippning får användaren bekräfta positionen. Starta aldrig BitTorrent automatiskt efter ett RD+-fel.
+- Prioritera filhuvud, index och den sparade scenen vid torrentsökning. Förbered nästa avsnitt bara när den pågående uppspelningen har tillräcklig buffert och användarens datagräns tillåter det.
+
+**Klart när** en långsam leverantör inte fördröjer första användbara träffen med mer än 0,5 sekunder jämfört med enbart den snabba leverantören i samma test. Vid utebliven torrentdata ska en annan källa gå att välja inom fem sekunder. Prova utgången RD+-länk och saknade torrentdelar vid 29 minuter. Rätt avsnitt, position och språk ska bevaras vid byte till samma klippning.
+
+### v2.8 · Låt tv:n fortsätta när telefonen stängs
+
+- Ge hemmaservern ansvar för den aktiva uppspelningen, kön och tittarpositionen när användaren uttryckligen valt servern. Låt en parkopplad enhet återansluta som fjärrkontroll utan att ladda om videon.
+- Stöd externa textfiler och ljudfördröjning via servern. Visa före start om ett valt spår kräver telefonen. Behåll valet att casta direkt från telefonen.
+- Begränsa varje tillstånd till vald profil, fil och mottagare. Förnya kortlivade länkar medan sessionen är giltig. Kräv skyddad överföring av känsliga länkar. Om en ny RD+-länk kräver telefonen ska positionen sparas och appen tala om hur man fortsätter.
+
+**Klart när** telefonappen kan avslutas i 15 minuter utan att tv:n stannar för en källa som servern har fortsatt åtkomst till. Öppna appen igen och styr samma session inom fem sekunder. Testa extern svensk text med 500 ms förskjutning och att återkallad åtkomst stoppar nya segment. Ingen API-nyckel får lämna klienten vid överlämningen.
+
+### v2.9 · En gemensam kö per profil
+
+- Samla lokala, nedladdade och streamade versioner av samma avsnitt på ett kort. Behåll separata klippningar och låt användaren välja version. Visa nästa osedda avsnitt på alla synkroniserade enheter.
+- Utöka den frivilliga synkroniseringen till kö, språk och textvariant. Behåll källadresser, lokala sökvägar och leverantörsnycklar på respektive enhet.
+- Hantera enheter som varit offline samtidigt. Visa båda positionerna vid konflikt. Låt ett uttryckligt val av sett eller osett överleva gamla uppdateringar.
+
+**Klart när** två enheter kan ändra samma avsnitt i flygplansläge, lösa konflikten en gång och sedan visa samma kö, tittarstatus och nästa avsnitt efter omstart. En andra profil ska förbli opåverkad. Kontrollera även att uppgradering från v2.5.0 och återställning av säkerhetskopia fungerar.
 
 ## v3.0 · Fortsätt på valfri skärm
 
-**Godkännandetestet är ett helt avsnitt.** Starta i en Android-emulator, välj svenskt textspår, byt till en simulerad Cast-mottagare vid 12 minuter och fortsätt på Linux vid 29 minuter. Bryt nätet kort, byt till en ny källa och låt nästa avsnitt börja. Kontrollera samma sekvens med en annan profil. Rätt scen, språk, kö och tittarstatus ska följa användaren genom hela förloppet.
+**Godkännandetestet är ett helt avsnitt.**
 
-Släpp först en testversion till en liten grupp. Jämför samma mätningar med v2.0 i samma testmiljö. Gör v3.0 stabil när uppgraderingen bevarar biblioteket och testgruppen kan upprepa förloppet utan manuell omstart. Håll personliga källänkar och API-nycklar utanför synkronisering och felrapporter.
+1. Starta i en Android-emulator med engelskt ljud och svensk text.
+2. Byt till en simulerad Cast-mottagare vid 12 minuter. Avsluta telefonappen under serveruppspelningen.
+3. Bryt nätet kort. Låt källan gå ut och byt till samma avsnitt från en annan källa.
+4. Fortsätt på Linux vid 29 minuter. Låt nästa avsnitt börja med samma språk och kontrollera att det föregående markeras som sett exakt en gång.
+5. Upprepa med en annan profil. Kör även ett separat flöde utan hemmaserver där telefonen är kvar som sändare.
+
+**Släpp först en testversion.** Kör hela förloppet tre gånger i följd per profil utan manuell omstart. Jämför starttid och buffring med v2.5.0 och behåll gränserna från v2.6. Verifiera uppgradering och återställning för Android, Windows, Linuxpaketet och Flatpak under Wayland. Publicera stabil v3.0 när testen går igenom och testgruppen kan upprepa flödet utan att förlora bibliotek, kö eller tittarposition.
