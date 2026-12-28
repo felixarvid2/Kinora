@@ -78,6 +78,7 @@ pub struct TorrentStream {
 
 #[derive(Clone)]
 struct Entry {
+    retired: tokio::sync::watch::Sender<bool>,
     prime: tokio::task::AbortHandle,
     resume_hint: bool,
     torrent: Arc<librqbit::ManagedTorrent>,
@@ -359,6 +360,27 @@ impl TorrentService {
         } else {
             None
         };
+        let (retired, mut closed) = tokio::sync::watch::channel(false);
+        if self.cast_only {
+            // No files are selected for Cast. In the gap between two FFmpeg
+            // probes rqbit can mark the torrent finished, disconnect the only
+            // seed and strand its in-flight pieces. Park a reader at EOF for
+            // the grant lifetime. This keeps the peer without asking for the
+            // rest of the file or extending the normal read-ahead window.
+            let mut active = handle
+                .clone()
+                .stream(index)
+                .await
+                .map_err(|e| TorrentError::Stream(e.to_string()))?;
+            active
+                .seek(std::io::SeekFrom::End(0))
+                .await
+                .map_err(|e| TorrentError::Stream(e.to_string()))?;
+            tokio::spawn(async move {
+                let _ = closed.wait_for(|done| *done).await;
+                drop(active);
+            });
+        }
         let size = picked.2;
         let prime = tokio::spawn(async move {
             let timeout = Duration::from_secs(if offset.is_some() { 4 } else { 8 });
@@ -369,6 +391,15 @@ impl TorrentService {
                 let mut reader = handle.clone().stream(index).await?;
                 if let Some(pos) = offset {
                     reader.seek(std::io::SeekFrom::Start(pos)).await?;
+                    // mpv needs the header before it can use the seek index.
+                    // Queue all three windows before its first HTTP probe.
+                    let header = async {
+                        let mut head = handle.clone().stream(index).await?.take(128 * 1024);
+                        tokio::io::copy(&mut head, &mut tokio::io::sink()).await?;
+                        Ok::<_, anyhow::Error>(())
+                    };
+                    tokio::try_join!(header, startup::prime(handle.clone(), index, reader, size))?;
+                    return Ok(());
                 }
                 startup::prime(handle, index, reader, size).await
             };
@@ -385,6 +416,7 @@ impl TorrentService {
             .insert(
                 entry_id,
                 Entry {
+                    retired,
                     prime: prime.abort_handle(),
                     resume_hint: offset.is_some(),
                     torrent,
@@ -651,6 +683,7 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         file_index,
         filename,
         size,
+        retired,
         prime,
         resume_hint,
     }) = entry
@@ -688,38 +721,49 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     if method == "HEAD" || length == 0 || name.is_empty() {
         return Ok(());
     }
-    let replace_hint = start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint;
-    let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
-    if start > end {
+    // Retire pending peer reads as well as future requests for this URL.
+    // Other URLs can still be using the same season pack.
+    let mut stop = retired.subscribe();
+    drop(retired);
+    let send = async {
+        let replace_hint = start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint;
+        let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
+        if start > end {
+            if replace_hint {
+                prime.abort();
+            }
+            return Ok(());
+        }
+        let mut stream = torrent
+            .stream(file_index)
+            .await
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        if start > 0 {
+            stream.seek(std::io::SeekFrom::Start(start)).await?;
+        }
+        // Register the real keyframe before dropping the estimate. An empty
+        // reader set can disconnect the only seed of a demand-driven Cast.
         if replace_hint {
             prime.abort();
         }
-        return Ok(());
-    }
-    let mut stream = torrent
-        .stream(file_index)
-        .await
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
-    if start > 0 {
-        stream.seek(std::io::SeekFrom::Start(start)).await?;
-    }
-    // Register the real keyframe before dropping the estimate. An empty
-    // reader set can disconnect the only seed of a demand-driven Cast.
-    if replace_hint {
-        prime.abort();
-    }
-    let mut remaining = end - start + 1;
-    let mut buf = vec![0u8; CHUNK];
-    while remaining > 0 {
-        let want = remaining.min(buf.len() as u64) as usize;
-        let n = stream.read(&mut buf[..want]).await?;
-        if n == 0 {
-            break;
+        let mut remaining = end - start + 1;
+        let mut buf = vec![0u8; CHUNK];
+        while remaining > 0 {
+            let want = remaining.min(buf.len() as u64) as usize;
+            let n = stream.read(&mut buf[..want]).await?;
+            if n == 0 {
+                break;
+            }
+            sock.write_all(&buf[..n]).await?;
+            remaining -= n as u64;
         }
-        sock.write_all(&buf[..n]).await?;
-        remaining -= n as u64;
+        Ok(())
+    };
+    tokio::select! {
+        biased;
+        _ = stop.wait_for(|done| *done) => Ok(()),
+        result = send => result,
     }
-    Ok(())
 }
 
 async fn respond(sock: &mut TcpStream, status: &str) -> std::io::Result<()> {

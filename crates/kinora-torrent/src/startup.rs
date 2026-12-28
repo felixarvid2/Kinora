@@ -290,6 +290,7 @@ impl TorrentService {
             entries.remove(&id)
         };
         let Some(entry) = removed else { return };
+        entry.retired.send_replace(true);
         entry.prime.abort();
         let handle = entry.torrent;
         if handle.wait_until_initialized().await.is_err() {

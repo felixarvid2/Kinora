@@ -186,6 +186,7 @@ impl Drop for CastStream {
                         .unwrap_or_else(|e| e.into_inner())
                         .values()
                     {
+                        entry.retired.send_replace(true);
                         entry.prime.abort();
                     }
                     inner.session.stop().await;
