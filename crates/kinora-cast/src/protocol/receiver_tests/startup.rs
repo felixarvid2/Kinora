@@ -370,6 +370,8 @@ async fn sender_episode() -> Result<()> {
     let job = relay.job.as_mut().unwrap();
     let vod = job.vod.unwrap();
     let mut client = Client::builder().no_proxy().build()?;
+    let mut recovered = get(&client, &url, "init.mp4").await?;
+    let mut online = None;
     let mut parts = 0;
     for second in (0..=3602).step_by(2) {
         let position = job.start + f64::from(second);
@@ -384,12 +386,18 @@ async fn sender_episode() -> Result<()> {
             .await
             .with_context(|| format!("video {id}"))?;
         ensure!(!bytes.is_empty());
+        // Keep enough previous fragments for the longest GOP. A successful
+        // HTTP retry alone does not establish that the receiver can decode.
+        if (1728..1740).contains(&second) {
+            recovered.extend_from_slice(&bytes);
+        }
         if second == 1740 {
-            let start = Instant::now();
             tokio::time::sleep(Duration::from_secs(5)).await;
+            online = Some(Instant::now());
             client = Client::builder().no_proxy().build()?;
-            ensure!(get(&client, &url, &path).await? == bytes);
-            ensure!(start.elapsed() < Duration::from_secs(15));
+            let retry = get(&client, &url, &path).await?;
+            ensure!(retry == bytes);
+            recovered.extend_from_slice(&retry);
         }
         let cue = String::from_utf8(get(&client, &url, &format!("part{id:06}.vtt")).await?)?;
         ensure!(cue.starts_with("WEBVTT") && !cue.contains("English"));
@@ -398,6 +406,40 @@ async fn sender_episode() -> Result<()> {
                 cue.contains(&format!("Svenska {:02}:00", second / 60)),
                 "missing cue at {second}: {cue}"
             );
+        }
+        if let Some(start) = online.take() {
+            let path = dir.path().join("received.mp4");
+            tokio::fs::write(&path, &recovered).await?;
+            let decoded = tokio::process::Command::new(kinora_media::tool_path("ffmpeg"))
+                .kill_on_drop(true)
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(path)
+                .args([
+                    "-vf",
+                    "crop=16:16:16:24",
+                    "-pix_fmt",
+                    "gray",
+                    "-f",
+                    "rawvideo",
+                    "-",
+                ])
+                .output()
+                .await?;
+            ensure!(
+                decoded.status.success()
+                    && decoded
+                        .stdout
+                        .as_chunks::<256>()
+                        .0
+                        .iter()
+                        .any(|pixels| pixels.iter().all(|v| *v >= 243)),
+                "missing 29:00 marker after retry"
+            );
+            eprintln!(
+                "recovered picture and subtitles after {:?}",
+                start.elapsed()
+            );
+            ensure!(start.elapsed() < Duration::from_secs(10));
         }
         parts += 1;
         if parts % 300 == 0 {
