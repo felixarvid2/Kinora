@@ -28,6 +28,8 @@ Behåll språk, variant och tidsförskjutning vid källbyte och övergång till 
 
 ### Föreslagna krav före stabil v2.0
 
+[Lokala testresultat och återstående kontroller](docs/V2_VALIDATION.sv.md) skiljer mätningar med en simulerad mottagare från prov på en fysisk tv.
+
 - **Rätt bild** — Den första synliga bilden ligger inom en sekund från den sparade positionen. Ingen provkörning får börja vid filmens start och sedan hoppa fram.
 
 - **Starttid** — På samma testnät med en tillgänglig källa ska minst 19 av 20 försök ge bild inom fem sekunder för kompatibel H.264 och tio sekunder vid omkodning till 720p. Mät tiden från val av tv till synlig video. Redovisa kallstart och återupptagning separat.

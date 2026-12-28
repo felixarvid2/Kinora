@@ -157,6 +157,90 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn upgrade_and_restore_a_v193_stream_library() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let live = dir.path().join("library.db");
+        let backup = dir.path().join("v193.db");
+        let subtitle = dir.path().join("Svenska åäö.srt");
+        std::fs::write(&subtitle, "1\n00:29:00,000 --> 00:29:03,000\nHej!\n")?;
+        let path = subtitle.to_str().unwrap();
+        let series = "kinora-stream://v1/demo/series/42";
+        let first = format!("{series}/1/1");
+        let second = format!("{series}/1/2");
+        // Pin both the schema and the on-disk representations from v1.9.3.
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&live)
+                .create_if_missing(true),
+        )
+        .await?;
+        crate::MIGRATOR.run_to(21, &pool).await?;
+        sqlx::query("INSERT INTO saved_stream_titles (user_id, location, title, saved_at) VALUES (1, ?, 'Show', 1)")
+            .bind(series).execute(&pool).await?;
+        sqlx::query("INSERT INTO watch_history (user_id, location, started_at, ended_at, completed) VALUES (1, ?, 1, 2, 1)")
+            .bind(&first).execute(&pool).await?;
+        let choice = serde_json::json!({"language":"sv","title":null,"forced":false,"external":true,"file":path}).to_string();
+        sqlx::query("INSERT INTO playback_positions
+            (user_id, location, position_ms, duration_ms, audio_track, subtitle_track, audio_delay_ms,
+             subtitle_delay_ms, stream_replay, subtitle_choice, updated_at)
+            VALUES (1, ?, 1740000, 3600000, 2, 3, 125, -250, ?, ?, 3)")
+            .bind(&second)
+            .bind(r#"{"kind":"debrid","id":"ABC","fileId":7,"filename":"S01E02.mkv"}"#)
+            .bind(&choice).execute(&pool).await?;
+        sqlx::query(
+            "INSERT INTO stream_subtitles (user_id, location, path, added_at) VALUES (1, ?, ?, 3)",
+        )
+        .bind(&second)
+        .bind(path)
+        .execute(&pool)
+        .await?;
+        pool.close().await;
+        std::fs::copy(&live, &backup)?;
+        assert_eq!(Database::verify_backup(&backup).await?, 21);
+
+        for restore in [false, true] {
+            if restore {
+                Database::stage_restore(&backup, &live).await?;
+                let kept = Database::apply_pending_restore(&live, &dir.path().join("keep"))
+                    .await?
+                    .unwrap();
+                let previous = Database::open(&kept).await?;
+                assert!(previous.get_position(&second).await?.is_none());
+                previous.close().await;
+            }
+            let db = Database::open(&live).await?;
+            assert_eq!(db.stream_titles(Some(series)).await?[0].title, "Show");
+            let progress = db.stream_progress(series).await?;
+            assert!(progress.iter().any(|e| e.location == first && e.watched));
+            assert!(
+                progress
+                    .iter()
+                    .any(|e| e.location == second && !e.watched && e.position_ms == 1_740_000)
+            );
+            let (pos, source, saved) = db.resume_checkpoint(&second).await?.unwrap();
+            assert_eq!((pos.audio_track, pos.subtitle_track), (Some(2), Some(3)));
+            assert_eq!((pos.audio_delay_ms, pos.subtitle_delay_ms), (125, -250));
+            assert_eq!(
+                source,
+                Some(crate::StreamReplay::Debrid {
+                    id: "ABC".into(),
+                    file_id: 7,
+                    filename: "S01E02.mkv".into()
+                })
+            );
+            assert_eq!(saved.as_ref(), Some(&choice));
+            let paths = db.downloaded_subtitles(&second).await?;
+            assert_eq!(paths, [path]);
+            assert!(std::fs::read_to_string(&paths[0])?.contains("Hej!"));
+            if !restore {
+                db.clear_position(&second).await?;
+            }
+            db.close().await;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn backup_and_verify() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("lib.db")).await.unwrap();

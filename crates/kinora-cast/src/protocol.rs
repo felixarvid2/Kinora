@@ -927,6 +927,21 @@ impl Session {
     // The control connection is independent of the media relay. Keep
     // serving the movie while reconnecting to the same receiver session.
     async fn rejoin(&mut self) -> Result<Option<SessionEnd>> {
+        // Both callers bound the entire recovery to eight seconds. A Wi-Fi
+        // interruption can outlast the first TCP or status request. Only
+        // retry transport errors, never a changed session or a media error.
+        for delay in [250, 500, 1000, 2000, 2000] {
+            match self.rejoin_once().await {
+                Err(error) if error.is::<std::io::Error>() => {
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                }
+                result => return result,
+            }
+        }
+        self.rejoin_once().await
+    }
+
+    async fn rejoin_once(&mut self) -> Result<Option<SessionEnd>> {
         let (mut channel, _) = Channel::connect(self.address, &|_| {}).await?;
         if channel.launch(true).await?.as_ref() != Some(&self.transport) {
             return Ok(Some(SessionEnd::Stopped));
@@ -977,7 +992,7 @@ impl Session {
         enum Event {
             Command(Option<Command>),
             Tick,
-            Frame(Frame),
+            Message { media: bool, data: Value },
         }
         loop {
             let limit = if self.status.paused { 20 } else { 8 };
@@ -985,14 +1000,28 @@ impl Session {
                 command = commands.recv() => Ok(Event::Command(command)),
                 _ = tick.tick() => {
                     if last_status.elapsed() < Duration::from_secs(limit) {
-                        Ok(Event::Tick)
+                        // A broken connection can surface on a write before
+                        // the next read. Recover from either direction.
+                        async {
+                            if count.is_multiple_of(5) {
+                                self.channel.send(RECEIVER, HEARTBEAT, json!({"type":"PING"})).await?;
+                            }
+                            self.media(json!({"type":"GET_STATUS"})).await?;
+                            Ok(Event::Tick)
+                        }.await
                     } else {
                         Err(std::io::Error::new(
                             std::io::ErrorKind::TimedOut, "Chromecast stopped responding"
                         ).into())
                     }
                 }
-                frame = self.channel.read() => frame.map(Event::Frame),
+                frame = self.channel.read() => match frame {
+                    Ok(frame) => {
+                        let media = frame.namespace == MEDIA && frame.source == self.transport;
+                        self.channel.receive(frame).await.map(|data| Event::Message { media, data })
+                    }
+                    Err(error) => Err(error),
+                },
             };
             let can_rejoin = rejoined_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
             let event = match event {
@@ -1106,19 +1135,11 @@ impl Session {
                             });
                         }
                     }
-                    if count.is_multiple_of(5) {
-                        self.channel
-                            .send(RECEIVER, HEARTBEAT, json!({"type":"PING"}))
-                            .await?;
-                    }
                     count += 1;
-                    self.media(json!({"type":"GET_STATUS"})).await?;
                     continue;
                 }
-                Event::Frame(frame) => {
-                    let media_frame = frame.namespace == MEDIA && frame.source == self.transport;
-                    let data = self.channel.receive(frame).await?;
-                    if !media_frame {
+                Event::Message { media, data } => {
+                    if !media {
                         continue;
                     }
                     if self.for_load(&data)

@@ -209,3 +209,36 @@ two minutes and briefly interrupt the network. Check for the 60-minute
 cue. Record any restart, time jump or loss of sync. The local fixture
 checks timing. Repeat with a seekable HTTPS source, a verified RD+ source
 and a seeded torrent to cover access and reconnection.
+
+## Local startup and interruption tests for 2.0
+
+On Linux, use FFmpeg with libx264 and drawtext, OpenSSL and the Rust
+toolchain. Run the measurements separately on an idle machine. Allow
+roughly 200 MB for the clock file plus space for the build and relay.
+Use a new absolute file path for the clock.
+
+```sh
+export KINORA_CAST_CLOCK="$PWD/clock-720.mkv"
+sh scripts/cast-clock.sh "$KINORA_CAST_CLOCK" --720p
+cargo test --locked -p kinora-cast --lib cast_startup_matrix -- --ignored --nocapture
+cargo test --locked -p kinora-cast --lib cast_pause_and_sparse_subtitles -- --ignored
+cargo test --locked -p kinora-cast --lib receiver_tests
+cargo test --locked -p kinora-db --lib upgrade_and_restore_a_v193_stream_library
+```
+
+The startup test creates a fresh session per trial. It measures from
+`Session::start` through TLS, the Cast LOAD, local HTTP requests for the
+HLS manifests, video and Swedish WebVTT, and FFmpeg decoding one frame
+at LOAD.currentTime. The three gray markers are distinct and only appear
+within 0.75 seconds of each target. The test stops on a bad frame, missing
+cue or failed session. It prints all times in milliseconds and checks the
+19-of-20 budget independently for each combination. The input file and
+operating system caches are shared. The results exclude source discovery,
+network latency outside the host, receiver firmware and panel display time.
+
+The paced test starts at 58 minutes. It stops consuming new segments for
+120 seconds, checks the producer buffer, reconnects over HTTP, retries
+the last fragment and continues through the Swedish cue at 60 minutes.
+The regular receiver tests interrupt the TLS channel separately, including
+a failed first reconnect. See the [local results and outstanding device
+checks](V2_VALIDATION.sv.md) before interpreting these numbers.
