@@ -491,6 +491,22 @@ impl Database {
             .ok_or_else(|| DbError::not_found("item", id))
     }
 
+    /// One indexed lookup per visible show, including shows with no history.
+    pub async fn next_for_show(&self, show: i64) -> DbResult<Option<ItemSummary>> {
+        let id: Option<i64> = sqlx::query_scalar(
+            "SELECT e.id FROM media_items s JOIN media_items e ON e.parent_id=s.id
+             WHERE s.parent_id=? AND s.kind='season' AND e.kind='episode'
+             AND NOT EXISTS (SELECT 1 FROM user_item_data u WHERE u.item_id=e.id AND u.user_id=? AND u.watched=1)
+             AND EXISTS (SELECT 1 FROM media_item_files m JOIN media_files f ON f.id=m.file_id
+                         WHERE m.item_id=e.id AND f.missing_since IS NULL)
+             ORDER BY s.season_number=0, s.season_number, e.episode_number, e.id LIMIT 1")
+            .bind(show).bind(self.user_id).fetch_optional(&self.pool).await?;
+        match id {
+            Some(id) => self.item_summary(id).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Episodes to watch next: per show with progress, the first unwatched
     /// episode after the last watched one ("Next up").
     pub async fn next_up(&self, limit: i64) -> DbResult<Vec<ItemSummary>> {

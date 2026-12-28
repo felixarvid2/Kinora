@@ -204,6 +204,20 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
         .ok()
         .unwrap();
     let (_cancel, rx) = tokio::sync::oneshot::channel();
+    service
+        .preload_with_limit(&request, rx, Some(2))
+        .await
+        .unwrap();
+    let mobile = inner
+        .session
+        .with_torrents(|items| items.next().unwrap().1.clone());
+    assert!(mobile.is_paused());
+    let saved = mobile.stats().file_progress[0];
+    assert!(
+        saved > 0 && saved <= 2 * 1024 * 1024,
+        "metered bytes: {saved}"
+    );
+    let (_cancel, rx) = tokio::sync::oneshot::channel();
     service.preload(&request, rx).await.unwrap();
     assert!(inner.entries.lock().unwrap().is_empty());
     let handle = inner

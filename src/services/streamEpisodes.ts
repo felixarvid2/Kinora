@@ -3,7 +3,8 @@ import {
   parseAddonMeta, parseAddonStreams, PLUGIN_ADDON_URL, storedAddonUrl,
   type AddonStream, type SeriesVideo,
 } from "./openStreams";
-import { audioHints, sameAudioLanguage } from "./episodeAudio";
+import { languageRank, orderedSources, savedOrder } from "./sourceOrder";
+import { audioHints } from "./episodeAudio";
 import { backend } from "./backend";
 import { addonSources, videoIdFor } from "./stremio";
 import { preferCached } from "./rdPlus";
@@ -47,14 +48,6 @@ export function episodeLanguage(previous: Hints) {
   if (previous.audioLanguage) return previous.audioLanguage;
   const hints = audioHints(previous.filename);
   return hints.length === 1 ? hints[0] : undefined;
-}
-
-function languageRank(stream: AddonStream, language?: string) {
-  if (!language) return 0;
-  const hints = audioHints([stream.filename, stream.title, stream.name, stream.codecs].join(" "));
-  if (hints.some((hint) => sameAudioLanguage(hint, language))) return 2;
-  if (/\b(?:multi|dual)(?:[ ._-]?audio)?\b/i.test([stream.filename, stream.title, stream.name].join(" "))) return 1;
-  return hints.length ? -1 : 0;
 }
 
 export function similarSources(previous: Hints, streams: AddonStream[]) {
@@ -115,8 +108,10 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
     signal.throwIfAborted();
     const results = await addonSources(addon, next);
     signal.throwIfAborted();
-    const choices: Selection[] = similarSources(current, results.filter((s) => s.kind === current.kind
-      && (!current.stremio?.cached || s.stremio?.cached))).map((s) => ({
+    const matching = similarSources(current, results.filter((s) => s.kind === current.kind
+      && (!current.stremio?.cached || s.stremio?.cached)));
+    const choices: Selection[] = orderedSources(matching, savedOrder(), (s) => !!s.stremio?.cached,
+      { episode: video, language: episodeLanguage(current) }).map((s) => ({
       ...s, source: s.url, torrent: s.kind === "torrent", viaDebrid: current.viaDebrid,
       title, location, year: current.year, images, meta, baseUrl: plugin ? PLUGIN_ADDON_URL : base,
     }));
@@ -130,7 +125,8 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
   const candidates = current.viaDebrid
     ? streams.filter((s) => s.kind === "torrent" && s.url.startsWith("magnet:?"))
     : streams.filter((s) => current.torrent || s.kind !== "torrent");
-  const ordered = similarSources(current, candidates);
+  const ordered = orderedSources(similarSources(current, candidates), savedOrder(), () => false,
+    { episode: video, language: episodeLanguage(current) });
   const preferred = current.viaDebrid ? await preferCached(ordered, signal) : ordered;
   // A cache hit for a different dub should not outrank a language match.
   const language = episodeLanguage(current);

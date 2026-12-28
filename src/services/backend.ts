@@ -199,6 +199,11 @@ export const backend = {
   rememberStreamCatalogue: (entry: StreamCatalogueEntry) => call<void>("remember_stream_catalogue", { entry }),
   streamTitles: (location?: string) => call<StreamTitle[]>("stream_titles", { location }),
   setStreamTitle: (item: StreamTitle, saved: boolean) => call<void>("set_stream_title", { item, saved }),
+  nextForShow: (id: number) => call<ItemSummary | null>("next_for_show", { id }),
+  setStreamWatched: (location: string, episodes: [number, number][], watched: boolean) =>
+    call<void>("set_stream_watched", { location, episodes, watched }),
+  downloadSpace: () => call<number | null>("download_space"),
+  preloadWifi: () => call<boolean>("preload_wifi"),
   streamProgress: (location: string) => call<StreamProgress[]>("stream_progress", { location }),
   savedStreams: (location?: string) => call<SavedStream[]>("saved_streams", { location }),
   saveStream: (stream: SavedStream) => call<void>("save_stream", { stream }),
@@ -217,7 +222,7 @@ export const backend = {
   person: (id: number) => call<PersonDetail>("person", { id }),
   itemDetail: (id: number) => call<ItemDetail>("item_detail", { id }),
   homeRows: () => call<HomeRows>("home_rows"),
-  playItem: (id: number, resume = true) => call<OpenResult>("play_item", { id, resume }),
+  playItem: (id: number, resume = true, startPaused?: boolean) => call<OpenResult>("play_item", { id, resume, startPaused }),
   playVersion: (id: number, fileId: number, resume = true) => call<OpenResult>("play_version", { id, fileId, resume }),
   setPreferredFile: (id: number, fileId: number | null) => call<void>("set_preferred_file", { id, fileId }),
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
@@ -357,14 +362,14 @@ export const backend = {
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
     call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
   inspectStreamTorrent: (request: StreamTorrentRequest) => call<string>("inspect_stream_torrent", { request }),
-  preloadStreamTorrent: async (request: StreamTorrentRequest, signal: AbortSignal) => {
+  preloadStreamTorrent: async (request: StreamTorrentRequest, signal: AbortSignal, budgetMiB?: number) => {
     signal.throwIfAborted();
     if (!inTauri()) return;
     const requestId = ++preloadRequest;
     const cancel = () => void emit(`preload-cancel-${requestId}`).catch(() => {});
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      await call<void>("preload_stream_torrent", { request, requestId });
+      await call<void>("preload_stream_torrent", { request, requestId, budgetMib: budgetMiB });
     } finally {
       signal.removeEventListener("abort", cancel);
     }

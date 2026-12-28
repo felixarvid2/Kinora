@@ -17,3 +17,24 @@ it("keeps all sources, leaves ties stable and sorts unknown sizes last", () => {
   expect(orderedSources(sources, "https", cached)[0]?.filename).toBe("C");
   expect(sources[0]?.filename).toBe("A");
 });
+
+const sample = { url: "https://example.test/film.mp4", container: "", quality: "", sourceLabel: "Example" };
+
+it("excludes wrong episodes and puts language before resolution and cache status", () => {
+  const files = ["Show.S01E03.Swedish.2160p", "Show.S01E02.English.4K", "Show.1x02.Swedish.720p"]
+    .map((filename) => ({ ...sample, filename, kind: "direct" as const }));
+  for (const order of ["original", "fast", "battery"] as const) {
+    expect(orderedSources(files, order, s => s === files[1], {
+      episode: { season: 1, episode: 2 }, language: "swe",
+    })).toEqual([files[2], files[1]]);
+  }
+});
+
+it("changes the suggestion when switching from original quality to fast start or battery saving", () => {
+  const files = [{ ...sample, filename: "film.4K.Remux.mkv", kind: "torrent", size: 8000 },
+    { ...sample, filename: "film.720p.mp4", kind: "direct", size: 700 }] satisfies AddonStream[];
+  const top = (order: "original" | "fast" | "battery") => orderedSources(files, order, () => false)[0];
+  expect(top("original")).toBe(files[0]);
+  expect(top("fast")).toBe(files[1]);
+  expect(top("battery")).toBe(files[1]);
+});

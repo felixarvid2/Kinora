@@ -1,3 +1,4 @@
+import { mobileBudget, setMobileBudget, type MobileBudget } from "@/services/preloadPolicy";
 import { CustomPages } from "@/components/CustomPages";
 import { Profiles } from "@/components/Profiles";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -222,6 +223,7 @@ function InterfaceTab({ s }: { s: AppSettings }) {
 function PlaybackTab({ s }: { s: AppSettings }) {
   const update = useSettings((x) => x.update);
   const p = s.playback;
+  const [budget, setBudget] = useState(mobileBudget);
   return (
     <>
       <Group title={t("Video")}>
@@ -263,6 +265,16 @@ function PlaybackTab({ s }: { s: AppSettings }) {
           checked={p.preload_stream_episodes}
           onChange={(v) => update((d) => void (d.playback.preload_stream_episodes = v))}
         />}
+        {isAndroid() && p.autoplay_stream_episodes && p.preload_stream_episodes &&
+          <Field label={t("Preload on mobile data")} description={t("Torrent target per preload. Metadata and in-flight pieces can use additional data.")}>
+            <Select<MobileBudget> label={t("Preload on mobile data")} value={budget}
+              onChange={(v) => { setMobileBudget(v); setBudget(v); }}
+              options={[
+                { value: "off", label: t("Wi-Fi only") },
+                { value: "metadata", label: t("Source lookup only") },
+                { value: "2", label: "2 MiB" }, { value: "8", label: "8 MiB" },
+              ]} />
+          </Field>}
         <Field label={t("Volume")} description={t("Starting volume for new players (0–150).")}>
           <LazyInput label={t("Default volume")} type="number" min={0} max={150} className="w-24" value={String(p.default_volume)} onCommit={(v) => update((d) => void (d.playback.default_volume = Math.round(Number(v))))} />
         </Field>

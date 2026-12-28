@@ -21,7 +21,7 @@ function tag(raw?: string | null) {
 }
 
 export function sameAudioLanguage(a: string, b: string) {
-  return a.split("-")[0] === b.split("-")[0];
+  return (tag(a) ?? a).split("-")[0] === (tag(b) ?? b).split("-")[0];
 }
 
 // Restrict short codes in filenames. Many valid ISO codes are ordinary words,

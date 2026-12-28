@@ -184,8 +184,10 @@ fn plays_seeks_and_reports_tracks() {
 
     // Seeking while paused.
     p.seek_to(4.0).unwrap();
-    wait_state(&rx, "seek to 4s", |s| (s.position - 4.0).abs() < 0.2);
-    assert_eq!(p.snapshot().chapter, Some(1));
+    // mpv can publish the new time before the chapter change.
+    wait_state(&rx, "seek to 4s in the second chapter", |s| {
+        (s.position - 4.0).abs() < 0.2 && s.chapter == Some(1)
+    });
 
     // Track selection and delays.
     p.set_audio_track(Some(2)).unwrap();

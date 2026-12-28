@@ -4,9 +4,11 @@ import { emit } from "@/services/mock";
 import * as episodes from "@/services/streamEpisodes";
 import type { Selection } from "@/services/savedStreams";
 import type { PlaybackSnapshot } from "@/types/api";
-import { playDownloaded, usePlayer } from "./player";
+import { playDownloaded, rememberReceiver, usePlayer } from "./player";
 import { rememberTrack } from "@/services/seriesTracks";
 
+import * as device from "@/lib/device";
+import { setMobileBudget } from "@/services/preloadPolicy";
 import { useSettings } from "./settings";
 
 const first = "kinora-stream://v1/demo/series/show/1/1";
@@ -360,4 +362,54 @@ it("never plays an unlabelled dub on the TV when the viewer dismisses the choice
   await Promise.resolve();
   expect(start).not.toHaveBeenCalled();
   expect(usePlayer.getState().snapshot?.paused).toBe(true);
+});
+
+it.each(["off", "metadata", "2", "8"] as const)("respects mobile preloading policy %s", async (policy) => {
+  const { lookup, warm, tick } = await setup();
+  vi.spyOn(device, "isAndroid").mockReturnValue(true);
+  const network = vi.spyOn(backend, "preloadWifi").mockResolvedValue(false);
+  if (policy !== "off") setMobileBudget(policy);
+  tick();
+  await network.mock.results[0]!.value;
+  if (policy === "off") {
+    expect(lookup).not.toHaveBeenCalled();
+    return;
+  }
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+  if (policy === "metadata") expect(warm).not.toHaveBeenCalled();
+  else {
+    await vi.waitFor(() => expect(warm).toHaveBeenCalledWith(expect.anything(), expect.any(AbortSignal), Number(policy)));
+    setMobileBudget("off");
+    expect(warm.mock.calls[0]![1].aborted).toBe(true);
+  }
+});
+
+it("opens the next library episode paused and matches audio and subtitles before casting", async () => {
+  await setup();
+  const cast = { name: "Den TV", address: "192.168.10.8", quality: "auto" as const };
+  rememberReceiver(cast);
+  const queue = usePlayer.getState().queue!;
+  const entries = [1, 2].map(itemId => ({
+    ...queue.entries[0]!, itemId, kind: "episode", location: "/series/episode-" + itemId + ".mkv",
+  }));
+  const before = { ...usePlayer.getState().snapshot!, location: entries[0]!.location,
+    castDevice: cast.name, audioTrack: 1, subtitleTrack: 1, hasVideo: true, buffering: false,
+    tracks: [{ id: 1, kind: "audio", language: "eng" }, { id: 1, kind: "subtitle", language: "swe" }] as PlaybackSnapshot["tracks"] };
+  usePlayer.setState({ episode: null, queue: { ...queue, entries, current: 0 }, snapshot: before });
+  const location = entries[1]!.location;
+  const after = { ...before, location, castDevice: undefined, paused: true, subtitleTrack: null,
+    tracks: before.tracks.map(t => ({ ...t, id: 3 })) };
+  vi.spyOn(backend, "playItem").mockResolvedValue({ location, start: 0 });
+  vi.spyOn(backend, "playerState").mockResolvedValue(after);
+  vi.spyOn(backend, "queueState").mockResolvedValue({ ...queue, entries, current: 1 });
+  const player = vi.spyOn(backend, "player").mockResolvedValue(undefined);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
+  await usePlayer.getState().playItem(2);
+  expect(backend.playItem).toHaveBeenCalledWith(2, true, true);
+  await vi.waitFor(() => expect(player).toHaveBeenCalledWith({ type: "set_subtitle_track", id: 3 }));
+  expect(player).toHaveBeenCalledWith({ type: "set_audio_track", id: 3 });
+  expect(start).not.toHaveBeenCalled();
+  emit(PLAYER_STATE_EVENT, { ...after, audioTrack: 3, subtitleTrack: 3 });
+  await vi.waitFor(() => expect(start).toHaveBeenCalledWith({ name: cast.name, address: cast.address }, location, "auto", true));
+  expect(player).not.toHaveBeenCalledWith({ type: "play" });
 });

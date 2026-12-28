@@ -1,3 +1,6 @@
+import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
+import { mobileBudget } from "@/services/preloadPolicy";
+import { isAndroid } from "@/lib/device";
 import { matchingAudio, playingLanguage } from "@/services/episodeAudio";
 import { needsAudioCheck, playingTracks, preferredAudio, rememberPlayedAudio, rememberTrack, seriesTracks, type TrackPreferences } from "@/services/seriesTracks";
 import { debridError } from "@/services/debrid";
@@ -12,6 +15,10 @@ import { toast } from "./toasts";
 import { t, tn } from "@/i18n";
 
 type CastTarget = Parameters<typeof backend.castStart>[0] & { quality: Parameters<typeof backend.castStart>[2] };
+
+let offline: { id: number; location: string } | undefined;
+let receiver: CastTarget | undefined;
+export function rememberReceiver(target: CastTarget) { receiver = target; }
 
 interface Upcoming {
   title?: string;
@@ -74,6 +81,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     await get().refresh();
     let last: PlaybackSnapshot | undefined;
     let remembered: string | undefined;
+    window.addEventListener("kinora-preload-policy", cancelPreload);
     const offs = await Promise.all([
       useSettings.subscribe(({ settings }) => {
         if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
@@ -113,6 +121,11 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         toast.error(t("Could not play {name}: {message}", { name, message }));
       }),
       on<{ reason: string; location: string; cast?: CastTarget }>(PLAYER_ENDED_EVENT, ({ reason, location, cast }) => {
+        if (offline?.location === location) {
+          const { id } = offline;
+          offline = undefined;
+          if (reason === "eof") void cleanupFinished(id, location).catch((e) => toast.error((e as Error).message));
+        }
         const { episode, queue, audioReview } = get();
         if (audioReview?.location === location) audioReview.choose();
         const previous = last?.location === location ? last : undefined;
@@ -137,6 +150,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
       }),
     ]);
     return () => {
+      window.removeEventListener("kinora-preload-policy", cancelPreload);
       offs.forEach((off) => off());
       manual?.abort();
       cancelAutoplay();
@@ -156,7 +170,27 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
 
   playItem: async (id, resume = true) => {
     try {
-      const result = await backend.playItem(id, resume);
+      const { queue, snapshot } = get();
+      const previous = queue?.current != null ? queue.entries[queue.current] : null;
+      const sameShow = previous?.kind === "episode" && previous.itemId !== id &&
+        queue?.entries.some((e) => e.itemId === id && e.kind === "episode") &&
+        snapshot?.location === previous.location && isActive(snapshot);
+      const carry = sameShow ? playingTracks(snapshot) : undefined;
+      const cast = sameShow && snapshot.castDevice && snapshot.castDevice === receiver?.name ? receiver : undefined;
+      cancelAutoplay();
+      manual?.abort();
+      const owner = cast || carry?.audio || carry?.subtitle !== undefined ? new AbortController() : undefined;
+      manual = owner;
+      const result = owner ? await backend.playItem(id, resume, true) : await backend.playItem(id, resume);
+      if (owner && !owner.signal.aborted) {
+        await get().refresh();
+        if (!owner.signal.aborted && current(get().queue) === result.location) {
+          // A custom playlist may also contain episodes from other shows.
+          const related = get().queue?.entries.some((e) => e.itemId === previous?.itemId);
+          if (related) startManual(owner, result.location, result.start, carry, cast);
+          else await backend.player({ type: "play" });
+        }
+      }
       if (result.start > 1) toast.info(resumingAt(result.start));
       return true;
     } catch (e) {
@@ -281,7 +315,25 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   cancelPreload();
   const controller = new AbortController();
   const { signal } = controller;
-  const lookup = resolveNextEpisode(episode, signal).catch(() => undefined);
+  let mobile: ReturnType<typeof mobileBudget> | undefined;
+  const lookup = (async () => {
+    if (isAndroid()) {
+      const wifi = await backend.preloadWifi().catch(() => false);
+      signal.throwIfAborted();
+      if (!wifi) {
+        mobile = mobileBudget();
+        if (mobile === "off") return undefined;
+      }
+      // A connection switch invalidates any work authorised on Wi-Fi.
+      const monitor = setInterval(() => {
+        void backend.preloadWifi().then((connected) => {
+          if (connected !== wifi && preload?.controller === controller) cancelPreload();
+        }).catch(() => { if (preload?.controller === controller) cancelPreload(); });
+      }, 1500);
+      signal.addEventListener("abort", () => clearInterval(monitor), { once: true });
+    }
+    return resolveNextEpisode(episode, signal);
+  })().catch(() => undefined);
   preload = { episode, controller, lookup };
   void lookup.then((next) => {
     const first = next?.choices[0];
@@ -290,9 +342,10 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
         || !first?.torrent || first.viaDebrid) return;
     const key = parseStreamLocation(first.location);
     if (!key?.episode) return;
-    return backend.preloadStreamTorrent({
-      source: first.source, filename: first.filename, ...key.episode,
-    }, signal);
+    if (mobile === "metadata" || mobile === "off") return;
+    const request = { source: first.source, filename: first.filename, ...key.episode };
+    return mobile ? backend.preloadStreamTorrent(request, signal, Number(mobile))
+      : backend.preloadStreamTorrent(request, signal);
   }).catch(() => { /* Normal playback retries at EOF. */ });
 }
 
@@ -329,24 +382,43 @@ function applySeriesTracks(location: string, start: number) {
 // Navigation away from Streams aborts its network request, even on a
 // successful open. Own the track decision separately until playback starts.
 let manual: AbortController | undefined;
-function startManual(controller: AbortController, location: string, start: number, carry?: TrackPreferences) {
-  void startPrepared(location, start, controller.signal, { carry }).catch((e) => {
+function startManual(controller: AbortController, location: string, start: number, carry?: TrackPreferences, cast?: CastTarget) {
+  void startPrepared(location, start, controller.signal, { carry, cast }).catch((e) => {
     if (!controller.signal.aborted) toast.error((e as Error).message);
   }).finally(() => { if (manual === controller) manual = undefined; });
+}
+
+function episodeHandoff(location: string) {
+  const { snapshot } = usePlayer.getState();
+  if (!isActive(snapshot) || !snapshot.location || !parseStreamLocation(location)?.episode
+    || snapshot.location.replace(/\/\d+\/\d+$/, "") !== location.replace(/\/\d+\/\d+$/, "")) return {};
+  const cast = snapshot.castDevice && snapshot.castDevice === receiver?.name ? receiver : undefined;
+  const carry = (!snapshot.paused || snapshot.position > 0) && !snapshot.checkingResume && !snapshot.resumeReview
+    ? playingTracks(snapshot) : undefined;
+  return { cast, carry };
 }
 
 /** Offline copies use the same catalogue key but must never trigger online autoplay. */
 export async function playDownloaded(id: number, location?: string | null) {
   cancelAutoplay();
   manual?.abort();
-  const guarded = location && needsAudioCheck(location);
+  const handoff = location ? episodeHandoff(location) : {};
+  const saved = location ? offlineTracks(id, location) : undefined;
+  const carry = saved ? {
+    audio: saved.audio === undefined ? handoff.carry?.audio : saved.audio,
+    subtitle: saved.subtitle === undefined ? handoff.carry?.subtitle : saved.subtitle,
+    audioDelay: saved.audioDelay ?? handoff.carry?.audioDelay,
+    subtitleDelay: saved.subtitleDelay ?? handoff.carry?.subtitleDelay,
+  } : handoff.carry;
+  const guarded = location && (handoff.cast || carry?.audio || carry?.subtitle !== undefined || needsAudioCheck(location));
   const owner = guarded ? new AbortController() : undefined;
   manual = owner;
   const result = guarded ? await backend.playDownload(id, true) : await backend.playDownload(id);
   await usePlayer.getState().refresh();
   if (owner?.signal.aborted || current(usePlayer.getState().queue) !== result.location) return;
   usePlayer.setState({ episode: null, cloudFailure: undefined, playingCloudKey: undefined });
-  if (owner) startManual(owner, result.location, result.start);
+  offline = location && location === result.location ? { id, location } : undefined;
+  if (owner) startManual(owner, result.location, result.start, carry, handoff.cast);
   else if (parseStreamLocation(result.location)) applySeriesTracks(result.location, result.start);
 }
 
@@ -355,10 +427,12 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   if (pending?.controller.signal !== signal) cancelAutoplay();
   manual?.abort();
   const currentFile = usePlayer.getState().snapshot;
-  const carry = !startPaused && isActive(currentFile) && currentFile.location === selection.location
+  const handoff = startPaused ? {} : episodeHandoff(selection.location);
+  const cast = handoff.cast;
+  const carry = handoff.carry ?? (!startPaused && isActive(currentFile) && currentFile.location === selection.location
     && (!currentFile.paused || currentFile.position > 0) && !currentFile.checkingResume && !currentFile.resumeReview
-    ? playingTracks(currentFile) : undefined;
-  const guarded = !startPaused && !!(carry?.audio || needsAudioCheck(selection.location));
+    ? playingTracks(currentFile) : undefined);
+  const guarded = !startPaused && !!(cast || carry?.audio || carry?.subtitle !== undefined || needsAudioCheck(selection.location));
   const owner = guarded ? new AbortController() : undefined;
   manual = owner;
   const result = await openCatalogueStream(selection, signal, previous, startPaused || guarded);
@@ -370,8 +444,9 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   // Only a newer open or an explicit stop may cancel a loaded paused file.
   const accepted = owner ? !owner.signal.aborted : !signal.aborted;
   if (accepted && current(usePlayer.getState().queue) === location) {
+    offline = undefined;
     const series = parseStreamLocation(location)?.episode;
-    if (owner) startManual(owner, location, result.start, carry);
+    if (owner) startManual(owner, location, result.start, carry, cast);
     else if (!startPaused) applySeriesTracks(location, result.start);
     usePlayer.setState({
       playingCloudKey: viaDebrid || stremio?.cached ? cloudSourceKey(selection) : undefined,

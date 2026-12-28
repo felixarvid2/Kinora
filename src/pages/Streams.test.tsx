@@ -11,6 +11,7 @@ import { SettingsPage } from "./Settings";
 import { StreamsPage } from "./Streams";
 import { playCatalogueStream, usePlayer } from "@/stores/player";
 import { useToasts } from "@/stores/toasts";
+import { offlineTracks } from "@/services/offlineEpisodes";
 import { streamCard } from "@/services/resumeArtwork";
 import { backend, PLAYER_ERROR_EVENT } from "@/services/backend";
 import { emit, mockCall } from "@/services/mock";
@@ -685,6 +686,27 @@ describe("streams page", () => {
     await screen.findByText(pin ? "2 of 2 episodes watched" : "No TV library yet");
   });
 
+  it("marks a season, reopens one episode and starts that episode from TV Shows", async () => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    const page = renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: "Save series to TV Shows" }));
+    await screen.findByRole("button", { name: "Remove from TV Shows" });
+    await user.click(await screen.findByRole("button", { name: "Mark season watched" }));
+    await screen.findByRole("button", { name: "Mark season unwatched" });
+    await user.click(await screen.findByRole("button", { name: "Mark unwatched S01E01" }));
+    await screen.findByRole("button", { name: "Mark watched S01E01" });
+    page.unmount();
+    renderApp("/tv");
+    await screen.findByText("1 of 2 episodes watched");
+    await user.click(await screen.findByRole("button", { name: "Play next episode" }));
+    await waitFor(() => expect(usePlayer.getState().snapshot?.location).toBe(
+      streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 1 })));
+  });
+
   it("links a whole series to TV Shows and restores its episode list and progress", async () => {
     mockAddon();
     resetStores();
@@ -853,6 +875,48 @@ describe("streams page", () => {
     await user.click(await screen.findByRole("button", { name: "Remove A Sample Film" }));
     await screen.findByText("No downloads yet");
     expect(await backend.savedStreams()).toHaveLength(1);
+  });
+
+  it("queues a following HTTPS episode with languages chosen in Streams", async () => {
+    mockAddon();
+    resetStores();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByText(/Download after this episode/));
+    await user.selectOptions(await screen.findByLabelText("Offline audio"), "en");
+    await user.selectOptions(screen.getByLabelText("Offline subtitles"), "sv");
+    await user.click(screen.getAllByRole("button", { name: /Queue next episodes.*HTTPS/ })[0]!);
+    await waitFor(async () => expect(await backend.downloads()).toHaveLength(1));
+    const [copy] = await backend.downloads();
+    const key = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    expect(copy).toMatchObject({ streamLocation: key, streamKind: "direct" });
+    expect(offlineTracks(copy!.id, key)).toMatchObject({ audio: { language: "en" }, subtitle: { language: "sv" } });
+  });
+
+  it("starts the downloaded next episode from the series card without contacting a source", async () => {
+    resetStores();
+    const user = userEvent.setup();
+    const location = streamLocation(MANIFEST.id, SERIES_META.meta, null);
+    const series = { location, title: "Offline series", year: null, poster: null };
+    await backend.setStreamTitle(series, true);
+    await backend.rememberStreamCatalogue({ ...series, episodes: [[1, 1], [1, 2]] });
+    await backend.setStreamWatched(location, [[1, 1]], true);
+    const source = "https://example.test/Show.S01E02.mp4";
+    const copy = await backend.downloadStream({ ...series, location: location + "/1/2", kind: "direct",
+      filename: "Show.S01E02.mp4", quality: "720p", source }, source);
+    const offline = vi.spyOn(backend, "playDownload");
+    const play = vi.spyOn(backend, "playStream");
+    renderApp("/tv");
+    await user.click(await screen.findByRole("button", { name: "Play next episode" }));
+    await waitFor(() => expect(offline).toHaveBeenCalledWith(copy.id));
+    expect(play).not.toHaveBeenCalled();
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    await backend.player({ type: "stop" });
+    expect(await backend.streamProgress(location)).toContainEqual(expect.objectContaining({
+      location: location + "/1/2", positionMs: 1740000,
+    }));
   });
 
   it("downloads a saved episode magnet and plays it without reopening the torrent", async () => {
@@ -1705,6 +1769,7 @@ describe("Stremio stream providers", () => {
     await screen.findByRole("button", { name: "Play New.S01E02.mkv via Real-Debrid" });
     await user.click(screen.getByRole("button", { name: "Show all sources" }));
     expect(await screen.findByText("series-s01e01-480.mp4")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Play series-s01e01-480.mp4" })).toBeNull();
     expect(local).not.toHaveBeenCalled();
   });
 

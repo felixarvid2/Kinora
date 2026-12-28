@@ -6,6 +6,8 @@ import { parseStreamLocation, parseStreamTitle } from "./streamResume";
 
 export interface LibraryStream extends StreamTitle {
   automatic?: boolean;
+  localId?: number;
+  quick?: number;
   resume?: StreamProgress;
   episode?: { season: number; episode: number };
   watchedWithoutCatalogue?: string[];
@@ -46,20 +48,25 @@ export async function libraryStreams(
     groups.set(location, group);
   }
 
+  for (const key of titles.keys()) {
+    if (!groups.has(key) && metadata.get(key)?.episodes.length) groups.set(key, []);
+  }
   for (const [location, group] of groups) {
-    const key = parseStreamTitle(location)!;
+    const key = parseStreamTitle(location);
+    if (!key) continue;
     const pinned = titles.get(location);
     const meta = metadata.get(location);
     const resume = group.find((row) => row.positionMs > 0);
     const watched = new Set(group.filter((row) => row.watched).map((row) => row.location));
-    const episodes = new Set(meta?.episodes.map(([s, e]) => location + "/" + s + "/" + e));
+    const episodes = new Set(meta?.episodes.map(([season, episode]) => ({ season, episode }))
+      .sort(episodeOrder).map(({ season, episode }) => location + "/" + season + "/" + episode));
     const remaining = [...episodes].filter((id) => !watched.has(id));
     // Older series history has no episode list until the next detail visit.
     // Keep it available rather than guessing completion from one episode.
     if (!resume && !pinned && (key.type === "movie" || (episodes.size && !remaining.length))) continue;
-    const latest = resume ?? group[0]!;
-    const legacy = !meta && !pinned ? await streamCard(latest.location) : null;
-    const name = legacy?.title || latest.title || key.itemId;
+    const latest = resume ?? group[0];
+    const legacy = !meta && !pinned && latest ? await streamCard(latest.location) : null;
+    const name = legacy?.title || latest?.title || key.itemId;
     const episode = parseStreamLocation(resume?.location ?? remaining[0] ?? "")?.episode;
     titles.set(location, {
       location, automatic: !pinned,
@@ -71,4 +78,47 @@ export async function libraryStreams(
     });
   }
   return [...titles.values()];
+}
+
+// A title alone is ambiguous for remakes. Keep both cards if either year is
+// missing or more than one provider/library entry could be the same work.
+export function combineLibrary<T extends Pick<import("@/types/api").ItemSummary, "id" | "title" | "kind" | "year">>(
+  local: T[], streams: LibraryStream[],
+) {
+  function identity(title: string, year: number | null, kind?: string) {
+    return year && kind ? JSON.stringify([kind, title.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase(), year]) : "";
+  }
+  const matches = new Map<string, number>();
+  for (const item of local) {
+    const key = identity(item.title, item.year, item.kind === "show" ? "series" : item.kind === "movie" ? "movie" : undefined);
+    if (key) matches.set(key, matches.has(key) ? -1 : item.id);
+  }
+  const keys = streams.map((s) => identity(s.title, s.year, parseStreamTitle(s.location)?.type));
+  const seen = new Set<string>();
+  for (const key of keys) {
+    if (seen.has(key)) matches.delete(key);
+    seen.add(key);
+  }
+  const merged = new Set<number>();
+  const linked = streams.map((s,i) => {
+    const localId = matches.get(keys[i]!);
+    if (!localId || localId < 0) return s;
+    merged.add(localId);
+    return { ...s, localId };
+  });
+  return { linked, items: local.filter((i) => !merged.has(i.id)), merged };
+}
+
+// Only a click in this session may initiate playback. Reopening a history
+// entry, refreshing the webview or returning from Player must not replay it.
+let quickRequest: { location: string; id: number } | undefined;
+let serial = 0;
+export function quickPlay(item: LibraryStream) {
+  quickRequest = { location: item.location, id: ++serial };
+  return { ...item, quick: serial };
+}
+export function consumeQuickPlay(item?: LibraryStream) {
+  if (!quickRequest || item?.quick !== quickRequest.id || item.location !== quickRequest.location) return false;
+  quickRequest = undefined;
+  return true;
 }

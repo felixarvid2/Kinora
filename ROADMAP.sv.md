@@ -42,6 +42,9 @@ Testmålen gäller den kontrollerade miljön. För en torrent utan tillräckligt
 
 ## Från v2.0 till v3.0
 
+Funktionerna för v2.1–v2.3 finns på utvecklingsgrenen. Se [guiden för serier och nedladdningar](docs/USER_GUIDE.sv.md#serier-och-nedladdningar-i-utvecklingsversionen).
+Automatiska tester täcker seriekort, språkval, simulerad Cast, källsortering, förladdning, omstart och sparad tittarstatus. Flygplanslägestestet i [Android-skriptet](scripts/android-app-test.mjs) återstår att köra i emulatorn.
+
 ### v2.1 · Nästa avsnitt med en knapp
 
 Visa nästa osedda avsnitt direkt på seriekortet. Lägg ihop dubbla träffar från biblioteket och Strömmar. Låt användaren ändra tittarstatus per avsnitt eller säsong. Ett nytt avsnitt ska gå att starta med samma ljudspråk, undertext och mottagare som det föregående.

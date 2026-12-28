@@ -31,6 +31,10 @@ connection loss and a long gap in subtitles. Verify upgrades and backup
 restores in an Android emulator and Linux and Windows virtual machines.
 See the [local results and remaining checks](docs/V2_VALIDATION.sv.md).
 
+The development branch includes the [series and download features for 2.1–2.3](docs/USER_GUIDE.md#series-and-downloads-in-development-builds).
+The [Android test](scripts/android-app-test.mjs) includes an airplane mode and
+reconnect scenario that still needs to run in the emulator.
+
 ## Kinora 2.0
 
 The first target is a complete viewing session across phone, desktop and TV.

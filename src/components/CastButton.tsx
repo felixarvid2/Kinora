@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
 import { backend, on } from "@/services/backend";
 import { measureStartup } from "@/services/startupTimes";
-import { usePlayer } from "@/stores/player";
+import { rememberReceiver, usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
 import { t } from "@/i18n";
 import type { PlaybackSnapshot } from "@/types/api";
@@ -83,6 +83,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
     try {
       timing.current = measureStartup("Chromecast");
       await backend.castStart(device, s.location, quality);
+      rememberReceiver({ ...device, quality });
       timing.current();
       setOpen(false);
     } catch (e) {

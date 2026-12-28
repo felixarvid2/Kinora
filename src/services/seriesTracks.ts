@@ -80,7 +80,7 @@ export function rememberPlayedAudio(s: PlaybackSnapshot) {
   } catch { /* Playback is independent of WebView storage. */ }
 }
 
-function preferences(location: string): TrackPreferences & { specific?: Choice | null } {
+export function preferences(location: string): TrackPreferences & { specific?: Choice | null } {
   const key = preferenceKeys(location);
   if (!key) return {};
   try {
@@ -116,7 +116,7 @@ export function preferredAudio(location: string, start: number, previousAudio?: 
 }
 
 export function seriesTracks(s: PlaybackSnapshot, start: number, previousAudio?: string, carry?: TrackPreferences): PlayerCommand[] {
-  if (!s.location || !preferenceKeys(s.location)) return [];
+  if (!s.location || (!carry && !preferenceKeys(s.location))) return [];
   const saved = preferences(s.location);
   const commands: PlayerCommand[] = [];
   const audio = preferredAudio(s.location, start, previousAudio, carry);

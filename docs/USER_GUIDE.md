@@ -407,6 +407,35 @@ each version, and you can choose which one plays.
 
 ![A film's page: details, actions, cast and crew, and the file with its streams](images/film.webp)
 
+### Series and downloads in development builds
+
+Use **Play next episode** on a series card. Streams gives unfinished playback
+priority and opens a downloaded episode directly when available. You can
+continue on the current Cast receiver. On the episode list, use the check
+button or mark the selected season watched or unwatched. Marking an episode
+watched clears its resume point. Search and library cards offer **Open local
+copy** for a unique match by title, media type and year.
+
+Under **Source order**, choose **Fast start** for cached and direct sources,
+**Original quality** for remuxes and higher resolutions, or **Save battery**
+for likely direct playback. These are estimates. Check the reasons below
+the top suggestion. Files labelled as a different episode are excluded, and
+audio language takes priority over resolution.
+
+Android preloads on Wi-Fi by default. In **Settings → Playback**, allow source
+lookups on mobile data or also prepare the end of a torrent file where the
+seek index often lives. The 2 or 8 MiB target applies per attempt. Metadata
+and transfers in flight can use extra data. Switching shows cancels preloading.
+
+Expand **Download after this episode** to choose 1–3 episodes, audio and
+subtitles. Press **Queue next episodes** on an HTTPS or BitTorrent source.
+The queue skips watched episodes and existing copies and uses durable
+links only. The entire file is saved. Language choices apply when present.
+**Downloads** shows free space. Interrupted jobs with reusable sources
+resume after restart. Manually paused jobs stay paused. Enable **Remove
+finished offline episodes** to remove a copy when offline playback reaches
+the end. The profile keeps its watch history.
+
 ## Collections, playlists and the queue
 
 - **Collections** are hand-picked, or *smart* collections defined by rules

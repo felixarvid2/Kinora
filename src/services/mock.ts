@@ -358,7 +358,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       if (!path) throw { kind: "not_found", message: "nothing to play" };
       queue = { entries: [{ itemId: d.id, location: path, title: d.title, subtitle: d.parentTitle, kind: d.kind, durationMs: d.runtimeMs }], current: 0, repeat: "off", hasNext: false, hasPrevious: false };
       emit("player://queue", queue);
-      return mockCall<T>("player_open", { location: path, resume: args.resume, fromQueue: true });
+      return mockCall<T>("player_open", { location: path, resume: args.resume, fromQueue: true, startPaused: args.startPaused });
     }
     case "play_playlist": {
       const entries = playlistQueue(Number(args.id));
@@ -402,6 +402,25 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       const item = args.item as StreamTitle;
       db.streamTitles = db.streamTitles.filter((s) => s.location !== item.location);
       if (args.saved) db.streamTitles.unshift(item);
+      return r(null);
+    }
+    case "next_for_show": {
+      const seasons = lib.items.filter((i) => i.parentId === args.id && i.kind === "season");
+      return r(lib.items.filter((e) => e.kind === "episode" && !e.missing && !e.watched && seasons.some((s) => e.parentId === s.id))
+        .sort((a,b) => (a.seasonNumber || 1000) - (b.seasonNumber || 1000) || (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0))[0] ?? null);
+    }
+    case "download_space": return r(null);
+    case "preload_wifi": return r(true);
+    case "set_stream_watched": {
+      for (const [season, episode] of args.episodes as [number, number][]) {
+        const location = args.location + "/" + season + "/" + episode;
+        if (args.watched) {
+          db.positions = db.positions.filter((p) => p.location !== location);
+          if (!db.history.some((h) => h.location === location && h.completed))
+            db.history.unshift({ id: db.nextId++, location, title: null, fileId: null, itemId: null, startedAt: now(), endedAt: now(), positionMs: null, durationMs: null, completed: true });
+        } else for (const h of db.history) if (h.location === location) h.completed = false;
+      }
+      emit("player://stream-progress", args.location);
       return r(null);
     }
     case "stream_progress": {

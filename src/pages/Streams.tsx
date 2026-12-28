@@ -1,3 +1,4 @@
+import { useLanguageOptions } from "@/components/SubtitleLanguages";
 import { Dialog } from "@/components/Dialog";
 // Streams: browse the catalogs of Open Streams, public-domain and openly
 // licensed films and series from the Internet Archive, pick an episode and a
@@ -5,7 +6,11 @@ import { Dialog } from "@/components/Dialog";
 // and runs inside it once installed here; an add-on on the network works too.
 
 import { browsePage, browseSources, mergeTitles, type BrowseKind, type BrowseSort, type BrowseSource } from "@/services/streamBrowse";
-import { orderedSources, savedOrder, saveOrder, type SourceOrder } from "@/services/sourceOrder";
+import { playingTracks, preferredAudio } from "@/services/seriesTracks";
+import { consumeQuickPlay } from "@/services/streamLibrary";
+import { nextEpisode } from "@/services/streamEpisodes";
+import { downloadTracks, queueFollowing, saveOfflineTracks } from "@/services/offlineEpisodes";
+import { episodeRank, orderedSources, recommendation, savedOrder, saveOrder, type SourceOrder } from "@/services/sourceOrder";
 import { useSettings } from "@/stores/settings";
 import { SaveStreamTitle } from "@/components/StreamTitles";
 import { StreamWatch, useStreamProgress } from "@/components/StreamWatch";
@@ -1003,6 +1008,15 @@ function StreamDetail({
 
   const titleLocation = streamLocation(provider, item, null);
   const progress = useStreamProgress(titleLocation);
+  const [marking, setMarking] = useState(false);
+  async function mark(list: SeriesVideo[], watched: boolean) {
+    setMarking(true);
+    try {
+      remember();
+      await backend.setStreamWatched(titleLocation, list.map((v) => [v.season, v.episode]), watched);
+    } catch (e) { toast.error(errorText(e)); }
+    finally { setMarking(false); }
+  }
   const wanted = resume?.episode;
   const sources = useRef<HTMLElement>(null);
   const scrolled = useRef(false);
@@ -1039,7 +1053,8 @@ function StreamDetail({
           const watched = new Set(fromLibrary?.watchedWithoutCatalogue);
           const preferred = wanted
             ? list.find((v) => v.season === wanted.season && v.episode === wanted.episode)
-            : (playing && list.find((v) => playing === streamLocation(provider, item, v)))
+            : (fromLibrary?.quick && suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
+              || (playing && list.find((v) => playing === streamLocation(provider, item, v)))
               || (suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
               || (watched.size > 0 && list.find((v) => !watched.has(streamLocation(provider, item, v))))
               || list[0];
@@ -1147,10 +1162,13 @@ function StreamDetail({
   const cachedSource = (s: AddonStream) => s.stremio?.cached || rd.cached(s);
   const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
   const candidates = rdFilter ? byQuality.filter(cachedSource) : byQuality;
+  const language = useSettings((s) => s.settings?.playback.audio_languages[0]);
+  const ranking = { episode: selectedVideo, language: preferredAudio(location, 1)?.language ?? language };
+  const mismatches = candidates.filter((s) => episodeRank(s, selectedVideo) < 0);
   const filteredStreams = orderedSources(recovery ? candidates.filter((s) => {
     const key = cloudSourceKey(s);
     return !key || !excluded.has(key);
-  }) : candidates, order, cachedSource);
+  }) : candidates, order, cachedSource, ranking);
 
   const title = meta?.name ?? item.name;
   const description = meta?.description ?? item.description;
@@ -1164,7 +1182,11 @@ function StreamDetail({
   // Fill in older history and refresh the episode list when a series changes.
   useEffect(() => {
     if (meta && progress.size > 0) remember();
-  }, [meta, progress.size, remember]);
+  }, [meta, progress.size, remember, videos.length]);
+  function tracksForCopy() {
+    const { snapshot } = usePlayer.getState();
+    return downloadTracks(location, snapshot?.location === location && isActive(snapshot) ? playingTracks(snapshot) : undefined);
+  }
   const [saving, setSaving] = useState(false);
   const [savedRevision, setSavedRevision] = useState(0);
   const saved = useLoad(() => streamItemId ? backend.savedStreams(location) : Promise.resolve([]), [location, streamItemId, savedRevision]);
@@ -1186,7 +1208,8 @@ function StreamDetail({
   const download = async (stream: AddonStream) => {
     setSaving(true);
     try {
-      await backend.downloadStream(bookmarkFor(stream), stream.url);
+      const added = await backend.downloadStream(bookmarkFor(stream), stream.url);
+      saveOfflineTracks(added.id, location, tracksForCopy());
       remember();
       toast.success(t("Added to Downloads"));
       setSavedRevision((n) => n + 1);
@@ -1255,6 +1278,64 @@ function StreamDetail({
   };
 
   const licenseUrl = meta?.["x-kinora"]?.licenseUrl;
+  const quick = useRef(!!fromLibrary?.quick);
+  useEffect(() => {
+    if (!quick.current || !selectedVideo || primaryLoading || !streams || remote.data?.pending
+      || (remote.supported && imdbVideo && !remote.data) || rd.loading || starting || !saved.data) return;
+    if (fromLibrary?.episode && (fromLibrary.episode.season !== selectedVideo.season || fromLibrary.episode.episode !== selectedVideo.episode)) return;
+    quick.current = false;
+    if (!consumeQuickPlay(fromLibrary)) return;
+    // Never start peer traffic just because a previous cloud hit expired.
+    const recommended = filteredStreams.find((s) => s.kind === "direct" || cachedSource(s));
+    if (recommended) void play(recommended, recommended.kind === "torrent");
+    else {
+      sources.current?.scrollIntoView?.({ block: "start" });
+      toast.info(t("Choose a torrent to start peer-to-peer playback."));
+    }
+  });
+
+  const [queueLength, setQueueLength] = useState("3");
+  const [queueAudio, setQueueAudio] = useState("");
+  const [queueSubtitle, setQueueSubtitle] = useState("");
+  const [editingQueue, setEditingQueue] = useState(false);
+  const languages = useLanguageOptions();
+  const queueOptions = [{ value: "", label: t("Use playback preferences") }, ...languages];
+  const queueSupported = (s: AddonStream) => !rdFilter && !s.stremio && canDownload(s.kind, s.url)
+    && (s.kind === "direct" || pluginId || s.addonId);
+  const following = selectedVideo && nextEpisode(videos, selectedVideo);
+  const queueAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    queueAbort.current?.abort();
+    queueAbort.current = null;
+    setSaving(false);
+  }, [location]);
+  const enqueueFollowing = async (stream: AddonStream) => {
+    if (!selectedVideo || !meta) return;
+    const controller = new AbortController();
+    queueAbort.current = controller;
+    setSaving(true);
+    try {
+      const tracks = tracksForCopy();
+      if (queueAudio) tracks.audio = { language: queueAudio, forced: false, sdh: false };
+      if (queueSubtitle) tracks.subtitle = queueSubtitle === "off" ? null
+        : { language: queueSubtitle, forced: false, sdh: false };
+      const count = await queueFollowing({
+        ...stream, year, meta, baseUrl, location, torrent: stream.kind === "torrent" && !!(pluginId || stream.addonId),
+        audioLanguage: ranking.language,
+      }, controller.signal, Number(queueLength), tracks);
+      if (!controller.signal.aborted) {
+        if (count) {
+          remember();
+          setSavedRevision(n => n + 1);
+          toast.success(t("Queued {count} episodes", { count }));
+        } else toast.info(t("No new downloadable episodes found."));
+        void downloads.reload();
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) toast.error(errorText(e));
+    } finally { if (queueAbort.current === controller) setSaving(false); }
+  };
+  const seasonWatched = seasonVideos.every((v) => progress.get(streamLocation(provider, item, v))?.watched);
   const sourceName = meta?.["x-kinora"]?.sourceName;
   const archiveUrl = meta?.["x-kinora"]?.archiveUrl ?? meta?.["x-kinora"]?.pageUrl ?? meta?.externalUrl;
   const sourcesBusy = streamsLoading || (item.type === "series" && metaLoading);
@@ -1292,7 +1373,7 @@ function StreamDetail({
             )}
           </div>
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
-            <SaveStreamTitle item={{ location: titleLocation, title, year, poster: poster ?? null }} />
+            <SaveStreamTitle item={{ location: titleLocation, title, year, poster: poster ?? null }} onSave={remember} />
             {item.type === "movie" && <StreamWatch location={titleLocation} saved={progress.get(titleLocation)} />}
           </div>
           {description && <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted">{description}</p>}
@@ -1342,6 +1423,10 @@ function StreamDetail({
             </span>
           </div>
 
+          {!!seasonVideos.length && <Button className="mb-3" disabled={marking}
+            onClick={() => void mark(seasonVideos, !seasonWatched)}>
+            {seasonWatched ? t("Mark season unwatched") : t("Mark season watched")}
+          </Button>}
           {seasons.length > 1 && (
             <div role="group" aria-label={t("Seasons")} className="mb-3 flex flex-wrap gap-2">
               {seasons.map((s) => (
@@ -1369,15 +1454,16 @@ function StreamDetail({
               const active = v.id === videoId;
               const episodeLocation = streamLocation(provider, item, v);
               const label = `episode-${v.season}-${v.episode}`;
+              const watched = !!progress.get(episodeLocation)?.watched;
               return (
+                <div key={v.id} className="flex min-w-0 items-center gap-1">
                 <button
-                  key={v.id}
                   type="button"
                   aria-pressed={active}
                   aria-labelledby={`${label}-code ${label}-title ${label}-progress`}
                   onClick={() => setVideoId(v.id)}
                   className={clsx(
-                    "flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    "flex min-w-0 flex-1 items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                     active ? "border-accent/60 bg-accent-soft" : "border-line bg-surface hover:border-fg/20",
                   )}
                 >
@@ -1389,6 +1475,10 @@ function StreamDetail({
                     <StreamWatch location={episodeLocation} saved={progress.get(episodeLocation)} />
                   </span>
                 </button>
+                <IconButton icon={Check} disabled={marking} className={watched ? "text-emerald-400" : "text-muted"}
+                  label={(watched ? t("Mark unwatched") : t("Mark watched")) + " " + episodeCode(v.season, v.episode)}
+                  onClick={() => void mark([v], !watched)} />
+                </div>
               );
             })}
           </div>
@@ -1456,6 +1546,24 @@ function StreamDetail({
           </div>
         )}
 
+        {following && filteredStreams.some(queueSupported) &&
+          <details className="mb-4 text-sm text-muted" onToggle={(e) => setEditingQueue(e.currentTarget.open)}>
+            <summary className="cursor-pointer py-2">{t("Download after this episode")} · {queueLength}</summary>
+            {editingQueue && <div className="flex flex-wrap gap-3 py-2">
+              <label className="grid gap-1">{t("Episodes")}
+                <Select label={t("Download after this episode")} value={queueLength} onChange={setQueueLength}
+                  options={["1", "2", "3"].map((value) => ({ value, label: value }))} />
+              </label>
+              <label className="grid gap-1">{t("Audio")}
+                <Select label={t("Offline audio")} value={queueAudio} onChange={setQueueAudio} options={queueOptions} />
+              </label>
+              <label className="grid gap-1">{t("Subtitles")}
+                <Select label={t("Offline subtitles")} value={queueSubtitle} onChange={setQueueSubtitle}
+                  options={[{ value: "off", label: t("Off") }, ...queueOptions]} />
+              </label>
+              <p className="w-full text-xs">{t("The whole file is saved. Language choices apply when the tracks are available.")}</p>
+            </div>}
+          </details>}
         {!!streams && streams.length > 1 && (
           <label className="mb-4 flex flex-wrap items-center gap-3 text-sm text-muted">
             {t("Source order")}
@@ -1463,6 +1571,9 @@ function StreamDetail({
               onChange={(value) => { setOrder(value); saveOrder(value); }}
               options={[
                 { value: "default", label: t("Default order") },
+                { value: "fast", label: t("Fast start") },
+                { value: "original", label: t("Original quality") },
+                { value: "battery", label: t("Save battery") },
                 { value: "cached", label: t("RD+ first") },
                 { value: "cast", label: t("Chromecast first") },
                 { value: "https", label: t("Direct links first") },
@@ -1535,7 +1646,13 @@ function StreamDetail({
           </EmptyState>
         )}
 
-        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && !(recovery && remote.data?.pending) && !(rdFilter && (rd.loading || rd.error)) && (
+        {!sourcesBusy && !recovery && mismatches.length > 0 && (
+          <div className="mb-3 rounded-xl border border-line p-3 text-xs text-muted">
+            <p>{t("Skipped files marked as a different episode")}</p>
+            {mismatches.slice(0, 5).map((s, i) => <p key={i} className="truncate">{s.filename}</p>)}
+          </div>
+        )}
+        {!sourcesBusy && !streamsError && streams && streams.length > 0 && filteredStreams.length === 0 && (!mismatches.length || recovery) && !(recovery && remote.data?.pending) && !(rdFilter && (rd.loading || rd.error)) && (
           <EmptyState
             icon={TriangleAlert}
             title={rdFilter ? t("No RD+ matches for this filter") : castFilter ? t("No likely Chromecast matches") : t("No {quality} source for this title", { quality: quality ?? "" })}
@@ -1585,6 +1702,9 @@ function StreamDetail({
                         )}
                         {stream.size && <span className="text-xs text-muted">{formatBytes(stream.size)}</span>}
                       </div>
+                      {index === 0 && <p className="mt-1 text-xs text-accent">
+                        {t("Suggested")} · {recommendation(stream, order, !!cached, ranking)}
+                      </p>}
                       <div className="mt-1 truncate text-sm text-fg/90" title={stream.filename}>
                         {stream.filename}
                       </div>
@@ -1606,6 +1726,11 @@ function StreamDetail({
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col gap-2">
+                    {following && queueSupported(stream) && (
+                      <Button disabled={saving} icon={Download} onClick={() => void enqueueFollowing(stream)}>
+                        {t("Queue next episodes")} · {stream.kind === "torrent" ? "BitTorrent" : "HTTPS"}
+                      </Button>
+                    )}
                     <div className={clsx("flex items-center gap-2", stream.stremio?.cached && "flex-wrap")}>
                       <Button
                         icon={selected ? BookmarkCheck : Bookmark}

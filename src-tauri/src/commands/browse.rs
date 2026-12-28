@@ -8,6 +8,14 @@ use crate::library::LibraryService;
 use crate::{AppState, CommandResult};
 
 #[tauri::command]
+pub async fn next_for_show(
+    state: State<'_, AppState>,
+    id: i64,
+) -> CommandResult<Option<ItemSummary>> {
+    Ok(state.db.next_for_show(id).await?)
+}
+
+#[tauri::command]
 pub async fn stream_activity(
     state: State<'_, AppState>,
 ) -> CommandResult<kinora_db::StreamActivity> {
@@ -37,6 +45,22 @@ pub async fn set_stream_title(
     saved: bool,
 ) -> CommandResult<()> {
     Ok(state.db.set_stream_title(&item, saved).await?)
+}
+
+#[tauri::command]
+pub async fn set_stream_watched(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    location: String,
+    episodes: Vec<(u32, u32)>,
+    watched: bool,
+) -> CommandResult<()> {
+    state
+        .db
+        .set_stream_watched(&location, &episodes, watched)
+        .await?;
+    let _ = app.emit("player://stream-progress", location);
+    Ok(())
 }
 
 #[tauri::command]

@@ -8,13 +8,17 @@ function pickerOrder(code: string) {
   return code === "en" ? 0 : code === "sv" ? 1 : 2;
 }
 
-export function SubtitleLanguages({ values, onChange }: { values: string[]; onChange: (languages: string[]) => void }) {
+export function useLanguageOptions() {
   const language = locale();
-  const options = useMemo(() => {
+  return useMemo(() => {
     const collator = new Intl.Collator(language);
     return languageChoices.map((value) => ({ value, label: languageName(value) }))
       .sort((a, b) => pickerOrder(a.value) - pickerOrder(b.value) || collator.compare(a.label, b.label));
   }, [language]);
+}
+
+export function SubtitleLanguages({ values, onChange }: { values: string[]; onChange: (languages: string[]) => void }) {
+  const options = useLanguageOptions();
   const choices = uniqueLanguages(values);
   const selected = new Set(choices.map(languageKey));
   return (

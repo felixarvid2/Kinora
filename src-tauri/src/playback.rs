@@ -34,6 +34,7 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 
 enum OpenMode {
     Normal,
+    Paused,
     Seek(f64),
     Stream(StreamSource, bool),
 }
@@ -389,11 +390,28 @@ impl PlaybackService {
         start: usize,
         resume: bool,
     ) -> CommandResult<OpenResult> {
+        self.play_queue_with_pause(app, entries, start, resume, false)
+            .await
+    }
+
+    pub async fn play_queue_with_pause(
+        &self,
+        app: &AppHandle,
+        entries: Vec<QueueEntry>,
+        start: usize,
+        resume: bool,
+        paused: bool,
+    ) -> CommandResult<OpenResult> {
         let entry = self
             .edit_queue(app, |q| q.replace(entries, start).cloned())
             .ok_or_else(|| CommandError::Invalid("nothing to play".into()))?;
         let title = entry.given_title();
-        self.open_inner(app, entry.location, title, resume, true, OpenMode::Normal)
+        let mode = if paused {
+            OpenMode::Paused
+        } else {
+            OpenMode::Normal
+        };
+        self.open_inner(app, entry.location, title, resume, true, mode)
             .await
     }
 
@@ -561,6 +579,9 @@ impl PlaybackService {
                 });
                 subtitle.restore(&mut options, same_file);
             }
+        }
+        if matches!(mode, OpenMode::Paused) {
+            options.paused = true;
         }
         if let OpenMode::Seek(at) = mode {
             options.start = Some(at);

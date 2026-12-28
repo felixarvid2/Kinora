@@ -419,6 +419,39 @@ version, och du väljer vilken som spelas.
 
 ![En films sida: uppgifter, åtgärder, medverkande och filen med sina spår](images/film.webp)
 
+### Serier och nedladdningar i utvecklingsversionen
+
+Välj **Spela upp nästa avsnitt** på seriekortet. En påbörjad ström har
+förtur. Om nästa avsnitt finns i **Nedladdningar** öppnar Kinora kopian
+direkt. Med en aktiv Cast-mottagare kan du fortsätta på samma tv.
+I **Strömmar** kan du markera ett avsnitt med bocken eller ändra hela
+den valda säsongen. En markering rensar avsnittets sparade position.
+Biblioteket och sökningen visar ett gemensamt kort med **Öppna lokal kopia**
+när titel, typ och år stämmer och träffen är entydig.
+
+I **Sortera källor** prioriterar **Snabb start** cacheträffar och direktlänkar.
+**Originalkvalitet** prioriterar remux och hög upplösning. **Spara batteri**
+föredrar filer som sannolikt går att spela direkt. Det är uppskattningar.
+Kinora visar skälen vid första träffen, sorterar bort filer märkta med fel
+avsnitt och väger in ljudspråket före upplösningen.
+
+I Android används bara wifi för förladdning som standard. Under
+**Inställningar → Uppspelning** kan du tillåta källsökning med mobildata
+eller även förbereda slutet av torrentfilen där sökindex ofta ligger.
+Målet är 2 eller 8 MiB per försök. Metadata och pågående överföringar kan
+tillkomma. Byte av serie avbryter förladdningen.
+
+Välj antal (1–3), ljud och undertexter under **Antal avsnitt att ladda ner
+efter detta**. Tryck sedan på **Köa nästa avsnitt** vid en HTTPS- eller
+BitTorrent-källa. Kön hoppar över sedda och redan köade avsnitt. Den sparar
+hela filer och använder språkvalen när spåren finns. Tillfälliga länkar
+och privata tilläggslänkar kan inte köas för senare användning.
+
+**Nedladdningar** visar ledigt utrymme. När du startar om appen fortsätter
+kön med varaktiga källor. Manuellt pausade hämtningar väntar. Om du aktiverar
+**Ta bort färdigtittade avsnitt automatiskt** raderas den nedladdade kopian
+när uppspelningen av den når slutet. Tittarstatus finns kvar i profilen.
+
 ## Samlingar, spellistor och kön
 
 - **Samlingar** är handplockade, eller *smarta* samlingar som bestäms av regler

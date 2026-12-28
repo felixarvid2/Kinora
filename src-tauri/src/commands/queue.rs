@@ -47,6 +47,7 @@ pub async fn play_item(
     playback: State<'_, PlaybackService>,
     id: i64,
     resume: Option<bool>,
+    start_paused: Option<bool>,
 ) -> CommandResult<OpenResult> {
     let (rows, start) = state.db.queue_for_item(id).await?;
     if rows.is_empty() {
@@ -56,7 +57,13 @@ pub async fn play_item(
     }
     let entries = rows.into_iter().map(entry).collect();
     playback
-        .play_queue(&app, entries, start, resume.unwrap_or(true))
+        .play_queue_with_pause(
+            &app,
+            entries,
+            start,
+            resume.unwrap_or(true),
+            start_paused.unwrap_or(false),
+        )
         .await
 }
 

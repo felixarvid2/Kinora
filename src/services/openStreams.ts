@@ -189,7 +189,7 @@ export function episodeCode(season: number, episode: number): string {
   return season > 0 ? `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}` : `E${String(episode).padStart(2, "0")}`;
 }
 
-export function episodeOrder(a: SeriesVideo, b: SeriesVideo) {
+export function episodeOrder(a: Pick<SeriesVideo, "season" | "episode">, b: Pick<SeriesVideo, "season" | "episode">) {
   return Number(a.season === 0) - Number(b.season === 0) || a.season - b.season || a.episode - b.episode;
 }
 

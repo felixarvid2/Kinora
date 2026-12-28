@@ -9,6 +9,9 @@ import { Button, EmptyState, ErrorState, IconButton, PageHeader, Toggle } from "
 import { Artwork } from "@/components/Media";
 import { backend } from "@/services/backend";
 import { useDownloads } from "@/hooks/useDownloads";
+import { cleanupEnabled, removeCopy, setCleanup, offlineTracks } from "@/services/offlineEpisodes";
+import { languageName } from "@/lib/format";
+import { useLoad } from "@/hooks/useLoad";
 import { playDownloaded } from "@/stores/player";
 import { toast } from "@/stores/toasts";
 import { formatBytes } from "@/lib/items";
@@ -51,6 +54,8 @@ function asItem(d: Download): ItemSummary {
 
 export function DownloadsPage() {
   const { data: downloads, error, reload: load } = useDownloads();
+  const [cleanup, setClean] = useState(cleanupEnabled);
+  const { data: space } = useLoad(backend.downloadSpace, [downloads]);
   const [wifi, setWifi] = useState<boolean | null>(null);
   useEffect(() => { if (isAndroid()) void backend.wifiDownloads().then(setWifi).catch(() => {}); }, []);
   const [offlineOnly, setOfflineOnly] = useState(false);
@@ -87,6 +92,10 @@ export function DownloadsPage() {
   return (
     <>
       <PageHeader title={t("Downloads")} subtitle={t("Offline copies from Streams and Kinora servers.")} />
+      {space != null && <p className="mb-3 text-sm text-muted" role="status">{t("{size} free", { size: formatBytes(space) })}</p>}
+      <div className="mb-4"><Toggle label={t("Remove finished offline episodes")} checked={cleanup}
+        description={t("Delete only the downloaded copy when offline playback reaches the end. Keep watch history.")}
+        onChange={(v) => { setCleanup(v); setClean(v); }} /></div>
       {wifi !== null && <div className="mb-5">
         <Toggle label={t("Download on Wi-Fi only")} checked={wifi}
           description={t("Pause transfers when Wi-Fi disconnects and resume when it returns while Kinora is open.")}
@@ -126,13 +135,17 @@ export function DownloadsPage() {
         downloads && <ul className="space-y-3" aria-label={t("Downloads")}>
           {(offlineOnly ? completed : downloads).map((d) => {
             const progress = progressOfDownload(d);
+            const tracks = d.streamLocation && offlineTracks(d.id, d.streamLocation);
+            const details = tracks && [tracks.audio && t("Audio") + " · " + languageName(tracks.audio.language),
+              tracks.subtitle !== undefined && t("Subtitles") + " · " + (tracks.subtitle ? languageName(tracks.subtitle.language) : t("Off"))].filter(Boolean).join(" / ");
             return (
               <li key={d.id} className="flex items-center gap-4 rounded-2xl border border-line bg-surface p-3 pr-4">
                 <Artwork item={asItem(d)} className="w-14 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{d.title}</div>
                   <div className="truncate text-xs text-muted">{[d.subtitle, d.streamLocation ? (d.streamKind === "torrent" ? "BitTorrent" : "HTTPS") : serverName(d.serverId)].filter(Boolean).join(" · ")}</div>
-                  <div className={d.status === "failed" ? "mt-1 truncate text-xs text-danger" : "mt-1 truncate text-xs text-faint"}>{describeDownload(d, wifi === true)}</div>
+                  {details && <div className="text-xs text-muted">{details}</div>}
+                  <div className={d.status === "failed" ? "mt-1 truncate text-xs text-danger" : "mt-1 truncate text-xs text-faint"}>{describeDownload(d, wifi === true && !downloads.some(item => item.status === "downloading"))}</div>
                   {d.status !== "done" && (
                     <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)} aria-label={t("{title} progress", { title: d.title })}>
                       <div className="accent-gradient h-full transition-[width]" style={{ width: `${(progress ?? 0) * 100}%` }} />
@@ -154,7 +167,7 @@ export function DownloadsPage() {
                       const prompt = d.streamLocation
                         ? t("Delete the downloaded copy of “{title}” from this device?", { title: d.title })
                         : t("Delete the downloaded copy of “{title}” from this computer? It stays on the server.", { title: d.title });
-                      if (window.confirm(prompt)) void act(() => backend.removeDownload(d.id));
+                      if (window.confirm(prompt)) void act(() => removeCopy(d.id));
                     }}
                   />
                 </div>
