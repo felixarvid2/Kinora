@@ -63,7 +63,27 @@ struct Grant {
     height: u32,
     last: Instant,
     // Limit a receiver to one encoding at a time, even on parallel fetches.
-    slot: Arc<tokio::sync::Mutex<()>>,
+    slot: Arc<tokio::sync::Mutex<RecentParts>>,
+}
+
+// A receiver can retry the same segment on a new connection. Keep a
+// bounded window per capability, never shared across sessions or qualities.
+#[derive(Default)]
+struct RecentParts(std::collections::VecDeque<(String, axum::body::Bytes)>);
+
+impl RecentParts {
+    fn remember(&mut self, name: String, data: axum::body::Bytes) {
+        const LIMIT: usize = 4 * 1024 * 1024;
+        if data.len() > LIMIT || name.len() > 40 {
+            return;
+        }
+        while self.0.len() >= 4
+            || self.0.iter().map(|(_, p)| p.len()).sum::<usize>() + data.len() > LIMIT
+        {
+            self.0.pop_front();
+        }
+        self.0.push_back((name, data));
+    }
 }
 #[derive(Default)]
 pub(super) struct Grants(Mutex<HashMap<Vec<u8>, Grant>>);
@@ -497,9 +517,17 @@ pub(super) async fn media(
             "pipe:1",
         ]);
     }
-    let _guard = g.slot.lock().await;
-    if !state.casts.lock().contains_key(&hash) {
+    let mut recent = g.slot.lock().await;
+    if !state.casts.lock().contains_key(&hash) || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
+    }
+    let mime = if text_part.is_some() || captions {
+        "text/vtt"
+    } else {
+        "video/mp2t"
+    };
+    if let Some((_, bytes)) = recent.0.iter().find(|(file, _)| file == &name) {
+        return Ok((cors(), [(header::CONTENT_TYPE, mime)], bytes.clone()).into_response());
     }
     let _slot = state
         .transcoder
@@ -536,7 +564,7 @@ pub(super) async fn media(
     if !state.casts.lock().contains_key(&hash) || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
-    if let Some(index) = text_part {
+    let bytes = if let Some(index) = text_part {
         let start = (index * PART) as f64 / 1000.;
         let mut vtt = String::from("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n");
         kinora_media::webvtt::append_cues(
@@ -546,12 +574,15 @@ pub(super) async fn media(
             start,
             start + PART as f64 / 1000.,
         );
-        return Ok(data("text/vtt", vtt.into_bytes()));
+        vtt.into_bytes()
+    } else {
+        output
+    };
+    let bytes = axum::body::Bytes::from(bytes);
+    if !captions {
+        recent.remember(name, bytes.clone());
     }
-    Ok(data(
-        if captions { "text/vtt" } else { "video/mp2t" },
-        output,
-    ))
+    Ok((cors(), [(header::CONTENT_TYPE, mime)], bytes).into_response())
 }
 
 #[cfg(test)]
@@ -568,6 +599,7 @@ mod tests {
         db.create_session(user.id, &owner, None, 3600)
             .await
             .unwrap();
+        let session_user_id = user.id;
         let session = Session {
             db: db.for_user(user.id),
             user,
@@ -670,6 +702,11 @@ mod tests {
         assert!(empty.starts_with("WEBVTT") && !empty.contains("-->"));
         let ts = dir.path().join("check.ts");
         std::fs::write(&ts, get("low-4.ts").await).unwrap();
+        // An identical retry must work even when no encoder slot is free.
+        {
+            let _busy = state.transcoder.reserve_cast(session_user_id).unwrap();
+            assert_eq!(get("low-4.ts").await.as_ref(), std::fs::read(&ts).unwrap());
+        }
         let result = std::process::Command::new("ffprobe")
             .args([
                 "-v",
@@ -702,10 +739,127 @@ mod tests {
             media(
                 State(state.clone()),
                 ConnectInfo("127.0.0.1:1234".parse().unwrap()),
-                UrlPath((key.to_owned(), "text-3.vtt".into()))
+                UrlPath((key.to_owned(), "low-4.ts".into()))
             )
             .await
             .is_err()
         );
+    }
+    #[tokio::test]
+    #[ignore = "900 FFmpeg segments with the generated 720p clock"]
+    async fn server_episode() {
+        let path = std::env::var("KINORA_CAST_CLOCK").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(dir.path().join("data"));
+        paths.ensure().unwrap();
+        let db = Database::open_in_memory().await.unwrap();
+        let user = db.create_user("test", "unused", false).await.unwrap();
+        let owner = auth::token_hash(&auth::new_token());
+        db.create_session(user.id, &owner, None, 7200)
+            .await
+            .unwrap();
+        let session = Session {
+            db: db.for_user(user.id),
+            user,
+            token_hash: owner,
+        };
+        let state = Arc::new(AppState::new(db, paths, 1));
+        let reader = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/private.bin", reader.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(
+                reader,
+                Router::new().route_service("/private.bin", ServeFile::new(path)),
+            )
+            .await
+            .unwrap();
+        });
+        let target = Target {
+            receiver: Ipv4Addr::LOCALHOST,
+            duration_ms: 3600000,
+            audio: Some(4),
+            subtitle: Some(2),
+            delay_ms: 0,
+        };
+        let grant = register(
+            &state,
+            session,
+            target,
+            Input::TestReader(url),
+            720,
+            Some("sv".into()),
+            None,
+        )
+        .unwrap();
+        let key = grant.0["key"].as_str().unwrap();
+        let get = async |name: &str| {
+            let response = media(
+                State(state.clone()),
+                ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+                UrlPath((key.to_owned(), name.to_owned())),
+            )
+            .await
+            .unwrap();
+            axum::body::to_bytes(response.into_body(), 12 * 1024 * 1024)
+                .await
+                .unwrap()
+        };
+        let master = String::from_utf8(get("master.m3u8").await.to_vec()).unwrap();
+        let rates: Vec<_> = master
+            .lines()
+            .filter_map(|line| line.split_once("BANDWIDTH="))
+            .map(|(_, v)| v.split(',').next().unwrap().parse::<u64>().unwrap())
+            .collect();
+        let mut reserve = 0.0_f64;
+        let mut stalls = 0.0_f64;
+        let mut switches = 0;
+        let mut last = "";
+        for i in 0..900 {
+            let capacity = if (60..90).contains(&(i % 150)) {
+                2_000_000
+            } else {
+                10_000_000
+            };
+            let quality = if rates[1] <= capacity * 8 / 10 {
+                "high"
+            } else {
+                "low"
+            };
+            assert!(rates[0] <= capacity * 8 / 10);
+            if i > 0 && quality != last {
+                switches += 1;
+            }
+            last = quality;
+            let file = format!("{quality}-{i}.ts");
+            let before = Instant::now();
+            let video = get(&file).await;
+            assert!(video.len() > 188 && video.chunks(188).all(|p| p[0] == 0x47));
+            let cue = String::from_utf8(get(&format!("text-{i}.vtt")).await.to_vec()).unwrap();
+            assert!(cue.starts_with("WEBVTT") && !cue.contains("English"));
+            if [0, 180, 225, 435, 480].contains(&i) {
+                assert!(
+                    cue.contains(&format!("Svenska {:02}:00", i / 15)),
+                    "part {i}: {cue}"
+                );
+            }
+            let mut elapsed = before.elapsed().as_secs_f64()
+                + 8. * (video.len() + cue.len()) as f64 / capacity as f64;
+            if i == 435 {
+                // Model five seconds offline and an identical retry. No
+                // wall time is spent on the viewer's two-minute pause.
+                assert_eq!(get(&file).await, video);
+                elapsed += 5.;
+            }
+            if i > 0 {
+                stalls += (elapsed - reserve).max(0.);
+            }
+            reserve = ((reserve - elapsed).max(0.) + 4.).min(24.);
+            if i % 100 == 0 {
+                eprintln!("part {i}, buffer {reserve:.1}, simulated stalls {stalls:.2}s");
+            }
+        }
+        eprintln!("900 parts, {switches} switches, simulated stalls {stalls:.2}s");
+        assert_eq!(switches, 12);
+        assert!(stalls < 10.);
     }
 }

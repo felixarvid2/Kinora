@@ -377,6 +377,16 @@ pub struct Status {
     pub subtitle_warning: bool,
 }
 
+fn reduce_on_stall(quality: crate::Quality, height: Option<u32>, copy: bool, ready: f64) -> bool {
+    quality == crate::Quality::Auto
+        && if copy {
+            // Encoding cannot fix a source that is itself starved.
+            ready >= 4.
+        } else {
+            height.is_some_and(|h| h > 720)
+        }
+}
+
 struct PlaybackClock {
     position: f64,
     changed: Instant,
@@ -437,10 +447,9 @@ impl Conversion {
         .context("Timed out converting the video for Chromecast")?
     }
 
-    async fn restart(&mut self, offset: f64, buffered_stall: bool) -> Result<Job> {
-        // The TV froze with several seconds of video already available.
-        // Try a more conservative stream instead of the same long GOP.
-        if buffered_stall && self.plan.height.is_none() {
+    async fn restart(&mut self, offset: f64, reduce_quality: bool) -> Result<Job> {
+        // Avoid retrying the same long GOP or overloaded 1080p encoder.
+        if reduce_quality {
             let previous = self.plan;
             self.plan = Plan {
                 height: Some(720),
@@ -822,7 +831,7 @@ impl Session {
         }
     }
 
-    async fn reload_at(&mut self, position: f64, buffered_stall: bool) -> Result<()> {
+    async fn reload_at(&mut self, position: f64, reduce_quality: bool) -> Result<()> {
         let target = self.target(position);
         let mut msg = match &mut self.delivery {
             Delivery::Direct(request) => {
@@ -842,7 +851,7 @@ impl Session {
                 }
                 let job = self
                     .channel
-                    .preparing(c.restart(target, buffered_stall))
+                    .preparing(c.restart(target, reduce_quality))
                     .await?;
                 self.offset = job.offset;
                 self.relay = c.relay(local, peer, job).await?;
@@ -938,15 +947,17 @@ impl Session {
         // Both callers bound the entire recovery to eight seconds. A Wi-Fi
         // interruption can outlast the first TCP or status request. Only
         // retry transport errors, never a changed session or a media error.
-        for delay in [250, 500, 1000, 2000, 2000] {
-            match self.rejoin_once().await {
-                Err(error) if error.is::<std::io::Error>() => {
-                    tokio::time::sleep(Duration::from_millis(delay)).await;
-                }
-                result => return result,
+        let mut delay = 200;
+        loop {
+            // A half-open socket must not consume the entire retry window.
+            match timeout(Duration::from_secs(2), self.rejoin_once()).await {
+                Err(_) => (),
+                Ok(Err(e)) if e.is::<std::io::Error>() || e.is::<native_tls::Error>() => (),
+                Ok(result) => return result,
             }
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            delay = (delay * 2).min(1000);
         }
-        self.rejoin_once().await
     }
 
     async fn rejoin_once(&mut self) -> Result<Option<SessionEnd>> {
@@ -994,7 +1005,8 @@ impl Session {
         let mut last_status = Instant::now();
         let mut clock = PlaybackClock::new(self.status.position);
         let mut recovered_at = None;
-        let mut rejoined_at: Option<Instant> = None;
+        let mut rejoins = std::collections::VecDeque::<Instant>::new();
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut count = 0u32;
         let mut waiting = 0;
         enum Event {
@@ -1031,14 +1043,26 @@ impl Session {
                     Err(error) => Err(error),
                 },
             };
-            let can_rejoin = rejoined_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+            // Tolerate repeated short outages, but bound reconnect loops
+            // against a receiver that immediately closes every connection.
+            while rejoins
+                .front()
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(60))
+            {
+                rejoins.pop_front();
+            }
             let event = match event {
                 Ok(event) => event,
-                Err(error) if can_rejoin && error.is::<std::io::Error>() => {
+                Err(error) if rejoins.len() < 3 && error.is::<std::io::Error>() => {
+                    report(Status {
+                        buffering: true,
+                        recovering: true,
+                        ..self.status
+                    });
                     match timeout(Duration::from_secs(8), self.rejoin()).await {
                         Ok(Ok(None)) => {
                             last_status = Instant::now();
-                            rejoined_at = Some(last_status);
+                            rejoins.push_back(last_status);
                             clock = PlaybackClock::new(self.status.position);
                             report(self.status);
                             continue;
@@ -1096,16 +1120,22 @@ impl Session {
                     if frozen >= Duration::from_secs(8) && recovered_at.is_none() {
                         let position = self.status.position;
                         recovered_at = Some(position);
-                        let buffered = self.relay.job.as_ref().is_some_and(|job| {
-                            job.copy && job.ready_until - (position - self.offset) >= 4.
-                        });
+                        let reduce = match (&self.delivery, &self.relay.job) {
+                            (Delivery::Segmented(c), Some(job)) => reduce_on_stall(
+                                c.media.quality,
+                                c.plan.height,
+                                job.copy,
+                                job.ready_until - (position - self.offset),
+                            ),
+                            _ => false,
+                        };
                         self.status.buffering = true;
                         self.status.ready_seconds = None;
                         report(Status {
                             recovering: true,
                             ..self.status
                         });
-                        timeout(Duration::from_secs(60), self.reload_at(position, buffered))
+                        timeout(Duration::from_secs(60), self.reload_at(position, reduce))
                             .await
                             .context("Chromecast could not restart at the saved position")??;
                         last_status = Instant::now();
@@ -1256,6 +1286,17 @@ mod tests {
         assert!(!err.to_string().contains("secret"));
         let playing = json!({"requestId":7,"status":[{"mediaSessionId":2,"playerState":"PLAYING","currentTime":0.5}]});
         assert!(matching_load(&playing, 5, 2, url).unwrap().is_some());
+    }
+
+    #[test]
+    fn only_automatic_stalls_reduce_quality() {
+        use crate::Quality::*;
+        assert!(reduce_on_stall(Auto, Some(1080), false, 0.));
+        assert!(reduce_on_stall(Auto, None, true, 6.));
+        assert!(!reduce_on_stall(Auto, None, true, 0.));
+        assert!(!reduce_on_stall(Auto, Some(720), false, 0.));
+        assert!(!reduce_on_stall(Hd, Some(1080), false, 0.));
+        assert!(!reduce_on_stall(Original, None, true, 6.));
     }
 
     #[test]

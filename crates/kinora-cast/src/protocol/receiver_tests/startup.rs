@@ -353,3 +353,57 @@ async fn compare_sender_conversion() -> Result<()> {
     std::fs::write(dir.join("sender.ts"), bytes)?;
     Ok(())
 }
+
+/// Exercise a full hour of the real HLS reader. The client follows media
+/// time as quickly as FFmpeg produces it, including on slow machines.
+#[tokio::test]
+#[ignore = "requires KINORA_CAST_CLOCK, real time unless using an accelerated test encoder"]
+async fn sender_episode() -> Result<()> {
+    let fixture = std::env::var("KINORA_CAST_CLOCK")?;
+    let ip = Ipv4Addr::LOCALHOST.into();
+    let source = Relay::start(ip, ip, fixture, "video/x-matroska", None).await?;
+    let dir = tempfile::tempdir()?;
+    let c = clock_conversion(&source.movie, dir.path(), 0, false, Quality::Auto)?;
+    let job = c.prepare(0.).await?;
+    let mut relay = c.relay(ip, ip, job).await?;
+    let url = Url::parse(&relay.movie)?;
+    let job = relay.job.as_mut().unwrap();
+    let vod = job.vod.unwrap();
+    let mut client = Client::builder().no_proxy().build()?;
+    let mut parts = 0;
+    for second in (0..=3602).step_by(2) {
+        let position = job.start + f64::from(second);
+        let id = vod.index_at(position).context("missing part")?;
+        if id == 0 && parts > 0 {
+            continue;
+        }
+        job.check()?;
+        job.maintain(position).await?;
+        let path = format!("part{id:06}.m4s");
+        let bytes = get(&client, &url, &path)
+            .await
+            .with_context(|| format!("video {id}"))?;
+        ensure!(!bytes.is_empty());
+        if second == 1740 {
+            let start = Instant::now();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            client = Client::builder().no_proxy().build()?;
+            ensure!(get(&client, &url, &path).await? == bytes);
+            ensure!(start.elapsed() < Duration::from_secs(15));
+        }
+        let cue = String::from_utf8(get(&client, &url, &format!("part{id:06}.vtt")).await?)?;
+        ensure!(cue.starts_with("WEBVTT") && !cue.contains("English"));
+        if matches!(second, 0 | 720 | 900 | 1740 | 1920 | 3600) {
+            ensure!(
+                cue.contains(&format!("Svenska {:02}:00", second / 60)),
+                "missing cue at {second}: {cue}"
+            );
+        }
+        parts += 1;
+        if parts % 300 == 0 {
+            eprintln!("checked {parts} parts");
+        }
+    }
+    ensure!(parts >= 1800 && !job.dir.path().join("part000000.m4s").exists());
+    Ok(())
+}

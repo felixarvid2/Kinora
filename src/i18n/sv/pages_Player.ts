@@ -1,4 +1,7 @@
 export default {
+  "Check the server connection or try casting from this device.": "Kontrollera serveranslutningen eller prova att casta från den här enheten.",
+  "Video is ready. Check the TV’s Wi-Fi connection.": "Videon är redo. Kontrollera tv:ns wifi-anslutning.",
+  "If buffering continues, try 720p or another source.": "Om buffringen fortsätter kan du prova 720p eller en annan källa.",
   "Choose where to resume": "Välj var du vill fortsätta",
   "Continue at {time}": "Fortsätt vid {time}",
   "This version is {time} longer.": "Den här versionen är {time} längre.",

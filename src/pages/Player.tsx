@@ -144,13 +144,17 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
           <h1 className="max-w-full truncate text-2xl font-semibold">{title}</h1>
           {sub && <p className="text-sm text-muted">{t("Subtitles on TV · {track}", { track: trackLabel(sub) })}</p>}
           {s.buffering && (
-            <p role="status">
-              {s.cacheSeconds == null
+            <div role="status" className="text-center">
+              <p>{s.cacheSeconds == null
                 ? t("Buffering")
                 : s.cacheSeconds < 1
                   ? t("Preparing more video…")
-                  : t("Waiting for the TV · {n} s ready", { n: Math.floor(s.cacheSeconds) })}
-            </p>
+                  : t("Waiting for the TV · {n} s ready", { n: Math.floor(s.cacheSeconds) })}</p>
+              <p className="mt-1 text-sm text-muted">{s.castServer
+                ? t("Check the server connection or try casting from this device.")
+                : (s.cacheSeconds ?? 0) >= 4 ? t("Video is ready. Check the TV’s Wi-Fi connection.")
+                : t("If buffering continues, try 720p or another source.")}</p>
+            </div>
           )}
           <div className="w-full">
             <SeekBar position={s.position} duration={s.duration} chapters={s.chapters} onSeek={(seconds) => send({ type: "seek_to", seconds })} />

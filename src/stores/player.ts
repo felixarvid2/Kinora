@@ -1,3 +1,4 @@
+import { castRetry, observeCast } from "@/services/startupTimes";
 import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
 import { mobileBudget } from "@/services/preloadPolicy";
 import { isAndroid } from "@/lib/device";
@@ -87,6 +88,8 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
       }),
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => {
+        const prior = get().snapshot;
+        observeCast(snapshot, snapshot.location !== prior?.location || snapshot.castDevice !== prior?.castDevice);
         // mpv clears its tracks before EOF. Retain the last actual language,
         // even for default audio and when the user changes it during preload.
         const { episode: previous, queue } = get();
@@ -102,7 +105,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         set({ snapshot, episode, error: null });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
-      on("cast-retrying", () => toast.info(t("Reconnecting to Chromecast from your last position…"))),
+      on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
       on<string>("cast-failed", (castError) => set({ castError })),
       on("cast-subtitles-missing", () => {
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
