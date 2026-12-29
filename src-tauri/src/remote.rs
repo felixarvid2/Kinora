@@ -315,17 +315,48 @@ impl RemoteService {
                     .await
                     .map_err(|e| self.failed(&server, e))
             }
-            "sync" => {
-                let batch = db.catalogue_batch(&server, decision).await?;
+            "sync" | "profile" => {
+                let extended = action == "profile";
+                let batch = db.profile_batch(&server, decision, extended).await?;
+                let token = self.token(&server)?;
                 let response = self
-                    .post(&server, "/api/me/catalogue/exchange", &json!(batch))
-                    .await?;
-                let points: Vec<kinora_db::CataloguePoint> = serde_json::from_value(response)
-                    .map_err(|_| CommandError::Invalid("invalid catalogue progress".into()))?;
-                Ok(json!(
-                    db.accept_catalogue(&server, &batch, &points, decision)
-                        .await?
-                ))
+                    .client
+                    .post(
+                        &server.url,
+                        &token,
+                        "/api/me/catalogue/profile",
+                        &json!(&batch),
+                    )
+                    .await;
+                let result = match response {
+                    Ok(value) => {
+                        let reply = serde_json::from_value(value).map_err(|_| {
+                            CommandError::Invalid("Invalid catalogue profile".into())
+                        })?;
+                        db.accept_profile(&server, &batch, &reply, decision).await?
+                    }
+                    Err(NetworkError::NotFound(_)) if !extended => {
+                        let mut progress = batch.progress;
+                        kinora_db::legacy_points(&mut progress.points);
+                        kinora_db::legacy_points(&mut progress.base);
+                        let response = self
+                            .post(&server, "/api/me/catalogue/exchange", &json!(progress))
+                            .await?;
+                        let points: Vec<kinora_db::CataloguePoint> =
+                            serde_json::from_value(response).map_err(|_| {
+                                CommandError::Invalid("Invalid catalogue progress".into())
+                            })?;
+                        db.accept_catalogue(&server, &progress, &points, decision)
+                            .await?
+                    }
+                    Err(NetworkError::NotFound(_)) => {
+                        return Err(CommandError::Invalid(
+                            "Profile sync requires Kinora Server 2.9 or later".into(),
+                        ));
+                    }
+                    Err(error) => return Err(self.failed(&server, error)),
+                };
+                Ok(json!(result))
             }
             _ => Err(CommandError::Invalid("unknown device action".into())),
         }

@@ -189,3 +189,42 @@ npm test -- --maxWorkers=2
 Utan särskild FFmpeg-konfiguration tar `sender_episode` ungefär en timme.
 För jämförelsen med v2.5.0 kör du endast `cast_startup_matrix` på den
 taggen med samma genererade fil.
+
+## v2.8 · Uppspelning utan telefon
+
+Kör på en isolerad Linuxdator med FFmpeg, OpenSSL och ledig TCP-port 8009.
+Ange datorns egen privata IPv4-adress i `LAN_IP`.
+
+```sh
+cargo build --locked -p kinora-server
+python3 scripts/test-owned-cast.py target/debug/kinora-server "$LAN_IP" --seconds 900 --queue
+```
+
+En simulerad Cast-mottagare använder TLS och hämtar HLS från den riktiga
+servern. Under provet med 15 minuter utan anrop från telefonen avkodade
+mottagaren totalt 227 segment över två filer. En andra inloggning öppnade
+fjärrkontrollen och pausade på 0,71 sekunder. Mottagaren fick bara ett
+laddningskommando före återanslutningen.
+Provet kontrollerar svensk extern text förskjuten 500 ms och att återkallad
+åtkomst stoppar nya segment. Med `--queue` avslutar mottagaren också den
+första filen. Ljudets frekvens och första hörbara sampel i nästa fil visar
+vilket språkspår som valdes och om fördröjningen på 500 ms följde med.
+Svensk inbäddad text ska väljas och den första filens länk ska sluta gälla.
+Källorna är genererade. Provet använder varken en fysisk tv eller ett RD-konto.
+
+## v2.9 · Gemensam kö och tittarstatus
+
+```sh
+cargo test --locked -p kinora-db profile_sync
+cargo test --locked -p kinora-db catalogue_versions
+cargo test --locked -p kinora-server --test api
+npm test -- src/components/ProfileQueue.test.tsx
+```
+
+Två klientdatabaser ändrar samma avsnitt utan kontakt med servern.
+Välj mellan 23:30 och 29:00 en gång. Öppna databaserna igen och kontrollera
+tittarstatus, kö och nästa avsnitt. En annan profil ska ha kvar sina egna val.
+Ett uttryckligt val av sett eller osett ska vinna över en äldre uppdatering.
+Kontrollera även språk och textvariant, olika klippningar, avvisade sökvägar
+och hemligheter samt uppgradering av schema från v2.5.0 och återställning
+av både äldre och nyare säkerhetskopior.

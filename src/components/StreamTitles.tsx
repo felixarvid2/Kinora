@@ -5,7 +5,8 @@ import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { episodeCode } from "@/services/openStreams";
-import { quickPlay, type LibraryStream } from "@/services/streamLibrary";
+import { VersionPicker } from "./VersionPicker";
+import { episodeKey, quickPlay, type LibraryStream } from "@/services/streamLibrary";
 import { backend } from "@/services/backend";
 import { parseStreamTitle } from "@/services/streamResume";
 import { playDownloaded } from "@/stores/player";
@@ -63,6 +64,7 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
   const { location, title, year, poster, episode, resume, total, completed } = item;
   const series = parseStreamTitle(location)?.type === "series";
   const progress = resume?.durationMs ? resume.positionMs / resume.durationMs : total ? (completed ?? 0) / total : 0;
+  const playable = episodeKey(item);
   const time = resume && formatTime(resume.positionMs / 1000);
   const status = [
     episode && episodeCode(episode.season, episode.episode),
@@ -72,8 +74,8 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
   const start = async () => {
     setBusy(true);
     try {
-      if (episode) {
-        const key = location + "/" + episode.season + "/" + episode.episode;
+      if (playable) {
+        const key = playable;
         const copies = await backend.downloads().catch(() => []);
         const copy = copies.find(d => d.streamLocation === key && d.status === "done");
         if (copy) {
@@ -122,11 +124,12 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
             : [year, series ? t("TV series") : t("Film")].filter(Boolean).join(" · ")}
         </span>
       </button>
-      {series && (episode || total == null || !total) && (
-        <Button className="mt-2 w-full text-xs" disabled={busy} onClick={() => void start()}>
-          {resume ? t("Resume") : t("Play next episode")}
+      {(!series || episode || total == null || !total) && (
+        <Button className="mt-2 w-full text-xs" disabled={busy} aria-label={series ? undefined : t("Play {name}", { name: title })} onClick={() => void start()}>
+          {resume ? t("Resume") : series ? t("Play next episode") : t("Play")}
         </Button>
       )}
+      {playable && <VersionPicker location={playable} title={title + (episode ? " · " + episodeCode(episode.season, episode.episode) : "")} reload={reload} />}
       {item.localId && <Button className="mt-2 w-full text-xs" onClick={() => navigate("/item/" + item.localId)}>
         {t("Open local copy")}
       </Button>}

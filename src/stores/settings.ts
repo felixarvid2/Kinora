@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { AppSettings } from "@/types/api";
+import { languages, saveProfile } from "@/services/profileQueue";
 import { backend } from "@/services/backend";
 import { toast } from "./toasts";
 import { t } from "@/i18n";
@@ -35,6 +36,10 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       const saved = await backend.saveSettings(draft);
       set({ settings: saved });
       applyInterface(saved);
+      const preferences = languages(saved);
+      if (JSON.stringify(preferences) !== JSON.stringify(languages(current))) {
+        await saveProfile([preferences]).catch(() => {});
+      }
       return true;
     } catch (e) {
       toast.error((e as Error).message);

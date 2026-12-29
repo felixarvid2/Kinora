@@ -404,6 +404,19 @@ function episodeHandoff(location: string) {
   return { cast, carry };
 }
 
+export async function playLocalCut(location: string, fileId: number, title: string) {
+  cancelAutoplay();
+  manual?.abort();
+  offline = undefined;
+  const result = await backend.playCatalogueVersion(location, fileId, title);
+  const player = usePlayer.getState();
+  await player.refresh();
+  if (current(usePlayer.getState().queue) === result.location) {
+    usePlayer.setState({ episode: null, cloudFailure: undefined, playingCloudKey: undefined });
+    applySeriesTracks(result.location, result.start);
+  }
+}
+
 /** Offline copies use the same catalogue key but must never trigger online autoplay. */
 export async function playDownloaded(id: number, location?: string | null) {
   cancelAutoplay();

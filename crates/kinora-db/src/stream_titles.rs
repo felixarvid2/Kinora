@@ -159,6 +159,19 @@ impl Database {
         let stamp = now();
         for (season, number) in episodes {
             let location = format!("{series}/{season}/{number}");
+            // Increment from the last observed generation, not wall-clock
+            // time. Break simultaneous mark ties consistently on all peers.
+            sqlx::query(
+                "INSERT INTO catalogue_marks(user_id,location,mark,updated_at)
+                VALUES(?1,?2,2+?3,?4)
+                ON CONFLICT(user_id,location) DO UPDATE SET mark=(mark/2+1)*2+?3,updated_at=?4",
+            )
+            .bind(self.user_id)
+            .bind(&location)
+            .bind(watched)
+            .bind(stamp)
+            .execute(&mut *tx)
+            .await?;
             if watched {
                 sqlx::query(
                     "INSERT INTO watch_history (user_id, location, started_at, ended_at, completed)
@@ -173,6 +186,8 @@ impl Database {
                 sqlx::query("UPDATE playback_positions SET position_ms=0, updated_at=? WHERE user_id=? AND location=?")
                     .bind(stamp).bind(self.user_id).bind(&location).execute(&mut *tx).await?;
             } else {
+                sqlx::query("UPDATE playback_positions SET position_ms=0, updated_at=? WHERE user_id=? AND location=?")
+                    .bind(stamp).bind(self.user_id).bind(&location).execute(&mut *tx).await?;
                 sqlx::query("UPDATE watch_history SET completed=0 WHERE user_id=? AND location=? AND completed=1")
                     .bind(self.user_id).bind(&location).execute(&mut *tx).await?;
             }

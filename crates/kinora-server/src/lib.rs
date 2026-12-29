@@ -1051,6 +1051,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/auth/pair", post(devices::redeem))
         .route("/api/me/catalogue", post(devices::sync))
         .route(
+            "/api/me/catalogue/profile",
+            post(devices::profile).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route(
             "/api/me/catalogue/exchange",
             post(devices::exchange).layer(DefaultBodyLimit::max(192 * 1024)),
         )

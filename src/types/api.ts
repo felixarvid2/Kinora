@@ -8,6 +8,22 @@ export type PosterSize = "small" | "medium" | "large";
 export type HwDecode = "no" | "auto-safe" | "auto";
 export type VideoSurfaceMode = "window" | "embedded";
 
+export interface CatalogueVersion {
+  fileId: number;
+  itemId: number;
+  title: string;
+  height: number | null;
+  durationMs: number | null;
+}
+
+export type ProfileChoice = {language: string; role?: "main" | "description" | "commentary"; forced: boolean; sdh: boolean};
+export type ProfileValue =
+  | {kind: "queue"; location: string; rank: number | null}
+  | {kind: "guide"; location: string; title: string; year: number | null; episodes: [number, number][]}
+  | {kind: "audio" | "subtitle"; location: string; choice: ProfileChoice | null}
+  | {kind: "languages"; audio: string[]; subtitles: string[]; autoSelect: boolean};
+export type ProfileEntry = {revision: number; value: ProfileValue};
+
 export interface StreamTitle {
   location: string;
   title: string;

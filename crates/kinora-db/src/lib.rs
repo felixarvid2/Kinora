@@ -7,6 +7,8 @@
 mod backup;
 mod browse;
 mod catalogue_sync;
+mod catalogue_versions;
+pub use catalogue_versions::CatalogueVersion;
 mod downloads;
 mod error;
 mod libraries;
@@ -20,9 +22,14 @@ mod people;
 mod playback;
 pub use catalogue_sync::{
     CatalogueBatch, CatalogueConflict, CatalogueDecision, CataloguePoint, CatalogueResult,
-    portable_catalogue_key,
+    legacy_points, portable_catalogue_key,
 };
 mod plugins;
+mod profile_sync;
+pub use profile_sync::{
+    ProfileBatch, ProfileEntry, ProfileReply, ProfileTrack, ProfileValue, catalogue_root,
+    portable_title,
+};
 #[cfg(test)]
 mod query_plans;
 mod queue;

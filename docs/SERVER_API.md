@@ -32,7 +32,8 @@ pointing a name it controls at the server).
 Limits that apply to every request:
 
 - The body limit is 64 KiB by default. The limits are 192 KiB for
-  `POST /api/me/catalogue/exchange` 6 MiB for `POST /api/cast/streams` and 16 MiB for `POST /api/me/cast`.
+  `POST /api/me/catalogue/exchange`, 8 MiB for the profile exchange,
+  6 MiB for `POST /api/cast/streams` and 16 MiB for `POST /api/me/cast`.
   Larger requests get `413 Payload Too Large`.
 - A request must be complete within 60 seconds (`408 Request Timeout`); a
   streamed response body may then take as long as it needs. A client has 15
@@ -122,6 +123,7 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `DELETE` | `/api/me/devices/{id}` | account |
 | `POST` | `/api/me/catalogue` | account |
 | `POST` | `/api/me/catalogue/exchange` | account |
+| `POST` | `/api/me/catalogue/profile` | account |
 | `GET` | `/api/me/cast` | account |
 | `POST` | `/api/me/cast` | account |
 | `POST` | `/api/me/cast/{id}` | account |
@@ -229,6 +231,24 @@ records, deduplicated. A changed local and remote position requires an
 explicit choice. To keep the local position send the displayed server
 snapshot as its base. To keep the server position check both snapshots
 again before applying it locally. A concurrent change requires a new choice.
+
+### Profile exchange
+
+`POST /api/me/catalogue/profile` accepts a `progress` batch with `points` and
+`base`, an explicit `extended` boolean and an `entries` array. The 8 MiB
+request limit applies. A basic sync sends no entries, returns none and
+shares at most 150 current positions. Extended sync covers up to 4096
+positions and 4096 entries per account. The reply contains `points` and
+`entries`. Each entry has a positive revision and a typed value for
+`queue`, `guide`, `languages`, `audio` or `subtitle`. A null queue rank
+removes an item. Guides include a public title, year and episode numbers.
+Track choices include language, role, forced and SDH flags. Provider keys,
+file paths, source addresses, posters and track IDs have no wire fields.
+
+Manual watched and unwatched actions advance the progress generation
+(`mark`). An earlier offline checkpoint cannot undo them. Independent
+playhead edits in the same generation still require a choice. Profile
+entries and progress are applied in a single transaction on each end.
 
 ### Server-owned Cast playback
 

@@ -88,6 +88,17 @@ pub(crate) fn variant(title: Option<&str>, forced: bool, sdh: bool) -> (bool, bo
 }
 
 impl SubtitleChoice {
+    pub fn from_profile(language: &str, forced: bool, hearing_impaired: bool) -> Self {
+        Self {
+            language: Some(canonical(language)),
+            title: None,
+            forced,
+            hearing_impaired,
+            external: false,
+            file: None,
+        }
+    }
+
     pub fn current(snapshot: &PlaybackSnapshot) -> Option<Self> {
         let id = snapshot.subtitle_track?;
         let track = snapshot

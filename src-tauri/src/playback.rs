@@ -56,7 +56,11 @@ impl StreamSource {
     }
 
     fn same_file(&self, previous: Option<&StreamReplay>) -> bool {
-        previous.is_some() && self.replay() == previous
+        // A selected local cut keeps the last stream descriptor for a
+        // later online replay. That does not make its mpv track IDs equal.
+        !std::path::Path::new(self.url()).is_absolute()
+            && previous.is_some()
+            && self.replay() == previous
     }
 
     pub fn url(&self) -> &str {
@@ -561,6 +565,22 @@ impl PlaybackService {
             }
             options.subtitle_delay = p.subtitle_delay_ms as f64 / 1000.0;
             options.audio_delay = p.audio_delay_ms as f64 / 1000.0;
+        }
+        if catalog_stream
+            && options.subtitle_choice.is_none()
+            && options.subtitle_track.is_none()
+            && let Some(preference) = state.db.profile_subtitle(&location).await?
+        {
+            match preference {
+                Some(track) => {
+                    options.subtitle_choice = Some(SubtitleChoice::from_profile(
+                        &track.language,
+                        track.forced,
+                        track.sdh,
+                    ))
+                }
+                None => options.subtitle_track = Some(None),
+            }
         }
         // A stalled stream can be replaced while still open. Its live
         // position is more precise than the last ten-second checkpoint.

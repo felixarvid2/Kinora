@@ -22,6 +22,24 @@ and an interval with no dialogue. Disconnecting the server should
 eventually return delivery to the sender on the same source. Disabling
 torrent access on the server must leave RD delivery independent.
 
+## Paired server delivery
+
+With Automatic quality, choose the paired server under **Play from**.
+It controls Cast V2, renews the receiver-bound HLS grant while the original
+login remains valid and advances its library queue. Reconnecting from
+another login of the same account must never issue a second LOAD. For RD+
+use the [local HTTPS proxy](LINUX_SERVER.md#rd-over-https). For public
+torrents enable `--allow-torrent-cast` explicitly. The sender transfers
+external text cues and no provider API keys.
+
+Run `python3 scripts/test-owned-cast.py /path/to/kinora-server LAN_IP --seconds 900 --queue`
+on an isolated Linux test host with FFmpeg, OpenSSL and a free TCP 8009.
+The simulated receiver requests and decodes each segment, checks Swedish
+external cues delayed by 500 ms, then checks that a second login can pause
+the original session. It finishes the first file, checks the next file's
+audio frequency, delay and embedded Swedish text and verifies that the old
+URL is denied. Revoking the owner must stop new segment requests.
+
 ## How a sender resume works
 
 1. Preserve the requested position between mpv opening a file and reporting

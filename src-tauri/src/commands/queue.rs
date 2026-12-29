@@ -67,6 +67,32 @@ pub async fn play_item(
         .await
 }
 
+/// Opening a local cut from the catalogue shares the portable checkpoint,
+/// including its duration check. Keep the online replay descriptor local.
+#[tauri::command]
+pub async fn play_catalogue_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    file_id: i64,
+    title: String,
+) -> CommandResult<OpenResult> {
+    let path = state.db.catalogue_version_file(&location, file_id).await?;
+    if !tokio::fs::metadata(&path).await.is_ok_and(|f| f.is_file()) {
+        return Err(CommandError::NotFound(
+            "The local version is missing".into(),
+        ));
+    }
+    let replay = state.db.stream_replay(&location).await?;
+    let mut entry = QueueEntry::for_location(&location);
+    entry.title = title;
+    entry.named = true;
+    playback
+        .play_stream(&app, entry, StreamSource::Direct(path, replay), false)
+        .await
+}
+
 /// Play one particular version (file) of an item, with the same queue as
 /// `play_item`. The item's default version does not change.
 #[tauri::command]

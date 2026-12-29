@@ -15,6 +15,7 @@ export { mockPluginFactory } from "./mockPlugins";
 /** A restore staged in the browser preview (lost on reload). */
 let mockRestorePending = false;
 
+const profileEntries = new Map<string, import("@/types/api").ProfileEntry>();
 type Handler = (payload: unknown) => void;
 const listeners = new Map<string, Set<Handler>>();
 let queue: QueueView = { entries: [], current: null, repeat: "off", hasNext: false, hasPrevious: false };
@@ -376,6 +377,20 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: entries[start]!.location, resume: true, fromQueue: true });
     }
+    case "profile_entries":
+      return r([...profileEntries.values()]);
+    case "save_profile_values": {
+      for (const value of args.values as import("@/types/api").ProfileValue[]) {
+        const key = value.kind + ("location" in value ? value.location : "");
+        profileEntries.set(key, { value, revision: (profileEntries.get(key)?.revision ?? 0) + 1 });
+        if (value.kind === "guide") db.catalogue.set(value.location, { ...value, poster: null });
+      }
+      return r(undefined);
+    }
+    case "catalogue_versions":
+      return r([]);
+    case "play_catalogue_version":
+      return mockCall<T>("player_open", {location: args.location, resume: true});
     case "remember_stream_catalogue": {
       const entry = args.entry as StreamCatalogueEntry;
       const old = db.catalogue.get(entry.location);
@@ -627,6 +642,7 @@ export function resetMock() {
   db.replays.clear();
   db.streamTitles = [];
   db.catalogue.clear();
+  profileEntries.clear();
   db.snapshot = null;
   db.nextId = 1;
   lib.reset();

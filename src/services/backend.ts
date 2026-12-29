@@ -195,6 +195,11 @@ export const backend = {
     call<LibraryFolder>("add_library_folder", { libraryId, path }),
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
+  catalogueVersions: (location: string) => call<import("@/types/api").CatalogueVersion[]>("catalogue_versions", { location }),
+  playCatalogueVersion: (location: string, fileId: number, title: string) =>
+    call<OpenResult>("play_catalogue_version", { location, fileId, title }),
+  profileEntries: () => call<import("@/types/api").ProfileEntry[]>("profile_entries"),
+  saveProfileValues: (values: import("@/types/api").ProfileValue[]) => call<void>("save_profile_values", { values }),
   streamActivity: () => call<StreamActivity>("stream_activity"),
   rememberStreamCatalogue: (entry: StreamCatalogueEntry) => call<void>("remember_stream_catalogue", { entry }),
   streamTitles: (location?: string) => call<StreamTitle[]>("stream_titles", { location }),
@@ -305,6 +310,8 @@ export const backend = {
   deviceInvite: (id:number) => call<{code:string}>("device_action",{id,action:"invite"}),
   cancelInvite: (id:number) => call<void>("device_action",{id,action:"cancel"}),
   revokeDevice: (id:number,device:number) => call<void>("device_action",{id,action:"revoke",device}),
+  syncProfile: (id:number, decision?: import("./catalogueSync").Decision) =>
+    call<import("./catalogueSync").SyncResult>("device_action",{id,action:"profile",decision}),
   syncCatalogue: (id:number, decision?: import("./catalogueSync").Decision) =>
     call<import("./catalogueSync").SyncResult>("device_action",{id,action:"sync",decision}),
   remoteServers: () => call<RemoteServer[]>("remote_servers"),

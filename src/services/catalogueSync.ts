@@ -1,11 +1,14 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { flushProfile, profileChanged } from "./profileQueue";
+import { restoreProfileTracks } from "./seriesTracks";
+import { useSettings } from "@/stores/settings";
 import { backend, inTauri, on } from "./backend";
 import { useScans } from "@/stores/scans";
 import { profileKey } from "@/lib/profile";
 import type { RemoteServer } from "@/types/api";
 
-type Point = { location: string; updatedAt: number; positionMs: number; durationMs: number | null; completed: boolean };
+type Point = { mark?: number; location: string; updatedAt: number; positionMs: number; durationMs: number | null; completed: boolean };
 export type Conflict = { local: Point; remote: Point };
 export type Decision = { conflict: Conflict; keep_local: boolean };
 export type SyncResult = { changed: number; conflicts: Conflict[] };
@@ -18,7 +21,16 @@ export const useSyncStatus = create<{ conflicts: Conflict[]; enabled: boolean; s
 export function enabledFor(s: RemoteServer) {
   return localStorage.getItem(key) === identity(s);
 }
+const extraKey = profileKey("kinora.extendedProfile");
+export function profileEnabled(s: RemoteServer) {
+  return enabledFor(s) && localStorage.getItem(extraKey) === identity(s);
+}
+export function chooseProfile(s: RemoteServer, enabled: boolean) {
+  if (enabled && enabledFor(s)) localStorage.setItem(extraKey, identity(s));
+  else localStorage.removeItem(extraKey);
+}
 export function chooseSync(s: RemoteServer, enabled: boolean) {
+  if (!enabled || !enabledFor(s)) localStorage.removeItem(extraKey);
   if (enabled) localStorage.setItem(key, identity(s));
   else localStorage.removeItem(key);
   useSyncStatus.setState({ enabled, conflicts: [], show: false });
@@ -33,7 +45,31 @@ export function syncNow(decision?: Decision) {
     if (!account || account !== localStorage.getItem(key)) return;
     const server = (await backend.remoteServers()).find(s => identity(s) === account);
     if (!server || !enabledFor(server)) return;
-    const result = decision ? await backend.syncCatalogue(server.id, decision) : await backend.syncCatalogue(server.id);
+    const extended = profileEnabled(server);
+    if (extended) await flushProfile();
+    if (!enabledFor(server) || extended !== profileEnabled(server)) return;
+    const result = extended ? await backend.syncProfile(server.id, decision)
+      : decision ? await backend.syncCatalogue(server.id, decision) : await backend.syncCatalogue(server.id);
+    if (extended && profileEnabled(server)) {
+      const entries = await backend.profileEntries();
+      if (!profileEnabled(server)) return;
+      restoreProfileTracks(entries);
+      profileChanged();
+      const prefs = entries.find(e => e.value.kind === "languages")?.value;
+      if (prefs?.kind === "languages") {
+        if (!useSettings.getState().settings) await useSettings.getState().load();
+        const current = useSettings.getState().settings;
+        if (current && (JSON.stringify(current.playback.audio_languages) !== JSON.stringify(prefs.audio)
+            || JSON.stringify(current.subtitles.languages) !== JSON.stringify(prefs.subtitles)
+            || current.subtitles.auto_select !== prefs.autoSelect)) {
+          await useSettings.getState().update(s => {
+            s.playback.audio_languages = prefs.audio;
+            s.subtitles.languages = prefs.subtitles;
+            s.subtitles.auto_select = prefs.autoSelect;
+          });
+        }
+      }
+    }
     if (!enabledFor(server)) return;
     if (result.changed) useScans.setState(s => ({revision: s.revision + 1}));
     const prev = useSyncStatus.getState();

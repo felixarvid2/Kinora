@@ -16,6 +16,29 @@ pub async fn next_for_show(
 }
 
 #[tauri::command]
+pub async fn profile_entries(
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<kinora_db::ProfileEntry>> {
+    Ok(state.db.profile_entries().await?)
+}
+
+#[tauri::command]
+pub async fn save_profile_values(
+    state: State<'_, AppState>,
+    values: Vec<kinora_db::ProfileValue>,
+) -> CommandResult<()> {
+    Ok(state.db.save_profile_values(&values).await?)
+}
+
+#[tauri::command]
+pub async fn catalogue_versions(
+    state: State<'_, AppState>,
+    location: String,
+) -> CommandResult<Vec<kinora_db::CatalogueVersion>> {
+    Ok(state.db.catalogue_versions(&location).await?)
+}
+
+#[tauri::command]
 pub async fn stream_activity(
     state: State<'_, AppState>,
 ) -> CommandResult<kinora_db::StreamActivity> {
