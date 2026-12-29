@@ -177,7 +177,11 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
     for ranges in [[resume_byte, 0], [0, resume_byte]] {
         let selection = sender.cast_source(&playing.url).await.unwrap();
         let cast = selection
-            .open_inner(Some((1740000, 3600000)), seed.listen_addr())
+            .open_inner(
+                &std::env::temp_dir(),
+                Some((1740000, 3600000)),
+                seed.listen_addr(),
+            )
             .await
             .unwrap();
         for position in ranges {
@@ -566,7 +570,11 @@ async fn one_peer_episode() {
     let playing = sender.open(&source).await.unwrap();
     let selection = sender.cast_source(&playing.url).await.unwrap();
     let cast = selection
-        .open_inner(Some((1740000, 3660000)), seed.listen_addr())
+        .open_inner(
+            &std::env::temp_dir(),
+            Some((1740000, 3660000)),
+            seed.listen_addr(),
+        )
         .await
         .unwrap();
     let url = cast.url().to_owned();

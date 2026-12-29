@@ -1,7 +1,8 @@
 //! Server-owned Cast control. A login can reconnect to a session of the
 //! same account. Only the original login renews its receiver capability.
 use super::*;
-use kinora_cast::{Control, Movie, SessionEnd};
+use kinora_cast::{Control, Media, Movie, SessionEnd, Subtitles};
+use kinora_media::{MediaProbe, StreamInfo, StreamKind};
 use tokio::sync::{mpsc, watch};
 
 #[derive(Deserialize)]
@@ -391,6 +392,126 @@ impl Handoff {
     }
 }
 
+/// What the TV can play as it is, sent by the same engine as from the app.
+struct Copied {
+    movie: Movie,
+    media: Media,
+    // Transferred cues, read when the session starts.
+    _text: Option<tempfile::NamedTempFile>,
+}
+
+/// Look at the actual streams: a torrent or link has no library entry. The
+/// input is untrusted, so no manifests and no protocols but the reader's own.
+async fn streams(source: &str) -> Option<MediaProbe> {
+    let mut command = tokio::process::Command::new(kinora_media::tool_path("ffprobe"));
+    command
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            if source.starts_with("http://") {
+                "http,tcp"
+            } else {
+                "file"
+            },
+            "-format_whitelist",
+            "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,asf",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(source)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(20), command.output())
+        .await
+        .ok()?
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| kinora_media::probe::parse(&output.stdout).ok())?
+}
+
+/// 8-bit 4:2:0 H.264 up to 1080 lines, which every Chromecast decodes.
+fn copyable(video: &StreamInfo, limit: u32) -> bool {
+    video.codec.as_deref() == Some("h264")
+        && matches!(
+            video.profile.as_deref(),
+            Some("Constrained Baseline" | "Baseline" | "Main" | "High")
+        )
+        && video.bit_depth.is_none_or(|b| b == 8)
+        && video.width.is_some_and(|w| (1..=1920).contains(&w))
+        && video
+            .height
+            .is_some_and(|h| (1..=i64::from(limit.min(1080))).contains(&h))
+}
+
+/// `None` when the video has to be encoded.
+async fn copied(
+    cache: PathBuf,
+    source: String,
+    target: &Target,
+    req: &Handoff,
+    title: String,
+) -> Option<Copied> {
+    let probe = streams(&source).await?;
+    let video = probe.video()?;
+    if !copyable(video, req.height.unwrap_or(1080)) {
+        return None;
+    }
+    let audio = probe.streams.iter().find(|s| {
+        s.kind == StreamKind::Audio && target.audio.is_none_or(|i| s.index == i64::from(i))
+    });
+    if audio.is_none() && target.audio.is_some() {
+        return None;
+    }
+    let mut text = None;
+    let subtitles = if let Some(vtt) = &target.external {
+        std::fs::create_dir_all(&cache).ok()?;
+        let file = tempfile::Builder::new()
+            .suffix(".vtt")
+            .tempfile_in(&cache)
+            .ok()?;
+        std::fs::write(file.path(), vtt.as_slice()).ok()?;
+        let source = file.path().to_str()?.to_owned();
+        text = Some(file);
+        Some((source, None))
+    } else {
+        target.subtitle.map(|i| (source.clone(), Some(i)))
+    }
+    .map(|(source, index)| Subtitles {
+        source,
+        index,
+        language: req.language.clone().unwrap_or_else(|| "und".into()),
+        delay: target.delay_ms as f64 / 1000.,
+    });
+    Some(Copied {
+        media: Media {
+            video: "h264".into(),
+            width: video.width?,
+            height: video.height?,
+            video_index: u32::try_from(video.index).ok(),
+            audio_index: audio.and_then(|a| u32::try_from(a.index).ok()),
+            audio: audio.and_then(|a| a.codec.clone()),
+            channels: audio.and_then(|a| a.channels),
+            audio_delay: target.audio_delay_ms as f64 / 1000.,
+            duration: Some(target.duration_ms as f64 / 1000.),
+            cache,
+            ..Default::default()
+        },
+        movie: Movie {
+            source,
+            title,
+            position: req.position_ms as f64 / 1000.,
+            paused: req.paused,
+            subtitles,
+        },
+        _text: text,
+    })
+}
+
 struct Checkpoint<'a> {
     db: &'a Database,
     file: Option<i64>,
@@ -478,19 +599,25 @@ impl Playback {
     }
 
     async fn run_one(&mut self, req: &Handoff, lease: &Lease, key: &str) -> ApiResult<bool> {
-        let target = self
+        let (target, input) = self
             .state
             .casts
             .lock()
             .get(&lease.hash)
-            .ok_or_else(missing)?
-            .target
-            .clone();
+            .map(|grant| (grant.target.clone(), grant.input.clone()))
+            .ok_or_else(missing)?;
         let (file, location) = if let Some(item) = req.item {
             let (id, path) = self.s.db.playable_file(item).await?;
             (Some(id), Some(path))
         } else {
             (None, req.location.clone())
+        };
+        let source = match &*input {
+            Input::Library { .. } => location.clone().ok_or_else(missing)?,
+            Input::Rd(stream) => stream.url().to_owned(),
+            Input::Torrent(stream) => stream.url().to_owned(),
+            #[cfg(test)]
+            Input::TestReader(url) => url.clone(),
         };
         let checkpoint = Checkpoint {
             db: &self.s.db,
@@ -511,13 +638,41 @@ impl Playback {
             subtitles: None,
             position: req.position_ms as f64 / 1000.,
             paused: req.paused,
-            title: initial.title,
+            title: initial.title.clone(),
         };
         let url = format!("{}/api/cast/{key}", self.base);
+        let cache = scratch(&self.state).join("cast");
+        let open = async {
+            // One continuous copy costs next to nothing and keeps the
+            // original picture. Segments encoded on request are for the rest.
+            if let Some(copy) = copied(cache, source, &target, req, initial.title).await {
+                match copy
+                    .movie
+                    .cast_copied(target.receiver, copy.media.clone(), |_| {})
+                    .await
+                {
+                    Ok(session) => {
+                        tracing::info!("casting the original video");
+                        return Ok(session);
+                    }
+                    // Never the error itself: it can hold a private address.
+                    Err(_) => tracing::warn!("the TV did not start the original video; encoding"),
+                }
+            }
+            movie
+                .cast_from_server(
+                    target.receiver,
+                    &url,
+                    Some(target.duration_ms as f64 / 1000.),
+                    true,
+                    |_| {},
+                )
+                .await
+                .map_err(|_| missing())
+        };
         let session = tokio::select! {
             _ = self.cancelled.changed() => return Ok(false),
-            result = movie.cast_from_server(target.receiver, &url, Some(target.duration_ms as f64 / 1000.), true, |_| {}) =>
-                result.map_err(|_| missing())?,
+            result = open => result?,
         };
         tv.update(id, |v| v.phase = "playing");
         let monitor = async {
@@ -574,5 +729,109 @@ impl Playback {
         }
         result.map_err(|_| missing())?;
         Ok(finished)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn film(dir: &Path, name: &str, format: &str) -> Option<String> {
+        let path = dir.join(name);
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x180:rate=24:duration=6")
+            .args(["-f", "lavfi", "-i", "sine=duration=6", "-c:v", "libx264"])
+            .args(["-preset", "ultrafast", "-pix_fmt", format, "-c:a", "aac"])
+            .arg(&path)
+            .status()
+            .ok()?;
+        assert!(made.success());
+        Some(path.to_str()?.to_owned())
+    }
+
+    fn request(height: Option<u32>) -> Handoff {
+        serde_json::from_value(json!({
+            "target": {"receiver": "192.168.1.5", "durationMs": 6000, "audio": 1},
+            "item": 1, "positionMs": 2000, "paused": false, "height": height, "language": "sv",
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_video_every_tv_decodes_is_sent_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(plain) = film(dir.path(), "plain.mkv", "yuv420p") else {
+            eprintln!("FFmpeg missing");
+            return;
+        };
+        let cache = dir.path().join("cache");
+        let open = async |source: &str, req: &Handoff| {
+            copied(
+                cache.clone(),
+                source.into(),
+                &req.target,
+                req,
+                "Film".into(),
+            )
+            .await
+        };
+        let copy = open(&plain, &request(None)).await.unwrap();
+        assert_eq!((copy.media.height, copy.media.audio_index), (180, Some(1)));
+        assert_eq!(copy.movie.position, 2.);
+        // A lower quality was asked for, or the video needs a decoder few have.
+        assert!(open(&plain, &request(Some(144))).await.is_none());
+        let studio = film(dir.path(), "studio.mkv", "yuv422p").unwrap();
+        assert!(open(&studio, &request(None)).await.is_none());
+        // A track that is not there must not turn into another one.
+        let mut req = request(None);
+        req.target.audio = Some(7);
+        assert!(open(&plain, &req).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn transferred_cues_live_as_long_as_the_session_needs_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(plain) = film(dir.path(), "plain.mkv", "yuv420p") else {
+            return;
+        };
+        let mut req = request(None);
+        req.target.delay_ms = -500;
+        req.target.external = Some(Arc::new(
+            b"WEBVTT\n\n00:01.000 --> 00:02.000\nHej\n".to_vec(),
+        ));
+        let copy = copied(
+            dir.path().join("cache"),
+            plain,
+            &req.target,
+            &req,
+            "Film".into(),
+        )
+        .await
+        .unwrap();
+        let text = copy.movie.subtitles.clone().unwrap();
+        assert_eq!((text.delay, text.index), (-0.5, None));
+        assert!(
+            std::fs::read_to_string(&text.source)
+                .unwrap()
+                .contains("Hej")
+        );
+        drop(copy);
+        assert!(!Path::new(&text.source).exists());
+    }
+
+    #[tokio::test]
+    async fn a_playlist_posing_as_a_film_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        if film(dir.path(), "secret.ts", "yuv420p").is_none() {
+            return;
+        }
+        let list = dir.path().join("film.mkv");
+        std::fs::write(
+            &list,
+            "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsecret.ts\n#EXT-X-ENDLIST\n",
+        )
+        .unwrap();
+        assert!(streams(list.to_str().unwrap()).await.is_none());
     }
 }

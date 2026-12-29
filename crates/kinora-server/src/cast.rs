@@ -160,6 +160,11 @@ impl Grants {
         grants
     }
 }
+/// Below the transcoder's folder, which is emptied when the server starts:
+/// a killed server leaves nothing behind.
+fn scratch(state: &AppState) -> PathBuf {
+    state.paths.root().join("cache").join("transcode")
+}
 fn missing() -> ApiError {
     ApiError::NotFound("Cast stream unavailable".into())
 }
@@ -299,6 +304,7 @@ async fn prepare_stream(
     .ok()
     .and_then(Result::ok)
     .ok_or_else(|| ApiError::Busy("Too many active streams".into()))?;
+    let cache = scratch(state).join("torrent");
     let input = tokio::time::timeout(Duration::from_secs(12), async {
         match req.source {
             StreamSource::Rd { link } => DebridStream::from_cast_link(&link)
@@ -310,7 +316,7 @@ async fn prepare_stream(
                     return Err(ApiError::Forbidden("Torrent casting disabled on server"));
                 }
                 torrent
-                    .open(Some((req.position_ms as i64, duration as i64)))
+                    .open(&cache, Some((req.position_ms as i64, duration as i64)))
                     .await
                     .map(Input::Torrent)
                     .map_err(|_| missing())

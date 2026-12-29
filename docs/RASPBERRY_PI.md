@@ -19,6 +19,11 @@ starts with the Pi.
   720 lines (`--max-transcodes 1 --max-transcode-height 720`). On a Pi 4
   you can try its hardware encoder instead (see
   [Hardware encoding](#hardware-encoding-pi-4)); the Pi 5 has none.
+- **Casting from the Pi** sends H.264 up to 1080p to the TV as it is, with
+  the selected text subtitles, and does not count as encoding. Other formats,
+  such as HEVC, are encoded in short segments on request, and a Pi 4 may be
+  too slow for them. Torrents being cast are kept on the disk that holds
+  `/var/lib/kinora` until the session ends, so leave room for the whole film.
 - **Storage:** a USB disk, or a share on a NAS mounted by the Pi (see
   below). Avoid keeping the library on the SD card.
 

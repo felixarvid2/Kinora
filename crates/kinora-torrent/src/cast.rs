@@ -103,19 +103,28 @@ impl CastTorrent {
         Ok(bytes)
     }
 
-    pub async fn open(self, progress: Option<(i64, i64)>) -> Result<CastStream, TorrentError> {
-        self.open_inner(progress, None).await
+    /// Pieces are kept below `cache` until the stream is dropped. Do not use
+    /// the system's temporary folder: on a Raspberry Pi it is in memory, where
+    /// a whole film does not fit.
+    pub async fn open(
+        self,
+        cache: &std::path::Path,
+        progress: Option<(i64, i64)>,
+    ) -> Result<CastStream, TorrentError> {
+        self.open_inner(cache, progress, None).await
     }
 
     pub(super) async fn open_inner(
         self,
+        cache: &std::path::Path,
         progress: Option<(i64, i64)>,
         test_seed: Option<SocketAddr>,
     ) -> Result<CastStream, TorrentError> {
         let bytes = self.checked()?;
+        std::fs::create_dir_all(cache).map_err(|_| TorrentError::Invalid)?;
         let dir = tempfile::Builder::new()
             .prefix("kinora-cast-")
-            .tempdir()
+            .tempdir_in(cache)
             .map_err(|_| TorrentError::Invalid)?;
         let mut service = TorrentService::new(dir.path().to_owned());
         service.cast_only = true;
