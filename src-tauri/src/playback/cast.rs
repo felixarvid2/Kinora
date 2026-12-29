@@ -132,6 +132,23 @@ fn invalid(message: &str) -> CommandError {
     CommandError::Playback(message.into())
 }
 
+// A height-limited library stream contains the original first audio
+// stream remuxed into HLS. Its new FFmpeg index is meaningless in the
+// source file. Only the owning server can reopen that file at movie time.
+fn cast_audio_index(
+    transcoded: bool,
+    destination: Option<&str>,
+    selected: Option<u32>,
+) -> CommandResult<Option<u32>> {
+    match (transcoded, destination) {
+        (false, _) => Ok(selected),
+        (true, Some("library")) => Ok(None), // 0:a:0? on both ends
+        (true, _) => Err(invalid(
+            "Choose Automatic and the paired library server to cast this reduced-quality stream.",
+        )),
+    }
+}
+
 fn selected_subtitles(s: &PlaybackSnapshot, source: &str) -> CommandResult<Option<Subtitles>> {
     let Some(id) = s.subtitle_track else {
         return Ok(None);
@@ -303,7 +320,7 @@ impl PlaybackService {
         let (cancel_load, mut cancelled) = tokio::sync::watch::channel(false);
         let (mut movie, mut media, origin) = {
             let mut inner = self.lock();
-            if inner.cast.is_some() || inner.transcoded.is_some() {
+            if inner.cast.is_some() {
                 return Err(invalid("Cannot cast this session"));
             }
             let player = inner
@@ -342,7 +359,11 @@ impl PlaybackService {
                 width: snapshot.width.unwrap_or_default(),
                 height: snapshot.height.unwrap_or_default(),
                 video_index: video.and_then(|t| t.ff_index),
-                audio_index: audio.and_then(|t| t.ff_index),
+                audio_index: cast_audio_index(
+                    inner.transcoded.is_some(),
+                    choice.as_ref().map(|server| server.kind.as_str()),
+                    audio.and_then(|t| t.ff_index),
+                )?,
                 audio_delay: snapshot.audio_delay,
                 audio: audio.and_then(|t| t.codec.clone()),
                 channels: audio.and_then(|t| t.channels),
@@ -442,6 +463,19 @@ impl PlaybackService {
             };
             if ready.is_ok() && self.release_to_server(&token) {
                 let _ = app.emit("cast-remote", choice.id);
+                if choice.kind == "library" {
+                    // Only retire the old preview after the receiver has
+                    // confirmed playback. Never close a newer session.
+                    let choice = choice.clone();
+                    let preview = origin.stream.url().to_owned();
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let db = &app.state::<AppState>().db;
+                        app.state::<crate::remote::RemoteService>()
+                            .end_handed_off_preview(db, &choice, &preview)
+                            .await;
+                    });
+                }
                 return Ok(());
             }
             let _ = remote
@@ -691,5 +725,27 @@ impl PlaybackService {
         };
         publish(app, &self.inner, snapshot);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_library_server_can_replace_a_transcoded_phone_stream() {
+        // The multiplexed HLS index is unrelated to the original audio.
+        assert_eq!(
+            cast_audio_index(true, Some("library"), Some(1)).unwrap(),
+            None
+        );
+        for other in [None, Some("rd"), Some("torrent")] {
+            assert!(cast_audio_index(true, other, Some(1)).is_err());
+        }
+        assert_eq!(
+            cast_audio_index(false, Some("library"), Some(3)).unwrap(),
+            Some(3)
+        );
+        assert_eq!(cast_audio_index(false, None, Some(2)).unwrap(), Some(2));
     }
 }

@@ -840,6 +840,40 @@ impl RemoteService {
         self.end_session(server, &session).await;
     }
 
+    pub(crate) async fn end_handed_off_preview(
+        &self,
+        db: &Database,
+        choice: &StreamServer,
+        preview: &str,
+    ) {
+        let Some(proxy) = self.proxy.get() else {
+            return;
+        };
+        let Ok(server) = db.get_remote_server(choice.id).await else {
+            return;
+        };
+        if choice.kind != "library"
+            || choice.username != server.username
+            || choice.url != server.url
+            || choice.created_at != server.created_at
+        {
+            return;
+        }
+        let session = {
+            let mut active = self.lock_streams();
+            if !active
+                .get(&server.id)
+                .is_some_and(|session| proxy.hls_url(server.id, session) == preview)
+            {
+                return;
+            }
+            active.remove(&server.id)
+        };
+        if let Some(session) = session {
+            self.end_session(&server, &session).await;
+        }
+    }
+
     async fn end_session(&self, server: &RemoteServer, session: &str) {
         if let Ok(token) = self.token(server)
             && let Err(e) = self
@@ -1157,6 +1191,28 @@ mod tests {
                 "{other}"
             );
         }
+
+        // A successful Cast handoff can retire only the corresponding
+        // HLS preview, even if the viewer opened another item in between.
+        let choice = StreamServer {
+            id: server.id,
+            username: server.username.clone(),
+            url: server.url.clone(),
+            created_at: server.created_at,
+            kind: "library".into(),
+        };
+        let proxy = service.proxy().await.unwrap();
+        let preview = proxy.hls_url(server.id, "preview");
+        service.lock_streams().insert(server.id, "newer".into());
+        service.end_handed_off_preview(&db, &choice, &preview).await;
+        assert_eq!(service.lock_streams()[&server.id], "newer");
+        service.lock_streams().insert(server.id, "preview".into());
+        let mut stale = choice.clone();
+        stale.created_at -= 1;
+        service.end_handed_off_preview(&db, &stale, &preview).await;
+        assert!(service.lock_streams().contains_key(&server.id));
+        service.end_handed_off_preview(&db, &choice, &preview).await;
+        assert!(!service.lock_streams().contains_key(&server.id));
 
         // Progress goes back: Heat at 0:30, Ronin finished.
         service

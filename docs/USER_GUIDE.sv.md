@@ -585,9 +585,12 @@ framför äldre uppgifter.
 
 ### Casta från hemmaservern
 
-Spela en fil från den parkopplade serverns bibliotek med originalkvalitet.
-Öppna **Casta till Chromecast**, välj **Automatisk** och välj servern under
-**Spela från**. Med **Den här enheten** styr telefonen uppspelningen.
+Spela en fil från den parkopplade serverns bibliotek. Öppna **Casta till
+Chromecast**, välj **Automatisk** och välj servern under **Spela från**.
+Servern kan öppna originalfilen vid din position även om du har begränsat
+upplösningen på telefonen. Välj originalkvalitet på telefonen om du vill
+välja ett annat ljudspår eller en inbäddad undertext innan du castar.
+Med **Den här enheten** styr telefonen uppspelningen för källor som stöds.
 Tv:n behöver nå servern direkt och servern behöver FFmpeg.
 
 När **Tv-fjärrkontroll** visas kan du stänga Kinora. Öppna appen igen

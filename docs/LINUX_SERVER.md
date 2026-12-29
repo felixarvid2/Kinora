@@ -42,6 +42,43 @@ HTTP. Never forward port 8686 to the internet. Use a trusted HTTPS reverse
 proxy for sensitive links. Torrent casting needs a separate opt-in with
 `--allow-torrent-cast` and makes the server IP visible to peers.
 
+## RD+ over HTTPS
+
+For a server-owned RD+ Cast session, sign in from Kinora using an HTTPS
+address whose certificate the client trusts. The proxy must run on the
+server and forward to loopback. Keep the LAN listener above so the TV can
+still fetch its short-lived HLS segments directly. Restrict both listeners
+to your home network. The phone and server need the same public IP.
+
+For example, adapt this nginx server block to the server's LAN address,
+a hostname you control with local DNS, and the paths of its certificate and
+key. Use a valid certificate for that hostname. Keep verification enabled.
+
+```nginx
+server {
+    listen 192.168.1.20:443 ssl;
+    server_name kinora.example.net;
+    ssl_certificate /etc/ssl/kinora/fullchain.pem;
+    ssl_certificate_key /etc/ssl/kinora/privkey.pem;
+    client_max_body_size 16m;
+    access_log off;
+
+    location / {
+        proxy_set_header Host 127.0.0.1:8686;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_pass http://127.0.0.1:8686;
+    }
+}
+```
+
+Check with `sudo nginx -t`, reload nginx, and verify
+`curl https://kinora.example.net/api/health` from the client network.
+Use the same HTTPS address under **Add server**. Keep proxy request bodies
+out of logs. Only the temporary Real-Debrid media link is shared with this
+server. A fresh link may require opening **TV remote** on a phone and
+choosing the source again. Your provider API key stays on your device.
+
 ## Upgrade or remove
 
 Stop the service and back up `/var/lib/kinora-server` and

@@ -560,10 +560,13 @@ watched and unwatched changes take priority over older progress reports.
 
 ### Cast from the home server
 
-Play a library file from your paired server at **Original quality**, open
-**Cast to Chromecast**, select **Automatic** and choose that server under
-**Play from**. **This device** keeps control on your phone. The TV needs
-a direct network route to the server and the server needs FFmpeg.
+Play a file from your paired server, open **Cast to Chromecast**, select
+**Automatic** and choose that server under **Play from**. Even with a
+resolution limit on the phone, the server can reopen the original file at
+your position. Use **Original quality** on the phone to pick an embedded
+subtitle or alternate audio track before casting. **This device** keeps
+control on the phone for compatible sources. The TV needs a direct network
+route to the server and the server needs FFmpeg.
 
 Wait for **TV remote**. You can now close Kinora. Open Kinora on any
 paired device signed in to the same account and select **TV remote** to
