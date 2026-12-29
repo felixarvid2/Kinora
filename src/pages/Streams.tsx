@@ -5,12 +5,13 @@ import { Dialog } from "@/components/Dialog";
 // quality, and play over BitTorrent or HTTPS. Open Streams comes with Kinora
 // and runs inside it once installed here; an add-on on the network works too.
 
-import { browsePage, browseSources, mergeTitles, type BrowseKind, type BrowseSort, type BrowseSource } from "@/services/streamBrowse";
+import { browsePage, browseSources, kidsByAudio, mergeTitles, type KidsAudio, type BrowseKind, type BrowseSort, type BrowseSource } from "@/services/streamBrowse";
+import { matchingAudio } from "@/services/episodeAudio";
 import { playingTracks, preferredAudio } from "@/services/seriesTracks";
 import { consumeQuickPlay } from "@/services/streamLibrary";
 import { nextEpisode } from "@/services/streamEpisodes";
 import { downloadTracks, queueFollowing, saveOfflineTracks } from "@/services/offlineEpisodes";
-import { episodeRank, orderedSources, recommendation, savedOrder, saveOrder, type SourceOrder } from "@/services/sourceOrder";
+import { episodeRank, languageRank, orderedSources, recommendation, savedOrder, saveOrder, type SourceOrder } from "@/services/sourceOrder";
 import { useSettings } from "@/stores/settings";
 import { QueueToggle } from "@/components/ProfileQueue";
 import { VersionPicker } from "@/components/VersionPicker";
@@ -45,6 +46,7 @@ import {
   Cast,
   Check,
   Clock,
+  Baby,
   Download,
   ExternalLink,
   Film,
@@ -413,7 +415,8 @@ export function StreamsPage() {
   const [manifestRun, setManifestRun] = useState(0);
   const separate = useSettings((s) => s.settings?.interface.separate_stream_tabs ?? true);
   const [tab, setTab] = useState<Exclude<BrowseKind, "all">>(resume?.episode || link?.type === "series" ? "series" : "movie");
-  const kind = separate ? tab : "all";
+  const kind = separate || tab === "kids" ? tab : "all";
+  const [kidsAudio, setKidsAudio] = useState<KidsAudio>("sv");
   const [genre, setGenre] = useState("");
   const [sort, setSort] = useState<BrowseSort>("popular");
   const [customCatalogId, setCustomCatalogId] = useState<string | null>(null);
@@ -431,6 +434,7 @@ export function StreamsPage() {
 
   const customCatalogs = manifest ? manifest.catalogs.filter((c) => c.id.startsWith("custom-")) : [];
   const activeCustomCatalog = customCatalogId ? (customCatalogs.find((c) => c.id === customCatalogId) ?? null) : null;
+  const kids = !activeCustomCatalog && kind === "kids";
   const anime = !activeCustomCatalog && kind === "anime";
   const merged = !activeCustomCatalog && kind === "all";
   const sources = useMemo<BrowseSource[]>(() => {
@@ -439,14 +443,26 @@ export function StreamsPage() {
     return browseSources(manifest, plugin?.info.id, kind, sort);
   }, [manifest, plugin, activeCustomCatalog, kind, sort]);
   const options = sources.filter((s) => !s.animeOnly).map(({ catalog }) => catalog.extra?.find(e => e.name === "genre")?.options ?? []);
-  const genres = anime ? [] : (options[0] ?? []).filter((name) => options.every((list) => list.includes(name)));
+  const genres = anime || kids ? [] : (options[0] ?? []).filter((name) => options.every((list) => list.includes(name)));
   const activeGenre = !activeCustomCatalog && genres.includes(genre) ? genre : "";
   // The supplemental anime feeds cannot also filter by another genre.
   const catalogs = useMemo(() => activeGenre ? sources.filter((s) => !s.animeOnly) : sources, [sources, activeGenre]);
-  // Cinemeta ignores the genre on a text search. Filter only known anime.
-  const search = anime ? "" : debounced;
-  const metas = anime && debounced
+  // A text search can silently drop a provider's genre restriction.
+  const search = anime || kids ? "" : debounced;
+  const filtered = (anime || kids) && debounced
     ? titles.filter((m) => m.name.toLowerCase().includes(debounced.toLowerCase())) : titles;
+  const metas = kids ? kidsByAudio(filtered, kidsAudio) : filtered;
+
+  // Many Family feeds only reveal dubs on opening a title. Keep those
+  // hints for this list without prefetching every episode or storing URLs.
+  const learnAudio = useCallback((item: CatalogMeta, languages: KidsAudio[]) => {
+    setTitles(previous => {
+      const match = previous.find(t => t.id === item.id && t.type === item.type);
+      if (!match || languages.every(lang => match.audioLanguages?.includes(lang))) return previous;
+      const audioLanguages = [...new Set([...(match.audioLanguages ?? []), ...languages])];
+      return previous.map(t => t === match ? { ...t, audioLanguages } : t);
+    });
+  }, []);
 
   const combined = !!manifest && !activeCustomCatalog && !!allQuery.trim();
   const openTitle = (item: CatalogMeta, button: HTMLButtonElement) => {
@@ -624,12 +640,12 @@ export function StreamsPage() {
     setCatalogLoading(false);
   };
 
-  const chooseKind = (next: Exclude<BrowseKind, "all">) => {
+  const chooseKind = (next: BrowseKind) => {
     setAllQuery("");
     if (next === kind) return;
     setResume(null);
     resetBrowse();
-    setTab(next);
+    setTab(next === "all" ? "movie" : next);
     setGenre("");
     setSort("popular");
     setCustomCatalogId(null);
@@ -704,13 +720,15 @@ export function StreamsPage() {
   };
 
   const ready = !!manifest && catalogs.length > 0;
-  const tabs = [
+  const kidsTab = { value: "kids", label: t("Kids"), icon: Baby } as const;
+  const tabs = separate ? [
     { value: "movie", label: t("Movies"), icon: Film },
     { value: "series", label: t("TV Shows"), icon: Tv },
     { value: "anime", label: t("Anime"), icon: Sparkles },
-  ] as const;
+    kidsTab,
+  ] as const : [{ value: "all", label: t("All"), icon: Film }, kidsTab] as const;
   const searchLabel = merged ? t("Search movies, TV shows and anime") : t("Search movies and TV shows");
-  const tabSearch = activeCustomCatalog ? t("Search this page") : anime ? t("Filter loaded anime") : kind === "series" ? t("Search series") : t("Search films");
+  const tabSearch = activeCustomCatalog ? t("Search this page") : kids ? t("Filter kids’ titles") : anime ? t("Filter loaded anime") : kind === "series" ? t("Search series") : t("Search films");
   const searching = catalogLoading && !catalogError;
 
   return (
@@ -726,6 +744,8 @@ export function StreamsPage() {
           key={selected.id}
           baseUrl={baseUrl}
           item={selected}
+          onAudio={learnAudio}
+          spokenLanguage={kids && !combined ? kidsAudio : undefined}
           pluginId={plugin?.info.id ?? null}
           provider={manifest.id}
           debrid={debrid}
@@ -794,9 +814,9 @@ export function StreamsPage() {
             </div>
           )}
 
-          {manifest && !activeCustomCatalog && (separate || !combined) && (
+          {manifest && !activeCustomCatalog && (
             <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
-              {separate && <div role="tablist" aria-label={t("Browse")} className="inline-flex max-w-full rounded-xl bg-surface-2 p-1">
+              <div role="tablist" aria-label={t("Browse")} className="inline-flex max-w-full flex-wrap rounded-xl bg-surface-2 p-1">
                 {tabs.map(({ value, label, icon: Icon }) => (
                   <button
                     key={value}
@@ -805,16 +825,21 @@ export function StreamsPage() {
                     aria-selected={!combined && kind === value}
                     onClick={() => chooseKind(value)}
                     className={clsx(
-                      "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-4",
+                      "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-4 max-sm:px-2",
                       !combined && kind === value ? "bg-surface-3 text-fg shadow-sm" : "text-muted hover:text-fg",
                     )}
                   >
-                    <Icon size={15} aria-hidden className="max-[370px]:hidden" />
+                    <Icon size={15} aria-hidden className="max-sm:hidden" />
                     {label}
                   </button>
                 ))}
-              </div>}
+              </div>
 
+              {!combined && kids && ready && <label className="flex items-center gap-2 text-sm text-muted">
+                {t("Spoken language")}
+                <Select<KidsAudio> label={t("Spoken language")} value={kidsAudio} onChange={setKidsAudio}
+                  options={[{ value: "sv", label: t("Swedish") }, { value: "en", label: t("English") }]} />
+              </label>}
               {!combined && genres.length > 0 && (
                 <select
                   aria-label={t("Genre")}
@@ -827,7 +852,7 @@ export function StreamsPage() {
                 </select>
               )}
 
-              {!combined && !anime && <div role="group" aria-label={t("Sort by")} className="inline-flex rounded-xl bg-surface-2 p-1">
+              {!combined && !anime && !kids && <div role="group" aria-label={t("Sort by")} className="inline-flex rounded-xl bg-surface-2 p-1">
                 <Pill active={sort === "popular"} onClick={() => chooseSort("popular")}>
                   <Flame size={14} aria-hidden />
                   {t("Popular")}
@@ -848,7 +873,7 @@ export function StreamsPage() {
           {!combined && manifest && !ready && !connecting && (
             <EmptyState
               icon={kind === "series" ? Tv : Film}
-              title={anime ? t("No anime catalog in this add-on") : kind === "series" ? t("No series in this add-on") : t("No films in this add-on")}
+              title={kids ? t("No kids’ catalog in this add-on") : anime ? t("No anime catalog in this add-on") : kind === "series" ? t("No series in this add-on") : t("No films in this add-on")}
               action={
                 kind === "series" ? (
                   <Button icon={Film} onClick={() => chooseKind("movie")}>
@@ -878,6 +903,7 @@ export function StreamsPage() {
                 <p className="text-xs leading-relaxed text-muted">
                   {activeCustomCatalog
                     ? t("Sources come from {name}. Check its terms before watching.", { name: activeCustomCatalog.name })
+                    : kids ? t("Family films and shows. Titles and sources with matching audio come first. Some sources do not list languages.")
                     : t("Torrent sources use the Archive's own BitTorrents; HTTPS is there as a fallback.")}
                 </p>
               </div>
@@ -898,7 +924,7 @@ export function StreamsPage() {
               {!catalogError && metas.length === 0 && !searching && (
                 <EmptyState
                   icon={Popcorn}
-                  title={anime || merged ? t("Nothing found") : debounced ? t("No films found") : kind === "series" ? t("No series in the catalog") : t("No films in the catalog")}
+                  title={anime || merged || kids ? t("Nothing found") : debounced ? t("No films found") : kind === "series" ? t("No series in the catalog") : t("No films in the catalog")}
                   action={
                     debounced ? (
                       <Button
@@ -921,7 +947,8 @@ export function StreamsPage() {
               )}
 
               {metas.length > 0 && (
-                <StreamGrid metas={metas} label={anime ? t("Anime") : merged ? t("Movies, TV shows and anime") : t("Open films")} onOpen={openTitle} />
+                <StreamGrid metas={metas} onOpen={openTitle} showAudio={kids}
+                  label={kids ? t("Kids") : anime ? t("Anime") : merged ? t("Movies, TV shows and anime") : t("Open films")} />
               )}
               {(metas.length > 0 || hasMore) && (
                 <div className="mt-8 flex items-center justify-center gap-3">
@@ -975,6 +1002,8 @@ function CombinedSearch({ query, baseUrl, manifest, onOpen, mixedTitles }: {
 }
 
 function StreamDetail({
+  onAudio,
+  spokenLanguage,
   baseUrl,
   item,
   pluginId,
@@ -987,6 +1016,8 @@ function StreamDetail({
 }: {
   baseUrl: string;
   item: CatalogMeta;
+  onAudio: (item: CatalogMeta, languages: KidsAudio[]) => void;
+  spokenLanguage?: KidsAudio;
   pluginId?: string | null;
   provider: string;
   debrid: DebridConnection;
@@ -1126,6 +1157,26 @@ function StreamDetail({
   const streams = useMemo(() => extra?.length
     ? [...extra.filter((s) => s.stremio?.cached), ...(primary ?? []), ...extra.filter((s) => !s.stremio?.cached)]
     : primary, [primary, extra]);
+  useEffect(() => {
+    if (!spokenLanguage || !streams?.length) return;
+    const languages = (["sv", "en"] as const).filter(lang =>
+      streams.some(stream => episodeRank(stream, selectedVideo) >= 0 && languageRank(stream, lang) === 2));
+    if (languages.length) onAudio(item, languages);
+  }, [streams, spokenLanguage, selectedVideo, item, onAudio]);
+  // For a file already open, inspect real main tracks as well. This also
+  // covers titles whose providers never advertise audio in their listings.
+  useEffect(() => {
+    if (!spokenLanguage || !streamItemId) return;
+    const inspect = ({ snapshot }: ReturnType<typeof usePlayer.getState>) => {
+      if (!snapshot || snapshot.idle || snapshot.location !== location) return;
+      const languages = (["sv", "en"] as const).filter(lang => matchingAudio(snapshot, lang));
+      if (languages.length) onAudio(item, languages);
+    };
+    inspect(usePlayer.getState());
+    return usePlayer.subscribe((next, prev) => {
+      if (next.snapshot?.tracks !== prev.snapshot?.tracks) inspect(next);
+    });
+  }, [spokenLanguage, streamItemId, location, item, onAudio]);
   const streamsLoading = primaryLoading && !extra?.length;
   const streamsError = extra?.length ? null : primaryError;
   const resuming = resume && (!wanted || (selectedVideo?.season === wanted.season && selectedVideo.episode === wanted.episode));
@@ -1172,7 +1223,7 @@ function StreamDetail({
   const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
   const candidates = rdFilter ? byQuality.filter(cachedSource) : byQuality;
   const language = useSettings((s) => s.settings?.playback.audio_languages[0]);
-  const ranking = { episode: selectedVideo, language: preferredAudio(location, 1)?.language ?? language };
+  const ranking = { episode: selectedVideo, language: spokenLanguage ?? preferredAudio(location, 1)?.language ?? language };
   const mismatches = candidates.filter((s) => episodeRank(s, selectedVideo) < 0);
   const filteredStreams = orderedSources(recovery ? candidates.filter((s) => {
     const key = cloudSourceKey(s);
@@ -1194,7 +1245,10 @@ function StreamDetail({
   }, [meta, progress.size, remember, videos.length]);
   function tracksForCopy() {
     const { snapshot } = usePlayer.getState();
-    return downloadTracks(location, snapshot?.location === location && isActive(snapshot) ? playingTracks(snapshot) : undefined);
+    const active = snapshot?.location === location && isActive(snapshot) ? playingTracks(snapshot) : undefined;
+    const tracks = downloadTracks(location, active);
+    if (!active && spokenLanguage) tracks.audio = { language: spokenLanguage, role: "main", forced: false, sdh: false };
+    return tracks;
   }
   const [saving, setSaving] = useState(false);
   const [savedRevision, setSavedRevision] = useState(0);
@@ -1261,7 +1315,7 @@ function StreamDetail({
     setStarting({ url: stream.url, viaDebrid });
     try {
       const result = await playCatalogueStream({
-        location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
+        spokenLanguage, location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
         kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
         stremio: stream.stremio, addonId: stream.addonId,
         viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: (!!pluginId || !!stream.addonId) && stream.kind === "torrent",
@@ -1312,7 +1366,7 @@ function StreamDetail({
   });
 
   const [queueLength, setQueueLength] = useState("3");
-  const [queueAudio, setQueueAudio] = useState("");
+  const [queueAudio, setQueueAudio] = useState<string>(spokenLanguage ?? "");
   const [queueSubtitle, setQueueSubtitle] = useState("");
   const [editingQueue, setEditingQueue] = useState(false);
   const languages = useLanguageOptions();
@@ -1373,7 +1427,7 @@ function StreamDetail({
         className="mb-6 inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
         <ArrowLeft size={16} aria-hidden />
-        {fromLibrary ? t("Back") : t("Back to films")}
+        {fromLibrary ? t("Back") : spokenLanguage ? t("Back to Kids") : t("Back to films")}
       </button>
 
       <div className="mb-8 grid gap-6 md:grid-cols-[210px_minmax(0,1fr)]">
@@ -1590,6 +1644,9 @@ function StreamDetail({
               <p className="w-full text-xs">{t("The whole file is saved. Language choices apply when the tracks are available.")}</p>
             </div>}
           </details>}
+        {spokenLanguage && <p className="mb-3 text-sm text-muted">
+          {t("Preferred audio · {language}", { language: spokenLanguage === "sv" ? t("Swedish") : t("English") })}
+        </p>}
         {!!streams && streams.length > 1 && (
           <label className="mb-4 flex flex-wrap items-center gap-3 text-sm text-muted">
             {t("Source order")}

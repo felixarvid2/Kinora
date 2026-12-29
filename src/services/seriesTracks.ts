@@ -7,6 +7,8 @@ import { parseStreamLocation } from "./streamResume";
 
 type Choice = { language: string; role?: AudioRole; forced: boolean; sdh: boolean };
 export type TrackPreferences = {
+  /** Explicit choice for this open only, including a resumed title. */
+  requestedAudio?: string;
   audio?: Choice | null;
   subtitle?: Choice | null;
   audioDelay?: number;
@@ -128,6 +130,7 @@ export function playingTracks(s: PlaybackSnapshot): TrackPreferences {
 
 export function preferredAudio(location: string, start: number, previousAudio?: string, carry?: TrackPreferences) {
   const { audio, specific } = preferences(location);
+  if (carry?.requestedAudio) return { language: carry.requestedAudio, role: "main" as const };
   if (start > 0 && specific !== undefined) return specific;
   if (carry?.audio) return carry.audio;
   if (previousAudio && previousAudio !== audio?.language) return { language: previousAudio, role: "main" as const };

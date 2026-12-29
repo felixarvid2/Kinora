@@ -448,10 +448,12 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   const currentFile = usePlayer.getState().snapshot;
   const handoff = startPaused ? {} : episodeHandoff(selection.location);
   const cast = handoff.cast;
-  const carry = handoff.carry ?? (!startPaused && isActive(currentFile) && currentFile.location === selection.location
+  const previousTracks = handoff.carry ?? (!startPaused && isActive(currentFile) && currentFile.location === selection.location
     && (!currentFile.paused || currentFile.position > 0) && !currentFile.checkingResume && !currentFile.resumeReview
     ? playingTracks(currentFile) : undefined);
-  const guarded = !startPaused && !!(cast || carry?.audio || carry?.subtitle !== undefined || needsAudioCheck(selection.location));
+  const carry = selection.spokenLanguage
+    ? { ...previousTracks, requestedAudio: selection.spokenLanguage } : previousTracks;
+  const guarded = !startPaused && !!(cast || carry?.requestedAudio || carry?.audio || carry?.subtitle !== undefined || needsAudioCheck(selection.location));
   const owner = guarded ? new AbortController() : undefined;
   manual = owner;
   const result = await openCatalogueStream(selection, signal, previous, startPaused || guarded);

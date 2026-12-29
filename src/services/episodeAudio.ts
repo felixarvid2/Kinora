@@ -33,7 +33,7 @@ export function audioHints(filename: string): string[] {
     .replace(/^.*?\b(?:s\d{1,3}e\d{1,4}|\d{1,3}x\d{1,4})\b/i, "")
     .replace(/\.(?:mkv|avi|mp4|ts|mov|webm)$/i, "");
   const tokens = text.toLowerCase().split(/[^\p{L}\d]+/u);
-  const subtitle = /^(?:subs?|subtitles?|subbed|srt|vtt|cc|sdh|text)$/;
+  const subtitle = /^(?:subs?|subtitles?|subbed|undertexter?|srt|vtt|cc|sdh|text)$/;
   for (const [i, token] of tokens.entries()) {
     if (token.length < 3 && !shortCode.test(token)) continue;
     if (subtitle.test(tokens[i - 1] ?? "") || subtitle.test(tokens[i + 1] ?? "")) continue;

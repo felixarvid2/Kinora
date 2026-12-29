@@ -1,9 +1,23 @@
-import { Tv } from "lucide-react";
+import { sameAudioLanguage } from "@/services/episodeAudio";
+import { Tv, Volume2 } from "lucide-react";
 import { t } from "@/i18n";
 import type { CatalogMeta } from "@/services/openStreams";
 import { StreamPoster } from "./StreamPoster";
 
-export function StreamGrid({ metas, label, onOpen }: {
+function SpokenAudio({ languages }: { languages: string[] }) {
+  const names = [
+    languages.some(lang => sameAudioLanguage(lang, "sv")) && t("Swedish"),
+    languages.some(lang => sameAudioLanguage(lang, "en")) && t("English"),
+  ].filter(Boolean);
+  return names.length ? (
+    <span className="mt-1 flex items-center gap-1 text-xs text-accent">
+      <Volume2 size={13} aria-hidden />{names.join(" · ")}
+    </span>
+  ) : null;
+}
+
+export function StreamGrid({ metas, label, onOpen, showAudio }: {
+  showAudio?: boolean;
   metas: CatalogMeta[];
   label: string;
   onOpen: (item: CatalogMeta, button: HTMLButtonElement) => void;
@@ -34,6 +48,7 @@ export function StreamGrid({ metas, label, onOpen }: {
               </span>
             </span>
             <span className="block truncate text-xs text-muted">{m.releaseInfo || "\u00a0"}</span>
+            {showAudio && m.audioLanguages && <SpokenAudio languages={m.audioLanguages} />}
           </button>
         </li>
       ))}
