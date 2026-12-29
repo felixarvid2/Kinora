@@ -280,6 +280,19 @@ pub async fn paired_login(
 }
 
 #[tauri::command]
+pub async fn tv_remote(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    session: Option<String>,
+    command: Option<Value>,
+) -> CommandResult<Value> {
+    remote
+        .tv_remote(&state.db, id, session.as_deref(), command.as_ref())
+        .await
+}
+
+#[tauri::command]
 pub async fn device_action(
     state: State<'_, AppState>,
     remote: State<'_, RemoteService>,

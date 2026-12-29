@@ -28,6 +28,73 @@ struct Origin {
     location: String,
     stream: StreamSource,
     choice: Option<StreamServer>,
+    audio_language: Option<String>,
+    following: Vec<String>,
+}
+
+impl Origin {
+    async fn handoff(
+        &self,
+        app: &AppHandle,
+        choice: &StreamServer,
+        movie: &Movie,
+        media: &kinora_cast::Media,
+        address: Ipv4Addr,
+    ) -> CommandResult<String> {
+        if media.quality != kinora_cast::Quality::Auto || media.audio_delay.abs() > 10. {
+            return Err(invalid(
+                "Use Automatic and an audio delay of at most 10 seconds for server playback.",
+            ));
+        }
+        let source = if choice.kind == "library" {
+            None
+        } else {
+            Some(
+                self.stream
+                    .cast_descriptor(app)
+                    .await
+                    .ok_or_else(|| invalid("This source requires playback from this device"))?,
+            )
+        };
+        let sub = movie.subtitles.as_ref();
+        let external = if let Some(sidecar) = sub.filter(|s| s.index.is_none()) {
+            let mut plain = sidecar.clone();
+            plain.delay = 0.;
+            let bytes = tokio::time::timeout(Duration::from_secs(12), plain.webvtt())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or_else(|| invalid("This subtitle requires casting from this device."))?;
+            Some(bytes.replace("\r\n", "\n"))
+        } else {
+            None
+        };
+        let target = serde_json::json!({
+            "receiver": address, "durationMs": (media.duration.unwrap_or_default()*1000.).round() as u64,
+            "audio": media.audio_index, "subtitle": sub.and_then(|s|s.index),
+            "delayMs": sub.map_or(0, |s| (s.delay*1000.).round() as i64),
+            "audioDelayMs": (media.audio_delay*1000.).round() as i64,
+        });
+        let title = (!movie.title.contains(['/', '\\', '?', '=', '@', '#'])
+            && movie.title.len() <= 300)
+            .then_some(&movie.title);
+        let request = serde_json::json!({
+            "target":target, "source":source, "positionMs":(movie.position*1000.).round() as u64,
+            "height":media.height, "paused":movie.paused, "title":title,
+            "language":sub.map(|s|kinora_core::language::canonical(&s.language)),
+            "audioLanguage":self.audio_language.as_deref().map(kinora_core::language::canonical), "externalVtt":external,
+        });
+        app.state::<crate::remote::RemoteService>()
+            .hand_off(
+                &app.state::<AppState>().db,
+                choice,
+                &self.location,
+                &self.following,
+                request,
+            )
+            .await
+    }
 }
 
 impl StreamSource {
@@ -299,6 +366,7 @@ impl PlaybackService {
                     "Choose Automatic to keep your audio track and timing.",
                 ));
             }
+            let audio_language = audio.and_then(|t| t.language.clone());
             let movie = Movie {
                 subtitles: selected_subtitles(&snapshot, &source)?,
                 source,
@@ -328,9 +396,65 @@ impl PlaybackService {
                     location,
                     stream,
                     choice,
+                    audio_language,
+                    following: inner
+                        .queue
+                        .current_index()
+                        .map(|index| {
+                            inner
+                                .queue
+                                .entries()
+                                .iter()
+                                .skip(index + 1)
+                                .take(100)
+                                .map(|e| e.location.clone())
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 },
             )
         };
+        if let Some(choice) = &origin.choice {
+            let _ = app.emit("cast-progress", "server");
+            let remote = app.state::<crate::remote::RemoteService>();
+            let db = &app.state::<AppState>().db;
+            let session_id = match origin.handoff(&app, choice, &movie, &media, address).await {
+                Ok(id) => id,
+                Err(error) => {
+                    self.end_cast(&app, &token, true);
+                    return Err(error);
+                }
+            };
+            let ready = tokio::select! {
+                _ = cancelled.changed() => Err(invalid("Casting cancelled")),
+                status = tokio::time::timeout(Duration::from_secs(52), async {
+                    loop {
+                        let sessions = remote.tv_remote(db, choice.id, None, None).await?;
+                        let view = sessions.as_array().and_then(|list| list.iter().find(|v| v["id"] == session_id));
+                        match view.and_then(|v| v["phase"].as_str()) {
+                            Some("playing") => return Ok(()),
+                            Some("starting") => tokio::time::sleep(Duration::from_millis(300)).await,
+                            Some("needs_phone") => return Err(invalid("Select a fresh RD+ source on this device.")),
+                            _ => return Err(invalid("The server could not start playback. Choose This device to cast directly.")),
+                        }
+                    }
+                }) => status.unwrap_or_else(|_| Err(invalid("The server did not confirm TV playback."))),
+            };
+            if ready.is_ok() && self.release_to_server(&token) {
+                let _ = app.emit("cast-remote", choice.id);
+                return Ok(());
+            }
+            let _ = remote
+                .tv_remote(
+                    db,
+                    choice.id,
+                    Some(&session_id),
+                    Some(&serde_json::json!({"action":"stop"})),
+                )
+                .await;
+            self.end_cast(&app, &token, true);
+            return ready.and(Err(invalid("The movie changed")));
+        }
         // The first seek can outlive the display timeout. Start the
         // Android relay lease without dismissing the cancellable dialog.
         #[cfg(target_os = "android")]
@@ -479,6 +603,27 @@ impl PlaybackService {
             }
         });
         Ok(())
+    }
+
+    fn release_to_server(&self, token: &mpsc::WeakSender<Control>) -> bool {
+        let mut inner = self.lock();
+        if !inner
+            .cast
+            .as_ref()
+            .is_some_and(|c| token.upgrade().is_some_and(|tx| tx.same_channel(&c.tx)))
+        {
+            return false;
+        }
+        // Keep the new owner alive when the phone closes. mpv's Stop event
+        // closes local history without reporting a stale server position.
+        if !inner.player.as_ref().is_some_and(|p| p.stop().is_ok()) {
+            return false;
+        }
+        if let Some(session) = &mut inner.session {
+            session.handed_off = true;
+        }
+        inner.cast.take();
+        true
     }
 
     fn cast_status(

@@ -298,6 +298,22 @@ export interface MediaServerListing {
 }
 
 /** A Kinora server the app is signed in to (the token is in the keychain). */
+export interface TvSession {
+  id: string;
+  title: string;
+  item: number | null;
+  location: string | null;
+  positionMs: number;
+  durationMs: number;
+  receiver: string;
+  remaining: number;
+  paused: boolean;
+  buffering: boolean;
+  volume: number;
+  muted: boolean;
+  phase: "starting" | "playing" | "needs_phone" | "failed" | "finished" | "stopped";
+}
+
 export interface RemoteServer {
   id: number;
   name: string;

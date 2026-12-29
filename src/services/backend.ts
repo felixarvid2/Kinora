@@ -406,8 +406,12 @@ export const backend = {
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),
-  castStreamKind: (location: string) => call<"rd" | "torrent" | null>("cast_stream_kind", { location }),
-  castStart: (device: { name: string; address: string; streamServer?: Pick<RemoteServer,"id"|"url"|"username"|"createdAt"> & { kind: "rd" | "torrent" } }, location: string, quality: "auto" | "original" | "1080p" | "720p", autoplay?: boolean) =>
+  tvSessions: (id: number) => call<import("@/types/api").TvSession[]>("tv_remote", { id }),
+  tvControl: (id: number, session: string, command: {action: "play" | "pause" | "stop"} |
+    {action: "seek"; positionMs: number} | {action: "volume"; volume: number} | {action: "mute"; muted: boolean}) =>
+    call<boolean>("tv_remote", { id, session, command }),
+  castStreamKind: (location: string) => call<"rd" | "torrent" | "library" | null>("cast_stream_kind", { location }),
+  castStart: (device: { name: string; address: string; streamServer?: Pick<RemoteServer,"id"|"url"|"username"|"createdAt"> & { kind: "rd" | "torrent" | "library" } }, location: string, quality: "auto" | "original" | "1080p" | "720p", autoplay?: boolean) =>
     call<void>("cast_start", { ...device, location, quality, autoplay }),
   sendServerPosition: (location: string) => call<boolean>("send_server_position", { location }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),

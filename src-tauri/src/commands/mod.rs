@@ -22,6 +22,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::profiles::switch_profile,
         remote::paired_login,
         remote::device_action,
+        remote::tv_remote,
         remote::send_server_position,
         crate::device::app_update,
         crate::device::storage_access,

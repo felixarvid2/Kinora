@@ -1,0 +1,38 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { backend } from "@/services/backend";
+import type { TvSession } from "@/types/api";
+import { ServerRemote } from "./ServerRemote";
+
+const server = {id: 5, name: "Den", username: "Ada", url: "https://den", streamMaxHeight: null, createdAt: 123};
+const session: TvSession = {
+  id: "session", title: "Test episode", receiver: "192.168.0.10", phase: "playing", item: 12, remaining: 1,
+  positionMs: 1740000, durationMs: 3000000, buffering: false, paused: false, volume: 64, muted: false, location: null,
+};
+afterEach(() => vi.restoreAllMocks());
+
+it("rejoins a session without loading, survives an offline sibling and does not stop when closed", async () => {
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([{...server,id: 2}, server]);
+  vi.spyOn(backend, "tvSessions").mockImplementation(id => id === 5 ? Promise.resolve([session]) : new Promise(() => {}));
+  const command = vi.spyOn(backend, "tvControl").mockResolvedValue(true);
+  const load = vi.spyOn(backend, "castStart");
+  render(<MemoryRouter><ServerRemote /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", {name: /TV remote.*Test episode/}));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("29:00");
+  fireEvent.click(screen.getByRole("button", {name: "Pause"}));
+  await waitFor(() => expect(command).toHaveBeenCalledWith(5, session.id, {action: "pause"}));
+  fireEvent.click(screen.getByRole("button", {name: "Close"}));
+  expect(command).toHaveBeenCalledTimes(1);
+  expect(load).not.toHaveBeenCalled();
+});
+
+it("offers a new RD+ source at the preserved position", async () => {
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
+  vi.spyOn(backend, "tvSessions").mockResolvedValue([{...session, phase: "needs_phone", item: null,
+    location: "kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/1"}]);
+  render(<MemoryRouter><ServerRemote /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: /TV remote/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("29:00");
+  expect(screen.getByRole("button", {name: "Choose another source"})).toBeEnabled();
+});

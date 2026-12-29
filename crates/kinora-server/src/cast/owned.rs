@@ -28,6 +28,7 @@ pub(crate) struct Handoff {
 pub(crate) struct View {
     id: String,
     receiver: Ipv4Addr,
+    location: Option<String>,
     item: Option<i64>,
     title: String,
     position_ms: u64,
@@ -223,6 +224,7 @@ pub(crate) async fn start(
     let view = View {
         id: auth::new_token(),
         receiver,
+        location: req.location.clone(),
         item: req.item,
         title,
         position_ms: req.position_ms,

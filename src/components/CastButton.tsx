@@ -41,7 +41,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const [quality, setQuality] = useState<Quality>(savedQuality);
   const [open, setOpen] = useState(false);
   const [servers, setServers] = useState<RemoteServer[]>([]);
-  const [streamKind, setStreamKind] = useState<"rd" | "torrent" | null>(null);
+  const [streamKind, setStreamKind] = useState<"rd" | "torrent" | "library" | null>(null);
   const [selected, setSelected] = useState("");
   useEffect(() => {
     if (!open || !s.location) return;
@@ -54,7 +54,14 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       const list = await backend.remoteServers();
       if (active) {
         setStreamKind(kind);
-        setServers(list);
+        setServers(list.filter(v => {
+          if (kind === "rd") return v.url.startsWith("https://");
+          if (kind === "library") {
+            const prefix = v.url + "/api/items/";
+            return s.location?.startsWith(prefix) && /^\d+\/stream$/.test(s.location.slice(prefix.length));
+          }
+          return true;
+        }));
       }
     }).catch(() => { /* Keep device casting available while offline. */ });
     return () => { active = false; };
@@ -80,7 +87,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const needsAudioMix = audio && (s.audioDelay !== 0 || s.tracks.find((v) => v.kind === "audio") !== audio);
   const track = s.tracks.find((v) => v.kind === "subtitle" && v.id === s.subtitleTrack);
 
-  const canOffload = quality === "auto" && !s.audioDelay && !track?.external && !!streamKind && servers.length > 0;
+  const requiresPhone = !!audio?.external || Math.abs(s.audioDelay) > 10
+    || !!track && /pgs|dvd_subtitle|dvb_subtitle|vobsub|xsub/i.test(track.codec ?? "");
+  const canOffload = quality === "auto" && !requiresPhone && !!streamKind && servers.length > 0;
   const server = canOffload ? servers.find(v => String(v.id) === selected) : undefined;
 
   async function search() {
@@ -141,7 +150,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
         if (!searching) void search();
       }} />
       <Dialog open={open} title={t("Cast to Chromecast")} onClose={close}>
-        <p className="mb-3 text-sm text-muted">{t("Keep Kinora open on the same Wi-Fi as your Chromecast.")}</p>
+        <p className="mb-3 text-sm text-muted">{server
+          ? t("Once the TV starts, you can close Kinora. Open TV remote to reconnect.")
+          : t("Keep Kinora open on the same Wi-Fi as your Chromecast.")}</p>
         {audio && <p className="mb-2 text-sm">{t("Audio on TV · {track}", { track: trackLabel(audio) })}
           {!!s.audioDelay && " · " + Math.round(s.audioDelay * 1000) + " ms"}</p>}
         <p className="mb-4 text-sm">{track ? t("Subtitles on TV · {track}", { track: trackLabel(track) })
@@ -177,6 +188,8 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
                 { value: "720p", label: t("Convert to 720p") },
               ]} />
             </div>
+            {requiresPhone && streamKind && <p className="mb-3 text-sm text-muted">{t("The selected tracks or delay require this device.")}</p>}
+            {streamKind === "rd" && !servers.length && <p className="mb-3 text-sm text-muted">{t("Connect a server over HTTPS to hand off RD+ playback.")}</p>}
             {canOffload && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("Play from")}</span>
               <Select<string> label={t("Play from")} value={selected} onChange={setSelected}
@@ -184,8 +197,11 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
                   ...servers.map(v => ({ value: String(v.id), label: v.name + " · " + v.username }))]} />
               {server && <p className="w-full break-words text-xs text-muted">{server.url}</p>}
             </div>}
+            {server && track?.external && <p className="mb-3 text-sm text-muted">{t("The selected subtitle text will be sent to this server.")}</p>}
             <p className="mb-3 text-xs text-muted">{server
-              ? streamKind === "torrent"
+              ? streamKind === "library"
+                ? t("The server plays this file and the next items from its library.")
+                : streamKind === "torrent"
                 ? t("This server joins the public torrent. Peers can see its IP address. Start the server with --allow-torrent-cast.")
                 : t("The server receives a temporary RD+ video link. Use a trusted network and the same public IP for both devices.")
               : quality === "original"

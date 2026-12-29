@@ -577,6 +577,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r([]);
     case "cast_stream_kind":
       return r(null);
+    case "tv_remote":
     case "cast_devices":
       return r([]);
     case "cast_start":

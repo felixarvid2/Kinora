@@ -31,7 +31,7 @@ use crate::{CommandError, CommandResult};
 #[derive(Clone, serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StreamServer {
-    id: i64,
+    pub id: i64,
     url: String,
     username: String,
     created_at: i64,
@@ -119,6 +119,13 @@ fn stream_location(url: &str, item: i64) -> String {
 }
 
 /// The item id of one of `url`'s stream locations.
+fn valid_cast_id(id: &str) -> bool {
+    id.len() == 43
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+}
+
 fn item_of(url: &str, location: &str) -> Option<i64> {
     location
         .strip_prefix(url)?
@@ -204,6 +211,82 @@ impl RemoteService {
             .post(&server.url, &token, path, body)
             .await
             .map_err(|e| self.failed(server, e))
+    }
+
+    pub async fn tv_remote(
+        &self,
+        db: &Database,
+        id: i64,
+        session: Option<&str>,
+        command: Option<&Value>,
+    ) -> CommandResult<Value> {
+        let server = db.get_remote_server(id).await?;
+        match (session, command) {
+            (None, None) => self.get(&server, "/api/me/cast").await,
+            (Some(session), Some(command)) if valid_cast_id(session) => {
+                self.post(&server, &format!("/api/me/cast/{session}"), command)
+                    .await
+            }
+            _ => Err(CommandError::Invalid("Invalid TV remote command".into())),
+        }
+    }
+
+    /// Revalidate the exact paired login immediately before forwarding
+    /// transient stream data. Never take queue IDs or source URLs from JS.
+    pub(crate) async fn hand_off(
+        &self,
+        db: &Database,
+        choice: &StreamServer,
+        location: &str,
+        queue: &[String],
+        mut request: Value,
+    ) -> CommandResult<String> {
+        let server = db.get_remote_server(choice.id).await?;
+        if choice.username != server.username
+            || choice.url != server.url
+            || choice.created_at != server.created_at
+        {
+            return Err(CommandError::Invalid(
+                "Choose the server again after signing in".into(),
+            ));
+        }
+        if choice.kind == "library" && request["source"].is_null() {
+            let item = item_of(&server.url, location).ok_or_else(|| {
+                CommandError::Invalid("Choose the server that owns this file".into())
+            })?;
+            request["item"] = json!(item);
+            request["queue"] = json!(
+                queue
+                    .iter()
+                    .take(100)
+                    .map_while(|url| item_of(&server.url, url))
+                    .collect::<Vec<_>>()
+            );
+        } else if matches!(choice.kind.as_str(), "rd" | "torrent")
+            && request["source"]["kind"] == choice.kind
+        {
+            if choice.kind == "rd" && !server.url.starts_with("https://") {
+                return Err(CommandError::Invalid(
+                    "Use HTTPS to send a temporary RD+ link".into(),
+                ));
+            }
+            if kinora_db::portable_catalogue_key(location) {
+                request["location"] = json!(location);
+            }
+        } else {
+            return Err(CommandError::Invalid(
+                "This source requires playback from this device".into(),
+            ));
+        }
+        // Older versions have no independent sender. Discover that before
+        // transmitting any subtitle contents or temporary links.
+        self.get(&server, "/api/me/cast").await?;
+        let response = self.post(&server, "/api/me/cast", &request).await?;
+        response["id"]
+            .as_str()
+            .filter(|v| valid_cast_id(v))
+            .map(String::from)
+            .ok_or_else(|| CommandError::Invalid("Invalid TV session".into()))
     }
 
     pub async fn device_action(
@@ -575,7 +658,11 @@ impl RemoteService {
     }
 
     /// The server whose stream URL `location` is, if any.
-    async fn server_of(&self, db: &Database, location: &str) -> Option<(RemoteServer, i64)> {
+    pub(crate) async fn server_of(
+        &self,
+        db: &Database,
+        location: &str,
+    ) -> Option<(RemoteServer, i64)> {
         if !location.starts_with("http") {
             return None;
         }
@@ -609,6 +696,7 @@ impl RemoteService {
         if choice.username != server.username
             || choice.url != server.url
             || choice.created_at != server.created_at
+            || (choice.kind == "rd" && !server.url.starts_with("https://"))
             || request["source"]["kind"].as_str() != Some(choice.kind.as_str())
         {
             return None;
