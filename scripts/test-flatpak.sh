@@ -105,7 +105,8 @@ PYTHON
 
 for i in {1..75}; do
   kill -0 "$pid" 2>/dev/null || break
-  if grep -qs 'library database ready' "$work"/logs/* &&
+  if [[ ! -e "$work/library.db.restore" ]] &&
+     grep -qs 'library database ready' "$work"/logs/* &&
      played && window_visible; then
     echo 'Kinora opened the library and finished playing the test clip.'
     exit 0

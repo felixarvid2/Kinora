@@ -35,6 +35,10 @@ def play(root, flatpak):
             for _ in range(90):
                 time.sleep(1)
                 assert app.poll() is None, "app exited before playback"
+                # The old live database already contains the second play.
+                # Wait until startup has moved the backup into place.
+                if (root / "library.db.restore").exists():
+                    continue
                 try:
                     with sqlite3.connect((root / "library.db").as_uri() + "?mode=ro", uri=True) as db:
                         if db.execute("SELECT 1 FROM watch_history WHERE rowid>? AND completed=1 AND location=?",
