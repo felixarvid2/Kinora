@@ -138,10 +138,19 @@ jobs:
           git checkout --detach FETCH_HEAD
       - run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential debhelper ffmpeg libdbus-1-dev libssl-dev pkg-config
+          sudo apt-get install -y build-essential debhelper ffmpeg libmpv-dev libdbus-1-dev libssl-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p kinora-server
+      - name: Build the headless Linux client for the Android handoff test
+        run: |
+          cargo test --locked -p kinora-playback --test mpv_playback --no-run --message-format json > player.json
+          cp "$(jq -r 'select(.target.name=="mpv_playback" and .executable!=null) | .executable' player.json)" linux-player
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinora-linux-player-test
+          path: linux-player
+          retention-days: 7
       - run: scripts/build-server-deb.sh
       - name: Install, start, reinstall and remove the server
         run: scripts/test-server-deb.sh ./target/release/bundle/server/*.deb
@@ -410,7 +419,7 @@ jobs:
           retention-days: 14
 
   android-app:
-    needs: android-package
+    needs: [android-package, linux-server]
     permissions:
       actions: read
       contents: read
