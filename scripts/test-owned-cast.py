@@ -382,7 +382,8 @@ def test(root, args, host):
             current = api("me/cast", token=remote)[0]
             return current["phase"] == "playing" and current["item"] == library[1]["id"] and current["id"] == opened["id"]
         until(advanced)
-        assert api(item, token=remote)["watched"]
+        finished = api(item, token=remote)
+        assert finished["watched"] and finished["playCount"] == 1, finished
         assert not api(item, token=other)["watched"]
         print("PASS: queue advanced with English audio, 500 ms delay and Swedish embedded text")
     dev = next(d for d in api("me/devices", token=remote) if d[1] == "phone")

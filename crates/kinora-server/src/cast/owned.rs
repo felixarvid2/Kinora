@@ -539,9 +539,6 @@ impl Checkpoint<'_> {
         let duration = Some(view.duration_ms as i64);
         if finished {
             self.db.clear_position(location).await?;
-            if let Some(item) = self.item {
-                self.db.set_watched(item, true).await?;
-            }
             let history = self.db.start_history(location, Some(&view.title)).await?;
             self.db
                 .finish_history(
@@ -552,6 +549,11 @@ impl Checkpoint<'_> {
                     Some(&view.title),
                 )
                 .await?;
+            // finish_history increments the count. Only then clear resume
+            // points for alternate files (set_watched has a minimum of one).
+            if let Some(item) = self.item {
+                self.db.set_watched(item, true).await?;
+            }
         } else if view.position_ms > 0 {
             self.db
                 .save_position(&PositionUpdate {

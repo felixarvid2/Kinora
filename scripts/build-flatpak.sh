@@ -10,7 +10,8 @@ deb=$1
 id=io.github.felixarvid2.Kinora
 version=$(dpkg-deb -f "$deb" Version)
 [[ $(dpkg-deb -f "$deb" Package) == kinora && $(dpkg-deb -f "$deb" Architecture) == amd64 ]]
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $(uname -m) == x86_64 ]]
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(~rc\.[1-9][0-9]?)?$ && $(uname -m) == x86_64 ]]
+version=${version/\~rc./-rc.}
 out="$root/target/release/bundle/flatpak"
 mkdir -p "$out"
 # Flatpak Builder keys its module cache by the path to the manifest.

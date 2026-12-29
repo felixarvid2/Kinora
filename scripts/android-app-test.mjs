@@ -218,6 +218,56 @@ const mediaState = () => {
 const PLAYING = "3";
 const PAUSED = "2";
 
+// Called by test-screen-transfer.py on a disposable phone emulator.
+if (process.env.KINORA_PHONE) {
+  check(shell("getprop ro.kernel.qemu") === "1" || shell("getprop ro.boot.qemu") === "1", "test emulator");
+  shell(`am force-stop ${APP}`);
+  launch();
+  await until("phone opens", 60, async () => {
+    if (ws?.readyState !== WebSocket.OPEN) await connect();
+    return evaluate('document.querySelector("h1")?.textContent');
+  });
+  const { KINORA_PHONE: username, KINORA_PASSWORD: password, KINORA_ADDRESS: address } = process.env;
+  const item = Number(process.env.KINORA_ITEM);
+  let server = (await invoke("remote_servers")).find(s => s.url === address);
+  if (server && server.username !== username) {
+    await invoke("remove_remote_server", { id: server.id });
+    server = null;
+  }
+  server ??= await invoke("add_remote_server", { name: "Transfer", address, username, password });
+  const { id, url, createdAt } = server;
+  await invoke("set_remote_stream_quality", { id, maxHeight: null });
+  await invoke("play_remote", { id, items: [item] });
+  const location = `${url}/api/items/${item}/stream`;
+  const snapshot = await until("new remote episode plays", 40, async () => {
+    const s = await state();
+    return s.location === location && !s.idle && s.hasVideo && s.tracks.some(t => t.kind === "subtitle") && s;
+  });
+  const command = (type, options = {}) => invoke("player_command", { command: { type, ...options } });
+  await command("pause");
+  const audio = snapshot.tracks.find(t => t.kind === "audio" && /^(en|eng)$/.test(t.language));
+  const subtitle = snapshot.tracks.find(t => t.kind === "subtitle" && /^(sv|swe)$/.test(t.language));
+  await command("set_audio_track", { id: audio.id });
+  await command("set_subtitle_track", { id: subtitle.id });
+  await command("seek_to", { seconds: 720 });
+  await until("12:00 with English audio and Swedish subtitles", 25, async () => {
+    const s = await state();
+    return s.paused && Math.abs(s.position - 720) < 1 && s.audioTrack === audio.id && s.subtitleTrack === subtitle.id;
+  });
+  await invoke("save_profile_values", { values: [
+    { kind: "languages", audio: [audio.language], subtitles: [subtitle.language], autoSelect: true },
+  ] });
+  await invoke("device_action", { id, action: "profile" });
+  await invoke("cast_start", {
+    address: process.env.KINORA_RECEIVER, name: "Test Cast", location, autoplay: true,
+    streamServer: { id, url, username, createdAt, kind: "library" },
+  });
+  ws.close();
+  shell(`am force-stop ${APP}`);
+  await until("no app process remains during server playback", 10, () => !appPid());
+  process.exit(0);
+}
+
 // --- Films and a song.
 const media = mkdtempSync(join(tmpdir(), "kinora-"));
 for (const d of ["Movies/Mina filmer åäö", "Music/Kinora"]) mkdirSync(join(media, d), { recursive: true });
@@ -240,6 +290,26 @@ quiet(`pm uninstall ${APP}`);
 adb("logcat", "-c");
 // Android explains full screen once, in a window over the film.
 shell("settings put secure immersive_mode_confirmations confirmed");
+if (process.env.PREVIOUS_APK) {
+  const { upgradeStep } = await import("./upgrade-test.mjs");
+  const file = SD + "/Movies/upgrade.mkv";
+  adb("push", join(films, "Dune Part Two (2024).mkv"), file);
+  for (const mode of ["seed", "upgrade", "restored"]) {
+    if (mode === "seed") adb("install", "-g", process.env.PREVIOUS_APK);
+    if (mode === "upgrade") adb("install", "-r", "-g", apk);
+    shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+    launch();
+    await until("upgrade webview", 60, async () => {
+      if (ws?.readyState !== WebSocket.OPEN) await connect();
+      return evaluate('document.querySelector("h1")?.textContent');
+    });
+    await upgradeStep(mode, invoke, until, file);
+    ws.close();
+    shell(`am force-stop ${APP}`);
+  }
+  shell(`rm ${file}`);
+  shell(`pm uninstall ${APP}`);
+}
 adb("install", "-g", apk);
 try {
   checkCastEncoder(apk, adb, shell, check);

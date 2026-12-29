@@ -1067,3 +1067,71 @@ fn different_cut_waits_for_confirmation_before_starting_history() {
             && (0.9..2.).contains(&s.position)
     });
 }
+
+/// Driven by scripts/test-screen-transfer.py with the position returned by
+/// the server after the Android sender has gone away.
+#[test]
+#[ignore = "requires two generated episodes and a live handoff"]
+fn continue_on_linux() {
+    use kinora_playback::{Queue, QueueEntry};
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = PlayerConfig::headless(dir.path().to_path_buf());
+    config.audio_languages = vec![std::env::var("KINORA_AUDIO").unwrap()];
+    config.subtitle_languages = vec![std::env::var("KINORA_SUBTITLE").unwrap()];
+    let (tx, rx) = channel();
+    let p = Player::new(config, move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    let mut queue = Queue::default();
+    let entries = ["KINORA_RESUME_FILE", "KINORA_NEXT_FILE"]
+        .map(|key| QueueEntry::for_location(&std::env::var(key).unwrap()));
+    let position: f64 = std::env::var("KINORA_POSITION_MS")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let first = queue.replace(entries.to_vec(), 0).unwrap();
+    p.load(
+        &first.location,
+        LoadOptions {
+            start: Some(position / 1000.),
+            paused: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let correct = |s: &PlaybackSnapshot| {
+        s.tracks.iter().any(|t| {
+            t.kind == TrackKind::Subtitle
+                && Some(t.id) == s.subtitle_track
+                && t.language.as_deref() == Some("swe")
+        }) && s.tracks.iter().any(|t| {
+            t.kind == TrackKind::Audio
+                && Some(t.id) == s.audio_track
+                && t.language.as_deref() == Some("eng")
+        })
+    };
+    let resumed = wait_state(&rx, "29:00 with English and Swedish", |s| {
+        s.paused && (s.position - 1740.).abs() < 1. && correct(s)
+    });
+    p.play().unwrap();
+    wait_state(&rx, "playback after handoff", |s| {
+        s.position > 1740.3 && !s.paused
+    });
+    p.seek_to(resumed.duration.unwrap() - 1.5).unwrap();
+    wait_event(&rx, "first episode completed", |e| {
+        matches!(
+            e,
+            PlayerEvent::Ended {
+                reason: EndReason::Eof,
+                ..
+            }
+        )
+    });
+    let second = queue.advance_after_end().unwrap();
+    p.load(&second.location, LoadOptions::default()).unwrap();
+    wait_state(&rx, "next episode with reordered audio", |s| {
+        s.location.as_ref() == Some(&second.location) && s.position > 0.3 && !s.paused && correct(s)
+    });
+    assert!(queue.advance_after_end().is_none());
+}

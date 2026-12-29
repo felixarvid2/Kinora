@@ -276,6 +276,19 @@ async fn progress_history_and_watched_from_playback() {
     assert_eq!(s.play_count, 1);
     assert_eq!(db.recent_history(1).await.unwrap()[0].item_id, Some(item));
 
+    // A duplicate end notification and the server clearing other files
+    // must not duplicate the viewing. A new history id is a genuine rewatch.
+    db.finish_history(h, 3_600_000, Some(3_600_000), true, None)
+        .await
+        .unwrap();
+    db.set_watched(item, true).await.unwrap();
+    assert_eq!(db.item_summary(item).await.unwrap().play_count, 1);
+    let next = db.start_history("/m/Film.mkv", None).await.unwrap();
+    db.finish_history(next, 3_600_000, Some(3_600_000), true, None)
+        .await
+        .unwrap();
+    assert_eq!(db.item_summary(item).await.unwrap().play_count, 2);
+
     // Marking watched clears the resume point.
     db.set_watched(item, true).await.unwrap();
     assert!(db.get_position("/m/Film.mkv").await.unwrap().is_none());

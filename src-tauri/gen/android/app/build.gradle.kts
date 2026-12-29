@@ -22,8 +22,15 @@ android {
         applicationId = "app.kinora"
         minSdk = 26
         targetSdk = 36
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        val appVersion = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        val code = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        // Reserve the last 99 codes before a new major/minor for its candidates.
+        versionName = appVersion
+        versionCode = if ("-rc." in appVersion) {
+            val candidate = appVersion.substringAfter("-rc.").toInt()
+            require(candidate in 1..99 && code % 1000 == 0)
+            code - 100 + candidate
+        } else code
     }
     buildTypes {
         getByName("debug") {

@@ -138,10 +138,19 @@ jobs:
           git checkout --detach FETCH_HEAD
       - run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential debhelper ffmpeg libdbus-1-dev libssl-dev pkg-config
+          sudo apt-get install -y build-essential debhelper ffmpeg libmpv-dev libdbus-1-dev libssl-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p kinora-server
+      - name: Build the headless Linux client for the Android handoff test
+        run: |
+          cargo test --locked -p kinora-playback --test mpv_playback --no-run --message-format json > player.json
+          cp "$(jq -r 'select(.target.name=="mpv_playback" and .executable!=null) | .executable' player.json)" linux-player
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinora-linux-player-test
+          path: linux-player
+          retention-days: 7
       - run: scripts/build-server-deb.sh
       - name: Install, start, reinstall and remove the server
         run: scripts/test-server-deb.sh ./target/release/bundle/server/*.deb
@@ -202,6 +211,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tauri build --bundles deb
+      - name: Sort release candidates before the final Debian version
+        run: |
+          for deb in target/release/bundle/deb/*.deb; do
+            version=$(dpkg-deb -f "$deb" Version)
+            if [[ "$version" == *-rc.* ]]; then
+              root=$(mktemp -d)
+              dpkg-deb -R "$deb" "$root"
+              sed -i '/^Version:/s/-rc[.]/~rc./' "$root/DEBIAN/control"
+              dpkg-deb --root-owner-group -b "$root" "$deb"
+              dpkg --compare-versions "$(dpkg-deb -f "$deb" Version)" lt "${version%-rc.*}"
+            fi
+          done
+      - name: Upgrade Debian and restore an existing library
+        run: xvfb-run -a python3 scripts/test-linux-upgrade.py ./target/release/bundle/deb/*.deb
       - name: Install the package and start the app
         shell: bash
         run: |
@@ -269,7 +292,7 @@ jobs:
       - name: Build, install and start Kinora in Flatpak
         run: |
           scripts/build-flatpak.sh deb/*.deb
-          flatpak install --user --noninteractive --bundle target/release/bundle/flatpak/*.flatpak
+          python3 scripts/test-linux-upgrade.py ./target/release/bundle/flatpak/*.flatpak
           xvfb-run -a dbus-run-session -- scripts/test-flatpak.sh
           dbus-run-session -- scripts/test-flatpak.sh --wayland
       - uses: actions/upload-artifact@v4
@@ -396,7 +419,7 @@ jobs:
           retention-days: 14
 
   android-app:
-    needs: android-package
+    needs: [android-package, linux-server]
     permissions:
       actions: read
       contents: read

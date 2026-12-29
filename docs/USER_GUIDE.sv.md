@@ -574,6 +574,13 @@ tidsuppgifter och tittarstatus. Uppspelningslänkar och inloggningsuppgifter
 stannar på enheten. För filmer i serverns eget bibliotek sparas positionen
 på serverkontot även när synkronisering av Strömmar är avstängd.
 
+Om du tittar på tv via hemmaservern och vill fortsätta på datorn, öppna
+**Tv-fjärrkontroll**, pausa och vänta tills rätt tid visas. Avsluta
+Cast-uppspelningen och öppna samma avsnitt på datorn med samma serverkonto.
+Välj samma klippning om du byter källa. För att få med språkvalen för
+Strömmar aktiverar du även **Synkronisera kö, språk och undertextval**
+på båda enheterna. Den nya filen måste innehålla motsvarande spår.
+
 ### Profilens kö och val av version
 
 Öppna en film eller ett avsnitt i Strömmar och välj **Lägg till i profilens kö**.

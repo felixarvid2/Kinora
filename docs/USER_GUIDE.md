@@ -551,6 +551,13 @@ catalogue identifiers, timing and completion are exchanged. Playback URLs
 and provider credentials remain local. Items opened from a server library
 save their position to that account independently of Streams sync.
 
+To leave a server-hosted TV session and continue on your computer, open the
+TV remote, pause and wait for the displayed time to match the TV. Stop
+casting and open the same episode on your computer using the same server
+account. Choose the same cut when switching sources. For Streams, enable
+queue and language sync on both devices to carry your track preferences
+across. The replacement file needs to include matching tracks.
+
 ### Queue and version choices
 
 Use **Add to profile queue** on a movie or selected episode in Streams.

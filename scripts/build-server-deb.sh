@@ -6,7 +6,9 @@ cd "$(dirname "$0")/.."
 version=$(cargo metadata --locked --format-version 1 --no-deps | python3 -c '
 import json, sys
 print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "kinora-server"))')
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]?)?$ ]]
+# Debian sorts ~rc before the final release.
+version=${version/-rc./\~rc.}
 cargo build --locked --release -p kinora-server
 target="${CARGO_TARGET_DIR:-target}/release"
 dest="$target/bundle/server"

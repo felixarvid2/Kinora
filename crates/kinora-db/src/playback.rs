@@ -309,9 +309,11 @@ impl Database {
     ) -> DbResult<()> {
         let mut tx = self.write_tx().await?;
         let ts = now();
-        sqlx::query(
+        // A retried end event must not count a single viewing twice or
+        // close another profile's session.
+        let closed = sqlx::query(
             "UPDATE watch_history SET ended_at = ?1, position_ms = ?2, duration_ms = ?3, completed = ?4,
-                 title = COALESCE(?5, title) WHERE id = ?6",
+                 title = COALESCE(?5, title) WHERE id = ?6 AND user_id = ?7 AND ended_at IS NULL",
         )
             .bind(ts)
             .bind(position_ms)
@@ -319,8 +321,13 @@ impl Database {
             .bind(completed)
             .bind(title)
             .bind(id)
+            .bind(self.user_id)
             .execute(&mut *tx)
             .await?;
+        if closed.rows_affected() == 0 {
+            tx.commit().await?;
+            return Ok(());
+        }
         if completed {
             sqlx::query(
                 "INSERT INTO user_item_data (user_id, item_id, watched, play_count, last_played_at)

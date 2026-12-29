@@ -58,7 +58,7 @@ jobs:
         id: pick
         run: |
           tag="${ASKED:-$(basename "$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- 'docs/releases/v*.md' | sort -V | tail -1)" .md)}"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && -f "docs/releases/$tag.md" ]] || { echo "Bad tag: '$tag'"; exit 1; }
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]?)?$ && -f "docs/releases/$tag.md" ]] || { echo "Bad tag: '$tag'"; exit 1; }
           if [ "$CHECK" = true ]; then
             what=sign
           elif [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
@@ -161,8 +161,8 @@ jobs:
             gh release create "$TAG" --verify-tag --draft --title "Kinora ${TAG#v}" --notes-file "docs/releases/$TAG.md"
           fi
           gh release upload "$TAG" files/* --clobber
-          flags=(--prerelease)
-          if [[ "$TAG" != v0.* ]] && ! grep -Fxq '<!-- prerelease -->' "docs/releases/$TAG.md"; then
+          flags=(--prerelease --latest=false)
+          if [[ "$TAG" != v0.* && "$TAG" != *-rc.* ]] && ! grep -Fxq '<!-- prerelease -->' "docs/releases/$TAG.md"; then
             flags=(--prerelease=false --latest)
           fi
           gh release edit "$TAG" --notes-file "docs/releases/$TAG.md" --draft=false "${flags[@]}"

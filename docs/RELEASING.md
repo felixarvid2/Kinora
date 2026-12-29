@@ -6,8 +6,19 @@ Changing the file later updates only the notes.
 
 From v1.0.0 onward, new releases are stable by default. To publish a test build, put
 `<!-- prerelease -->` on a line of its own in the notes before the first publication.
-Use a distinct numeric patch version for every build. Android and Linux updaters
-that support channels skip GitHub prereleases. Older clients may still see them.
+For a major or minor release candidate, use a unique tag such as
+`v3.0.0-rc.1` and matching notes in `docs/releases/v3.0.0-rc.1.md`. The
+workflow forces RC tags to be prereleases and leaves the latest stable
+release in place. Android and Linux clients on the stable channel skip
+prereleases. Install candidates manually.
+
+Use RC numbers 1 through 99 with a zero patch number. The Android build
+reserves the 99 version codes immediately below the stable version. For
+example, 2.9.1, 3.0.0-rc.1 and 3.0.0 use 2009001, 2999901 and 3000000.
+Both Debian packages use `3.0.0~rc.1` internally, so apt will upgrade to
+3.0.0. The GitHub filenames retain the SemVer spelling with a hyphen.
+Check the [3.0 acceptance procedure](V3_VALIDATION.sv.md) before promoting
+a candidate. Build and sign the stable version separately.
 
 The workflow builds nothing. It publishes the packages of the newest CI run of the same code, the ones
 that were installed and used there, and refuses if
@@ -18,7 +29,7 @@ that were installed and used there, and refuses if
 
 ## Steps
 
-1. Set the version in `Cargo.toml`, `package.json` and `src-tauri/tauri.conf.json`, and push.
+1. Set the version in `Cargo.toml`, `package.json` and `src-tauri/tauri.conf.json`. Update both lockfiles and push.
 2. Wait until the `ci` run of that commit is green.
 3. Write `docs/releases/vX.Y.Z.md`: what is new, which file is for which device, what has been tested and
    what has not. Commit it **without** `[skip ci]`, and push.

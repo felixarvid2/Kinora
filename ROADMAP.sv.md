@@ -107,7 +107,7 @@ Mätvärdena nedan är föreslagna godkännandekrav. Använd samma testfilm och 
 
 ## v3.0 · Fortsätt på valfri skärm
 
-**Godkännandetestet är ett helt avsnitt.**
+**Godkännandetestet är ett helt avsnitt.** Se [testresultat och provsteg för v3.0.0-rc.1](docs/V3_VALIDATION.sv.md).
 
 1. Starta i en Android-emulator med engelskt ljud och svensk text.
 2. Byt till en simulerad Cast-mottagare vid 12 minuter. Avsluta telefonappen under serveruppspelningen.

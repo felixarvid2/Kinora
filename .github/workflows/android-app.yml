@@ -39,7 +39,7 @@ jobs:
           - { api: 36, abi: armeabi-v7a, device: tv_1080p, image: android-tv;x86 }
     name: use (Android API ${{ matrix.api }}, ${{ matrix.abi }}, ${{ matrix.device }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       ANDROID_AVD_HOME: ${{ github.workspace }}/avd
     steps:
@@ -93,6 +93,18 @@ jobs:
           "$tools/zipalign" -P 16 -f 4 "$apk" aligned.apk
           "$tools/apksigner" sign --ks test.jks --ks-pass pass:kinora-test --out kinora.apk aligned.apk
           ls -l kinora.apk
+      - name: Prepare the upgrade from 2.9.1 with the same disposable test key
+        if: matrix.device == 'pixel_6' || (matrix.abi == 'x86_64' && matrix.image != '')
+        run: |
+          scripts/previous-package.sh android-x86_64.apk previous.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/aapt" dump badging kinora.apk | sed -n 1p
+          if [ -n "${{ matrix.image }}" ]; then
+            scripts/android-debuggable.py previous.apk previous-tv.apk
+            "$tools/zipalign" -P 16 -f 4 previous-tv.apk previous.apk
+          fi
+          "$tools/apksigner" sign --ks test.jks --ks-pass pass:kinora-test --out baseline.apk previous.apk
+          echo PREVIOUS_APK=baseline.apk >> "$GITHUB_ENV"
       - name: Wait for the emulator
         run: |
           adb=$ANDROID_HOME/platform-tools/adb
@@ -106,6 +118,29 @@ jobs:
           scripts/webdav-test-server.sh start nas
       - name: Use the app
         run: node scripts/android-app-test.mjs kinora.apk screenshots
+      - uses: actions/download-artifact@v4
+        if: matrix.device == 'pixel_6'
+        with:
+          name: kinora-server-linux-amd64-deb
+          path: server
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: matrix.device == 'pixel_6'
+        with:
+          name: kinora-linux-player-test
+          path: player
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Android to server Cast to Linux, three episodes per profile
+        if: matrix.device == 'pixel_6'
+        run: |
+          sudo apt-get install -y libmpv2
+          dpkg-deb -x server/*.deb server
+          chmod +x player/linux-player
+          sudo ip addr add 192.168.248.19/32 dev lo
+          trap 'sudo ip addr del 192.168.248.19/32 dev lo' EXIT
+          python3 scripts/test-screen-transfer.py server/usr/bin/kinora-server player/linux-player 192.168.248.19 --android
       - uses: actions/upload-artifact@v4
         if: always()
         with:
