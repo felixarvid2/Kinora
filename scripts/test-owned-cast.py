@@ -84,7 +84,8 @@ def make_film(folder, seconds, second=False):
                  "-metadata:s:s:0", "language=swe", "-c:s", "srt"]
     else:
         args += ["-metadata:s:a:0", "language=eng"]
-    ffmpeg(*args, "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-g", "24",
+    # 4:2:2 is not for a TV: the server has to encode it, which is tested here.
+    ffmpeg(*args, "-c:v", "libx264", "-pix_fmt", "yuv422p", "-threads", "2", "-preset", "ultrafast", "-g", "24",
            "-c:a", "aac", str(folder / ("Second (2026).mkv" if second else "First (2026).mkv")))
 
 

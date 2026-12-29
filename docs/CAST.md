@@ -40,6 +40,17 @@ the original session. It finishes the first file, checks the next file's
 audio frequency, delay and embedded Swedish text and verifies that the old
 URL is denied. Revoking the owner must stop new segment requests.
 
+The server first inspects the file, link or torrent it was given. Video that
+every Chromecast decodes (8-bit 4:2:0 H.264, at most 1080 lines and no taller
+than the requested height) is copied by the same engine as on the sender: one
+FFmpeg process, original picture, text in the same pass. The TV fetches it from
+a separate random port on the server, which only answers that TV, so a firewall
+on the server must allow incoming connections from it. If the TV does not start
+the copy, or the video needs encoding, the server falls back to the segments
+encoded on request described above. The log says `casting the original video`
+when the copy is used. `scripts/test-owned-cast.py` uses 4:2:2 video on purpose
+to keep testing the encoded path.
+
 ## How a sender resume works
 
 1. Preserve the requested position between mpv opening a file and reporting

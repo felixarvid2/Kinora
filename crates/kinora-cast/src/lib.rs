@@ -205,6 +205,26 @@ impl Movie {
         .await?
     }
 
+    /// Send compatible H.264 without encoding it, from the machine that has
+    /// the file. Fails early when the video would have to be encoded, so a
+    /// small server can choose its own rendition instead.
+    pub async fn cast_copied(
+        &self,
+        address: Ipv4Addr,
+        mut media: Media,
+        progress: impl Fn(&'static str),
+    ) -> Result<Session> {
+        media.quality = Quality::Auto;
+        media.copy_only = true;
+        // Always segment, also for MP4: the receiver then gets the text
+        // track and the resume position the same way for every container.
+        let plan = media
+            .plan(None)
+            .filter(|p| p.height.is_none())
+            .context("This video needs encoding")?;
+        self.load_once(address, media, Some(plan), &progress).await
+    }
+
     pub async fn cast_with(&self, address: Ipv4Addr, media: Media) -> Result<Session> {
         self.cast_with_progress(address, media, |_| {}).await
     }

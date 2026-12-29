@@ -37,6 +37,9 @@ pub struct Media {
     pub audio_delay: f64,
     pub duration: Option<f64>,
     pub cache: PathBuf,
+    /// Never replace a failed or stalled stream copy with an encode. The
+    /// caller has its own fallback, sized for the machine it runs on.
+    pub copy_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

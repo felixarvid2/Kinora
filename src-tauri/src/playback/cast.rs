@@ -376,6 +376,7 @@ impl PlaybackService {
                 }),
                 duration: snapshot.duration,
                 cache: app.state::<AppState>().paths.root().join("cache/cast"),
+                copy_only: false,
             };
             if media.alternate_audio && media.audio_index.is_none() {
                 return Err(invalid("Cannot identify the selected audio track"));

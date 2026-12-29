@@ -429,7 +429,7 @@ impl Conversion {
                     Ok(Preparation::UnevenKeyframes) => plan.fmp4 = true,
                     // If stream copy fails before the first segment, retry
                     // with a full encode and the same playback position.
-                    Err(_) if plan.height.is_none() => {
+                    Err(_) if plan.height.is_none() && !self.media.copy_only => {
                         plan = Plan {
                             height: Some(if self.media.height <= 720 { 720 } else { 1080 }),
                             encode_audio: true,
@@ -449,7 +449,7 @@ impl Conversion {
 
     async fn restart(&mut self, offset: f64, reduce_quality: bool) -> Result<Job> {
         // Avoid retrying the same long GOP or overloaded 1080p encoder.
-        if reduce_quality {
+        if reduce_quality && !self.media.copy_only {
             let previous = self.plan;
             self.plan = Plan {
                 height: Some(720),
