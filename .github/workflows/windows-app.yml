@@ -40,14 +40,6 @@ jobs:
           path: setup
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
-      - name: Install without questions
-        shell: pwsh
-        run: |
-          $setup = Get-Item setup/*-setup.exe
-          "$($setup.Name): $([math]::Round($setup.Length / 1MB)) MB"
-          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "the installer answered $($p.ExitCode)" }
-          Get-ChildItem -Recurse "$env:LOCALAPPDATA/Kinora" | Format-Table Length, FullName
       # The machine runs everything as administrator, where WebView2 does not
       # look at the environment variable the test sets.
       - name: Let the test reach the app's page
@@ -57,6 +49,23 @@ jobs:
             $key = "$root/Software/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments"
             New-Item -Force $key | Out-Null
             Set-ItemProperty $key kinora.exe '--remote-debugging-port=9333'
+          }
+      - name: Download the previous installer
+        shell: bash
+        run: scripts/previous-package.sh x64-setup.exe previous.exe
+      - name: Upgrade a populated library and restore its backup
+        shell: pwsh
+        run: |
+          $env:KINORA_TEST_ROOT = "$env:RUNNER_TEMP/upgrade"
+          foreach ($step in 'seed','upgrade','restored') {
+            if ($step -ne 'restored') {
+              $setup = if ($step -eq 'seed') { Get-Item previous.exe } else { Get-Item setup/*-setup.exe }
+              $p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "the installer answered $($p.ExitCode)" }
+            }
+            $env:KINORA_UPGRADE_STEP = $step
+            node scripts/windows-app-test.mjs "$env:LOCALAPPDATA/Kinora" screenshots
+            if ($LASTEXITCODE -ne 0) { throw "Failed at $step" }
           }
       - name: Use the installed app
         shell: bash

@@ -240,6 +240,26 @@ quiet(`pm uninstall ${APP}`);
 adb("logcat", "-c");
 // Android explains full screen once, in a window over the film.
 shell("settings put secure immersive_mode_confirmations confirmed");
+if (process.env.PREVIOUS_APK) {
+  const { upgradeStep } = await import("./upgrade-test.mjs");
+  const file = SD + "/Movies/upgrade.mkv";
+  adb("push", join(films, "Dune Part Two (2024).mkv"), file);
+  for (const mode of ["seed", "upgrade", "restored"]) {
+    if (mode === "seed") adb("install", "-g", process.env.PREVIOUS_APK);
+    if (mode === "upgrade") adb("install", "-r", "-g", apk);
+    shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+    launch();
+    await until("upgrade webview", 60, async () => {
+      if (ws?.readyState !== WebSocket.OPEN) await connect();
+      return evaluate('document.querySelector("h1")?.textContent');
+    });
+    await upgradeStep(mode, invoke, until, file);
+    ws.close();
+    shell(`am force-stop ${APP}`);
+  }
+  shell(`rm ${file}`);
+  shell(`pm uninstall ${APP}`);
+}
 adb("install", "-g", apk);
 try {
   checkCastEncoder(apk, adb, shell, check);

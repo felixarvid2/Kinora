@@ -2,18 +2,20 @@
 # Use the caller's X11 display or start an isolated Wayland compositor.
 set -euo pipefail
 id=io.github.felixarvid2.Kinora
-work=$(mktemp -d)
+work=${2:-$(mktemp -d)}
+keep_work=${2:-}
 weston_pid=
 media=
 cleanup() {
   if [[ -s "$work/instance" ]]; then
     flatpak kill "$(cat "$work/instance")" 2>/dev/null || true
+    wait "$pid" || true
   fi
   if [[ -n "$weston_pid" ]]; then
     kill "$weston_pid" 2>/dev/null || true
     wait "$weston_pid" 2>/dev/null || true
   fi
-  rm -rf "$work"
+  if [[ -z "${keep_work:-}" ]]; then rm -rf "$work"; fi
   if [[ -n "${media:-}" ]]; then rm -rf "$media"; fi
 }
 trap cleanup EXIT
@@ -69,12 +71,19 @@ if [[ ${1:-} == --portal ]]; then
   display_args+=(--file-forwarding)
   input=(@@ "$media/test.mkv" @@)
 fi
+previous=0
+# A staged restore replaces the entire database before playback.
+if [[ -f "$work/library.db" ]]; then
+  db="$work/library.db"
+  if [[ -f "$db.restore" ]]; then db="$db.restore"; fi
+  previous=$(python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("select coalesce(max(rowid),0) from watch_history").fetchone()[0])' "$db")
+fi
 flatpak run --user --instance-id-fd=3 "${display_args[@]}" --env=RUST_LOG=info --filesystem="$work" --env=KINORA_DATA_DIR="$work" \
   "$id" "${input[@]}" 3>"$work/instance" >"$work/output" 2>&1 &
 pid=$!
 # Verify completed playback in the isolated test library.
 played() {
-  python3 - "$work" "$portal" <<'PYTHON'
+  python3 - "$work" "$portal" "$previous" <<'PYTHON'
 import sqlite3
 import sys
 from pathlib import Path
@@ -87,8 +96,8 @@ if sys.argv[2] == "yes":
     ).fetchone()
 else:
     played = db.execute(
-        "SELECT 1 FROM watch_history WHERE location = ? AND position_ms >= 9000 AND completed = 1",
-        (str(root / "test.mkv"),),
+        "SELECT 1 FROM watch_history WHERE rowid > ? AND location = ? AND position_ms >= 9000 AND completed = 1",
+        (int(sys.argv[3]), str(root / "test.mkv")),
     ).fetchone()
 sys.exit(0 if played else 1)
 PYTHON

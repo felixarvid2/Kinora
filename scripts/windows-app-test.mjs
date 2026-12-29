@@ -13,11 +13,11 @@ import { join, resolve } from "node:path";
 
 const [app, shots] = process.argv.slice(2).map((p) => resolve(p));
 const PORT = 9333;
-const root = mkdtempSync(join(tmpdir(), "kinora-"));
+const root = process.env.KINORA_TEST_ROOT || mkdtempSync(join(tmpdir(), "kinora-"));
 // Spaces and letters outside ASCII, as in many real folders.
 const films = join(root, "Mina filmer åäö");
 const data = join(root, "Data åäö");
-mkdirSync(films);
+mkdirSync(films, { recursive: true });
 mkdirSync(shots, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -138,50 +138,55 @@ try {
   const info = await invoke("app_info");
   check(info.os === "windows", "the app says it runs on Windows", info);
 
-  // A library: ffprobe reads the films and ffmpeg makes the pictures.
-  const library = await invoke("create_library", { name: "Filmer", kind: "movies" });
-  await invoke("add_library_folder", { libraryId: library.id, path: films });
-  const items = await until("both films are in the library with length and picture", 90, async () => {
-    const list = await invoke("list_items", { query: { libraryId: library.id } });
-    return list.length === 2 && list.every((i) => i.runtimeMs > 0 && i.poster) && list;
-  });
-  const dune = items.find((i) => i.title === "Dune Part Two");
-  check(dune?.year === 2024 && Math.abs(dune.runtimeMs - 30_000) < 500, "the name and length are right", items);
-  await evaluate(`location.hash = "#/movies"`);
-  await until("the page shows both films with their pictures", 30, () =>
-    evaluate(`document.body.innerText.includes("Gräns") &&
-      [...document.querySelectorAll("main img")].filter((i) => i.complete && i.naturalWidth > 0).length >= 2`),
-  );
-  await shot("library.png");
+  if (process.env.KINORA_UPGRADE_STEP) {
+    const { upgradeStep } = await import("./upgrade-test.mjs");
+    await upgradeStep(process.env.KINORA_UPGRADE_STEP, invoke, until, join(films, "Dune Part Two (2024).mkv"));
+  } else {
+    // A library: ffprobe reads the films and ffmpeg makes the pictures.
+    const library = await invoke("create_library", { name: "Filmer", kind: "movies" });
+    await invoke("add_library_folder", { libraryId: library.id, path: films });
+    const items = await until("both films are in the library with length and picture", 90, async () => {
+      const list = await invoke("list_items", { query: { libraryId: library.id } });
+      return list.length === 2 && list.every((i) => i.runtimeMs > 0 && i.poster) && list;
+    });
+    const dune = items.find((i) => i.title === "Dune Part Two");
+    check(dune?.year === 2024 && Math.abs(dune.runtimeMs - 30_000) < 500, "the name and length are right", items);
+    await evaluate(`location.hash = "#/movies"`);
+    await until("the page shows both films with their pictures", 30, () =>
+      evaluate(`document.body.innerText.includes("Gräns") &&
+        [...document.querySelectorAll("main img")].filter((i) => i.complete && i.naturalWidth > 0).length >= 2`),
+    );
+    await shot("library.png");
 
-  // Playing it: libmpv, a window with video, sound or its absence, subtitles.
-  const detail = await invoke("item_detail", { id: dune.id });
-  const file = detail.files[0].path;
-  check(!file.startsWith("\\\\?\\"), "the library stores a plain path", file);
-  await invoke("player_open", { location: file });
-  const playing = await until("the film plays", 40, async () => {
-    const s = await invoke("player_state");
-    return s?.position > 3 && s.hasVideo && s;
-  });
-  check(playing.location === file, "the player and the library name the file alike", playing.location);
-  check(playing.tracks.some((t) => t.kind === "subtitle"), "the subtitle file beside it is loaded", playing.tracks);
-  console.log(`   decoder: ${playing.hwdec ?? "software"}, ${playing.width}x${playing.height}`);
-  desktop("playing.png");
-  await evaluate(`location.hash = "#/player"`);
-  await sleep(1000);
-  await shot("player.png");
-  await invoke("player_command", { command: { type: "seek_to", seconds: 15 } });
-  await until("seeking works", 15, async () => (await invoke("player_state")).position >= 15);
-  const picture = await invoke("player_screenshot", { withSubtitles: true }).catch((e) => String(e));
-  console.log(`   screenshot: ${picture}`);
-  await invoke("player_command", { command: { type: "stop" } });
-  await until("where it stopped is remembered for the film", 15, async () => {
-    const rows = await invoke("home_rows");
-    return rows.continueWatching.some((i) => i.id === dune.id && i.positionMs >= 14_000);
-  });
-  await evaluate(`location.hash = "#/"`);
-  await until("the home page offers to continue", 15, () => evaluate(`document.body.innerText.includes("Dune Part Two")`));
-  await shot("home.png");
+    // Playing it: libmpv, a window with video, sound or its absence, subtitles.
+    const detail = await invoke("item_detail", { id: dune.id });
+    const file = detail.files[0].path;
+    check(!file.startsWith("\\\\?\\"), "the library stores a plain path", file);
+    await invoke("player_open", { location: file });
+    const playing = await until("the film plays", 40, async () => {
+      const s = await invoke("player_state");
+      return s?.position > 3 && s.hasVideo && s;
+    });
+    check(playing.location === file, "the player and the library name the file alike", playing.location);
+    check(playing.tracks.some((t) => t.kind === "subtitle"), "the subtitle file beside it is loaded", playing.tracks);
+    console.log(`   decoder: ${playing.hwdec ?? "software"}, ${playing.width}x${playing.height}`);
+    desktop("playing.png");
+    await evaluate(`location.hash = "#/player"`);
+    await sleep(1000);
+    await shot("player.png");
+    await invoke("player_command", { command: { type: "seek_to", seconds: 15 } });
+    await until("seeking works", 15, async () => (await invoke("player_state")).position >= 15);
+    const picture = await invoke("player_screenshot", { withSubtitles: true }).catch((e) => String(e));
+    console.log(`   screenshot: ${picture}`);
+    await invoke("player_command", { command: { type: "stop" } });
+    await until("where it stopped is remembered for the film", 15, async () => {
+      const rows = await invoke("home_rows");
+      return rows.continueWatching.some((i) => i.id === dune.id && i.positionMs >= 14_000);
+    });
+    await evaluate(`location.hash = "#/"`);
+    await until("the home page offers to continue", 15, () => evaluate(`document.body.innerText.includes("Dune Part Two")`));
+    await shot("home.png");
+  }
   ws.close();
 
   // Closing the window, not killing the process.

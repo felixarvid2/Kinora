@@ -214,6 +214,8 @@ jobs:
               dpkg --compare-versions "$(dpkg-deb -f "$deb" Version)" lt "${version%-rc.*}"
             fi
           done
+      - name: Upgrade Debian and restore an existing library
+        run: xvfb-run -a python3 scripts/test-linux-upgrade.py ./target/release/bundle/deb/*.deb
       - name: Install the package and start the app
         shell: bash
         run: |
@@ -281,7 +283,7 @@ jobs:
       - name: Build, install and start Kinora in Flatpak
         run: |
           scripts/build-flatpak.sh deb/*.deb
-          flatpak install --user --noninteractive --bundle target/release/bundle/flatpak/*.flatpak
+          python3 scripts/test-linux-upgrade.py ./target/release/bundle/flatpak/*.flatpak
           xvfb-run -a dbus-run-session -- scripts/test-flatpak.sh
           dbus-run-session -- scripts/test-flatpak.sh --wayland
       - uses: actions/upload-artifact@v4

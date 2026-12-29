@@ -93,6 +93,18 @@ jobs:
           "$tools/zipalign" -P 16 -f 4 "$apk" aligned.apk
           "$tools/apksigner" sign --ks test.jks --ks-pass pass:kinora-test --out kinora.apk aligned.apk
           ls -l kinora.apk
+      - name: Prepare the upgrade from 2.9.1 with the same disposable test key
+        if: matrix.device == 'pixel_6' || (matrix.abi == 'x86_64' && matrix.image != '')
+        run: |
+          scripts/previous-package.sh android-x86_64.apk previous.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/aapt" dump badging kinora.apk | sed -n 1p
+          if [ -n "${{ matrix.image }}" ]; then
+            scripts/android-debuggable.py previous.apk previous-tv.apk
+            "$tools/zipalign" -P 16 -f 4 previous-tv.apk previous.apk
+          fi
+          "$tools/apksigner" sign --ks test.jks --ks-pass pass:kinora-test --out baseline.apk previous.apk
+          echo PREVIOUS_APK=baseline.apk >> "$GITHUB_ENV"
       - name: Wait for the emulator
         run: |
           adb=$ANDROID_HOME/platform-tools/adb
