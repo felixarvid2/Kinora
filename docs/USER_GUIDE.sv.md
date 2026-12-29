@@ -315,6 +315,9 @@ På Android TV och Google TV använder du samma app med fjärrkontrollen.
   och tv-boxar kör en 32-bitars Android.
 - **Ta dig fram:** pilarna flyttar den orange ramen, OK väljer och Tillbaka går
   tillbaka. Vänster från sidan leder till menyn.
+- **Sök i Strömmar** med sökrutan ovanför flikarna eller den i en flik.
+  Pilarna låter dig passera sökrutan. Tryck **OK** för att skriva och
+  **Tillbaka** för att stänga tangentbordet och behålla sökningen.
 - **Titta:** vänster och höger hoppar 10 sekunder, OK pausar, och upp eller ner
   leder till knapparna, till exempel undertexter. Fjärrkontrollens egna knappar
   för uppspelning, paus och spolning fungerar också.

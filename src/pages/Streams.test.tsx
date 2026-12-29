@@ -7,6 +7,7 @@ import { PlayerPage } from "./Player";
 import { streamLocation, streamResume } from "@/services/streamResume";
 import { renderApp, resetStores } from "@/test/app";
 import { goBack } from "@/lib/back";
+import { startRemote } from "@/lib/remote";
 import { SettingsPage } from "./Settings";
 import { StreamsPage } from "./Streams";
 import { playCatalogueStream, usePlayer } from "@/stores/player";
@@ -273,6 +274,57 @@ describe("streams page", () => {
     await act(async () => finish());
     expect(screen.queryByRole("button", { name: "Open Archive early" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open Fast later" })).toBeVisible();
+  });
+
+  it("lets a TV remote pass both searches and opens the keyboard only on OK", async () => {
+    window.__KINORA_TV__ = true;
+    const stop = startRemote();
+    try {
+      mockAddon();
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("A Sample Film");
+      const combined = "Search movies and TV shows";
+      const tab = screen.getByRole("tab", { name: "Movies" });
+      const search = (name: string) => screen.getByRole("button", { name });
+      // jsdom has no layout. Put the two searches above and below the tab.
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const label = this.getAttribute("aria-label");
+        if (label === combined) return new DOMRect(0, 0, 300, 40);
+        if (this === tab) return new DOMRect(0, 60, 300, 40);
+        if (label === "Search films") return new DOMRect(0, 120, 300, 40);
+        return new DOMRect();
+      });
+      tab.focus();
+      await user.keyboard("{ArrowUp}");
+      expect(search(combined)).toHaveFocus();
+      await user.keyboard("{ArrowDown}{ArrowDown}");
+      expect(search("Search films")).toHaveFocus();
+      expect(screen.queryByRole("searchbox")).toBeNull();
+
+      await user.keyboard("{Enter}chaplin");
+      expect(screen.getByRole("searchbox", { name: "Search films" })).toHaveFocus();
+      act(() => { window.dispatchEvent(new Event("kinora:keyboard-hidden")); });
+      expect(search("Search films")).toHaveFocus();
+      expect(search("Search films")).toHaveTextContent("chaplin");
+      await user.keyboard("{ArrowUp}{ArrowUp}{Enter}chaplin");
+      expect(screen.getByRole("searchbox", { name: combined })).toHaveFocus();
+      act(() => { expect(goBack()).toBe(true); });
+      expect(search(combined)).toHaveFocus();
+      expect(search(combined)).toHaveTextContent("chaplin");
+      expect(screen.queryByRole("searchbox")).toBeNull();
+      act(() => { expect(goBack()).toBe(true); });
+      expect(search("Search films")).toHaveTextContent("chaplin");
+
+      await user.click(search("Search films"));
+      expect(screen.getByRole("searchbox")).toHaveValue("chaplin");
+      await user.keyboard("{ArrowUp}");
+      expect(tab).toHaveFocus();
+      expect(screen.queryByRole("searchbox")).toBeNull();
+    } finally {
+      stop();
+      delete window.__KINORA_TV__;
+    }
   });
 
   it("searches both catalogues above the tabs and returns to the same result from a series", async () => {

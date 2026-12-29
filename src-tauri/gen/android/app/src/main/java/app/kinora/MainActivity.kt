@@ -152,16 +152,26 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     page = webView
+    val tv = Bridge.isTv(this)
     webView.alpha = if (isInPictureInPictureMode) 0f else 1f
     webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutVideo() }
     // Stays so only while tauri.android.conf.json gives the window no colour.
     webView.setBackgroundColor(Color.TRANSPARENT)
     webView.post {
       putVideoUnder(webView)
-      if (Bridge.isTv(this)) webView.requestFocus()
+      if (tv) webView.requestFocus()
     }
     place?.let { goBackTo(webView, it) }
+    var keyboardVisible = false
     ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+      // The TV keyboard can handle Back itself without blurring the WebView editor.
+      if (tv) {
+        val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
+        if (keyboardVisible && !visible) {
+          webView.evaluateJavascript("window.dispatchEvent(new Event('kinora:keyboard-hidden'))", null)
+        }
+        keyboardVisible = visible
+      }
       // The page stays clear of the bars, the camera and the keyboard; the
       // video under it has the whole screen.
       val edge = insets.getInsets(

@@ -306,6 +306,9 @@ On Android TV and Google TV the same app is used with the remote control.
   TVs and boxes run a 32-bit Android.
 - **Moving about:** the arrows move the orange frame, OK chooses, and Back goes
   back. Left from the page leads to the menu.
+- **Search in Streams** using the box above the tabs or the one inside a tab.
+  Use the arrows to move past a search box. Press **OK** to type and
+  **Back** to close the keyboard and keep your search.
 - **Watching:** left and right skip 10 seconds, OK pauses, and up or down leads
   to the buttons, such as subtitles. The remote's own play, pause, forward and
   rewind buttons work too.
