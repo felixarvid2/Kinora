@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { Button, Toggle } from "./ui";
 import { Dialog } from "./Dialog";
 import { backend } from "@/services/backend";
-import { chooseSync, enabledFor, syncNow, useSyncStatus } from "@/services/catalogueSync";
+import { chooseSync, chooseProfile, profileEnabled, enabledFor, syncNow, useSyncStatus } from "@/services/catalogueSync";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { t } from "@/i18n";
@@ -13,6 +13,7 @@ export function ServerDevices({ server, close }: { server: RemoteServer; close: 
   const { id } = server;
   const { data, error, reload } = useLoad(() => backend.serverDevices(id), [id]);
   const [code, setCode] = useState("");
+  const [extra, setExtra] = useState(() => profileEnabled(server));
   const [sync, setSync] = useState(() => enabledFor(server));
   const [busy, setBusy] = useState(false);
   const mounted = useRef(false);
@@ -47,7 +48,10 @@ export function ServerDevices({ server, close }: { server: RemoteServer; close: 
       <p className="break-all text-sm">{server.username} · {server.url}</p>
       <Toggle label={t("Sync Streams progress")} checked={sync}
         description={t("Share the last 150 supported catalogue positions with this account only. Choose which position to keep when changes conflict. Playback links and credentials stay on this device.")}
-        onChange={v => { chooseSync(server, v); setSync(v); if (v) void synchronise(); }} />
+        onChange={v => { chooseSync(server, v); setSync(v); if (!v) setExtra(false); if (v) void synchronise(); }} />
+      {sync && <Toggle label={t("Sync queue, languages and subtitle preferences")}
+        description={t("Share this profile’s queue, episode guides and track choices with this account. Requires Kinora Server 2.9.")}
+        checked={extra} onChange={v => { chooseProfile(server, v); setExtra(v); if (v) void synchronise(); }} />}
       {sync && <Button disabled={busy} onClick={() => void synchronise()}>{t("Sync now")}</Button>}
       {error && <p role="alert" className="text-sm text-danger">{error.message}</p>}
       {data && (code ? <div className="space-y-3">

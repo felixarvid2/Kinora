@@ -1,0 +1,4 @@
+# Only loopback by default. To serve a trusted LAN, create an administrator
+# first, then append --bind 0.0.0.0:8686 --allow-lan and restart the service.
+# Run /usr/bin/kinora-server --help for additional options.
+KINORA_SERVER_OPTIONS="--scan-every 60"

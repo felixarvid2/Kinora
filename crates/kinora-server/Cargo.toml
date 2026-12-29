@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 kinora-core.workspace = true
+kinora-cast.workspace = true
 kinora-torrent.workspace = true
 kinora-db.workspace = true
 kinora-media.workspace = true

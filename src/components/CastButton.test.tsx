@@ -162,7 +162,7 @@ it("shows the chosen audio and prevents Original quality silently dropping its t
 
 it.each(["rd", "torrent"] as const)("only hands %s to the explicitly selected login in Automatic", async kind => {
   const tv = { name: "Den", address: "192.168.10.2" };
-  const identity = { id: 8, username: "Ada", url: "http://nas:8686", createdAt: 123 };
+  const identity = { id: 8, username: "Ada", url: "https://nas:8686", createdAt: 123 };
   vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
   vi.spyOn(backend, "castStreamKind").mockResolvedValue(kind);
   vi.spyOn(backend, "remoteServers").mockResolvedValue([{ ...identity, name: "Home", streamMaxHeight: null }]);

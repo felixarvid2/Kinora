@@ -96,11 +96,20 @@ pub(super) async fn revoke(s: Session, UrlPath(id): UrlPath<i64>) -> ApiResult<S
     s.db.revoke_device(id, &s.token_hash).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+pub(super) async fn profile(
+    s: Session,
+    Json(batch): Json<kinora_db::ProfileBatch>,
+) -> ApiResult<Json<kinora_db::ProfileReply>> {
+    Ok(Json(s.db.exchange_profile(&batch).await?))
+}
+
 pub(super) async fn exchange(
     s: Session,
     Json(batch): Json<kinora_db::CatalogueBatch>,
 ) -> ApiResult<Json<Vec<CataloguePoint>>> {
-    Ok(Json(s.db.exchange_catalogue(&batch).await?))
+    let mut points = s.db.exchange_catalogue(&batch).await?;
+    kinora_db::legacy_points(&mut points);
+    Ok(Json(points))
 }
 
 pub(super) async fn sync(
@@ -108,5 +117,7 @@ pub(super) async fn sync(
     Json(points): Json<Vec<CataloguePoint>>,
 ) -> ApiResult<Json<Vec<CataloguePoint>>> {
     s.db.merge_catalogue(&points).await?;
-    Ok(Json(s.db.catalogue_points().await?))
+    let mut points = s.db.catalogue_points().await?;
+    kinora_db::legacy_points(&mut points);
+    Ok(Json(points))
 }

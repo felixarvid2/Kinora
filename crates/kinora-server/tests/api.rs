@@ -895,6 +895,44 @@ async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
             expected
         );
     }
+    let profile = |who: &str, entries: Value| {
+        f.send(
+            Method::POST,
+            who,
+            "/api/me/catalogue/profile",
+            json!({
+                "extended":true,"entries":entries,"progress":{"points":[],"base":[]}
+            }),
+        )
+    };
+    let entry =
+        json!({"revision":1,"value":{"kind":"queue","location":point["location"],"rank":5}});
+    assert_eq!(
+        profile(&a, json!([entry])).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+    let received = profile(&paired.token, json!([]))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(received, json!({"points":[point],"entries":[entry]}));
+    let separate = profile(&b, json!([]))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(separate, json!({"points":[],"entries":[]}));
+    let mut invalid = entry.clone();
+    invalid["value"]["path"] = json!("/home/never-send.mkv");
+    assert_eq!(
+        profile(&a, json!([invalid])).send().await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     let mut stale = point.clone();
     stale["updatedAt"] = json!(900);
     stale["positionMs"] = json!(2300000);
@@ -1001,7 +1039,15 @@ async fn stream_cast_requires_login_and_rejects_non_rd_links_and_disabled_swarms
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    let response = request(&token, rd).send().await.unwrap();
+    assert_eq!(
+        request(&token, rd.clone()).send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = request(&token, rd)
+        .header("x-forwarded-proto", "https")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert!(!response.text().await.unwrap().contains("never-open"));
     assert_eq!(

@@ -1,5 +1,5 @@
 import { language, locale, t } from "@/i18n";
-import catalogue from "../../crates/kinora-playback/src/subtitle_languages.json";
+import catalogue from "../../crates/kinora-core/src/subtitle_languages.json";
 
 // Bundle both translations. Some Android WebViews have only a subset of the
 // CLDR language names. The first code in each group is the picker value.

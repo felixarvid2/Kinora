@@ -1,4 +1,6 @@
 import { audioLanguage, audioRole, type AudioRole, compatibleTrackLanguage, matchingAudio } from "./episodeAudio";
+import { profileKeyFor, saveProfile } from "./profileQueue";
+import type { ProfileEntry } from "@/types/api";
 import { profileKey } from "@/lib/profile";
 import type { PlaybackSnapshot, PlayerCommand, Track } from "@/types/api";
 import { parseStreamLocation } from "./streamResume";
@@ -54,6 +56,10 @@ export function rememberTrack(s: PlaybackSnapshot, command: PlayerCommand) {
       const kind = command.type === "set_audio_track" ? "audio" : "subtitle";
       const track = s.tracks.find((t) => t.kind === kind && t.id === command.id);
       saved[kind] = command.id == null ? null : track && choice(track);
+      const location = profileKeyFor(s.location);
+      if (location && saved[kind] !== undefined) {
+        void saveProfile([{kind, location, choice: saved[kind]}]).catch(() => {});
+      }
       if (kind === "audio") {
         saved.byEpisode ??= {};
         if (saved.audio === undefined) delete saved.byEpisode[key.episode];
@@ -87,6 +93,19 @@ export function preferences(location: string): TrackPreferences & { specific?: C
     const saved: Preferences = JSON.parse(localStorage.getItem(key.series) || "{}") ?? {};
     return { ...saved, specific: saved.byEpisode?.[key.episode] };
   } catch { return {}; }
+}
+
+export function restoreProfileTracks(entries: ProfileEntry[]) {
+  for (const { value } of entries) {
+    if (value.kind !== "audio" && value.kind !== "subtitle") continue;
+    const key = preferenceKeys(value.location.includes("/series/") ? value.location + "/1/1" : value.location);
+    if (!key) continue;
+    try {
+      const current: Preferences = JSON.parse(localStorage.getItem(key.series) || "{}") ?? {};
+      current[value.kind] = value.choice;
+      localStorage.setItem(key.series, JSON.stringify(current));
+    } catch { /* A WebView storage failure must not block other titles. */ }
+  }
 }
 
 export function needsAudioCheck(location: string) {

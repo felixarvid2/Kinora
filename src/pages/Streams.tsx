@@ -12,6 +12,8 @@ import { nextEpisode } from "@/services/streamEpisodes";
 import { downloadTracks, queueFollowing, saveOfflineTracks } from "@/services/offlineEpisodes";
 import { episodeRank, orderedSources, recommendation, savedOrder, saveOrder, type SourceOrder } from "@/services/sourceOrder";
 import { useSettings } from "@/stores/settings";
+import { QueueToggle } from "@/components/ProfileQueue";
+import { VersionPicker } from "@/components/VersionPicker";
 import { SaveStreamTitle } from "@/components/StreamTitles";
 import { StreamWatch, useStreamProgress } from "@/components/StreamWatch";
 import { videoIdFor } from "@/services/stremio";
@@ -1393,6 +1395,11 @@ function StreamDetail({
           </div>
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
             <SaveStreamTitle item={{ location: titleLocation, title, year, poster: poster ?? null }} onSave={remember} />
+            {(item.type === "movie" || selectedVideo) && <>
+              <QueueToggle location={location} guide={{location: titleLocation, title, year, poster: null,
+                episodes: videos.map(v => [v.season, v.episode])}} />
+              <div className="max-w-full"><VersionPicker location={location} title={fullTitle} /></div>
+            </>}
             {item.type === "movie" && <StreamWatch location={titleLocation} saved={progress.get(titleLocation)} />}
           </div>
           {description && <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted">{description}</p>}

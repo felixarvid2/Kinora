@@ -135,7 +135,9 @@ A deep page does not skip the rows before it. `ItemQuery.after_id` is the id of 
 - `0019_stream_replay.sql` adds the last playable source identity to each stream checkpoint. It stores a torrent info hash and filename, a Real-Debrid torrent and file ID, or a stable public HTTPS URL.
 - `0020_stream_catalogue.sql` keeps episode lists and artwork for titles in progress.
 - `0021_subtitle_choice.sql` stores subtitle metadata alongside each user’s resume point so a different encode can be matched after reopening. An external subtitle’s local path distinguishes files with the same name. The player matches it against already loaded tracks and never opens a path from the checkpoint.
-- New schema changes go into new files (`0022_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
+- `0022_catalogue_base.sql` keeps the last shared position for each account and portable catalogue key so offline changes can be compared.
+- `0023_profile_sync.sql` adds generations for explicit watched and unwatched choices, the `catalogue_events` view and per-user `profile_entries` for the queue, track preferences and episode guides. Removing a queue item keeps its revision to prevent older devices from adding it back.
+- New schema changes go into new files (`0024_*.sql`, and so on). **Applied migrations are never edited**, because sqlx verifies checksums and refuses to start against a database whose recorded migration differs.
 - `Database::schema_version()` reports the latest applied version (shown in Settings → About).
 - Before a migration that rewrites data, the app should write a backup with `VACUUM INTO`. This is planned for the first such migration.
 

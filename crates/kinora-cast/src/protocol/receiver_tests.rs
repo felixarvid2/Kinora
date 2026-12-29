@@ -159,7 +159,9 @@ async fn television(listener: TcpListener, tls: TlsAcceptor) -> Result<()> {
             }
             "STOP" => {
                 assert_eq!(data["mediaSessionId"], 2);
-                return Ok(());
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                tv.state = "IDLE";
+                return tv.status(request).await;
             }
             _ => bail!("Unexpected Cast request"),
         }

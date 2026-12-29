@@ -70,6 +70,8 @@ pub struct AppState {
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
     invitations: devices::Invitations,
     casts: cast::Grants,
+    tv: cast::owned::Sessions,
+    listening: std::sync::OnceLock<SocketAddr>,
     torrent_cast: bool,
     stream_slots: Arc<tokio::sync::Semaphore>,
 }
@@ -121,6 +123,8 @@ impl AppState {
             playing: std::sync::Mutex::new(HashMap::new()),
             invitations: Default::default(),
             casts: Default::default(),
+            tv: Default::default(),
+            listening: Default::default(),
             torrent_cast: false,
             stream_slots: Arc::new(tokio::sync::Semaphore::new(max_transcodes.clamp(1, 8))),
         }
@@ -307,6 +311,7 @@ type ApiResult<T> = Result<T, ApiError>;
 // ---------------------------------------------------------------- auth extractors
 
 /// The signed-in user of a request, with a database handle for them.
+#[derive(Clone)]
 pub struct Session {
     pub user: User,
     pub db: Database,
@@ -1046,9 +1051,20 @@ pub fn router(state: Shared) -> Router {
         .route("/api/auth/pair", post(devices::redeem))
         .route("/api/me/catalogue", post(devices::sync))
         .route(
+            "/api/me/catalogue/profile",
+            post(devices::profile).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route(
             "/api/me/catalogue/exchange",
             post(devices::exchange).layer(DefaultBodyLimit::max(192 * 1024)),
         )
+        .route(
+            "/api/me/cast",
+            get(cast::owned::list)
+                .post(cast::owned::start)
+                .layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route("/api/me/cast/{id}", post(cast::owned::control))
         .route("/api/items/{id}/cast", post(cast::open))
         .route(
             "/api/cast/streams",
@@ -1272,6 +1288,8 @@ pub async fn serve_with(
 ) -> std::io::Result<()> {
     use hyper_util::rt::{TokioIo, TokioTimer};
 
+    // Never derive a receiver URL from arbitrary Host or forwarding headers.
+    let _ = state.listening.set(listener.local_addr()?);
     // End HLS sessions nobody fetches from any more.
     let reaper = {
         let state = state.clone();

@@ -1,0 +1,32 @@
+[Unit]
+Description=Kinora media server
+After=network.target local-fs.target remote-fs.target
+
+[Service]
+User=kinora-server
+Group=kinora-server
+StateDirectory=kinora-server
+StateDirectoryMode=0750
+Environment=KINORA_DATA_DIR=/var/lib/kinora-server
+EnvironmentFile=-/etc/default/kinora-server
+ExecStart=/usr/bin/kinora-server serve $KINORA_SERVER_OPTIONS
+Restart=on-failure
+RestartSec=10
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

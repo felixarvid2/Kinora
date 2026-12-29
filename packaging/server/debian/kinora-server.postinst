@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    adduser --quiet --system --group --home /var/lib/kinora-server --no-create-home kinora-server
+    install -d -o kinora-server -g kinora-server -m 0750 /var/lib/kinora-server
+fi
+
+#DEBHELPER#

@@ -10,6 +10,7 @@ import { BottomNav, TopBar } from "@/components/BottomNav";
 import { DevicePicker } from "@/components/DevicePicker";
 import { AudioChoiceDialog } from "@/components/AudioChoiceDialog";
 import { ResumeDialog } from "@/components/ResumeDialog";
+import { ServerRemote } from "@/components/ServerRemote";
 import { CastFailure } from "@/components/CastButton";
 import { Toasts } from "@/components/Toasts";
 import { isActive, usePlayer } from "@/stores/player";
@@ -87,6 +88,7 @@ export function AppLayout() {
           </main>
         </div>
         {hasAppUpdates() && <UpdateNotice />}
+        <ServerRemote />
         <NowPlayingBar />
         {phone && !watching && <BottomNav />}
       </div>

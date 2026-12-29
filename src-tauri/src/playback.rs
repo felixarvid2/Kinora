@@ -56,7 +56,11 @@ impl StreamSource {
     }
 
     fn same_file(&self, previous: Option<&StreamReplay>) -> bool {
-        previous.is_some() && self.replay() == previous
+        // A selected local cut keeps the last stream descriptor for a
+        // later online replay. That does not make its mpv track IDs equal.
+        !std::path::Path::new(self.url()).is_absolute()
+            && previous.is_some()
+            && self.replay() == previous
     }
 
     pub fn url(&self) -> &str {
@@ -70,6 +74,7 @@ impl StreamSource {
 /// What is being played, for history and resume points.
 #[derive(Debug)]
 struct Session {
+    handed_off: bool,
     replay: Option<StreamReplay>,
     location: String,
     history_id: tokio::sync::oneshot::Receiver<i64>,
@@ -561,6 +566,22 @@ impl PlaybackService {
             options.subtitle_delay = p.subtitle_delay_ms as f64 / 1000.0;
             options.audio_delay = p.audio_delay_ms as f64 / 1000.0;
         }
+        if catalog_stream
+            && options.subtitle_choice.is_none()
+            && options.subtitle_track.is_none()
+            && let Some(preference) = state.db.profile_subtitle(&location).await?
+        {
+            match preference {
+                Some(track) => {
+                    options.subtitle_choice = Some(SubtitleChoice::from_profile(
+                        &track.language,
+                        track.forced,
+                        track.sdh,
+                    ))
+                }
+                None => options.subtitle_track = Some(None),
+            }
+        }
         // A stalled stream can be replaced while still open. Its live
         // position is more precise than the last ten-second checkpoint.
         if let OpenMode::Stream(source, _) = &mode
@@ -774,7 +795,9 @@ fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapsho
         } = &mut *guard;
         match session.as_mut() {
             Some(s)
-                if snapshot.location.as_ref() == Some(&s.location) && snapshot.position > 0.0 =>
+                if !s.handed_off
+                    && snapshot.location.as_ref() == Some(&s.location)
+                    && snapshot.position > 0.0 =>
             {
                 s.checkpoint_due(&snapshot).then(|| {
                     (
@@ -855,6 +878,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     return;
                 }
                 guard.session = Some(Session {
+                    handed_off: false,
                     replay,
                     location: location.clone(),
                     history_id,
@@ -1022,9 +1046,11 @@ async fn finish(
         return;
     }
     let stream_error = reason == EndReason::Error && location.starts_with("kinora-stream://");
-    let completed = reason == EndReason::Eof
-        || (!stream_error
-            && duration.is_some_and(|d| d > 0.0 && position * 100.0 / d >= watched_pct));
+    let handed_off = session.as_ref().is_some_and(|s| s.handed_off);
+    let completed = !handed_off
+        && (reason == EndReason::Eof
+            || (!stream_error
+                && duration.is_some_and(|d| d > 0.0 && position * 100.0 / d >= watched_pct)));
     let db: &Database = &state.db;
     let snapshot_title = snapshot.as_ref().and_then(|s| s.media_title.clone());
     let result = if completed {
@@ -1050,7 +1076,7 @@ async fn finish(
     }
     drop(done);
     // A Kinora server's item: the server keeps its own resume point.
-    if completed || (reason != EndReason::Error && position > 0.0) {
+    if !handed_off && (completed || (reason != EndReason::Error && position > 0.0)) {
         app.state::<crate::remote::RemoteService>()
             .report(db, &state.paths, location, position, duration, completed)
             .await;
@@ -1251,6 +1277,7 @@ mod tests {
         let db = Database::open_in_memory().await.unwrap();
         let key = "kinora-stream://v1/test/series/title/1/1";
         let mut session = Session {
+            handed_off: false,
             location: key.into(),
             replay: Some(StreamReplay::Torrent {
                 hash: "a".repeat(40),

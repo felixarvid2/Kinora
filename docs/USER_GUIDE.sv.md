@@ -564,41 +564,59 @@ tidsuppgifter och tittarstatus. Uppspelningslänkar och inloggningsuppgifter
 stannar på enheten. För filmer i serverns eget bibliotek sparas positionen
 på serverkontot även när synkronisering av Strömmar är avstängd.
 
+### Profilens kö och val av version
+
+Öppna en film eller ett avsnitt i Strömmar och välj **Lägg till i profilens kö**.
+På hemskärmen kan du ändra ordningen eller ta bort en post. **Nästa avsnitt
+från Streams** utgår från avsnittslistan och vilka avsnitt du har sett.
+**Välj version** visar lokala klippningar, hämtade filer och sparade källor
+för samma avsnitt. Kinora kontrollerar IMDb-id eller en entydig kombination
+av titel och årtal samt säsong och avsnitt. Vid större skillnad i speltid
+får du bekräfta var du vill fortsätta.
+
+Aktivera synkronisering av tittarpositioner i **Enheter och synkronisering**
+och därefter **Synkronisera kö, språk och undertextval** på samma konto på
+båda enheterna. Då följer även avsnittslistor, språkordning, ljudspårstyp
+och val av tvingade undertexter eller text för hörselskadade med.
+Sökvägar, källadresser och leverantörsnycklar stannar på enheten.
+Om två enheter har ändrat samma position offline får du välja vilken tid
+du vill behålla. Manuell markering som sett eller osett har företräde
+framför äldre uppgifter.
+
 ### Casta från hemmaservern
 
-Öppna en lokal videofil från den parkopplade Kinora-serverns bibliotek med
-**Originalkvalitet**. Välj **Automatisk** i Cast-dialogen. Tv:n måste nå
-servern direkt på hemnätverket. Servern behöver FFmpeg. Den levererar två
-kvaliteter upp till 480p respektive 1080p, begränsade av källfilen och
-serverns inställningar. Tv:n väljer kvalitet. Valt inbäddat textspår
-skickas som WebVTT.
+Spela en fil från den parkopplade serverns bibliotek. Öppna **Casta till
+Chromecast**, välj **Automatisk** och välj servern under **Spela från**.
+Servern kan öppna originalfilen vid din position även om du har begränsat
+upplösningen på telefonen. Välj originalkvalitet på telefonen om du vill
+välja ett annat ljudspår eller en inbäddad undertext innan du castar.
+Med **Den här enheten** styr telefonen uppspelningen för källor som stöds.
+Tv:n behöver nå servern direkt och servern behöver FFmpeg.
 
-Håll Kinora öppet för att styra uppspelningen. Om direktuppspelning från
-servern misslyckas försöker Kinora via telefonen vid den senaste bekräftade
-positionen. Externa undertexter och justerad ljudfördröjning använder
-fortfarande den sändande enheten. En lång paus kan göra att tv:ns
-tillfälliga länk löper ut.
+När **Tv-fjärrkontroll** visas kan du stänga Kinora. Öppna appen igen
+på en parkopplad enhet med samma konto och tryck på **Tv-fjärrkontroll**
+för att pausa, spola eller stoppa. Uppspelningen fortsätter om du stänger
+fjärrkontrollen. Servern sparar positionen och går vidare i kön för filer
+från det egna biblioteket. Extern text och upp till tio sekunders
+ljudförskjutning stöds. Bildbaserade undertexter kräver telefonen.
 
 ### RD+ och publika torrents via hemmaservern
 
-1. Uppdatera appen och Kinora-servern. Parkoppla servern under **Nätverk**.
-   För publika torrents behöver serverägaren starta servern med
-   `--allow-torrent-cast`. Andra deltagare kan se serverns IP-adress.
-   RD+ fungerar utan den flaggan.
-2. Starta filmen eller avsnittet på telefonen. Öppna **Casta till Chromecast**
-   och välj **Automatisk**. Välj hemmaservern under **Spela från** och tryck
-   på tv:n. **Den här enheten** är förvalt. Valet följer med till nästa
-   avsnitt för samma källtyp och konto.
-3. **Video från** följt av serverns namn visar att tv:n hämtar videon där.
-   Servern sköter hämtning och omkodning. Inbäddade textspår hämtas i
-   korta segment runt scenen du tittar på. Behåll appen öppen för styrning
-   och reservuppspelning.
+Parkoppla en betrodd server under **Nätverk**. Välj **Automatisk** och
+servern under **Spela från** för en källa som stöds. Servern spelar
+den valda strömmen. Nästa avsnitt som kräver åtkomst till leverantören
+behöver telefonen.
 
-**RD+** gäller videor där Kinora kan identifiera en direkt nedladdningslänk
-från Real-Debrid, även från ett kompatibelt Stremio-tillägg. Servern får
-en tillfällig länk till filen. API-nyckeln stannar i appen. Använd en
-betrodd server på samma nät och med samma publika IP-adress som telefonen.
-HTTP överför länken i klartext. Använd HTTPS där det är möjligt.
+**RD+** kräver en direktlänk från Real-Debrid, även för en cachad träff
+från ett kompatibelt Stremio-tillägg. Anslut via HTTPS med
+[en lokal proxy](LINUX_SERVER.md#rd-over-https) och använd samma publika
+IP-adress för servern och telefonen. Servern får en tillfällig länk.
+API-nyckeln stannar i appen. Om länken löper ut väljer du en ny källa via
+**Tv-fjärrkontroll** för att fortsätta på samma position i en katalogtitel
+som stöds.
+
+Starta servern med `--allow-torrent-cast` för publika torrents.
+Andra deltagare kan se serverns IP-adress.
 
 **BitTorrent** kräver en publik torrent med tillgängliga deltagare. Appen
 skickar filindex, infohash och torrentens publika filmetadata. Servern

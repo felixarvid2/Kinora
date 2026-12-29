@@ -80,6 +80,12 @@ export async function libraryStreams(
   return [...titles.values()];
 }
 
+export function episodeKey(item: LibraryStream) {
+  const episode = item.episode;
+  return episode ? item.location + "/" + episode.season + "/" + episode.episode
+    : parseStreamLocation(item.location) ? item.location : undefined;
+}
+
 // A title alone is ambiguous for remakes. Keep both cards if either year is
 // missing or more than one provider/library entry could be the same work.
 export function combineLibrary<T extends Pick<import("@/types/api").ItemSummary, "id" | "title" | "kind" | "year">>(

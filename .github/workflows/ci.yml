@@ -120,6 +120,32 @@ jobs:
           KINORA_TEST_HW_ENCODER: videotoolbox
         run: cargo test -p kinora-server --test transcode -- --nocapture hardware
 
+  linux-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out (SHA-256 repository)
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential debhelper ffmpeg libdbus-1-dev libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p kinora-server
+      - run: scripts/build-server-deb.sh
+      - name: Install, start, reinstall and remove the server
+        run: scripts/test-server-deb.sh ./target/release/bundle/server/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinora-server-linux-amd64-deb
+          path: target/release/bundle/server/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
   raspberry-pi:
     # 64-bit ARM Linux, as on a Raspberry Pi 3, 4 or 5 with the 64-bit OS.
     runs-on: ubuntu-24.04-arm

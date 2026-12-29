@@ -23,8 +23,13 @@ pub async fn cast_devices() -> CommandResult<Vec<kinora_cast::Device>> {
 pub async fn cast_stream_kind(
     playback: State<'_, PlaybackService>,
     torrents: State<'_, kinora_torrent::TorrentService>,
+    remote: State<'_, crate::remote::RemoteService>,
+    state: State<'_, AppState>,
     location: String,
 ) -> CommandResult<Option<&'static str>> {
+    if remote.server_of(&state.db, &location).await.is_some() {
+        return Ok(Some("library"));
+    }
     Ok(playback.cast_stream_kind(&location, &torrents).await)
 }
 

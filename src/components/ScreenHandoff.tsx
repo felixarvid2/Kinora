@@ -43,7 +43,7 @@ export function ScreenHandoff({ s }: { s: PlaybackSnapshot }) {
 }
 
 function progress(p: Conflict["local"]) {
-  return p.completed ? t("Watched") : formatTime(p.positionMs / 1000);
+  return p.completed ? t("Watched") : p.positionMs ? formatTime(p.positionMs / 1000) : t("Unwatched");
 }
 export function SyncConflicts() {
   const { conflicts, show } = useSyncStatus();

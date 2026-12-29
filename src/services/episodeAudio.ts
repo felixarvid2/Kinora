@@ -1,5 +1,5 @@
 import type { PlaybackSnapshot, Track } from "@/types/api";
-import catalogue from "../../crates/kinora-playback/src/subtitle_languages.json";
+import catalogue from "../../crates/kinora-core/src/subtitle_languages.json";
 
 const names = new Map<string, string>();
 for (const { codes, en, sv } of catalogue) {

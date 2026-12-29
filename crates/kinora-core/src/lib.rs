@@ -5,6 +5,7 @@
 
 pub mod country;
 pub mod error;
+pub mod language;
 pub mod logging;
 pub mod m3u;
 pub mod media_kind;

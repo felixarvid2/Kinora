@@ -30,6 +30,18 @@ that were installed and used there, and refuses if
 To try the key and the files without publishing: **Actions → release → Run workflow**, with the tag of the
 version the code has now, and **Only try the key and the files** ticked.
 
+## Standalone Linux server
+
+Use a distinct tag such as `server-v2.9.0` for a server-only release. Select the
+exact tested commit and its green `linux-server` job. Download the
+`kinora-server-linux-amd64-deb` artifact, verify its digest and extract the
+package. Check the version and architecture with `dpkg-deb -f` and generate a
+SHA-256 sidecar in the download directory. Upload both files to a draft
+with the matching notes in `docs/releases/server-vX.Y.Z.md`. Verify the
+uploaded digests, then publish with `--latest=false` to keep the current
+desktop and Android release on the app update channel. No Android key is
+used for this package.
+
 ## The signing key
 
 Android only updates an app with a package signed with the same key. Whoever loses the key can never update

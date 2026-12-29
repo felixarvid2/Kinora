@@ -6,6 +6,7 @@ import { useOpenHistory } from "@/hooks/useOpenHistory";
 import { parseStreamLocation } from "@/services/streamResume";
 import { backend } from "@/services/backend";
 import { displayName, formatTime, relativeTime } from "@/lib/format";
+import { ProfileQueue } from "@/components/ProfileQueue";
 import { SavedStreams } from "@/components/SavedStreams";
 import { ResumeCard } from "@/components/ResumeCard";
 import { MediaRow } from "@/components/Media";
@@ -68,6 +69,7 @@ export function HomePage() {
 
       {error && <ErrorState error={error} onRetry={retry} />}
 
+      {show("continue_watching") && <ProfileQueue revision={revision} />}
       {hasLibraryResume && (
         <Section title={t("Continue watching")}>
           <MediaRow items={rows!.continueWatching} shape="wide" onPlay={(i) => void playItem(i)} />

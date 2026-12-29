@@ -31,7 +31,7 @@ use crate::{CommandError, CommandResult};
 #[derive(Clone, serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StreamServer {
-    id: i64,
+    pub id: i64,
     url: String,
     username: String,
     created_at: i64,
@@ -119,6 +119,13 @@ fn stream_location(url: &str, item: i64) -> String {
 }
 
 /// The item id of one of `url`'s stream locations.
+fn valid_cast_id(id: &str) -> bool {
+    id.len() == 43
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+}
+
 fn item_of(url: &str, location: &str) -> Option<i64> {
     location
         .strip_prefix(url)?
@@ -206,6 +213,82 @@ impl RemoteService {
             .map_err(|e| self.failed(server, e))
     }
 
+    pub async fn tv_remote(
+        &self,
+        db: &Database,
+        id: i64,
+        session: Option<&str>,
+        command: Option<&Value>,
+    ) -> CommandResult<Value> {
+        let server = db.get_remote_server(id).await?;
+        match (session, command) {
+            (None, None) => self.get(&server, "/api/me/cast").await,
+            (Some(session), Some(command)) if valid_cast_id(session) => {
+                self.post(&server, &format!("/api/me/cast/{session}"), command)
+                    .await
+            }
+            _ => Err(CommandError::Invalid("Invalid TV remote command".into())),
+        }
+    }
+
+    /// Revalidate the exact paired login immediately before forwarding
+    /// transient stream data. Never take queue IDs or source URLs from JS.
+    pub(crate) async fn hand_off(
+        &self,
+        db: &Database,
+        choice: &StreamServer,
+        location: &str,
+        queue: &[String],
+        mut request: Value,
+    ) -> CommandResult<String> {
+        let server = db.get_remote_server(choice.id).await?;
+        if choice.username != server.username
+            || choice.url != server.url
+            || choice.created_at != server.created_at
+        {
+            return Err(CommandError::Invalid(
+                "Choose the server again after signing in".into(),
+            ));
+        }
+        if choice.kind == "library" && request["source"].is_null() {
+            let item = item_of(&server.url, location).ok_or_else(|| {
+                CommandError::Invalid("Choose the server that owns this file".into())
+            })?;
+            request["item"] = json!(item);
+            request["queue"] = json!(
+                queue
+                    .iter()
+                    .take(100)
+                    .map_while(|url| item_of(&server.url, url))
+                    .collect::<Vec<_>>()
+            );
+        } else if matches!(choice.kind.as_str(), "rd" | "torrent")
+            && request["source"]["kind"] == choice.kind
+        {
+            if choice.kind == "rd" && !server.url.starts_with("https://") {
+                return Err(CommandError::Invalid(
+                    "Use HTTPS to send a temporary RD+ link".into(),
+                ));
+            }
+            if kinora_db::portable_catalogue_key(location) {
+                request["location"] = json!(location);
+            }
+        } else {
+            return Err(CommandError::Invalid(
+                "This source requires playback from this device".into(),
+            ));
+        }
+        // Older versions have no independent sender. Discover that before
+        // transmitting any subtitle contents or temporary links.
+        self.get(&server, "/api/me/cast").await?;
+        let response = self.post(&server, "/api/me/cast", &request).await?;
+        response["id"]
+            .as_str()
+            .filter(|v| valid_cast_id(v))
+            .map(String::from)
+            .ok_or_else(|| CommandError::Invalid("Invalid TV session".into()))
+    }
+
     pub async fn device_action(
         &self,
         db: &Database,
@@ -232,17 +315,48 @@ impl RemoteService {
                     .await
                     .map_err(|e| self.failed(&server, e))
             }
-            "sync" => {
-                let batch = db.catalogue_batch(&server, decision).await?;
+            "sync" | "profile" => {
+                let extended = action == "profile";
+                let batch = db.profile_batch(&server, decision, extended).await?;
+                let token = self.token(&server)?;
                 let response = self
-                    .post(&server, "/api/me/catalogue/exchange", &json!(batch))
-                    .await?;
-                let points: Vec<kinora_db::CataloguePoint> = serde_json::from_value(response)
-                    .map_err(|_| CommandError::Invalid("invalid catalogue progress".into()))?;
-                Ok(json!(
-                    db.accept_catalogue(&server, &batch, &points, decision)
-                        .await?
-                ))
+                    .client
+                    .post(
+                        &server.url,
+                        &token,
+                        "/api/me/catalogue/profile",
+                        &json!(&batch),
+                    )
+                    .await;
+                let result = match response {
+                    Ok(value) => {
+                        let reply = serde_json::from_value(value).map_err(|_| {
+                            CommandError::Invalid("Invalid catalogue profile".into())
+                        })?;
+                        db.accept_profile(&server, &batch, &reply, decision).await?
+                    }
+                    Err(NetworkError::NotFound(_)) if !extended => {
+                        let mut progress = batch.progress;
+                        kinora_db::legacy_points(&mut progress.points);
+                        kinora_db::legacy_points(&mut progress.base);
+                        let response = self
+                            .post(&server, "/api/me/catalogue/exchange", &json!(progress))
+                            .await?;
+                        let points: Vec<kinora_db::CataloguePoint> =
+                            serde_json::from_value(response).map_err(|_| {
+                                CommandError::Invalid("Invalid catalogue progress".into())
+                            })?;
+                        db.accept_catalogue(&server, &progress, &points, decision)
+                            .await?
+                    }
+                    Err(NetworkError::NotFound(_)) => {
+                        return Err(CommandError::Invalid(
+                            "Profile sync requires Kinora Server 2.9 or later".into(),
+                        ));
+                    }
+                    Err(error) => return Err(self.failed(&server, error)),
+                };
+                Ok(json!(result))
             }
             _ => Err(CommandError::Invalid("unknown device action".into())),
         }
@@ -575,7 +689,11 @@ impl RemoteService {
     }
 
     /// The server whose stream URL `location` is, if any.
-    async fn server_of(&self, db: &Database, location: &str) -> Option<(RemoteServer, i64)> {
+    pub(crate) async fn server_of(
+        &self,
+        db: &Database,
+        location: &str,
+    ) -> Option<(RemoteServer, i64)> {
         if !location.starts_with("http") {
             return None;
         }
@@ -609,6 +727,7 @@ impl RemoteService {
         if choice.username != server.username
             || choice.url != server.url
             || choice.created_at != server.created_at
+            || (choice.kind == "rd" && !server.url.starts_with("https://"))
             || request["source"]["kind"].as_str() != Some(choice.kind.as_str())
         {
             return None;
@@ -719,6 +838,40 @@ impl RemoteService {
             return;
         };
         self.end_session(server, &session).await;
+    }
+
+    pub(crate) async fn end_handed_off_preview(
+        &self,
+        db: &Database,
+        choice: &StreamServer,
+        preview: &str,
+    ) {
+        let Some(proxy) = self.proxy.get() else {
+            return;
+        };
+        let Ok(server) = db.get_remote_server(choice.id).await else {
+            return;
+        };
+        if choice.kind != "library"
+            || choice.username != server.username
+            || choice.url != server.url
+            || choice.created_at != server.created_at
+        {
+            return;
+        }
+        let session = {
+            let mut active = self.lock_streams();
+            if !active
+                .get(&server.id)
+                .is_some_and(|session| proxy.hls_url(server.id, session) == preview)
+            {
+                return;
+            }
+            active.remove(&server.id)
+        };
+        if let Some(session) = session {
+            self.end_session(&server, &session).await;
+        }
     }
 
     async fn end_session(&self, server: &RemoteServer, session: &str) {
@@ -1038,6 +1191,28 @@ mod tests {
                 "{other}"
             );
         }
+
+        // A successful Cast handoff can retire only the corresponding
+        // HLS preview, even if the viewer opened another item in between.
+        let choice = StreamServer {
+            id: server.id,
+            username: server.username.clone(),
+            url: server.url.clone(),
+            created_at: server.created_at,
+            kind: "library".into(),
+        };
+        let proxy = service.proxy().await.unwrap();
+        let preview = proxy.hls_url(server.id, "preview");
+        service.lock_streams().insert(server.id, "newer".into());
+        service.end_handed_off_preview(&db, &choice, &preview).await;
+        assert_eq!(service.lock_streams()[&server.id], "newer");
+        service.lock_streams().insert(server.id, "preview".into());
+        let mut stale = choice.clone();
+        stale.created_at -= 1;
+        service.end_handed_off_preview(&db, &stale, &preview).await;
+        assert!(service.lock_streams().contains_key(&server.id));
+        service.end_handed_off_preview(&db, &choice, &preview).await;
+        assert!(!service.lock_streams().contains_key(&server.id));
 
         // Progress goes back: Heat at 0:30, Ronin finished.
         service

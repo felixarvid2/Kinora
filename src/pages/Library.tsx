@@ -9,7 +9,7 @@ import { useLoad } from "@/hooks/useLoad";
 import { parseStreamLocation, parseStreamTitle } from "@/services/streamResume";
 import { VirtualMediaGrid } from "@/components/Media";
 import { backend, on } from "@/services/backend";
-import { combineLibrary, libraryStreams } from "@/services/streamLibrary";
+import { combineLibrary, episodeKey, libraryStreams } from "@/services/streamLibrary";
 import { isActive, usePlayer } from "@/stores/player";
 import type { ItemKind, ItemQuery, ItemSort, ItemSummary, LibraryKind } from "@/types/api";
 import { useLibraries } from "@/stores/libraries";
@@ -219,8 +219,9 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     const key = parseStreamLocation(stream.location);
     return key && section === (key.episode ? "tv" : "movies");
   });
+  const represented = new Set(visibleTitles.map(episodeKey));
   const visible = showStreams ? bookmarks.filter((stream) =>
-    (!uhd || stream.quality === "4K") && matches(stream),
+    !represented.has(stream.location) && (!uhd || stream.quality === "4K") && matches(stream),
   ) : [];
   if (sort === "title" || sort === "year") {
     const compare = (a: { title: string; year: number | null }, b: typeof a) =>
@@ -237,7 +238,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     <>
       {titles.error ? <ErrorState error={titles.error} onRetry={titles.reload} /> : <StreamTitles items={combined.linked} reload={reloadTitles} />}
       {saved.error ? <ErrorState error={saved.error} onRetry={saved.reload} />
-        : <SavedStreams items={visible} reload={saved.reload} row={!!libraries.length && !!items?.length} />}
+        : titles.data !== null && <SavedStreams items={visible} reload={saved.reload} row={!!libraries.length && !!items?.length} />}
     </>
   );
 

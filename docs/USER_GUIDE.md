@@ -541,39 +541,55 @@ catalogue identifiers, timing and completion are exchanged. Playback URLs
 and provider credentials remain local. Items opened from a server library
 save their position to that account independently of Streams sync.
 
+### Queue and version choices
+
+Use **Add to profile queue** on a movie or selected episode in Streams.
+On Home, move an entry up or down or remove it. **Next from Streams** uses
+the episode guide and watched status. **Choose version** lists available
+library cuts, downloads and saved sources for that episode. Kinora checks
+the IMDb ID or an unambiguous title and year, plus season and episode.
+It asks you to review resume timing when the duration changes significantly.
+
+To share more than recent positions, enable **Sync Streams progress** in
+**Devices and sync** and then **Sync queue, languages and subtitle preferences**
+for the same account on each device. This shares the queue, episode guides,
+language order, audio roles and forced or SDH text preferences. Devices
+still resolve their own files and providers. If two offline devices edited
+the same position, choose the time to keep when they reconnect. Explicit
+watched and unwatched changes take priority over older progress reports.
+
 ### Cast from the home server
 
-Open a local file from your paired Kinora server library at **Original
-quality** and choose **Automatic** in the Cast dialog. The TV needs a direct
-network route to the server, which needs FFmpeg. The TV chooses between
-two variants up to 480p and 1080p, capped by the source and server settings.
-Selected embedded text is delivered as WebVTT.
+Play a file from your paired server, open **Cast to Chromecast**, select
+**Automatic** and choose that server under **Play from**. Even with a
+resolution limit on the phone, the server can reopen the original file at
+your position. Use **Original quality** on the phone to pick an embedded
+subtitle or alternate audio track before casting. **This device** keeps
+control on the phone for compatible sources. The TV needs a direct network
+route to the server and the server needs FFmpeg.
 
-Keep Kinora open for controls. If direct delivery fails, Kinora tries the
-sending device at the last confirmed position. External subtitles and audio
-delay adjustments continue to use the sending device. A long pause can
-expire the TV's temporary link.
+Wait for **TV remote**. You can now close Kinora. Open Kinora on any
+paired device signed in to the same account and select **TV remote** to
+pause, seek or stop. Closing the controls leaves the TV playing. The server
+saves progress and continues through queued files from its own library.
+Selected text subtitles, including external WebVTT cues, and audio delays
+up to ten seconds are supported. Image subtitles require the phone.
 
 ### RD+ and public torrents through the home server
 
-1. Update both the app and server. Pair the server under **Network**. For
-   public torrents the operator must start the server with
-   `--allow-torrent-cast`. Peers can see the server's IP. RD+ works
-   without this option.
-2. Play the movie or episode on the phone. Open **Cast to Chromecast**
-   and select **Automatic**. Choose the server under **Play from** and
-   select the TV. The default is **This device**. Autoplay retains the
-   selection for the same source type and server login.
-3. **Video from** followed by the server name confirms direct delivery.
-   The server fetches and transcodes the video and serves embedded text
-   in short segments near the current scene. Keep the app open for
-   controls and fallback.
+Pair a trusted server under **Network**. Choose **Automatic** and select it
+under **Play from** for a supported source. The server plays the selected
+stream. Further episodes that require provider access need the phone.
 
 **RD+** requires an identifiable direct Real-Debrid media link, including
-links from compatible cached Stremio sources. The paired server gets
-temporary access to the selected video. The API key remains in the app.
-Use a trusted server on the same network with the same public IP address.
-HTTP sends the temporary link in clear text. Prefer HTTPS when available.
+links from compatible cached Stremio sources. Pair over HTTPS through
+[a trusted local proxy](LINUX_SERVER.md#rd-over-https). Keep the same public
+IP address on both devices. Only the temporary link goes to the server.
+If it expires, choose a new source in **TV remote** to resume a supported
+catalogue title. The API key remains on the phone.
+
+For public torrents, start the server with `--allow-torrent-cast`.
+Peers can see the server's IP.
 
 **BitTorrent** requires a public torrent with available peers. The sender
 shares the file index, info hash and public torrent file metadata. The
