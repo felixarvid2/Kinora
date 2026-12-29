@@ -15,7 +15,7 @@ import { SkipSegment } from "./SkipSegment";
 import { IconButton } from "./ui";
 import { useBack } from "@/lib/back";
 import { isTv } from "@/lib/device";
-import { focusOn, onRemote } from "@/lib/remote";
+import { focusOn, isLost, onRemote, openPanel } from "@/lib/remote";
 
 /** How long the controls stay after the last touch. */
 const HIDE_AFTER = 3500;
@@ -99,17 +99,23 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
     tap.current = { at: now, side, single };
   };
 
-  // A remote control: without the controls left and right skip, OK pauses and
-  // the others show them. With them the arrows go from button to button, and
-  // on the seek bar left and right skip.
+  // OK follows the visible intro/credits button even after the controls hide.
+  // With controls open, keep any other button the viewer navigated to.
   const playButton = useRef<HTMLButtonElement>(null);
+  const [skipButton, setSkipButton] = useState<HTMLButtonElement | null>(null);
   const tv = isTv();
   useEffect(() => {
     if (!tv) return;
-    return onRemote((key) => {
+    return onRemote((key, repeat) => {
+      // Holding OK across a seek must not pause when the skip prompt disappears.
+      if (key === "Enter" && repeat && (!shown || document.activeElement === playButton.current || document.activeElement === skipButton)) return true;
       const step = key === "ArrowLeft" ? -10 : key === "ArrowRight" ? 10 : null;
-      if (!shown && key === "Enter" && document.activeElement?.hasAttribute("data-cancel-autoplay")) return false;
       if (!shown) {
+        if (key === "Enter" && skipButton) {
+          skipButton.click();
+          return true;
+        }
+        if (key === "Enter" && document.activeElement?.hasAttribute("data-cancel-autoplay")) return false;
         if (step) skip(step);
         else setShown(true);
         if (key === "Enter") void send({ type: "toggle_pause" });
@@ -122,10 +128,13 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
       }
       return false;
     });
-  }, [tv, shown, s.paused, send, skip, hideLater]);
+  }, [tv, shown, s.paused, send, skip, hideLater, skipButton]);
   useEffect(() => {
-    if (tv && shown && playButton.current) focusOn(playButton.current);
-  }, [tv, shown]);
+    if (!tv || !shown || !playButton.current || openPanel()) return;
+    if (isLost(root.current ?? document) || document.activeElement === playButton.current) {
+      focusOn(skipButton ?? playButton.current);
+    }
+  }, [tv, shown, skipButton]);
   // Back puts the controls away first, while the film runs.
   useBack(tv && shown && !s.paused, () => setShown(false));
 
@@ -189,7 +198,7 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
           </div>
         </div>
       )}
-      <SkipSegment s={s} controls={shown} className={clsx("absolute right-4", shown ? "bottom-24" : "bottom-5")} />
+      <SkipSegment ref={tv ? setSkipButton : undefined} s={s} controls={shown} className={clsx("absolute right-4", shown ? "bottom-24" : "bottom-5")} />
       <Dialog open={panel} title={t("Picture, sound and chapters")} onClose={() => setPanel(false)}>
         <div className="flex flex-col gap-4">{children}</div>
       </Dialog>

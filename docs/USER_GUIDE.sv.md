@@ -414,13 +414,6 @@ med träffar från Internet Archive. Filmer och tv-serier visas i var sin grupp.
 Tryck på en affisch för att välja avsnitt eller källa. För att söka enbart
 i ett bibliotek använder du sökrutan inne i biblioteket.
 
-**Strömmar → Barn** samlar familjefilmer och barnserier även när övriga
-flikar är sammanslagna. Välj **Talat språk → Svenska** (förvalt) eller
-**Engelska**. Titlar och källor med matchande tal visas först. Kinora väljer
-motsvarande ljudspår när det finns. Språk kan saknas i katalogen och bli
-kända först när du öppnar en titel. Sökrutan på fliken filtrerar inlästa
-titlar. Barn bygger på tilläggets kategorier och ger inget föräldralås.
-
 Objektsidorna visar medverkande. Ett namn leder till allt personen är med i.
 Ett objekt med flera filer (till exempel en 4K- och en 1080p-kopia) visar varje
 version, och du väljer vilken som spelas.

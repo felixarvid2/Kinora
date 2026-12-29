@@ -34,8 +34,7 @@ appens data. Lägg säkerhetskopian utanför appens lagring.
 Emulatorer, virtuella maskiner, lokala medier och simulerad Cast räcker.
 Rapportera vilket steg som avvek, förväntad och faktisk tid, källtyp och
 om telefonen eller servern sände. Utelämna länkar, API-nycklar och privata
-filnamn. Stabil v3.0.0 förutsätter att testgruppen kan upprepa flödet utan
-dataförlust eller manuell omstart.
+filnamn. Kontrollera att du kan upprepa flödet utan dataförlust eller manuell omstart.
 
 ## Vad de automatiska proven mäter
 
@@ -148,4 +147,20 @@ klarade därefter återställningen och alla sex skärmbyten i följd.
 Telefonens process var avslutad vid varje avbrott. Den lokala körningen med
 API-klient i stället för telefon klarade också alla sex skärmbyten.
 
-Testgruppens egen bekräftelse inför stabil v3.0.0 återstår.
+## Uppföljning inför v3.0.0
+
+Vid omtestet av RC1 klarade [Android](https://github.com/felixarvid2/Kinora/actions/runs/52614029570)
+alla sex skärmbyten. [Windows](https://github.com/felixarvid2/Kinora/actions/runs/52614104815)
+klarade uppgradering och återställning. Serverprovet klarade alla 900 segment
+utan beräknat spelstopp. Vid 42:08 gick det dock 19,14 sekunder mellan
+starten av ett FFmpeg-anrop för undertexter och nästa videoanrop.
+Fördröjningen återkom inte vid tolv isolerade omprov. Orsaken är okänd.
+
+I v3.0.0 ska OK på Android TV aktivera den synliga knappen för att hoppa
+över intro eller eftertexter. Prova med både synliga och dolda spelkontroller.
+Kontrollera att uppspelningen fortsätter även om du håller kvar knappen
+och att du kan pausa med ett nytt tryck när hoppknappen har försvunnit.
+
+Beslutet för v3.0.0 är att släppa den stabila versionen efter de automatiska
+kontrollerna. Testgruppens egna prov, inklusive fysisk tv och ett aktivt
+Real-Debrid-konto, följs upp efter utgivningen.
