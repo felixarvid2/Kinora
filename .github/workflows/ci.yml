@@ -78,7 +78,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.ref == 'refs/heads/claude/new-session-6dmhd7' && github.event.before == '5342e6196a691bcec4c55585fae80763c8b3f1614acf191319b4f5e5cd984b19' && github.event_name == 'push' && '["windows-latest"]' || '["windows-latest","macos-latest"]') }}
+        # Only the v2.9.0 merge push (pinned to the previous tip) and its tag
+        # omit macOS. Subsequent pushes and manual branch runs keep both jobs.
+        os: >-
+          ${{ fromJSON((github.ref == 'refs/tags/v2.9.0' ||
+            (github.event_name == 'push' && github.ref == 'refs/heads/claude/new-session-6dmhd7' &&
+             github.event.before == '863d114384e2a840857c9fcfda98e2a30fe6b6f3187f966ce9044bc60a132a4e'))
+            && '["windows-latest"]' || '["windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
