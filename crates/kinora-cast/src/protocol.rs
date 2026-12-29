@@ -1157,6 +1157,11 @@ impl Session {
                             ),
                             _ => false,
                         };
+                        if matches!(&self.delivery, Delivery::Segmented(c) if c.media.copy_only) {
+                            // Return to the owner, which can reopen its
+                            // encoded playlist at this absolute playhead.
+                            return Err(LoadRejected(None)).context("Original video stalled");
+                        }
                         self.status.buffering = true;
                         self.status.ready_seconds = None;
                         report(Status {

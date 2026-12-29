@@ -1,3 +1,4 @@
+import { sameAudioLanguage } from "./episodeAudio";
 import { backend } from "./backend";
 import { catalogPage } from "./catalogSearch";
 import {
@@ -5,7 +6,8 @@ import {
   type AddonCatalog, type AddonManifest, type CatalogMeta, type CatalogResponse,
 } from "./openStreams";
 
-export type BrowseKind = "movie" | "series" | "all" | "anime";
+export type BrowseKind = "movie" | "series" | "all" | "anime" | "kids";
+export type KidsAudio = "sv" | "en";
 export type BrowseSort = "popular" | "newest";
 
 export interface BrowseSource {
@@ -18,6 +20,23 @@ export interface BrowseSource {
 export function browseSources(manifest: AddonManifest, pluginId: string | undefined, kind: BrowseKind, sort: BrowseSort): BrowseSource[] {
   const sources: BrowseSource[] = [];
   for (const type of ["movie", "series"] as const) {
+    if (kind === "kids") {
+      const available = manifest.catalogs.filter(c => c.type === type && !c.id.startsWith("custom-"));
+      const dedicated = available.find(c => /\b(kids|children|barn|familj|family)\b/i.test(c.id + " " + c.name));
+      if (dedicated) {
+        sources.push({ catalog: dedicated });
+      } else {
+        for (const catalog of available) {
+          const genre = catalog.extra?.find(e => e.name === "genre")?.options
+            ?.find(g => /^(kids|children|barn|familj|family)$/i.test(g));
+          if (genre) {
+            sources.push({ catalog, genre });
+            break;
+          }
+        }
+      }
+      continue;
+    }
     if (kind !== "all" && kind !== "anime" && kind !== type) continue;
     const catalog = pickCatalog(manifest, type, sort);
     if (!catalog || catalog.id.startsWith("custom-")) continue;
@@ -75,6 +94,16 @@ export async function browsePage(
   const metas = parseCatalogMetas(raw.metas, catalog.type)
     .filter((m) => m.type === catalog.type && /^tt\d{5,10}$/.test(m.id));
   return { metas, next: raw.metas.length >= 50 ? options.skip + raw.metas.length : null };
+}
+
+// Preserve the provider order inside each group. Unknown audio is common
+// in Family feeds, so keep those titles ahead of known language mismatches.
+export function kidsByAudio(titles: CatalogMeta[], wanted: KidsAudio) {
+  function rank(m: CatalogMeta) {
+    if (!m.audioLanguages?.length) return 1;
+    return m.audioLanguages.some(lang => sameAudioLanguage(lang, wanted)) ? 0 : 2;
+  }
+  return [...titles].sort((a, b) => rank(a) - rank(b));
 }
 
 // Interleave independent popularity rankings. IDs may be reused across types.

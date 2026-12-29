@@ -434,18 +434,29 @@ async fn streams(source: &str) -> Option<MediaProbe> {
         .then(|| kinora_media::probe::parse(&output.stdout).ok())?
 }
 
-/// 8-bit 4:2:0 H.264 up to 1080 lines, which every Chromecast decodes.
+/// A Cast model name does not tell us what the active receiver can play.
+/// Try one real, codec-labelled LOAD for Main/Main 10 and require the TV
+/// to confirm the playback clock before accepting that delivery.
 fn copyable(video: &StreamInfo, limit: u32) -> bool {
-    video.codec.as_deref() == Some("h264")
-        && matches!(
-            video.profile.as_deref(),
-            Some("Constrained Baseline" | "Baseline" | "Main" | "High")
-        )
-        && video.bit_depth.is_none_or(|b| b == 8)
-        && video.width.is_some_and(|w| (1..=1920).contains(&w))
+    let (width, height) = match (
+        video.codec.as_deref(),
+        video.profile.as_deref(),
+        video.bit_depth,
+    ) {
+        (Some("h264"), Some("Constrained Baseline" | "Baseline" | "Main" | "High"), Some(8)) => {
+            (1920, 1080)
+        }
+        (Some("hevc"), Some("Main"), Some(8)) | (Some("hevc"), Some("Main 10"), Some(8 | 10))
+            if video.hdr.as_deref() != Some("Dolby Vision") =>
+        {
+            (3840, 2160)
+        }
+        _ => return false,
+    };
+    video.width.is_some_and(|w| (1..=width).contains(&w))
         && video
             .height
-            .is_some_and(|h| (1..=i64::from(limit.min(1080))).contains(&h))
+            .is_some_and(|h| (1..=i64::from(limit.min(height))).contains(&h))
 }
 
 /// `None` when the video has to be encoded.
@@ -458,7 +469,7 @@ async fn copied(
 ) -> Option<Copied> {
     let probe = streams(&source).await?;
     let video = probe.video()?;
-    if !copyable(video, req.height.unwrap_or(1080)) {
+    if !copyable(video, req.height.unwrap_or(2160)) {
         return None;
     }
     let audio = probe.streams.iter().find(|s| {
@@ -489,7 +500,7 @@ async fn copied(
     });
     Some(Copied {
         media: Media {
-            video: "h264".into(),
+            video: video.codec.clone()?,
             width: video.width?,
             height: video.height?,
             video_index: u32::try_from(video.index).ok(),
@@ -633,7 +644,7 @@ impl Playback {
                 v.duration_ms = target.duration_ms;
             })
             .ok_or_else(missing)?;
-        let movie = Movie {
+        let mut movie = Movie {
             source: String::new(),
             subtitles: None,
             position: req.position_ms as f64 / 1000.,
@@ -642,45 +653,34 @@ impl Playback {
         };
         let url = format!("{}/api/cast/{key}", self.base);
         let cache = scratch(&self.state).join("cast");
-        let open = async {
-            // One continuous copy costs next to nothing and keeps the
-            // original picture. Segments encoded on request are for the rest.
-            if let Some(copy) = copied(cache, source, &target, req, initial.title).await {
-                match copy
-                    .movie
-                    .cast_copied(target.receiver, copy.media.clone(), |_| {})
-                    .await
-                {
-                    Ok(session) => {
-                        tracing::info!("casting the original video");
-                        return Ok(session);
-                    }
-                    // Never the error itself: it can hold a private address.
-                    Err(_) => tracing::warn!("the TV did not start the original video; encoding"),
+        let open_copy = async {
+            let copy = copied(cache, source, &target, req, initial.title).await?;
+            match copy
+                .movie
+                .cast_copied(target.receiver, copy.media, |_| {})
+                .await
+            {
+                Ok(session) => {
+                    tracing::info!("casting the original video");
+                    Some(session)
+                }
+                Err(_) => {
+                    tracing::warn!("the TV did not start the original video; encoding");
+                    None
                 }
             }
-            movie
-                .cast_from_server(
-                    target.receiver,
-                    &url,
-                    Some(target.duration_ms as f64 / 1000.),
-                    true,
-                    |_| {},
-                )
-                .await
-                .map_err(|_| missing())
         };
-        let session = tokio::select! {
+        let mut original = tokio::select! {
             _ = self.cancelled.changed() => return Ok(false),
-            result = open => result?,
+            copy = open_copy => copy,
         };
-        tv.update(id, |v| v.phase = "playing");
+        let mut cancelled = self.cancelled.clone();
         let monitor = async {
             let mut last = None;
             let mut pulse = tokio::time::interval(Duration::from_secs(3));
             loop {
                 tokio::select! {
-                    _ = self.cancelled.changed() => break,
+                    _ = cancelled.changed() => break,
                     _ = pulse.tick() => {}
                 }
                 if !matches!(
@@ -707,17 +707,61 @@ impl Playback {
                 }
             }
         };
-        let result = session
-            .run_until(&mut self.rx, monitor, |status| {
-                tv.update(id, |v| {
-                    v.position_ms = ((status.position * 1000.).round() as u64).min(v.duration_ms);
-                    v.paused = status.paused;
-                    v.buffering = status.buffering || status.recovering;
-                    v.volume = status.volume;
-                    v.muted = status.muted;
-                });
-            })
-            .await;
+        tokio::pin!(monitor);
+        // Keep the receiver capability, torrent reader, text and queue
+        // through a single format change. A second failure ends the item.
+        let result = loop {
+            let copying = original.is_some();
+            let session = if let Some(session) = original.take() {
+                session
+            } else {
+                if *self.cancelled.borrow()
+                    || self.s.db.session_user(&self.s.token_hash).await?.is_none()
+                    || !self.state.casts.lock().contains_key(&lease.hash)
+                {
+                    return Ok(false);
+                }
+                tokio::select! {
+                    _ = self.cancelled.changed() => return Ok(false),
+                    result = movie.cast_from_server(target.receiver, &url,
+                        Some(target.duration_ms as f64 / 1000.), true, |_| {}) =>
+                        result.map_err(|_| missing())?,
+                }
+            };
+            tv.update(id, |v| v.phase = "playing");
+            let result = session
+                .run_until(&mut self.rx, &mut monitor, |status| {
+                    tv.update(id, |v| {
+                        v.position_ms =
+                            ((status.position * 1000.).round() as u64).min(v.duration_ms);
+                        v.paused = status.paused;
+                        v.buffering = status.buffering || status.recovering;
+                        v.volume = status.volume;
+                        v.muted = status.muted;
+                    });
+                })
+                .await;
+
+            // Never take over another sender, restart a stopped movie or
+            // retry an authentication/connection failure as a codec error.
+            if !copying
+                || !result
+                    .as_ref()
+                    .is_err_and(|e| e.is::<kinora_cast::LoadRejected>())
+            {
+                break result;
+            }
+            let view = tv.update(id, |v| v.buffering = true).ok_or_else(missing)?;
+            if *self.cancelled.borrow()
+                || self.s.db.session_user(&self.s.token_hash).await?.is_none()
+            {
+                return Ok(false);
+            }
+            checkpoint.save(&view, false).await?;
+            movie.position = view.position_ms as f64 / 1000.;
+            movie.paused = view.paused;
+            tracing::warn!("original video interrupted; resuming with server encoding");
+        };
         let finished = matches!(result, Ok(SessionEnd::Finished));
         if let Some(view) = tv.update(id, |v| {
             if finished {
@@ -759,7 +803,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_video_every_tv_decodes_is_sent_as_it_is() {
+    async fn copy_checks_profiles_dimensions_and_requested_tracks() {
         let dir = tempfile::tempdir().unwrap();
         let Some(plain) = film(dir.path(), "plain.mkv", "yuv420p") else {
             eprintln!("FFmpeg missing");
@@ -776,6 +820,25 @@ mod tests {
             )
             .await
         };
+        let probe = streams(&plain).await.unwrap();
+        let mut video = probe.video().unwrap().clone();
+        video.codec = Some("hevc".into());
+        video.profile = Some("Main 10".into());
+        video.width = Some(3840);
+        video.height = Some(2160);
+        video.bit_depth = Some(10);
+        assert!(copyable(&video, 2160));
+        assert!(!copyable(&video, 1080));
+        video.hdr = Some("Dolby Vision".into());
+        assert!(!copyable(&video, 2160));
+        video.hdr = None;
+        video.bit_depth = Some(12);
+        assert!(!copyable(&video, 2160));
+        video.bit_depth = Some(8);
+        video.profile = Some("Main".into());
+        assert!(copyable(&video, 2160));
+        video.codec = Some("h264".into());
+        assert!(!copyable(&video, 2160));
         let copy = open(&plain, &request(None)).await.unwrap();
         assert_eq!((copy.media.height, copy.media.audio_index), (180, Some(1)));
         assert_eq!(copy.movie.position, 2.);

@@ -174,16 +174,22 @@ async fn preload_fetches_from_local_seed_without_opening_player() {
     // A cold Cast may receive a header probe before or after the seek.
     // Use fresh sessions to ensure neither order relies on cached pieces.
     let resume_byte = playing.size * 29 / 60;
+    let cache = dir.path().join("cache/transcode/torrent");
     for ranges in [[resume_byte, 0], [0, resume_byte]] {
         let selection = sender.cast_source(&playing.url).await.unwrap();
         let cast = selection
-            .open_inner(
-                &std::env::temp_dir(),
-                Some((1740000, 3600000)),
-                seed.listen_addr(),
-            )
+            .open_inner(&cache, Some((1740000, 3600000)), seed.listen_addr())
             .await
             .unwrap();
+        assert!(std::fs::read_dir(&cache).unwrap().any(|entry| {
+            let path = entry.unwrap().path();
+            path.is_dir()
+                && path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("kinora-cast-")
+        }));
         for position in ranges {
             range_byte(cast.url(), position).await;
         }
@@ -571,7 +577,7 @@ async fn one_peer_episode() {
     let selection = sender.cast_source(&playing.url).await.unwrap();
     let cast = selection
         .open_inner(
-            &std::env::temp_dir(),
+            &dir.path().join("cache/transcode/torrent"),
             Some((1740000, 3660000)),
             seed.listen_addr(),
         )

@@ -44,6 +44,7 @@ export interface AddonManifest {
 }
 
 export interface CatalogMeta {
+  audioLanguages?: string[];
   imdbId?: string;
   id: string;
   type: string;
@@ -91,6 +92,7 @@ export interface AddonMeta {
 export type StreamKind = "torrent" | "direct";
 
 export interface AddonStream {
+  audioLanguages?: string[];
   stremio?: import("@/types/api").StremioReplay;
   addonId?: string;
   /** The playback URL, torrent URL or magnet link. */
@@ -452,6 +454,16 @@ export function chromecastSupport(stream: AddonStream): "likely" | "unknown" | "
   return wrongCodec.test(info) ? "unsupported" : "likely";
 }
 
+// Do not infer a dub from the title, translation, country or subtitle list.
+function spokenLanguages(data: Record<string, unknown>) {
+  const values = [data.audioLanguages, data.spokenLanguages, data.spoken_languages, data.audioLanguage]
+    .flatMap(v => Array.isArray(v) ? v : [v])
+    .map(v => isRecord(v) ? v.iso_639_1 ?? v.language : v)
+    .filter((v): v is string => typeof v === "string")
+    .flatMap(v => v.split(/[,;|/]/)).map(v => v.trim()).filter(v => v && v.length <= 48 && !/^(?:und|unk|unknown|mul|zxx)$/i.test(v));
+  return values.length ? { audioLanguages: [...new Set(values)] } : {};
+}
+
 /** Turn raw Stremio stream objects into what the Streams page can play. */
 export function parseStreams(rawStreams: unknown[]): StreamsResponse {
   const streams: AddonStream[] = [];
@@ -498,6 +510,7 @@ export function parseStreams(rawStreams: unknown[]): StreamsResponse {
           ? "HTTPS"
           : (parsedUrl?.hostname ?? "Kinora");
     streams.push({
+      ...spokenLanguages({ ...hints, ...x, ...item }),
       url: raw.url,
       kind,
       quality,
@@ -617,6 +630,7 @@ export function parseCatalogMetas(rawMetas: unknown[], fallbackType: string): Ca
   for (const m of rawMetas) {
     if (!isRecord(m) || typeof m.id !== "string" || typeof m.name !== "string") continue;
     metas.push({
+      ...spokenLanguages(m),
       id: m.id,
       imdbId: imdbField(m),
       type: typeof m.type === "string" ? m.type : fallbackType,

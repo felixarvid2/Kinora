@@ -38,3 +38,13 @@ it("changes the suggestion when switching from original quality to fast start or
   expect(top("fast")).toBe(files[1]);
   expect(top("battery")).toBe(files[1]);
 });
+
+it("prefers declared spoken audio over names and never promotes Swedish subtitles as a dub", () => {
+  const files = [
+    { ...sample, filename: "Swedish.mkv", audioLanguages: ["eng"] },
+    { ...sample, filename: "Film.Svenska.Undertexter.mkv" },
+    { ...sample, filename: "English.mkv", audioLanguages: ["swe"] },
+  ] as AddonStream[];
+  expect(orderedSources(files, "default", () => false, { language: "sv" }))
+    .toEqual([files[2], files[1], files[0]]);
+});

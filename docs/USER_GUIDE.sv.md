@@ -315,6 +315,9 @@ På Android TV och Google TV använder du samma app med fjärrkontrollen.
   och tv-boxar kör en 32-bitars Android.
 - **Ta dig fram:** pilarna flyttar den orange ramen, OK väljer och Tillbaka går
   tillbaka. Vänster från sidan leder till menyn.
+- **Sök i Strömmar** med sökrutan ovanför flikarna eller den i en flik.
+  Pilarna låter dig passera sökrutan. Tryck **OK** för att skriva och
+  **Tillbaka** för att stänga tangentbordet och behålla sökningen.
 - **Titta:** vänster och höger hoppar 10 sekunder, OK pausar, och upp eller ner
   leder till knapparna, till exempel undertexter. Fjärrkontrollens egna knappar
   för uppspelning, paus och spolning fungerar också.
@@ -410,6 +413,13 @@ Tillägget får söktexten. Open Streams söker hos Cinemeta och kan komplettera
 med träffar från Internet Archive. Filmer och tv-serier visas i var sin grupp.
 Tryck på en affisch för att välja avsnitt eller källa. För att söka enbart
 i ett bibliotek använder du sökrutan inne i biblioteket.
+
+**Strömmar → Barn** samlar familjefilmer och barnserier även när övriga
+flikar är sammanslagna. Välj **Talat språk → Svenska** (förvalt) eller
+**Engelska**. Titlar och källor med matchande tal visas först. Kinora väljer
+motsvarande ljudspår när det finns. Språk kan saknas i katalogen och bli
+kända först när du öppnar en titel. Sökrutan på fliken filtrerar inlästa
+titlar. Barn bygger på tilläggets kategorier och ger inget föräldralås.
 
 Objektsidorna visar medverkande. Ett namn leder till allt personen är med i.
 Ett objekt med flera filer (till exempel en 4K- och en 1080p-kopia) visar varje
@@ -592,6 +602,11 @@ upplösningen på telefonen. Välj originalkvalitet på telefonen om du vill
 välja ett annat ljudspår eller en inbäddad undertext innan du castar.
 Med **Den här enheten** styr telefonen uppspelningen för källor som stöds.
 Tv:n behöver nå servern direkt och servern behöver FFmpeg.
+
+Med **Automatisk** kan servern skicka H.264 upp till 1080p och HEVC
+upp till 2160p med originalbilden. Om tv:n avvisar videon eller fastnar
+under uppspelningen försöker servern koda om den till H.264 från den
+senast bekräftade positionen. Det kräver en fungerande kodare på servern.
 
 När **Tv-fjärrkontroll** visas kan du stänga Kinora. Öppna appen igen
 på en parkopplad enhet med samma konto och tryck på **Tv-fjärrkontroll**

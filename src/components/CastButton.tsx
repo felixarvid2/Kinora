@@ -189,7 +189,11 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
               ]} />
             </div>
             {requiresPhone && streamKind && <p className="mb-3 text-sm text-muted">{t("The selected tracks or delay require this device.")}</p>}
-            {streamKind === "rd" && !servers.length && <p className="mb-3 text-sm text-muted">{t("Connect a server over HTTPS to hand off RD+ playback.")}</p>}
+            {streamKind === "rd" && !servers.length && (
+              <p className="mb-3 text-sm text-muted">
+                {t("For RD+, open Network → Kinora servers → Add server. Sign in with the HTTPS address of your server’s proxy. Both devices need the same public IP.")}
+              </p>
+            )}
             {canOffload && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("Play from")}</span>
               <Select<string> label={t("Play from")} value={selected} onChange={setSelected}

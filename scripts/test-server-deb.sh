@@ -23,5 +23,6 @@ sudo dpkg -i "$deb"
 sudo ip addr add 192.168.248.19/32 dev lo
 trap 'sudo ip addr del 192.168.248.19/32 dev lo' EXIT
 python3 scripts/test-owned-cast.py /usr/bin/kinora-server 192.168.248.19 --queue
+python3 scripts/test-owned-cast.py /usr/bin/kinora-server 192.168.248.19 --queue --copy hevc --fallback
 sudo apt-get remove -y kinora-server
 test -d /var/lib/kinora-server

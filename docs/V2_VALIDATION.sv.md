@@ -228,3 +228,58 @@ Ett uttryckligt val av sett eller osett ska vinna över en äldre uppdatering.
 Kontrollera även språk och textvariant, olika klippningar, avvisade sökvägar
 och hemligheter samt uppgradering av schema från v2.5.0 och återställning
 av både äldre och nyare säkerhetskopior.
+
+## v2.9.1 · Serverns Cast-uppspelning och Barn
+
+Mätningarna använder en lokal Linuxserver, FFmpeg och en simulerad
+Cast-mottagare med TLS. De mäter serverns leverans och den avkodade filen.
+Tiderna varierar med datorns belastning. Ingen fysisk tv eller extern
+Real-Debrid-inloggning ingick.
+
+| Video med originalbild | Start, körning 1 | Start, körning 2 | Återanslutning och paus |
+| --- | ---: | ---: | ---: |
+| H.264 | 1,91 s | 4,42 s | 0,11–0,18 s |
+| HEVC Main 10 | 2,89 s | 3,47 s | 0,11–0,20 s |
+
+I de fyra korta körningarna avslutades ljudet 514 ms efter bilden med
+500 ms inställd förskjutning. Mottagaren hämtade den svenska texten.
+Vid automatiskt byte till nästa fil valde servern det engelska ljudspåret
+trots att det franska låg först. Testet kontrollerade frekvensen på en
+genererad ton, ljudstarten och den inbäddade svenska texten.
+
+**Långtest** Det första accelererade försöket avbröts när anslutningen
+stängdes under hämtningen av ett segment. Vid omkörningen begränsades
+testklockans försprång så att mottagaren fortsatte svara medan den hämtade
+segment. Testet använde `--queue --copy h264 --seconds 5400 --speed 16`.
+Den simulerade mottagaren avkodade hela den genererade filmen på 5 401,05 s.
+Ljudet slutade 519 ms efter bilden med 500 ms inställd förskjutning.
+Återanslutning och paus tog 0,117 s. Två filer gav två LOAD-kommandon
+och sammanlagt 2 703 segment. Testet kördes med accelererad klocka och
+låg upplösning. Det mäter tidslinjen och övergången till nästa fil.
+
+När mottagaren avvisade HEVC vid start fick den omkodad video från början.
+Vid fel mitt i uppspelningen började reservströmmen vid 4,59 s och vid
+fastnad buffring vid 4,80 s. Båda var de senast bekräftade positionerna.
+Den gamla länken slutade fungera och fjärrkontrollen behöll
+samma session.
+
+- En lokal torrentkälla levererade en timmes video med ljud och text.
+  Testet kontrollerade bildmarkören vid 29:00 och att servern skapade sin
+  arbetsmapp under den angivna datamappen.
+- HTTPS-testet kontrollerade hopp till 29:00, svensk text och förnyelse av
+  en testlänk. Ett separat test använde appens Rust-klient och den
+  dokumenterade nginx-konfigurationen. En ogiltig RD+-länk gav
+  `needs_phone` vid 29:00 utan att URL:en syntes i fjärrkontrollen.
+- Gränssnittstestet öppnade Barn, bytte från svenska till engelska och
+  kontrollerade ordningen på filmer, serier och källor. Spårtestet
+  kontrollerade att ett aktivt språkval fungerar även vid återupptagning.
+
+Se [Cast-testerna](CAST.md) och [HTTPS-guiden](LINUX_SERVER.md#rd-over-https).
+För torrent och HTTPS används den [genererade testfilen](CAST.md)
+i miljövariabeln `KINORA_CAST_CLOCK`.
+
+```sh
+cargo test --locked -p kinora-torrent --lib one_peer_episode -- --ignored
+python3 scripts/check-stream-clock.py
+npm test -- src/pages/Streams.test.tsx src/services/seriesTracks.test.ts
+```

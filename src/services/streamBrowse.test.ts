@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { browseSources, mergeTitles } from "./streamBrowse";
+import { parseCatalogMetas } from "./openStreams";
+import { browseSources, kidsByAudio, mergeTitles } from "./streamBrowse";
 import type { AddonManifest } from "./openStreams";
 
 const movie = { type: "movie", id: "movies-popular", name: "Movies" };
@@ -34,4 +35,25 @@ it("mixes both rankings, orders newest by year and keeps different types with th
   expect(mergeTitles(pages, "popular")).toEqual([film, show, other]);
   expect(mergeTitles(pages, "newest")).toEqual([show, other, film]);
   expect(mergeTitles([[film, other, other], [show]], "popular", [film])).toEqual([film, show, other]);
+});
+
+it("only mixes children's catalogs and explicit family genres in Kids", () => {
+  const dedicated = { ...movie, id: "movies-kids" };
+  const filtered = { ...series, extra: [{ name: "genre", options: ["Animation", "Family"] }] };
+  expect(browseSources({ ...manifest, catalogs: [movie, dedicated, filtered] }, undefined, "kids", "popular"))
+    .toEqual([{ catalog: dedicated }, { catalog: filtered, genre: "Family" }]);
+  expect(browseSources({ ...manifest, catalogs: [
+    { ...movie, extra: [{ name: "genre", options: ["Animation"] }] }, { ...series, id: "custom-kids" },
+  ] }, undefined, "kids", "popular")).toEqual([]);
+});
+
+it("ranks spoken audio ahead of unknowns and mismatches, ignoring translations and subtitles", () => {
+  const titles = parseCatalogMetas([
+    { ...movie, id: "en", audioLanguages: ["eng"] },
+    { ...movie, id: "unknown", language: "sv", subtitles: ["sv"], audioLanguage: "und" },
+    { ...series, id: "both", spoken_languages: [{ iso_639_1: "sv" }, { iso_639_1: "en" }] },
+    { ...series, id: "sv", spokenLanguages: "Svenska" },
+  ], "movie");
+  expect(kidsByAudio(titles, "sv").map(m => m.id)).toEqual(["both", "sv", "unknown", "en"]);
+  expect(kidsByAudio(titles, "en").map(m => m.id)).toEqual(["en", "both", "unknown", "sv"]);
 });

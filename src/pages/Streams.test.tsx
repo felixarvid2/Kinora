@@ -7,6 +7,7 @@ import { PlayerPage } from "./Player";
 import { streamLocation, streamResume } from "@/services/streamResume";
 import { renderApp, resetStores } from "@/test/app";
 import { goBack } from "@/lib/back";
+import { startRemote } from "@/lib/remote";
 import { SettingsPage } from "./Settings";
 import { StreamsPage } from "./Streams";
 import { playCatalogueStream, usePlayer } from "@/stores/player";
@@ -275,6 +276,57 @@ describe("streams page", () => {
     expect(screen.getByRole("button", { name: "Open Fast later" })).toBeVisible();
   });
 
+  it("lets a TV remote pass both searches and opens the keyboard only on OK", async () => {
+    window.__KINORA_TV__ = true;
+    const stop = startRemote();
+    try {
+      mockAddon();
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("A Sample Film");
+      const combined = "Search movies and TV shows";
+      const tab = screen.getByRole("tab", { name: "Movies" });
+      const search = (name: string) => screen.getByRole("button", { name });
+      // jsdom has no layout. Put the two searches above and below the tab.
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const label = this.getAttribute("aria-label");
+        if (label === combined) return new DOMRect(0, 0, 300, 40);
+        if (this === tab) return new DOMRect(0, 60, 300, 40);
+        if (label === "Search films") return new DOMRect(0, 120, 300, 40);
+        return new DOMRect();
+      });
+      tab.focus();
+      await user.keyboard("{ArrowUp}");
+      expect(search(combined)).toHaveFocus();
+      await user.keyboard("{ArrowDown}{ArrowDown}");
+      expect(search("Search films")).toHaveFocus();
+      expect(screen.queryByRole("searchbox")).toBeNull();
+
+      await user.keyboard("{Enter}chaplin");
+      expect(screen.getByRole("searchbox", { name: "Search films" })).toHaveFocus();
+      act(() => { window.dispatchEvent(new Event("kinora:keyboard-hidden")); });
+      expect(search("Search films")).toHaveFocus();
+      expect(search("Search films")).toHaveTextContent("chaplin");
+      await user.keyboard("{ArrowUp}{ArrowUp}{Enter}chaplin");
+      expect(screen.getByRole("searchbox", { name: combined })).toHaveFocus();
+      act(() => { expect(goBack()).toBe(true); });
+      expect(search(combined)).toHaveFocus();
+      expect(search(combined)).toHaveTextContent("chaplin");
+      expect(screen.queryByRole("searchbox")).toBeNull();
+      act(() => { expect(goBack()).toBe(true); });
+      expect(search("Search films")).toHaveTextContent("chaplin");
+
+      await user.click(search("Search films"));
+      expect(screen.getByRole("searchbox")).toHaveValue("chaplin");
+      await user.keyboard("{ArrowUp}");
+      expect(tab).toHaveFocus();
+      expect(screen.queryByRole("searchbox")).toBeNull();
+    } finally {
+      stop();
+      delete window.__KINORA_TV__;
+    }
+  });
+
   it("searches both catalogues above the tabs and returns to the same result from a series", async () => {
     const fetch = mockAddon();
     const user = userEvent.setup();
@@ -353,7 +405,7 @@ describe("streams page", () => {
     const browse = renderApp("/streams");
     await screen.findByRole("button", { name: "Open A Sample Film" });
     const series = await screen.findByRole("button", { name: "Open A Sample Series" });
-    expect(screen.queryByRole("tablist", { name: "Browse" })).toBeNull();
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["All", "Kids"]);
     expect(screen.queryByRole("tab", { name: "Anime" })).toBeNull();
     expect(screen.queryByRole("searchbox", { name: "Search films" })).toBeNull();
     await user.click(series);
@@ -374,7 +426,7 @@ describe("streams page", () => {
     resetStores();
     renderApp("/streams");
     await screen.findByRole("tab", { name: "Movies" });
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Movies", "TV Shows", "Anime"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Movies", "TV Shows", "Anime", "Kids"]);
   });
 
   it("keeps independent cursors and IDs when mixing movie and series pages", async () => {
@@ -397,6 +449,44 @@ describe("streams page", () => {
     expect(screen.getByRole("button", { name: "Open Series 0" })).toBeVisible();
     expect(fetch.mock.calls.filter(([url]) => String(url).includes("movies-popular"))).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("shows family films and series together, with Swedish audio first until English is chosen", async () => {
+    const fetch = mockAddon({ streams: [
+      { url: "https://archive.org/beta.mp4", behaviorHints: { filename: "beta.mp4", audioLanguages: ["sv"] } },
+      { url: "https://archive.org/alpha.mp4", audioLanguage: "eng" },
+    ] });
+    const standard = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async input => {
+      const url = String(input);
+      if (url.endsWith("/manifest.json")) return json({
+        ...MANIFEST, catalogs: MANIFEST.catalogs.map(c => ({ ...c, extra: [{ name: "genre", options: ["Family"] }] })),
+      });
+      if (url.endsWith("movies-popular/genre=Family.json")) return json({ metas: [{ ...CATALOG.metas[0], audioLanguages: ["eng"] }] });
+      if (url.endsWith("series-popular/genre=Family.json")) return json({ metas: [{ ...SERIES_CATALOG.metas[0], audioLanguages: ["swe"] }] });
+      return standard(input);
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "Open A Sample Film" });
+    await user.click(screen.getByRole("tab", { name: "Kids" }));
+    const language = await screen.findByRole("combobox", { name: "Spoken language" });
+    expect(language).toHaveValue("sv");
+    const first = () => screen.getAllByRole("button", { name: /^Open A Sample/ })[0]!;
+    await waitFor(() => expect(first()).toHaveAccessibleName("Open A Sample Series"));
+    expect(first()).toHaveTextContent("Swedish");
+    await user.selectOptions(language, "en");
+    expect(first()).toHaveAccessibleName("Open A Sample Film");
+    expect(first()).toHaveTextContent("English");
+    await user.click(first());
+    expect(await screen.findByText("Preferred audio · English")).toBeVisible();
+    await screen.findByText("alpha.mp4");
+    expect(screen.getAllByText(/^(alpha|beta)\.mp4$/).map(el => el.textContent)).toEqual(["alpha.mp4", "beta.mp4"]);
+    await user.click(screen.getByRole("button", { name: "Back to Kids" }));
+    expect(first()).toHaveTextContent("Swedish · English");
+    expect(screen.getByRole("combobox", { name: "Spoken language" })).toHaveValue("en");
+    await user.click(screen.getByRole("tab", { name: "Movies" }));
+    expect(screen.queryByRole("combobox", { name: "Spoken language" })).toBeNull();
   });
 
   function mockAnimePlugin() {
@@ -428,7 +518,7 @@ describe("streams page", () => {
       expect(await screen.findByRole("button", { name: "Open " + name })).toBeVisible();
     }
     expect(screen.getByRole("list", { name: "Movies, TV shows and anime" }).children).toHaveLength(4);
-    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
     await user.type(screen.getByRole("searchbox", { name: "Search movies, TV shows and anime" }), "anime");
     expect(await screen.findByRole("button", { name: "Open Anime Film" })).toBeVisible();
     expect(screen.getByRole("list", { name: "Movies, TV shows and anime" }).children).toHaveLength(2);

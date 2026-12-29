@@ -972,6 +972,68 @@ impl RemoteService {
 mod tests {
     use super::*;
 
+    /// The harness starts a temporary server behind the documented TLS proxy.
+    #[tokio::test]
+    #[ignore = "run via scripts/test-rd-https.py"]
+    async fn rd_https_handoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(dir.path().join("app"));
+        paths.ensure().unwrap();
+        let db = Database::open(&paths.database()).await.unwrap();
+        let service = RemoteService::with_store(Arc::new(kinora_network::MemoryStore::default()));
+        let server = service
+            .add(
+                &db,
+                "",
+                &std::env::var("KINORA_TEST_URL").unwrap(),
+                "Test",
+                &std::env::var("KINORA_TEST_PASSWORD").unwrap(),
+            )
+            .await
+            .unwrap();
+        let choice = StreamServer {
+            id: server.id,
+            username: server.username,
+            url: server.url,
+            created_at: server.created_at,
+            kind: "rd".into(),
+        };
+        let location = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/1";
+        let session = service.hand_off(&db, &choice, location, &[], json!({
+            "positionMs": 1_740_000, "paused": false,
+            "target": {"receiver": std::env::var("KINORA_TEST_RECEIVER").unwrap(), "durationMs": 3_600_000},
+            "source": {"kind":"rd","link":"https://invalid.example/expired-link"}
+        })).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let views = service.tv_remote(&db, server.id, None, None).await.unwrap();
+                assert!(!views.to_string().contains("expired-link"));
+                assert_eq!(views[0]["id"], session);
+                if views[0]["phase"] == "needs_phone" {
+                    assert_eq!(views[0]["positionMs"], 1_740_000);
+                    assert_eq!(views[0]["location"], location);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
+        service
+            .tv_remote(
+                &db,
+                server.id,
+                Some(&session),
+                Some(&json!({"action":"stop"})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            service.tv_remote(&db, server.id, None, None).await.unwrap(),
+            json!([])
+        );
+    }
+
     #[test]
     fn stream_locations_belong_to_their_server_only() {
         let url = "http://nas:8686";

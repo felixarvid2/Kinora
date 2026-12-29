@@ -40,6 +40,7 @@ export function sameSource(saved: SavedStream, stream: AddonStream) {
 }
 
 export interface Selection {
+  spokenLanguage?: string;
   stremio?: import("@/types/api").StremioReplay;
   addonId?: string;
   kind: AddonStream["kind"];

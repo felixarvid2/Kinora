@@ -125,3 +125,12 @@ it("disables a forced-only default instead of using it for the full dialogue", (
   next.tracks = [{ kind: "subtitle", id: 1, language: "sv", forced: true }] as Track[];
   expect(seriesTracks(next, 0)).toEqual([{ type: "set_subtitle_track", id: null }]);
 });
+
+it("uses the chosen Kids dub even on resume and leaves the saved preference intact", () => {
+  const next = state(1);
+  next.tracks.push({ kind: "audio", id: 8, language: "swe" } as Track);
+  rememberTrack(next, { type: "set_audio_track", id: 2 });
+  expect(seriesTracks(next, 720, undefined, { requestedAudio: "sv" }))
+    .toEqual([{ type: "set_audio_track", id: 8 }]);
+  expect(seriesTracks(next, 720)).toEqual([{ type: "set_audio_track", id: 2 }]);
+});

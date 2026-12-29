@@ -21,8 +21,11 @@ export function saveOrder(order: SourceOrder) {
   try { localStorage.setItem(key, order); } catch { /* Keep it for this view. */ }
 }
 
-export function languageRank(stream: Pick<AddonStream, "filename" | "codecs"> & Partial<Pick<AddonStream, "title" | "name">>, language?: string) {
+export function languageRank(stream: Pick<AddonStream, "filename" | "codecs"> & Partial<Pick<AddonStream, "title" | "name" | "audioLanguages">>, language?: string) {
   if (!language) return 0;
+  if (stream.audioLanguages?.length) {
+    return stream.audioLanguages.some(value => sameAudioLanguage(value, language)) ? 2 : -1;
+  }
   const text = [stream.filename, stream.title, stream.name, stream.codecs].join(" ");
   const hints = audioHints(text);
   if (hints.some((hint) => sameAudioLanguage(hint, language))) return 2;

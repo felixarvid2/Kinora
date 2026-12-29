@@ -40,16 +40,34 @@ the original session. It finishes the first file, checks the next file's
 audio frequency, delay and embedded Swedish text and verifies that the old
 URL is denied. Revoking the owner must stop new segment requests.
 
-The server first inspects the file, link or torrent it was given. Video that
-every Chromecast decodes (8-bit 4:2:0 H.264, at most 1080 lines and no taller
-than the requested height) is copied by the same engine as on the sender: one
-FFmpeg process, original picture, text in the same pass. The TV fetches it from
-a separate random port on the server, which only answers that TV, so a firewall
-on the server must allow incoming connections from it. If the TV does not start
-the copy, or the video needs encoding, the server falls back to the segments
-encoded on request described above. The log says `casting the original video`
-when the copy is used. `scripts/test-owned-cast.py` uses 4:2:2 video on purpose
-to keep testing the encoded path.
+For server-owned Cast, Kinora probes the original file, RD+ link or torrent.
+It attempts to copy 8-bit H.264 up to 1080p and HEVC Main/Main 10 up to
+2160p (excluding Dolby Vision). HEVC uses fragmented MP4 with the source
+profile and level advertised in the playlist. Automatic quality for a
+library file uses the original dimensions even when the phone preview
+was downscaled. The receiver fetches segments on a separate random port
+that only answers that TV. Allow incoming connections from the TV.
+
+If the receiver rejects the copy or playback stalls, the server can switch
+once to encoded HLS at the last confirmed position. A successful switch
+preserves the existing remote, queue, audio and text choices. The log says
+`casting the original video` for copy and `original video interrupted`
+for mid-playback fallback. The server needs a working H.264 encoder for
+fallback and enough bandwidth for the original bitrate when copying.
+
+The default fixture uses 4:2:2 to exercise encoding. Run these additional
+checks with a private test address assigned to the host. The last command
+accelerates both the reader and simulated receiver, then checks the decoded
+timeline and the configured 500 ms audio offset. Omit `--speed 12` for
+real time.
+
+```sh
+python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --copy hevc
+python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --copy hevc --reject
+python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --copy hevc --fallback
+python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --copy hevc --stall
+python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --copy h264 --seconds 5400 --speed 12
+```
 
 ## How a sender resume works
 
