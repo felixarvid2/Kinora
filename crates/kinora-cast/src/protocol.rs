@@ -909,6 +909,34 @@ impl Session {
         self.channel.send(&self.transport, MEDIA, data).await
     }
 
+    // Closing a TCP socket with unread status messages can send a reset
+    // while the receiver is still writing its last response. Bound the
+    // drain for receivers which close silently or do not acknowledge STOP.
+    async fn stop_receiver(&mut self) -> Result<()> {
+        self.media(json!({"type":"STOP"})).await?;
+        let _ = timeout(Duration::from_millis(750), async {
+            while let Ok(frame) = self.channel.read().await {
+                let media = frame.namespace == MEDIA && frame.source == self.transport;
+                let Ok(data) = self.channel.receive(frame).await else {
+                    break;
+                };
+                if media
+                    && data["type"] == "MEDIA_STATUS"
+                    && (data["requestId"] == self.channel.request
+                        || data["status"].as_array().is_some_and(|s| {
+                            s.iter().all(|x| {
+                                x["mediaSessionId"] != self.id || x["playerState"] == "IDLE"
+                            })
+                        }))
+                {
+                    break;
+                }
+            }
+        })
+        .await;
+        Ok(())
+    }
+
     /// Keep a single owner of the socket. When the player replaces the
     /// movie, dropping its command sender stops only this mediaSessionId.
     pub async fn run(
@@ -929,7 +957,7 @@ impl Session {
         let result = tokio::select! {
             _ = cancelled => {
                 if self.id != 0 {
-                    let _ = self.media(json!({"type":"STOP"})).await;
+                    let _ = self.stop_receiver().await;
                 }
                 Ok(SessionEnd::Stopped)
             }
@@ -1099,7 +1127,7 @@ impl Session {
                             return Ok(SessionEnd::Subtitle(track));
                         }
                         Some(Command::Stop) | None => {
-                            self.media(json!({"type":"STOP"})).await?;
+                            self.stop_receiver().await?;
                             return Ok(SessionEnd::Stopped);
                         }
                     }

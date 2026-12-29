@@ -1,5 +1,6 @@
 //! Receiver-only HLS. The paired client chooses an item, never a path.
 //! Encode only requested intervals, so seeking to 29:00 costs one segment.
+pub(super) mod owned;
 use super::*;
 use kinora_network::debrid::DebridStream;
 use std::net::Ipv4Addr;
@@ -52,6 +53,10 @@ pub(super) struct Target {
     subtitle: Option<u32>,
     #[serde(default)]
     delay_ms: i64,
+    #[serde(default)]
+    audio_delay_ms: i64,
+    #[serde(skip)]
+    external: Option<Arc<Vec<u8>>>,
 }
 #[derive(Clone)]
 struct Grant {
@@ -163,7 +168,17 @@ pub(super) async fn open(
     State(state): State<Shared>,
     s: Session,
     UrlPath(id): UrlPath<i64>,
-    Json(mut target): Json<Target>,
+    Json(target): Json<Target>,
+) -> ApiResult<Json<serde_json::Value>> {
+    open_library(&state, s, id, target, None).await
+}
+
+async fn open_library(
+    state: &Shared,
+    s: Session,
+    id: i64,
+    mut target: Target,
+    language: Option<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
     validate(&target)?;
     let (file, path) = s.db.playable_file(id).await?;
@@ -203,12 +218,12 @@ pub(super) async fn open(
             .unwrap_or(1080),
     );
     register(
-        &state,
+        state,
         s,
         target,
         Input::Library { item: id, file },
         height,
-        None,
+        language,
         None,
     )
 }
@@ -217,6 +232,7 @@ fn validate(target: &Target) -> ApiResult<()> {
     let ip = target.receiver;
     if !(ip.is_private() || ip.is_link_local() || ip.is_loopback())
         || target.delay_ms.unsigned_abs() > 600000
+        || target.audio_delay_ms.unsigned_abs() > 10000
         || target
             .audio
             .into_iter()
@@ -228,10 +244,41 @@ fn validate(target: &Target) -> ApiResult<()> {
     Ok(())
 }
 
+// The server speaks HTTP. Only an HTTPS terminator on this machine
+// may assert that the client connection was protected.
+fn require_tls(
+    source: &StreamSource,
+    peer: SocketAddr,
+    headers: &axum::http::HeaderMap,
+) -> ApiResult<()> {
+    if matches!(source, StreamSource::Rd { .. })
+        && !(peer.ip().to_canonical().is_loopback()
+            && headers
+                .get("x-forwarded-proto")
+                .is_some_and(|p| p == "https"))
+    {
+        return Err(ApiError::Forbidden(
+            "RD+ requires a local HTTPS reverse proxy",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn open_stream(
     State(state): State<Shared>,
     s: Session,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<StreamRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_tls(&req.source, peer, &headers)?;
+    prepare_stream(&state, s, req).await
+}
+
+async fn prepare_stream(
+    state: &Shared,
+    s: Session,
+    req: StreamRequest,
 ) -> ApiResult<Json<serde_json::Value>> {
     validate(&req.target)?;
     let duration = req.target.duration_ms;
@@ -281,7 +328,7 @@ pub(super) async fn open_stream(
         .min(1080)
         .min(req.height)
         & !1;
-    let language = req.target.subtitle.map(|_| {
+    let language = (req.target.subtitle.is_some() || req.target.external.is_some()).then(|| {
         req.language
             .filter(|s| {
                 !s.is_empty()
@@ -290,7 +337,7 @@ pub(super) async fn open_stream(
             })
             .unwrap_or_else(|| "und".into())
     });
-    register(&state, s, req.target, input, height, language, Some(permit))
+    register(state, s, req.target, input, height, language, Some(permit))
 }
 
 fn register(
@@ -487,6 +534,10 @@ pub(super) async fn media(
     ]);
     let mut stop_ms = None;
     if let Some(index) = text_part {
+        if let Some(cues) = &g.target.external {
+            let bytes = text_segment(index, g.target.delay_ms, cues);
+            return Ok((cors(), [(header::CONTENT_TYPE, "text/vtt")], bytes).into_response());
+        }
         // Include eight seconds of overlap and two seconds of video
         // past the window to flush reordered packets. Limit read-ahead
         // between clock checks, including on very fast local connections.
@@ -557,11 +608,32 @@ pub(super) async fn media(
         let start = format!("{:.3}", (index * PART) as f64 / 1000.);
         let encoder = state.transcoder.encoder();
         command.args(encoder.input_args());
+        // Delay relative to the movie timeline, not to the start of
+        // every segment. Include the tail of the previous segment so
+        // positive delays don't insert a new gap every four seconds.
+        let delay = g.target.audio_delay_ms;
+        let before = (index * PART).min(delay.max(0) as u64);
         command.args([
             "-ss",
-            &start,
+            &format!("{:.3}", (index * PART - before) as f64 / 1000.),
             "-i",
             &path,
+        ]);
+        if before > 0 {
+            command.args(["-ss", &format!("{:.3}", before as f64 / 1000.)]);
+        }
+        if delay > 0 {
+            command.args(["-af", &format!("adelay={delay}:all=1")]);
+        } else if delay < 0 {
+            command.args([
+                "-af",
+                &format!(
+                    "atrim=start={:.3},asetpts=PTS-STARTPTS,apad",
+                    -delay as f64 / 1000.
+                ),
+            ]);
+        }
+        command.args([
             "-t",
             "4",
             "-map",
@@ -750,6 +822,8 @@ mod tests {
             audio: Some(1),
             subtitle: Some(2),
             delay_ms: 500,
+            audio_delay_ms: 0,
+            external: None,
         };
         let grant = register(
             &state,
@@ -901,6 +975,8 @@ mod tests {
             audio: Some(4),
             subtitle: Some(2),
             delay_ms: 0,
+            audio_delay_ms: 0,
+            external: None,
         };
         let grant = register(
             &state,

@@ -3,22 +3,7 @@
 use crate::{PlaybackSnapshot, Track, TrackKind};
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize)]
-struct Language {
-    codes: Vec<String>,
-    en: String,
-    sv: String,
-}
-static LANGUAGES: std::sync::LazyLock<Vec<Language>> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!("subtitle_languages.json"))
-        .expect("valid subtitle language catalogue")
-});
-
-fn group(tag: &str) -> Option<&'static Language> {
-    LANGUAGES
-        .iter()
-        .find(|l| l.codes.iter().any(|code| code.eq_ignore_ascii_case(tag)))
-}
+use kinora_core::language::{LANGUAGES, canonical, compatible, group};
 
 // Prefer an explicit language tag. Only use unambiguous title prefixes,
 // never the movie name or an arbitrary word from an external path.
@@ -40,27 +25,6 @@ pub(crate) fn title_language(title: Option<&str>) -> Option<String> {
         })
         .max_by_key(|(_, name)| name.len())
         .map(|(lang, _)| lang.codes[0].clone())
-}
-
-fn canonical(tag: &str) -> String {
-    let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
-    if let Some(language) = group(&tag) {
-        return language.codes[0].clone();
-    }
-    if let Some((base, rest)) = tag.split_once('-')
-        && let Some(language) = group(base)
-    {
-        return format!("{}-{rest}", language.codes[0]);
-    }
-    tag
-}
-
-// Accept the unqualified language if the original variant is unavailable.
-// Never infer that two different, explicitly tagged variants are the same.
-fn compatible(a: &str, b: &str) -> bool {
-    a == b
-        || a.split_once('-').is_some_and(|(base, _)| base == b)
-        || b.split_once('-').is_some_and(|(base, _)| base == a)
 }
 
 /// Keep equivalent ISO 639 tags together before trying the next preference,

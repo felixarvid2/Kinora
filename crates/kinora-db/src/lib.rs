@@ -20,6 +20,7 @@ mod people;
 mod playback;
 pub use catalogue_sync::{
     CatalogueBatch, CatalogueConflict, CatalogueDecision, CataloguePoint, CatalogueResult,
+    portable_catalogue_key,
 };
 mod plugins;
 #[cfg(test)]

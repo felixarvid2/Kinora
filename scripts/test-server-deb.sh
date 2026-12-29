@@ -19,5 +19,9 @@ curl -fsS --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/ap
 sudo systemctl stop kinora-server
 sudo dpkg -i "$deb"
 "${as_server[@]}" list-users --json | python3 -c 'import json,sys; assert any(u["name"] == "TestAdmin" and u["isAdmin"] for u in json.load(sys.stdin))'
+# Use a private test address for both the sender and an isolated Cast receiver.
+sudo ip addr add 192.168.248.19/32 dev lo
+trap 'sudo ip addr del 192.168.248.19/32 dev lo' EXIT
+python3 scripts/test-owned-cast.py /usr/bin/kinora-server 192.168.248.19 --queue
 sudo apt-get remove -y kinora-server
 test -d /var/lib/kinora-server

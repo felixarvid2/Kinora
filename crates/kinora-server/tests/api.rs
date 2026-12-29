@@ -1001,7 +1001,15 @@ async fn stream_cast_requires_login_and_rejects_non_rd_links_and_disabled_swarms
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    let response = request(&token, rd).send().await.unwrap();
+    assert_eq!(
+        request(&token, rd.clone()).send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = request(&token, rd)
+        .header("x-forwarded-proto", "https")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert!(!response.text().await.unwrap().contains("never-open"));
     assert_eq!(

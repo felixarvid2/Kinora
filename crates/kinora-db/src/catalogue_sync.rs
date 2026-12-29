@@ -13,7 +13,7 @@ pub struct CataloguePoint {
 }
 
 const LIMIT: usize = 150;
-fn portable(key: &str) -> bool {
+pub fn portable_catalogue_key(key: &str) -> bool {
     let Some(path) = key.strip_prefix("kinora-stream://v1/org.kinora.open-streams/") else {
         return false;
     };
@@ -47,7 +47,7 @@ impl Database {
          ), ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY location ORDER BY updated_at DESC,completed DESC) AS rank FROM events)
          SELECT * FROM ranked WHERE rank=1 ORDER BY updated_at DESC,location LIMIT 500")
         .bind(self.user_id).fetch_all(&self.pool).await?;
-        points.retain(|p| portable(&p.location));
+        points.retain(|p| portable_catalogue_key(&p.location));
         points.truncate(LIMIT);
         Ok(points)
     }
@@ -57,7 +57,7 @@ impl Database {
     pub async fn merge_catalogue(&self, points: &[CataloguePoint]) -> DbResult<usize> {
         if points.len() > LIMIT
             || points.iter().any(|p| {
-                !portable(&p.location)
+                !portable_catalogue_key(&p.location)
                     || p.updated_at <= 0
                     || p.updated_at > now() + 300
                     || !(0..=604800000).contains(&p.position_ms)
@@ -142,7 +142,7 @@ fn check(points: &[CataloguePoint], limit: usize) -> DbResult<()> {
     if points.len() > limit
         || points.iter().any(|p| {
             !keys.insert(&p.location)
-                || !portable(&p.location)
+                || !portable_catalogue_key(&p.location)
                 || p.updated_at <= 0
                 || p.updated_at > now() + 300
                 || !(0..=604800000).contains(&p.position_ms)
@@ -232,7 +232,7 @@ impl Database {
         // latest page. A choice for that title must still round-trip.
         if let Some(choice) = decision {
             let key = &choice.conflict.local.location;
-            if portable(key) && find(&points, key).is_none() {
+            if portable_catalogue_key(key) && find(&points, key).is_none() {
                 let mut tx = self.pool.begin().await?;
                 if let Some(point) = self.latest(&mut tx, key).await? {
                     points.truncate(LIMIT - 1);

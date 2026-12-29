@@ -88,7 +88,7 @@ async fn spawn_ffmpeg(mut cmd: Command) -> Result<tokio::process::Child> {
 }
 
 impl Subtitles {
-    async fn webvtt(&self) -> Result<Vec<u8>> {
+    pub async fn webvtt(&self) -> Result<Vec<u8>> {
         // Stream only the selected text track into memory. In particular,
         // never read the torrent to extract a sidecar from Open Streams.
         const LIMIT: u64 = 8 * 1024 * 1024;
