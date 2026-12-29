@@ -27,6 +27,20 @@ it("rejoins a session without loading, survives an offline sibling and does not 
   expect(load).not.toHaveBeenCalled();
 });
 
+it("keeps updating a rejoined TV while a second server never replies", async () => {
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([{...server, id: 2}, server]);
+  let elapsed = session.positionMs;
+  vi.spyOn(backend, "tvSessions").mockImplementation(id =>
+    id === 5 ? Promise.resolve([{...session, positionMs: elapsed}]) : new Promise(() => {}));
+  render(<MemoryRouter><ServerRemote /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", {name: /TV remote/}));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("29:00");
+  await waitFor(() => expect(backend.tvSessions).toHaveBeenCalledTimes(4));
+  elapsed += 2000;
+  await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("29:02"), {timeout: 3000});
+  expect(vi.mocked(backend.tvSessions).mock.calls.filter(([id]) => id === 2)).toHaveLength(2);
+});
+
 it("offers a new RD+ source at the preserved position", async () => {
   vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
   vi.spyOn(backend, "tvSessions").mockResolvedValue([{...session, phase: "needs_phone", item: null,

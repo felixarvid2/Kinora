@@ -58,10 +58,13 @@ impl Database {
         Ok(points)
     }
 
+    // A finish or manual mark clears the checkpoint. If a positive
+    // checkpoint exists in the same second it represents a rewatch.
+    // Keep this ordering in sync with latest().
     async fn read_points(&self, tx: &mut Tx, limit: usize) -> DbResult<Vec<CataloguePoint>> {
         let mut points: Vec<CataloguePoint> = sqlx::query_as(
         "WITH ranked AS (
-           SELECT *, ROW_NUMBER() OVER (PARTITION BY location ORDER BY updated_at DESC, actual DESC, completed DESC) AS rank
+           SELECT *, ROW_NUMBER() OVER (PARTITION BY location ORDER BY updated_at DESC, actual DESC, completed ASC) AS rank
            FROM catalogue_events WHERE user_id=?1 AND location GLOB 'kinora-stream://v1/org.kinora.open-streams/*'
          )
          SELECT r.*, COALESCE(m.mark,0) AS mark FROM ranked r
@@ -160,7 +163,7 @@ impl Database {
             "SELECT e.*, COALESCE(m.mark,0) AS mark
              FROM catalogue_events e LEFT JOIN catalogue_marks m USING (user_id,location)
              WHERE e.user_id=?1 AND e.location=?2
-             ORDER BY e.updated_at DESC, e.actual DESC, e.completed DESC LIMIT 1",
+             ORDER BY e.updated_at DESC, e.actual DESC, e.completed ASC LIMIT 1",
         )
         .bind(self.user_id)
         .bind(key)
@@ -184,6 +187,20 @@ impl Database {
             if newer.rows_affected() > 0 && p.mark & 1 == 0 {
                 sqlx::query("UPDATE watch_history SET completed=0 WHERE user_id=? AND location=? AND completed=1")
                     .bind(self.user_id).bind(&p.location).execute(&mut **tx).await?;
+            } else if newer.rows_affected() > 0 && p.mark & 1 == 1 && p.position_ms > 0 {
+                // A new device may first hear about a manual completion
+                // after the viewer has already started a rewatch offline.
+                // Keep the tick and the newer in-progress checkpoint.
+                sqlx::query(
+                    "INSERT INTO watch_history (user_id,location,started_at,ended_at,completed)
+                    SELECT ?1,?2,?3,?3,1 WHERE NOT EXISTS
+                    (SELECT 1 FROM watch_history WHERE user_id=?1 AND location=?2 AND completed=1)",
+                )
+                .bind(self.user_id)
+                .bind(&p.location)
+                .bind(p.updated_at - 1)
+                .execute(&mut **tx)
+                .await?;
             }
         }
         // Keep prior watch history. A deliberate rewatch must sort after

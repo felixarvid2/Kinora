@@ -271,6 +271,61 @@ async fn upgrade_v25_and_restore_both_backup_generations() {
 }
 
 #[tokio::test]
+async fn first_sync_of_an_offline_rewatch_keeps_both_the_tick_and_progress() {
+    let phone = Database::open_in_memory().await.unwrap();
+    let server = Database::open_in_memory().await.unwrap();
+    let paired = Database::open_in_memory().await.unwrap();
+    let login = phone
+        .add_remote_server("TV", "https://home.test", "Ada", "phone")
+        .await
+        .unwrap();
+    let other = paired
+        .add_remote_server("TV", "https://home.test", "Ada", "other")
+        .await
+        .unwrap();
+    phone
+        .set_stream_watched(SERIES, &[(1, 1)], true)
+        .await
+        .unwrap();
+    position(&phone, 120000).await;
+    assert!(
+        sync(&phone, &login, &server, None)
+            .await
+            .conflicts
+            .is_empty()
+    );
+    assert!(
+        sync(&paired, &other, &server, None)
+            .await
+            .conflicts
+            .is_empty()
+    );
+    for db in [&phone, &server, &paired] {
+        let watched = db.stream_progress(SERIES).await.unwrap();
+        assert_eq!(watched.len(), 1);
+        assert!(watched[0].watched);
+        assert_eq!(watched[0].position_ms, 120000);
+    }
+    assert_eq!(sync(&paired, &other, &server, None).await.changed, 0);
+}
+
+#[tokio::test]
+async fn queue_preserves_punctuation_in_catalogue_titles() {
+    let db = Database::open_in_memory().await.unwrap();
+    let guide = ProfileValue::Guide {
+        location: SERIES.into(),
+        title: "What If…? #3 · 100%".into(),
+        year: Some(2021),
+        episodes: vec![(1, 1)],
+    };
+    db.save_profile_values(&[queued(Some(1)), guide.clone()])
+        .await
+        .unwrap();
+    let entries = db.profile_entries().await.unwrap();
+    assert!(entries.iter().any(|entry| entry.value == guide));
+}
+
+#[tokio::test]
 async fn rejects_transport_secrets_and_rolls_back_invalid_batches() {
     let db = Database::open_in_memory().await.unwrap();
     assert!(
@@ -281,6 +336,8 @@ async fn rejects_transport_secrets_and_rolls_back_invalid_batches() {
     );
     for path in [
         "https://example.test/private",
+        "magnet:?xt=urn:btih:example",
+        "title?key=example",
         "/home/user/test",
         "C:\\Films\\test",
         "0123456789ABCDEF0123456789ABCDEF",

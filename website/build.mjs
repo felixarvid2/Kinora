@@ -60,11 +60,17 @@ function page(lang) {
   ];
   function packageLink([id, name, spec, suffix, details]) {
     const prefix = id === 'server' ? 'kinora-server' : 'Kinora';
-    const file = release?.assets.find(a => a.name === `${prefix}_${tag.slice(1)}_${suffix}`);
-    const url = file ? repo + '/releases/download/' + tag + '/' + file.name : repo + '/releases';
+    // Server packages can ship separately. Match each architecture to
+    // its own published release without changing the app download URLs.
+    const filename = r => `${prefix}_${r.tag_name.replace(/^(?:server-)?v/, '')}_${suffix}`;
+    const source = id === 'server' ? releases.find(r => !r.draft && !r.prerelease
+      && /^(?:server-)?v\d+\.\d+\.\d+$/.test(r.tag_name)
+      && r.assets.some(a => a.name === filename(r))) : release;
+    const file = source?.assets.find(a => a.name === filename(source));
+    const url = file ? repo + '/releases/download/' + source.tag_name + '/' + file.name : repo + '/releases';
     return `<div class="platform">
       ${icon(id)}<div><h3>${name}</h3><span>${spec}</span></div>
-      <p>${details}${id === 'server' ? ` <a href="${repo}/blob/HEAD/docs/${suffix === 'linux-arm64' ? 'RASPBERRY_PI' : 'LINUX_SERVER'}.md">Guide&nbsp;${icon('external')}</a>` : ''}</p>
+      <p>${details}${id === 'server' ? ` <a href="${repo}/blob/${source?.tag_name ?? 'HEAD'}/docs/${suffix === 'linux-arm64' ? 'RASPBERRY_PI' : 'LINUX_SERVER'}.md">Guide&nbsp;${icon('external')}</a>` : ''}</p>
       <a class="button" href="${url}" aria-label="${file ? t('Ladda ner', 'Download') : 'GitHub Releases'} · ${name} ${spec}">
         ${file ? icon('download') + t('Ladda ner', 'Download') : 'GitHub ' + icon('external')}
       </a></div>`;

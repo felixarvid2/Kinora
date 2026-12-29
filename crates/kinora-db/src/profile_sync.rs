@@ -113,7 +113,8 @@ fn language(tag: &str) -> bool {
 fn valid_title(title: &str) -> bool {
     !title.trim().is_empty()
         && title.len() <= 320
-        && !title.contains(['/', '\\', '?', '#', '@', '%', '='])
+        && !title.contains(['/', '\\', '@', '='])
+        && !title.to_ascii_lowercase().contains("magnet:?")
         && !title.chars().any(char::is_control)
         && !title
             .split(|c: char| !c.is_ascii_alphanumeric())

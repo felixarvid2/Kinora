@@ -191,7 +191,7 @@ def test(root, args, host):
                             position = time.monotonic() - clock
                         else:
                             clock = None
-                        while last < int(position // 4):
+                        while not sent_last and last < int(position // 4):
                             last += 1
                             pcm = decode(url, last)
                             segments.append((turn, last))
@@ -208,7 +208,7 @@ def test(root, args, host):
                             playing.set()
                         if state == "PAUSED" and playing.is_set():
                             paused.set()
-                        if finish.is_set() and not turn:
+                        if finish.is_set() and not turn and (sent_last or kind == "PLAY"):
                             # Simulate the last confirmed picture before FINISHED.
                             position = args.seconds + 25
                             state = "IDLE" if sent_last else "PLAYING"
@@ -270,6 +270,9 @@ def test(root, args, host):
     elapsed = time.monotonic() - began
     assert elapsed < 5 and len(loads) == 1
     assert len(segments) >= args.seconds // 4
+    item = "items/" + str(library[0]["id"])
+    until(lambda: (api(item, token=remote)["positionMs"] or 0) >= (args.seconds - 3) * 1000)
+    assert not api(item, token=other)["positionMs"]
     if args.queue:
         finish.set()
         api(control, {"action": "play"}, remote)
@@ -278,6 +281,8 @@ def test(root, args, host):
             current = api("me/cast", token=remote)[0]
             return current["phase"] == "playing" and current["item"] == library[1]["id"] and current["id"] == opened["id"]
         until(advanced)
+        assert api(item, token=remote)["watched"]
+        assert not api(item, token=other)["watched"]
         print("PASS: queue advanced with English audio, 500 ms delay and Swedish embedded text")
     dev = next(d for d in api("me/devices", token=remote) if d[1] == "phone")
     revoked.set()

@@ -9,6 +9,10 @@ import type { RemoteServer, TvSession } from "@/types/api";
 import { Dialog } from "./Dialog";
 import { Button, IconButton } from "./ui";
 
+function sameLogin(a: RemoteServer, b: RemoteServer) {
+  return a.id === b.id && a.username === b.username && a.url === b.url && a.createdAt === b.createdAt;
+}
+
 type Remote = { server: RemoteServer; session: TvSession };
 type Action = Parameters<typeof backend.tvControl>[2];
 
@@ -37,16 +41,26 @@ export function ServerRemote() {
   useEffect(() => {
     let removed = false;
     let timer: ReturnType<typeof setTimeout>;
+    const pending = new Map<number, RemoteServer>();
     const poll = async () => {
       if (!document.hidden) {
         const servers = await backend.remoteServers().catch(() => []);
         if (removed) return;
         // An offline server must not delay the controls of a reachable one.
-        setSessions(previous => previous.filter(entry => servers.some(s => s.id === entry.server.id
-          && s.username === entry.server.username && s.url === entry.server.url && s.createdAt === entry.server.createdAt)));
-        await Promise.all(servers.map(async server => {
+        const currentLogin = (server: RemoteServer) => servers.some(s => sameLogin(s, server));
+        setSessions(previous => previous.filter(entry => currentLogin(entry.server)));
+        for (const [id, server] of pending) {
+          if (!currentLogin(server)) pending.delete(id);
+        }
+        // Poll each login independently. Skip blocked requests, and ignore
+        // their replies after a sign-out or a different login with the same id.
+        servers.forEach(async server => {
+          if (pending.has(server.id)) return;
+          pending.set(server.id, server);
           const list = await backend.tvSessions(server.id).catch(() => []);
-          if (removed || !Array.isArray(list)) return;
+          if (removed || pending.get(server.id) !== server) return;
+          pending.delete(server.id);
+          if (!Array.isArray(list)) return;
           const current = list.filter(s => !["stopped", "finished"].includes(s.phase));
           setSessions(previous => [...previous.filter(s => s.server.id !== server.id),
             ...current.map(session => ({ server, session }))]);
@@ -55,9 +69,9 @@ export function ServerRemote() {
             setOpen(playing.id);
             setFollow(undefined);
           }
-        }));
+        });
       }
-      if (!removed) timer = setTimeout(poll, open ? 1000 : 15000);
+      if (!removed) timer = setTimeout(poll, open || follow !== undefined ? 1000 : 15000);
     };
     void poll();
     return () => { removed = true; clearTimeout(timer); };
@@ -65,6 +79,9 @@ export function ServerRemote() {
 
   const selected = sessions.find(v => v.session.id === open);
   const s = selected?.session;
+  useEffect(() => {
+    if (open && !selected) setOpen(undefined);
+  }, [open, selected]);
   const control = async (command: Action) => {
     if (!selected) return;
     try {

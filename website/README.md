@@ -11,6 +11,9 @@ python3 -m http.server 3000 --directory website/dist
 Open `http://localhost:3000/` for Swedish or `/en.html` for English.
 For an offline build, run `node website/build.mjs` without the JSON file.
 Download buttons then point to the GitHub releases list.
+Each server architecture uses the first stable release with the matching
+server package, including separate `server-vX.Y.Z` releases. Android and
+desktop clients use `vX.Y.Z` releases.
 
 The Pages workflow publishes the generated directory when the site changes
 and after the release workflow succeeds. Its source is the default branch.
