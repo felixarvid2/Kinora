@@ -135,27 +135,53 @@ mod tests {
           (1,10,'show',NULL,'Winter','winter',2025,NULL,NULL,1,1),
           (2,10,'season',1,'Season','season',NULL,1,NULL,1,1),
           (3,10,'episode',2,'Night','night',NULL,1,2,1,1);
-          INSERT INTO external_ids VALUES(1,'imdb','tt1234567');
-          INSERT INTO media_files(id,library_id,path,size_bytes,modified_at,kind,duration_ms,added_at) VALUES
-          (12,10,'/home/library/regular.mkv',100,1,'video',3600000,1),
-          (13,10,'/home/library/extended.mkv',200,1,'video',4000000,1);
-          INSERT INTO media_item_files VALUES (3,12),(3,13);
-          INSERT INTO playback_positions(user_id,location,position_ms,duration_ms,updated_at) VALUES
-          (1,'/home/library/regular.mkv',1740000,3600000,1);")
+          INSERT INTO external_ids VALUES(1,'imdb','tt1234567');")
           .execute(db.pool()).await.unwrap();
+        // Exercise native absolute paths on Windows as well as Unix.
+        let dir = tempfile::Builder::new()
+            .prefix("kinora-private-")
+            .tempdir()
+            .unwrap();
+        let file = |name| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, []).unwrap();
+            path.to_str().unwrap().to_owned()
+        };
+        let regular = file("regular.mkv");
+        let extended = file("extended.mkv");
+        sqlx::query("INSERT INTO media_files(id,library_id,path,size_bytes,modified_at,kind,duration_ms,added_at) VALUES
+          (12,10,?,100,1,'video',3600000,1),
+          (13,10,?,200,1,'video',4000000,1)")
+          .bind(&regular).bind(&extended).execute(db.pool()).await.unwrap();
+        sqlx::query("INSERT INTO media_item_files VALUES (3,12),(3,13)")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO playback_positions(user_id,location,position_ms,duration_ms,updated_at)
+          VALUES (1,?,1740000,3600000,1)",
+        )
+        .bind(&regular)
+        .execute(db.pool())
+        .await
+        .unwrap();
         let root = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567";
         let key = format!("{root}/1/2");
         let files = db.catalogue_versions(&key).await.unwrap();
         assert_eq!(files.len(), 2);
         assert_ne!(files[0].duration_ms, files[1].duration_ms);
-        assert!(!serde_json::to_string(&files).unwrap().contains("/home"));
+        assert!(
+            !serde_json::to_string(&files)
+                .unwrap()
+                .contains("kinora-private-")
+        );
         assert!(
             db.catalogue_version_file(&format!("{root}/1/3"), 12)
                 .await
                 .is_err()
         );
         assert!(db.catalogue_version_file(&key, 99).await.is_err());
-        db.catalogue_version_file(&key, 12).await.unwrap();
+        assert_eq!(db.catalogue_version_file(&key, 12).await.unwrap(), regular);
         assert_eq!(
             db.get_position(&key).await.unwrap().unwrap().position_ms,
             1740000
