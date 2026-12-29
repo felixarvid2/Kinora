@@ -1,0 +1,16 @@
+Source: kinora-server
+Section: video
+Priority: optional
+Maintainer: Kinora contributors <felixarvid2@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Rules-Requires-Root: no
+Standards-Version: 4.7.0
+Homepage: https://github.com/felixarvid2/Kinora
+
+Package: kinora-server
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, adduser, ca-certificates, ffmpeg
+Description: Headless media server for Kinora
+ Serve a library to Kinora clients on the home network, transcode media
+ with FFmpeg and keep progress on the server. Includes a command-line
+ interface and an optional systemd service. No desktop required.

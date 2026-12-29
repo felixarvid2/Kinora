@@ -9,7 +9,7 @@ other devices. No account, no subscription, no cloud.
 ![Kinora's home page: continue watching, next up and recently added films](docs/images/home.webp)
 
 [User guide](docs/USER_GUIDE.md) ([svenska](docs/USER_GUIDE.sv.md)) · [Roadmap](ROADMAP.md) ([svenska](ROADMAP.sv.md)) · [Architecture](ARCHITECTURE.md) ·
-[Plugins](docs/PLUGINS.md) · [Raspberry Pi server](docs/RASPBERRY_PI.md)
+[Plugins](docs/PLUGINS.md) · [Linux server](docs/LINUX_SERVER.md) · [Raspberry Pi server](docs/RASPBERRY_PI.md)
 
 </div>
 
@@ -68,6 +68,7 @@ From the [latest release](https://github.com/felixarvid2/Kinora/releases):
 | Windows (64-bit) | `…_x64-setup.exe` | Run it. Everything it needs is inside. |
 | Linux x86-64 (Flatpak) | `…_x86_64.flatpak` | `flatpak install --user --bundle ./Kinora_*_x86_64.flatpak` · [Build and permissions](packaging/flatpak/README.md) |
 | Ubuntu 24.04 | `…_amd64.deb` | `sudo apt install ./Kinora_1.0.0_amd64.deb` |
+| Linux server (x86-64) | `kinora-server_…_amd64.deb` | [Headless server and optional systemd service](docs/LINUX_SERVER.md). |
 | Raspberry Pi (64-bit) | `kinora-server_…_linux-arm64` | The media server: [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). |
 
 CI also builds them on every push (**Actions → the latest green `ci` run → Artifacts**; the Android

@@ -48,6 +48,7 @@ function page(lang) {
     ['linux', 'Linux', 'Ubuntu 24.04 · AMD64 · DEB', 'amd64.deb', t('Linux är den mest testade plattformen. Installera paketet med apt.', 'Linux is the most thoroughly tested platform. Install the package with apt.')],
     ['android', 'Android', 'Android 8+ · ARM64 · APK', 'android-arm64.apk', t('För mobiler, surfplattor och nyare tv-apparater. Testad i emulator.', 'For phones, tablets and newer TVs. Tested on emulators.')],
     ['tv', 'Android TV', 'Android 8+ · ARM32 · APK', 'android-arm32.apk', t('För tv-apparater och boxar som kräver 32-bitarsversionen. Testad i emulator.', 'For TVs and boxes that require the 32-bit version. Tested on emulators.')],
+    ['server', t('Linuxserver', 'Linux server'), 'x86-64 · DEB', 'amd64.deb', t('Medieserver med valfri systemd-tjänst. Kräver ingen skrivbordsmiljö.', 'Headless media server with an optional systemd service.')],
     ['server', 'Raspberry Pi', 'Linux · ARM64', 'linux-arm64', t('Enbart medieservern. Testad under emulering.', 'Media server only. Tested under emulation.')]
   ];
   const questions = [
@@ -58,11 +59,12 @@ function page(lang) {
     [t('Finns Kinora för macOS?', 'Is Kinora available for macOS?'), t('Det finns inget färdigt installationspaket för macOS ännu. Källkoden och bygginstruktionerna finns på GitHub, men själva appen är ännu inte testad på Mac.', 'There is no macOS installer yet. Source code and build instructions are on GitHub, but the app has yet to be tested on a Mac.')]
   ];
   function packageLink([id, name, spec, suffix, details]) {
-    const file = release?.assets.find(a => a.name.endsWith('_' + suffix) && /^[a-zA-Z0-9._-]+$/.test(a.name));
+    const prefix = id === 'server' ? 'kinora-server' : 'Kinora';
+    const file = release?.assets.find(a => a.name === `${prefix}_${tag.slice(1)}_${suffix}`);
     const url = file ? repo + '/releases/download/' + tag + '/' + file.name : repo + '/releases';
     return `<div class="platform">
       ${icon(id)}<div><h3>${name}</h3><span>${spec}</span></div>
-      <p>${details}${id === 'server' ? ` <a href="${repo}/blob/HEAD/docs/RASPBERRY_PI.md">Guide&nbsp;${icon('external')}</a>` : ''}</p>
+      <p>${details}${id === 'server' ? ` <a href="${repo}/blob/HEAD/docs/${suffix === 'linux-arm64' ? 'RASPBERRY_PI' : 'LINUX_SERVER'}.md">Guide&nbsp;${icon('external')}</a>` : ''}</p>
       <a class="button" href="${url}" aria-label="${file ? t('Ladda ner', 'Download') : 'GitHub Releases'} · ${name} ${spec}">
         ${file ? icon('download') + t('Ladda ner', 'Download') : 'GitHub ' + icon('external')}
       </a></div>`;
