@@ -405,8 +405,8 @@ describe("streams page", () => {
     const browse = renderApp("/streams");
     await screen.findByRole("button", { name: "Open A Sample Film" });
     const series = await screen.findByRole("button", { name: "Open A Sample Series" });
-    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["All", "Kids"]);
-    expect(screen.queryByRole("tab", { name: "Anime" })).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Spoken language" })).toBeNull();
     expect(screen.queryByRole("searchbox", { name: "Search films" })).toBeNull();
     await user.click(series);
     expect(await screen.findByText("Home Town")).toBeVisible();
@@ -426,7 +426,7 @@ describe("streams page", () => {
     resetStores();
     renderApp("/streams");
     await screen.findByRole("tab", { name: "Movies" });
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Movies", "TV Shows", "Anime", "Kids"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Movies", "TV Shows", "Anime"]);
   });
 
   it("keeps independent cursors and IDs when mixing movie and series pages", async () => {
@@ -451,42 +451,28 @@ describe("streams page", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
-  it("shows family films and series together, with Swedish audio first until English is chosen", async () => {
-    const fetch = mockAddon({ streams: [
-      { url: "https://archive.org/beta.mp4", behaviorHints: { filename: "beta.mp4", audioLanguages: ["sv"] } },
-      { url: "https://archive.org/alpha.mp4", audioLanguage: "eng" },
-    ] });
+  it("keeps the Family genre available in the regular movie and series tabs", async () => {
+    const fetch = mockAddon();
     const standard = fetch.getMockImplementation()!;
     fetch.mockImplementation(async input => {
       const url = String(input);
       if (url.endsWith("/manifest.json")) return json({
         ...MANIFEST, catalogs: MANIFEST.catalogs.map(c => ({ ...c, extra: [{ name: "genre", options: ["Family"] }] })),
       });
-      if (url.endsWith("movies-popular/genre=Family.json")) return json({ metas: [{ ...CATALOG.metas[0], audioLanguages: ["eng"] }] });
-      if (url.endsWith("series-popular/genre=Family.json")) return json({ metas: [{ ...SERIES_CATALOG.metas[0], audioLanguages: ["swe"] }] });
+      if (url.endsWith("movies-popular/genre=Family.json")) return json({ metas: [{ ...CATALOG.metas[0], name: "Family film" }] });
+      if (url.endsWith("series-popular/genre=Family.json")) return json({ metas: [{ ...SERIES_CATALOG.metas[0], name: "Family series" }] });
       return standard(input);
     });
     const user = userEvent.setup();
     renderPage();
-    await screen.findByRole("button", { name: "Open A Sample Film" });
-    await user.click(screen.getByRole("tab", { name: "Kids" }));
-    const language = await screen.findByRole("combobox", { name: "Spoken language" });
-    expect(language).toHaveValue("sv");
-    const first = () => screen.getAllByRole("button", { name: /^Open A Sample/ })[0]!;
-    await waitFor(() => expect(first()).toHaveAccessibleName("Open A Sample Series"));
-    expect(first()).toHaveTextContent("Swedish");
-    await user.selectOptions(language, "en");
-    expect(first()).toHaveAccessibleName("Open A Sample Film");
-    expect(first()).toHaveTextContent("English");
-    await user.click(first());
-    expect(await screen.findByText("Preferred audio · English")).toBeVisible();
-    await screen.findByText("alpha.mp4");
-    expect(screen.getAllByText(/^(alpha|beta)\.mp4$/).map(el => el.textContent)).toEqual(["alpha.mp4", "beta.mp4"]);
-    await user.click(screen.getByRole("button", { name: "Back to Kids" }));
-    expect(first()).toHaveTextContent("Swedish · English");
-    expect(screen.getByRole("combobox", { name: "Spoken language" })).toHaveValue("en");
-    await user.click(screen.getByRole("tab", { name: "Movies" }));
+    await screen.findByText("A Sample Film");
+    expect(screen.queryByRole("tab", { name: "Kids" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Spoken language" })).toBeNull();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Genre" }), "Family");
+    expect(await screen.findByText("Family film")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "TV Shows" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Genre" }), "Family");
+    expect(await screen.findByText("Family series")).toBeVisible();
   });
 
   function mockAnimePlugin() {
@@ -518,7 +504,7 @@ describe("streams page", () => {
       expect(await screen.findByRole("button", { name: "Open " + name })).toBeVisible();
     }
     expect(screen.getByRole("list", { name: "Movies, TV shows and anime" }).children).toHaveLength(4);
-    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab")).toBeNull();
     await user.type(screen.getByRole("searchbox", { name: "Search movies, TV shows and anime" }), "anime");
     expect(await screen.findByRole("button", { name: "Open Anime Film" })).toBeVisible();
     expect(screen.getByRole("list", { name: "Movies, TV shows and anime" }).children).toHaveLength(2);

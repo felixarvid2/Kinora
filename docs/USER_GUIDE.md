@@ -396,13 +396,6 @@ accents, also for letters such as `ø`, `æ`, `ß`
 and `ł` that are letters of their own: `soren` finds *Søren*, `strasse` finds
 *Straße* and `lodz` finds *Łódź*.
 
-**Streams → Kids** brings family films and children's series together in both
-tab layouts. Choose **Spoken language → Swedish** (default) or **English**.
-Matching titles and sources come first. Kinora selects the corresponding
-audio track when available. Some add-ons only report audio languages after
-you open a title. The tab search filters loaded titles. Kids uses the
-provider's categories and does not provide parental controls.
-
 The top search box also searches **Streams** when an add-on is connected.
 The add-on receives your query. Open Streams searches Cinemeta and can add
 results from the Internet Archive. Movies and TV shows appear in separate
