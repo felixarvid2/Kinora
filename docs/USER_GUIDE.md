@@ -393,6 +393,13 @@ accents, also for letters such as `ø`, `æ`, `ß`
 and `ł` that are letters of their own: `soren` finds *Søren*, `strasse` finds
 *Straße* and `lodz` finds *Łódź*.
 
+**Streams → Kids** brings family films and children's series together in both
+tab layouts. Choose **Spoken language → Swedish** (default) or **English**.
+Matching titles and sources come first. Kinora selects the corresponding
+audio track when available. Some add-ons only report audio languages after
+you open a title. The tab search filters loaded titles. Kids uses the
+provider's categories and does not provide parental controls.
+
 The top search box also searches **Streams** when an add-on is connected.
 The add-on receives your query. Open Streams searches Cinemeta and can add
 results from the Internet Archive. Movies and TV shows appear in separate
@@ -567,6 +574,11 @@ your position. Use **Original quality** on the phone to pick an embedded
 subtitle or alternate audio track before casting. **This device** keeps
 control on the phone for compatible sources. The TV needs a direct network
 route to the server and the server needs FFmpeg.
+
+In **Automatic** mode the server can send the original video for H.264
+up to 1080p or HEVC up to 2160p. If the TV rejects the video or stalls,
+the server tries encoding H.264 at the last confirmed position. This
+requires a working encoder on the server.
 
 Wait for **TV remote**. You can now close Kinora. Open Kinora on any
 paired device signed in to the same account and select **TV remote** to

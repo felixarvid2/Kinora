@@ -102,6 +102,13 @@ impl Media {
                 .pixel_format
                 .as_deref()
                 .is_none_or(|f| matches!(f, "yuv420p" | "nv12" | "mediacodec"));
+        // The server can retry on its own encoded playlist. Keep the
+        // phone's format policy unchanged and always use fMP4 for HEVC.
+        let hevc = self.copy_only
+            && self.video == "hevc"
+            && (1..=3840).contains(&self.width)
+            && (1..=2160).contains(&self.height)
+            && Vod::new(self.duration, 0.).is_some();
         let direct = match mime {
             Some("video/mp4") => h264 && audio_ok,
             Some("video/webm") => {
@@ -115,7 +122,7 @@ impl Media {
             Quality::Auto if direct && !self.alternate_audio && !adjust => {
                 return None;
             }
-            Quality::Auto if h264 => None,
+            Quality::Auto if h264 || hevc => None,
             Quality::Mobile => Some(720),
             Quality::Auto if self.height > 0 && self.height <= 720 => Some(720),
             _ => Some(1080),
@@ -126,7 +133,7 @@ impl Media {
             encode_audio: !audio_ok
                 || self.audio.as_deref() == Some("mp3")
                 || self.quality == Quality::Mobile,
-            fmp4: self.quality == Quality::Mobile,
+            fmp4: hevc || self.quality == Quality::Mobile,
         })
     }
 }
@@ -173,6 +180,12 @@ impl Job {
         let vod = Vod::new(media.duration, offset);
         let copy = plan.height.is_none();
         let mp4 = plan.fmp4 || (vod.is_some() && copy);
+        let hevc = copy && media.video == "hevc";
+        let annex_b = if hevc {
+            "hevc_mp4toannexb"
+        } else {
+            "h264_mp4toannexb"
+        };
         std::fs::create_dir_all(&media.cache)?;
         let dir = tempfile::Builder::new()
             .prefix("cast-")
@@ -354,8 +367,11 @@ impl Job {
             }
         } else {
             cmd.args(["-c:v", "copy"]);
+            if hevc {
+                cmd.args(["-tag:v", "hvc1"]);
+            }
             if !mp4 {
-                cmd.args(["-bsf:v", "h264_mp4toannexb"]);
+                cmd.args(["-bsf:v", annex_b]);
             }
         }
         if plan.encode_audio {
@@ -421,7 +437,7 @@ impl Job {
                     "-frames:v",
                     "1",
                     "-bsf:v",
-                    "h264_mp4toannexb",
+                    annex_b,
                     "-muxdelay",
                     "0",
                     "-avoid_negative_ts",
@@ -599,6 +615,12 @@ impl Job {
             .take(128 * 1024)
             .read_to_end(&mut bytes)
             .await?;
+        let audio = if self.has_audio { ",mp4a.40.2" } else { "" };
+        if self.fmp4
+            && let Some(codec) = hevc_codec(&bytes)
+        {
+            return Ok(Some(format!("{codec}{audio}")));
+        }
         let Some(sps) = bytes.windows(8).find(|b| {
             if self.fmp4 {
                 &b[..5] == b"avcC\x01"
@@ -609,12 +631,43 @@ impl Job {
             return Ok(None);
         };
         let p = if self.fmp4 { &sps[5..] } else { &sps[4..] };
-        let audio = if self.has_audio { ",mp4a.40.2" } else { "" };
         Ok(Some(format!(
             "avc1.{:02x}{:02x}{:02x}{audio}",
             p[0], p[1], p[2]
         )))
     }
+}
+
+/// ISO/IEC 14496-15 codec string from FFmpeg's HEVC configuration record.
+/// Compatibility flags are numbered MSB first. Omit trailing zero constraints.
+fn hevc_codec(init: &[u8]) -> Option<String> {
+    use std::fmt::Write;
+    let record = init.windows(17).find(|b| &b[..5] == b"hvcC\x01")?;
+    let profile = record[5];
+    let space = ["", "A", "B", "C"][usize::from(profile >> 6)];
+    let tier = if profile & 32 == 0 { 'L' } else { 'H' };
+    let flags = u32::from_be_bytes(record[6..10].try_into().ok()?).reverse_bits();
+    let mut result = format!(
+        "hvc1.{space}{}.{flags:X}.{tier}{}",
+        profile & 31,
+        record[16]
+    );
+    let constraints = &record[10..16];
+    if let Some(last) = constraints.iter().rposition(|b| *b != 0) {
+        for byte in &constraints[..=last] {
+            write!(result, ".{byte:02X}").ok()?;
+        }
+    }
+    Some(result)
+}
+
+#[test]
+fn hevc_codec_uses_the_actual_profile_tier_flags_and_level() {
+    assert_eq!(
+        hevc_codec(b"hvcC\x01\x02\x20\0\0\0\xb0\0\0\0\0\0\x78").as_deref(),
+        Some("hvc1.2.4.L120.B0")
+    );
+    assert_eq!(hevc_codec(b"hvcC\x01"), None);
 }
 
 fn has_video_duration(index: &str) -> bool {

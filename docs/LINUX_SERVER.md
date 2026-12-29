@@ -42,6 +42,11 @@ HTTP. Never forward port 8686 to the internet. Use a trusted HTTPS reverse
 proxy for sensitive links. Torrent casting needs a separate opt-in with
 `--allow-torrent-cast` and makes the server IP visible to peers.
 
+Server Cast keeps torrent data in `cache/transcode/torrent` under the
+server data directory. With the Debian package this is under
+`/var/lib/kinora-server`. Check available disk space there, especially
+on a Raspberry Pi with a small SD card.
+
 ## RD+ over HTTPS
 
 For a server-owned RD+ Cast session, sign in from Kinora using an HTTPS
@@ -78,6 +83,20 @@ Use the same HTTPS address under **Add server**. Keep proxy request bodies
 out of logs. Only the temporary Real-Debrid media link is shared with this
 server. A fresh link may require opening **TV remote** on a phone and
 choosing the source again. Your provider API key stays on your device.
+
+If the phone still offers only local RD+ playback, check that the saved
+login starts with `https://`. If handoff fails, check that nginx forwards
+to loopback and **sets** the HTTPS header itself. Keep the LAN listener
+enabled for the TV. A loopback-only server cannot advertise a route to it.
+
+Developers can run `python3 scripts/test-rd-https.py target/debug/kinora-server LAN_IP`
+from the repository root on an isolated Linux test machine after building
+the server. Use a private IPv4 address assigned to that machine. The test
+requires nginx, OpenSSL and the app's Rust build dependencies. It starts
+a temporary LAN server and a loopback proxy using the configuration above.
+Only the child client trusts its test certificate. It exercises the app's
+login, handoff and recovery from an invalid link at 29:00 without a real
+account or a TV.
 
 ## Upgrade or remove
 

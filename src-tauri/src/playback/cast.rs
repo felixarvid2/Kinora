@@ -81,7 +81,7 @@ impl Origin {
             .then_some(&movie.title);
         let request = serde_json::json!({
             "target":target, "source":source, "positionMs":(movie.position*1000.).round() as u64,
-            "height":media.height, "paused":movie.paused, "title":title,
+            "height":handoff_height(&choice.kind, media.height), "paused":movie.paused, "title":title,
             "language":sub.map(|s|kinora_core::language::canonical(&s.language)),
             "audioLanguage":self.audio_language.as_deref().map(kinora_core::language::canonical), "externalVtt":external,
         });
@@ -130,6 +130,13 @@ impl StreamSource {
 
 fn invalid(message: &str) -> CommandError {
     CommandError::Playback(message.into())
+}
+
+// Automatic library playback reopens the original on the server. The
+// height of the phone's preview must not cap the TV or later queue items.
+// RD and torrent streams still need the source height for the encoder.
+fn handoff_height(kind: &str, height: i64) -> Option<i64> {
+    (kind != "library" && height > 0).then_some(height)
 }
 
 // A height-limited library stream contains the original first audio
@@ -732,6 +739,16 @@ impl PlaybackService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_preview_does_not_limit_the_tv_or_its_queue() {
+        for height in [0, 480, 720, 1080] {
+            assert_eq!(handoff_height("library", height), None);
+        }
+        assert_eq!(handoff_height("rd", 720), Some(720));
+        assert_eq!(handoff_height("torrent", 1080), Some(1080));
+        assert_eq!(handoff_height("rd", 0), None);
+    }
 
     #[test]
     fn only_the_library_server_can_replace_a_transcoded_phone_stream() {

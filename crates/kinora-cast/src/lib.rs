@@ -205,7 +205,7 @@ impl Movie {
         .await?
     }
 
-    /// Send compatible H.264 without encoding it, from the machine that has
+    /// Send compatible H.264 or HEVC without encoding it, from the machine that has
     /// the file. Fails early when the video would have to be encoded, so a
     /// small server can choose its own rendition instead.
     pub async fn cast_copied(
