@@ -20,6 +20,13 @@ class AppUpdatesTest {
       .put("prerelease", false).put("assets", assets)
   }
 
+  @Test fun stableSupersedesItsCandidate() {
+    val feed = JSONArray().put(release("2.9.1")).put(release("3.0.0-rc.2"))
+    assertNull(AppUpdates.select(feed, "3.0.0-rc.1", "aarch64"))
+    feed.put(release("3.0.0"))
+    assertEquals("3.0.0", AppUpdates.select(feed, "3.0.0-rc.1", "aarch64")?.version)
+  }
+
   @Test fun picksHighestNumericPublicReleaseForInstalledArchitecture() {
     val feed = JSONArray().put(release("0.10.0")).put(release("0.9.9")).put(release("1.0.0", true))
       .put(release("2.0.0").put("prerelease", true)).put(release("1.0.0-rc.2")).put(release("../other"))

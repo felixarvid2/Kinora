@@ -202,6 +202,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tauri build --bundles deb
+      - name: Sort release candidates before the final Debian version
+        run: |
+          for deb in target/release/bundle/deb/*.deb; do
+            version=$(dpkg-deb -f "$deb" Version)
+            if [[ "$version" == *-rc.* ]]; then
+              root=$(mktemp -d)
+              dpkg-deb -R "$deb" "$root"
+              sed -i '/^Version:/s/-rc[.]/~rc./' "$root/DEBIAN/control"
+              dpkg-deb --root-owner-group -b "$root" "$deb"
+              dpkg --compare-versions "$(dpkg-deb -f "$deb" Version)" lt "${version%-rc.*}"
+            fi
+          done
       - name: Install the package and start the app
         shell: bash
         run: |

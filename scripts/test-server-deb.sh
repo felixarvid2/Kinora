@@ -15,7 +15,7 @@ as_server=(sudo -u kinora-server /usr/bin/kinora-server --data-dir /var/lib/kino
 openssl rand -hex 18 | "${as_server[@]}" add-user TestAdmin --admin --password-stdin
 sudo systemctl start kinora-server
 curl -fsS --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/api/health |
-    python3 -c 'import json,sys; assert json.load(sys.stdin) == {"name": "Kinora", "version": sys.argv[1]}' "$version"
+    python3 -c 'import json,sys; assert json.load(sys.stdin) == {"name": "Kinora", "version": sys.argv[1]}' "${version/\~rc./-rc.}"
 sudo systemctl stop kinora-server
 sudo dpkg -i "$deb"
 "${as_server[@]}" list-users --json | python3 -c 'import json,sys; assert any(u["name"] == "TestAdmin" and u["isAdmin"] for u in json.load(sys.stdin))'

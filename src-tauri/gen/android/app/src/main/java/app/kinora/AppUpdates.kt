@@ -39,9 +39,10 @@ internal object AppUpdates {
 
   private fun newer(version: String, current: String): Boolean {
     val a = parts(version) ?: return false
-    val b = parts(current) ?: return false
+    val base = current.replace(Regex("""-rc\.[1-9][0-9]?$"""), "")
+    val b = parts(base) ?: return false
     for (i in a.indices) if (a[i] != b[i]) return a[i] > b[i]
-    return false
+    return current != base
   }
 
   internal fun select(feed: JSONArray, current: String, arch: String): Release? {
