@@ -2,11 +2,13 @@
 // remote control. jsdom has no layout, so the tests place things themselves.
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "./App";
 import { goBack } from "@/lib/back";
 import { choices, distance, next } from "@/lib/remote";
+import { backend } from "@/services/backend";
 import { mockCall, resetMock } from "@/services/mock";
 import { resetDevice } from "@/services/mockDevice";
 import { usePlayer } from "@/stores/player";
@@ -164,6 +166,48 @@ describe("a film", () => {
     expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
     press("ArrowDown");
     expect(await screen.findByRole("button", { name: "Pause" })).toHaveFocus();
+  });
+
+  const showSegment = (position: number) => {
+    const chapters = [
+      { title: "Intro", time: 0 }, { title: "Story", time: 65 },
+      { title: "Credits", time: 2650 }, { title: "Epilogue", time: 2690 },
+    ];
+    act(() => usePlayer.setState(({ snapshot }) => ({
+      snapshot: { ...snapshot!, position, chapters, duration: 2700 },
+    })));
+  };
+
+  it.each([
+    ["Skip intro", 10, 65, true],
+    ["Skip intro", 10, 65, false],
+    ["Skip credits", 2660, 2690, true],
+    ["Skip credits", 2660, 2690, false],
+  ] as const)("OK activates %s at %i through %i (controls visible %s)", async (label, from, to, shown) => {
+    await watch();
+    if (!shown) act(() => void goBack());
+    const command = vi.spyOn(backend, "player");
+    showSegment(from);
+    const skip = screen.getByRole("button", { name: label });
+    if (shown) expect(skip).toHaveFocus();
+    await userEvent.keyboard("{Enter}", { delay: null });
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+    if (shown) expect(screen.getByRole("button", { name: "Pause" })).toHaveFocus();
+    else expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false);
+    expect(command).toHaveBeenCalledExactlyOnceWith({ type: "seek_to", seconds: to });
+    expect(usePlayer.getState().snapshot!.paused).toBe(false);
+  });
+
+  it("keeps the viewer's choice when a skip button appears", async () => {
+    await watch();
+    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+    forward.focus();
+    showSegment(10);
+    expect(forward).toHaveFocus();
+    const command = vi.spyOn(backend, "player");
+    await userEvent.keyboard("{Enter}", { delay: null });
+    expect(command).toHaveBeenCalledExactlyOnceWith({ type: "seek_by", seconds: 10 });
   });
 
   it("pauses with OK", async () => {

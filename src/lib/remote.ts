@@ -8,7 +8,7 @@ const KEYS: string[] = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Ente
 const CHOICES = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [role="slider"], [tabindex="0"]';
 
 /** A key means something of its own while something else has the screen (the film). True when it was used. */
-type Handler = (key: RemoteKey) => boolean;
+type Handler = (key: RemoteKey, repeat: boolean) => boolean;
 const handlers: Handler[] = [];
 
 export function onRemote(handler: Handler): () => void {
@@ -118,9 +118,9 @@ function scroll(root: HTMLElement, way: Way) {
   if (way === "ArrowUp" || way === "ArrowDown") inside?.scrollBy?.({ top: (way === "ArrowDown" ? 0.6 : -0.6) * inside.clientHeight, behavior: "smooth" });
 }
 
-function press(key: RemoteKey): boolean {
+function press(key: RemoteKey, repeat: boolean): boolean {
   const panel = openPanel();
-  if (!panel && handlers.at(-1)?.(key)) return true;
+  if (!panel && handlers.at(-1)?.(key, repeat)) return true;
   const root = panel ?? document.body;
   const at = document.activeElement as HTMLElement | null;
   if (isLost(root)) return begin(panel ?? document.querySelector("main") ?? root) || begin(root) || isWay(key);
@@ -148,7 +148,7 @@ function press(key: RemoteKey): boolean {
 export function startRemote(): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (!KEYS.includes(e.key) || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (press(e.key as RemoteKey)) e.preventDefault();
+    if (press(e.key as RemoteKey, e.repeat)) e.preventDefault();
     // The player's own shortcuts would seek and turn the volume with these.
     if (isWay(e.key)) e.stopPropagation();
   };
