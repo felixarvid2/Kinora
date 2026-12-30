@@ -367,10 +367,16 @@ impl Drop for Lease {
 }
 
 impl Handoff {
+    // An audio-only change reuses the active subtitle selection. Missing
+    // language metadata must not remove its rendition from the new master.
+    fn subtitle_language(&self) -> Option<String> {
+        (self.target.external.is_some() || self.target.subtitle.is_some())
+            .then(|| self.language.clone().unwrap_or_else(|| "und".to_string()))
+    }
+
     async fn prepare(&mut self, state: &Shared, s: &Session) -> ApiResult<String> {
         let target = self.target.clone();
-        let language = (target.external.is_some() || target.subtitle.is_some())
-            .then(|| self.language.clone().unwrap_or_else(|| "und".to_string()));
+        let language = self.subtitle_language();
         let grant = if let Some(item) = self.item {
             open_library(state, s.clone(), item, target, language).await?
         } else {

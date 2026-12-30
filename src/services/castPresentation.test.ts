@@ -39,3 +39,34 @@ it("never includes a signed artwork URL, hides episode stills, and respects offl
   await presentation(snapshot, settings);
   expect(lookup).toHaveBeenCalledOnce();
 });
+
+it("keeps ready artwork and chapter skips if the marker service takes longer than the Cast budget", async () => {
+  const location = "kinora-stream://v1/demo/series/tt1234567/2/5";
+  const poster = "https://images.metahub.space/poster/medium/tt1234567/img.jpg";
+  await rememberArtwork(location, "Series", [poster]);
+  const settings = structuredClone(await backend.getSettings());
+  settings.metadata.online_lookup = true;
+  let finish!: (value: typeof markers) => void;
+  const lookup = new Promise<typeof markers>(resolve => { finish = resolve; });
+  const request = vi.spyOn(backend, "streamSegments").mockReturnValue(lookup);
+  vi.useFakeTimers();
+  try {
+    const result = presentation({ ...clip, location } as PlaybackSnapshot, settings);
+    await vi.advanceTimersByTimeAsync(450);
+    expect(await result).toEqual({presentation:{artwork:poster, jumps:castJumps(clip,null)}});
+    expect(request).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    finish(markers);
+    vi.useRealTimers();
+  }
+});
+
+it("does not bypass spoiler hiding for a direct Archive link", async () => {
+  const location = "https://archive.org/download/example/film.mp4";
+  const settings = structuredClone(await backend.getSettings());
+  settings.metadata.online_lookup = true;
+  settings.interface.hide_spoilers = true;
+  const result = await presentation({ ...clip, location } as PlaybackSnapshot, settings);
+  expect(result.presentation?.artwork).toBeUndefined();
+});

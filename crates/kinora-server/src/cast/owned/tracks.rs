@@ -145,9 +145,7 @@ impl Lease {
         }
         let mut grant = grants.remove(&self.hash).ok_or_else(missing)?;
         grant.target = req.target.clone();
-        grant.language = req.language.clone().filter(|_| {
-            !req.target.burn_in && (req.target.subtitle.is_some() || req.target.external.is_some())
-        });
+        grant.language = req.subtitle_language().filter(|_| !req.target.burn_in);
         grant.slot = Default::default();
         grant.last = Instant::now();
         self.hash = auth::token_hash(&key);
@@ -179,9 +177,11 @@ mod tests {
         assert!(track_command(&choices, false, Some(3)).is_none());
         assert!(req.switch(SessionEnd::Audio(4)).is_err());
         assert!(req.switch(SessionEnd::Subtitle(Some(6))).is_err());
+        req.language = None;
         req.switch(SessionEnd::Audio(3)).unwrap();
         assert_eq!(req.audio_language.as_deref(), Some("sv"));
         assert_eq!(req.target.audio, Some(2));
+        assert_eq!(req.subtitle_language().as_deref(), Some("und"));
         req.switch(SessionEnd::Subtitle(Some(4))).unwrap();
         assert!(req.target.burn_in && req.target.external.is_none());
         assert_eq!(req.target.subtitle, Some(3));
@@ -190,6 +190,7 @@ mod tests {
         assert_eq!(req.language.as_deref(), Some("de"));
         req.switch(SessionEnd::Subtitle(None)).unwrap();
         assert!(req.language.is_none() && req.target.subtitle.is_none());
+        assert_eq!(req.subtitle_language(), None);
         req.switch(SessionEnd::Subtitle(Some(SIDECAR))).unwrap();
         assert!(Arc::ptr_eq(req.target.external.as_ref().unwrap(), &sidecar));
         assert_eq!(req.language.as_deref(), Some("sv"));

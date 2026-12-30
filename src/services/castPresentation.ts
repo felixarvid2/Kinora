@@ -31,21 +31,19 @@ export async function presentation(s: PlaybackSnapshot, settings: AppSettings) {
   const location = s.location;
   const online = settings.metadata.online_lookup;
   if (!location) return {};
-  const fallback = { jumps: castJumps(s, null) };
-  // Some devices do not support Web Crypto. Never hold up the media
-  // session for optional artwork or a slow intro lookup.
+  if (!online) return { presentation: { jumps: castJumps(s, null) } };
+  // Give both optional lookups the same budget, but keep the one that
+  // finished in time. Marker lookup can still populate the player cache.
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const card = streamCard(location);
-    const markers = online ? requestMarkers(location, true) : null;
-    const result = await Promise.race([
-      Promise.all([card, markers]).then(([saved, ranges]) => {
-        const artwork = online ? saved?.images.find(src => safeImage(src, settings.interface.hide_spoilers))
-          ?? archiveArtwork(location) : undefined;
-        return { artwork, jumps: castJumps(s, ranges) };
-      }),
-      new Promise<CastPresentation>(resolve => { timer = setTimeout(() => resolve(fallback), 450); }),
+    const deadline = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 450); });
+    const [saved, ranges] = await Promise.all([
+      Promise.race([streamCard(location), deadline]),
+      Promise.race([requestMarkers(location, true), deadline]),
     ]);
-    return { presentation: result };
+    const hide = settings.interface.hide_spoilers;
+    const artwork = saved?.images.find(src => safeImage(src, hide))
+      ?? (hide ? undefined : archiveArtwork(location));
+    return { presentation: { artwork, jumps: castJumps(s, ranges) } };
   } finally { clearTimeout(timer); }
 }
