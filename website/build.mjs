@@ -12,6 +12,11 @@ mkdirSync(out, { recursive: true });
 cpSync('website/assets', out + '/assets', { recursive: true });
 cpSync('docs/images', out + '/images', { recursive: true });
 cpSync('public/kinora.svg', out + '/kinora.svg');
+// Separate document with no dependency on the marketing site or a build tool.
+mkdirSync(out + '/cast', { recursive: true });
+for (const name of ['index.html', 'receiver.js', 'receiver.css', 'kinora.svg']) {
+  cpSync('cast-receiver/' + name, out + '/cast/' + name);
+}
 
 const icon = name => `<svg class="icon ${name}" aria-hidden="true"><use href="assets/icons.svg#${name}"/></svg>`;
 const brand = `<a class="brand" href="#home"><svg aria-hidden="true" viewBox="0 0 46 46">
