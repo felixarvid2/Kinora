@@ -103,6 +103,8 @@ export interface AppSettings {
     enabled_providers: string[];
   };
   subtitles: {
+    providers: string[] | null;
+    translation_endpoint: string;
     languages: string[];
     auto_select: boolean;
     font_scale: number;
@@ -896,7 +898,12 @@ export interface SubtitleQuery {
   fileName: string | null;
 }
 
-/** A subtitle a plugin found. */
+/** The native player also guards the session and selected tracks. */
+export interface SubtitleSelection {
+  location: string;
+  secondary: boolean;
+}
+
 /** An action an item action plugin offers for an item. */
 export interface PluginAction {
   plugin: string;

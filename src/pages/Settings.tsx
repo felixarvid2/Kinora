@@ -13,6 +13,7 @@ import { castHistory, type CastStage, diagnosticSnapshot, setMeasuring, startupT
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { AudioMode } from "@/components/AudioMode";
+import { subtitleProviders } from "@/services/subtitleProviders";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { backend, pickBackupDestination, pickBackupFile, pickDiagnosticsDestination, pickFolder, pickHistoryDestination } from "@/services/backend";
@@ -327,6 +328,9 @@ function PlaybackTab({ s }: { s: AppSettings }) {
 function SubtitlesTab({ s }: { s: AppSettings }) {
   const update = useSettings((x) => x.update);
   const sub = s.subtitles;
+  const { data, error } = useLoad(backend.listPlugins, []);
+  const providers = subtitleProviders(data ?? [], null);
+  const select = (ids: string[] | null) => update(d => void (d.subtitles.providers = ids));
   return (
     <>
       <Group title={t("Selection")}>
@@ -334,6 +338,23 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
           <SubtitleLanguages values={sub.languages} onChange={(languages) => update((d) => void (d.subtitles.languages = languages))} />
         </Field>
         <Toggle label={t("Select subtitles automatically")} description={t("Pick a track in a preferred language when a file starts. External .srt/.ass files next to a video are always found.")} checked={sub.auto_select} onChange={(v) => update((d) => void (d.subtitles.auto_select = v))} />
+      </Group>
+      <Group title={t("Online subtitles")}>
+        <Toggle label={t("Search all enabled providers")} description={t("When you open Find subtitles, selected plugins can receive the title, episode, preferred languages and file name.")}
+          checked={sub.providers == null} onChange={v => select(v ? null : [])} />
+        {error && <p role="alert" className="py-2 text-sm text-danger">{t("Could not read the current title or providers.")}</p>}
+        {data && !providers.length && <p className="py-2 text-sm text-muted">{t("Enable a subtitle or stream provider in Plugins first.")}</p>}
+        {providers.map(p => <Toggle key={p.id} label={p.name} checked={sub.providers == null || sub.providers.includes(p.id)}
+          onChange={v => {
+            const ids = new Set(sub.providers ?? providers.map(p => p.id));
+            if (v) ids.add(p.id);
+            else ids.delete(p.id);
+            void select([...ids]);
+          }} />)}
+        <Field label={t("Translate to Swedish")} description={t("Optional LibreTranslate address. Kinora asks before sending subtitle text. Leave empty to turn off translation.")}>
+          <LazyInput label={t("LibreTranslate address")} type="url" className="w-56 max-w-full" value={sub.translation_endpoint}
+            placeholder="https://…/translate" onCommit={v => update(d => void (d.subtitles.translation_endpoint = v.trim()))} />
+        </Field>
       </Group>
       <Group title={t("Style")}>
         <div className="relative my-2 h-36 overflow-hidden rounded-xl border border-line bg-linear-to-br from-slate-400 via-slate-600 to-slate-900">

@@ -421,7 +421,42 @@ impl Player {
 
     /// Load an external subtitle file and select it.
     pub fn add_subtitle(&self, path: &str) -> PlaybackResult<()> {
-        self.command("sub-add", &[path, "select"])
+        self.add_subtitle_as(path, false)
+    }
+
+    /// Resolve the ID from mpv after the synchronous sub-add. IDs are local
+    /// to this file, and a sidecar might already have been auto-loaded.
+    pub fn add_subtitle_as(&self, path: &str, secondary: bool) -> PlaybackResult<()> {
+        let find = || {
+            let tracks = self.mpv.get_property::<String>("track-list").ok()?;
+            parse_tracks(&tracks)
+                .into_iter()
+                .find(|t| {
+                    t.kind == crate::TrackKind::Subtitle
+                        && t.external_filename.as_deref() == Some(path)
+                })
+                .map(|t| t.id)
+        };
+        if secondary && self.mpv.get_property::<i64>("sid").unwrap_or(0) <= 0 {
+            return Err(PlaybackError::Invalid(
+                "Choose the first subtitle first.".into(),
+            ));
+        }
+        let id = match find() {
+            Some(id) => id,
+            None if !secondary => return self.command("sub-add", &[path, "select"]),
+            None => {
+                self.command("sub-add", &[path, "auto"])?;
+                find().ok_or_else(|| {
+                    PlaybackError::Invalid("Could not load the second subtitle.".into())
+                })?
+            }
+        };
+        if secondary {
+            self.set_secondary_subtitle_track(Some(id))
+        } else {
+            self.set_subtitle_track(Some(id))
+        }
     }
 
     /// Subtitle delay in seconds (positive shows subtitles later).

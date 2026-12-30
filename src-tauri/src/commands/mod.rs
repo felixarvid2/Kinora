@@ -15,6 +15,7 @@ mod queue;
 mod remote;
 mod settings;
 pub(crate) mod stremio;
+mod subtitles;
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
@@ -128,6 +129,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         plugins::remove_plugin,
         plugins::subtitle_query,
         plugins::search_plugin_subtitles,
+        subtitles::subtitle_tool,
         plugins::load_plugin_subtitle,
         plugins::plugin_item_actions,
         plugins::run_plugin_item_action,

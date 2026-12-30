@@ -1197,7 +1197,21 @@ fn two_languages_live_style_and_audio_modes_do_not_restart_playback() {
     assert!(s.paused && (s.position - 2.).abs() < 0.25);
     assert!(p.set_secondary_subtitle_track(Some(english)).is_err());
     p.set_subtitle_track(Some(english)).unwrap();
-    p.set_secondary_subtitle_track(Some(swedish)).unwrap();
+    let download = dir.path().join("download.sv.srt");
+    std::fs::copy(&ext, &download).unwrap();
+    p.add_subtitle_as(download.to_str().unwrap(), true).unwrap();
+    let downloaded = wait_state(&rx, "online second language", |s| {
+        s.subtitle_track == Some(english)
+            && s.tracks.iter().any(|t| {
+                t.external_filename.as_deref() == download.to_str()
+                    && s.secondary_subtitle_track == Some(t.id)
+            })
+    });
+    p.add_subtitle_as(download.to_str().unwrap(), true).unwrap();
+    p.add_subtitle_as(ext.to_str().unwrap(), true).unwrap();
+    wait_state(&rx, "reuse the sidecar", |s| {
+        s.tracks.len() == downloaded.tracks.len() && s.secondary_subtitle_track == Some(swedish)
+    });
     p.set_subtitle_track(Some(swedish)).unwrap();
     wait_state(&rx, "promoted language is not duplicated", |s| {
         s.secondary_subtitle_track.is_none() && s.subtitle_track == Some(swedish)

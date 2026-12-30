@@ -23,6 +23,7 @@ pub mod server_proxy;
 pub mod shares;
 pub mod smb;
 pub mod stremio;
+pub mod translation;
 
 #[cfg(target_os = "android")]
 pub use creds::provide_store;

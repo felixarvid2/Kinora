@@ -5,6 +5,7 @@
 //! forwarding player state to the frontend as Tauri events.
 
 mod cast;
+pub(crate) mod subtitles;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -74,6 +75,8 @@ impl StreamSource {
 /// What is being played, for history and resume points.
 #[derive(Debug)]
 struct Session {
+    /// Invalidate outstanding subtitle work even on reopening the same URL.
+    identity: Arc<()>,
     handed_off: bool,
     replay: Option<StreamReplay>,
     location: String,
@@ -921,6 +924,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     return;
                 }
                 guard.session = Some(Session {
+                    identity: Arc::new(()),
                     handed_off: false,
                     replay,
                     location: location.clone(),
@@ -1337,6 +1341,7 @@ mod tests {
         let db = Database::open_in_memory().await.unwrap();
         let key = "kinora-stream://v1/test/series/title/1/1";
         let mut session = Session {
+            identity: Arc::new(()),
             handed_off: false,
             location: key.into(),
             replay: Some(StreamReplay::Torrent {

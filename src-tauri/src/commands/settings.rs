@@ -21,6 +21,11 @@ pub async fn save_settings(
     settings: AppSettings,
 ) -> CommandResult<AppSettings> {
     settings.validate()?;
+    let address = &settings.subtitles.translation_endpoint;
+    if !address.is_empty() {
+        kinora_network::translation::endpoint(address)
+            .map_err(|e| crate::CommandError::Invalid(e.to_string()))?;
+    }
     let mut current = state.settings.write().await;
     if let Err(error) = playback.apply_presentation(&current, &settings) {
         let _ = playback.apply_presentation(&settings, &current);

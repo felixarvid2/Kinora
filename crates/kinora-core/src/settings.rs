@@ -429,6 +429,10 @@ impl Default for MetadataSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubtitleSettings {
+    /// None searches all running providers. Some([]) keeps search local.
+    pub providers: Option<Vec<String>>,
+    /// Optional user-configured LibreTranslate endpoint. Never includes a key.
+    pub translation_endpoint: String,
     /// Preferred subtitle languages (ISO 639 codes), most preferred first.
     pub languages: Vec<String>,
     /// Pick a subtitle track automatically when the audio is not in a preferred language.
@@ -447,6 +451,8 @@ pub struct SubtitleSettings {
 impl Default for SubtitleSettings {
     fn default() -> Self {
         Self {
+            providers: None,
+            translation_endpoint: String::new(),
             languages: vec![],
             auto_select: true,
             font_scale: 1.0,

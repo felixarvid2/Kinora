@@ -598,60 +598,39 @@ impl PluginService {
         self.details(provider, id).map(Ok)
     }
 
-    /// Ask every running subtitle plugin. A plugin that fails or is slow
-    /// is logged and left out; the error of the last failing one is kept
-    /// for when nothing at all was found.
+    /// One chosen plugin per request so a slow provider never hides the
+    /// results of another one. The host still owns all download permissions.
     pub async fn search_subtitles(
         &self,
+        id: &str,
         query: &SubtitleQuery,
     ) -> CommandResult<Vec<PluginSubtitle>> {
-        let plugins: Vec<Arc<LoadedPlugin>> = lock(&self.loaded)
-            .values()
+        let plugin = lock(&self.loaded)
+            .get(id)
             .filter(|p| p.manifest().kind == PluginKind::SubtitleProvider)
             .cloned()
-            .collect();
-        if plugins.is_empty() {
-            return Err(CommandError::Invalid(
-                "no subtitle plugin is installed and turned on".into(),
-            ));
+            .ok_or_else(|| CommandError::Invalid("The subtitle plugin is not running.".into()))?;
+        let found = tokio::time::timeout(SEARCH_TIMEOUT, plugin.search_subtitles(query.clone()))
+            .await
+            .map_err(|_| {
+                CommandError::Invalid("The subtitle plugin did not answer in time.".into())
+            })?
+            .map_err(plugin_error)?;
+        let mut offered = lock(&self.offered_subtitles);
+        if offered.len() > 2000 {
+            offered.clear();
         }
-        let mut out = Vec::new();
-        let mut failed = None;
-        for plugin in plugins {
-            let id = plugin.manifest().id.clone();
-            let found =
-                match tokio::time::timeout(SEARCH_TIMEOUT, plugin.search_subtitles(query.clone()))
-                    .await
-                {
-                    Ok(Ok(found)) => found,
-                    Ok(Err(e)) => {
-                        tracing::warn!(plugin = %id, error = %e, "subtitle search failed");
-                        failed = Some(format!("{}: {e}", plugin.manifest().name));
-                        continue;
-                    }
-                    Err(_) => {
-                        tracing::warn!(plugin = %id, "subtitle search timed out");
-                        failed = Some(format!("{}: no answer in time", plugin.manifest().name));
-                        continue;
-                    }
-                };
-            let mut offered = lock(&self.offered_subtitles);
-            if offered.len() > 2000 {
-                offered.clear();
-            }
-            for s in found {
-                offered.insert((id.clone(), s.id.clone()), s.clone());
-                out.push(PluginSubtitle {
-                    plugin: id.clone(),
+        Ok(found
+            .into_iter()
+            .map(|s| {
+                offered.insert((id.to_string(), s.id.clone()), s.clone());
+                PluginSubtitle {
+                    plugin: id.to_string(),
                     plugin_name: plugin.manifest().name.clone(),
                     subtitle: s,
-                });
-            }
-        }
-        match failed {
-            Some(e) if out.is_empty() => Err(CommandError::Invalid(e)),
-            _ => Ok(out),
-        }
+                }
+            })
+            .collect())
     }
 
     /// Ask every running item action plugin what it offers for an item.

@@ -220,8 +220,10 @@ over HTTP. Guest networks that isolate devices will prevent this.
 Pause, seek and adjust volume in Kinora. **Stop casting** leaves local playback
 paused at the TV's position. To switch text tracks or turn subtitles off,
 choose **Subtitles**. Kinora reloads the movie on the TV at the current
-position. Bitmap subtitles are unsupported. For a different audio track,
-stop casting, select the track and cast again.
+position. For embedded picture subtitles such as PGS, use **Automatic**
+with Kinora Server 3.5 or later. The server burns the selected track into
+the video. Keep its delay within ten seconds and restart casting to change
+a burned-in track. Only the primary subtitle appears on the TV.
 
 When a streamed episode finishes, autoplay can send the next one to the
 same TV. Cancel during the last ten seconds to stop after this episode.
@@ -813,7 +815,31 @@ off by default. Credits and estimated jumps always require a press.
 - Under **Preferred languages**, select **Add language…** to pick one or more
   languages. Use the arrow to move a language up or the cross to remove it.
   Automatic selection tries the languages in order.
-- **Size**, **Font** and **Colours**. They apply from the next file you open.
+- Change font, scale, colours, background opacity and position while watching.
+  Some styled tracks define their own appearance. Use **Second subtitle** in
+  the player to show a different language on the opposite edge. A series
+  remembers your language choices within the current profile. A saved
+  episode can retain its original primary choice.
+- Under **Online subtitles**, select which enabled plugins to search. On
+  **Find subtitles…**, the chosen plugins can receive the title, episode,
+  release name and preferred languages. Results arrive independently.
+  A check mark indicates a matching file name. Choose **Load as second
+  subtitle** to keep the current track visible.
+- In the subtitle menu, open **Subtitle timing and translation**. Choose
+  **Match to audio** during dialogue, review the suggested delay, then
+  choose **Apply delay**. This compares up to 100 seconds on your device.
+  Manual adjustments also work on picture subtitles. A constant delay
+  cannot correct drift between two different cuts.
+- Machine translation is optional. Set the address of a trusted LibreTranslate
+  service that accepts batches without an API key. Use HTTPS or HTTP on
+  localhost. Choose **Send text and translate** to send the selected track's
+  plain text for translation to Swedish. Reading an embedded track can
+  download an entire stream. A separate subtitle file avoids that cost.
+  The translated WebVTT is saved for this profile. Clear the address to
+  disable translation. Cancel stops further batches.
+- **Listening mode** in the audio menu offers **Clear dialogue** and
+  **Night mode** on supported local outputs. Choose **Original sound**
+  to disable processing.
 
 ### Streams
 

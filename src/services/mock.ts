@@ -65,7 +65,7 @@ export const defaultSettings = (): AppSettings => ({
   },
   library: { watch_folders: true, scan_on_startup: false, generate_thumbnails: true, network_rescan_minutes: 60 },
   metadata: { online_lookup: true, language: "en-US", tmdb_api_key: null, enabled_providers: ["tmdb", "tvmaze", "musicbrainz"] },
-  subtitles: { languages: [], auto_select: true, font_scale: 1, font: "sans-serif", color: "#FFFFFF", border_color: "#000000",
+  subtitles: { providers: null, translation_endpoint: "", languages: [], auto_select: true, font_scale: 1, font: "sans-serif", color: "#FFFFFF", border_color: "#000000",
     background_color: "#000000", background_opacity: 0, position: 100 },
 });
 
@@ -629,6 +629,13 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r([]);
     case "cast_start":
       return Promise.reject(new Error("Chromecast requires the Kinora app."));
+    case "subtitle_tool":
+      throw new Error("Subtitle analysis requires the native player.");
+    case "subtitle_query": {
+      const current = queue.current != null && queue.entries[queue.current];
+      if (!current) throw new Error("Nothing is playing.");
+      return r({ title: current.title, year: null, season: null, episode: null, fileName: null, languages: db.settings.subtitles.languages });
+    }
     case "player_state":
       return r(db.snapshot);
     case "player_command":

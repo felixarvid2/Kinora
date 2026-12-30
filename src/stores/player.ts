@@ -543,6 +543,21 @@ function waitForPlayer(location: string, signal: AbortSignal, ready: (state: Pla
   });
 }
 
+/** A new external track may appear in the subscriber just after the
+ * native download command returns. Resolve its language on this file only. */
+export async function rememberExternal(before: PlaybackSnapshot, secondary: boolean) {
+  if (!before.location) return;
+  const selected = (s: PlaybackSnapshot) => secondary ? s.secondarySubtitleTrack : s.subtitleTrack;
+  const ready = await waitForPlayer(before.location, new AbortController().signal, ({ snapshot: s }) =>
+    !!s && s.location === before.location && !s.idle && selected(s) != null && selected(s) !== selected(before)
+    && s.tracks.some(t => t.kind === "subtitle" && t.external && t.id === selected(s)), 2000);
+  const current = ready?.snapshot;
+  if (!current) return;
+  const command: PlayerCommand = { type: secondary ? "set_secondary_subtitle_track" : "set_subtitle_track", id: selected(current)! };
+  rememberTrack(current, command);
+  libraryLanguages.remember(current, command);
+}
+
 function askAudio(location: string, language: string, signal: AbortSignal) {
   return new Promise<number | undefined>((resolve) => {
     const cancel = () => choose();

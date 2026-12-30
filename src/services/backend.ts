@@ -52,6 +52,7 @@ import type {
   RemoteLibrary,
   RemoteListing,
   SubtitleQuery,
+  SubtitleSelection,
   PluginSubtitle,
   PluginAction,
   ActionOutcome,
@@ -156,6 +157,7 @@ export const OPENED_EVENT = "device://opened";
 
 let debridRequest = 0;
 let preloadRequest = 0;
+let subtitleRequest = 0;
 
 // Keep preparation and playback under one cancellation listener. Only a
 // new magnet needs preparation. A replay already names the exact cloud file.
@@ -220,8 +222,24 @@ export const backend = {
   removeSavedStream: (location: string) => call<void>("remove_saved_stream", { location }),
   listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
   subtitleQuery: () => call<SubtitleQuery>("subtitle_query"),
-  searchPluginSubtitles: (query: SubtitleQuery) => call<PluginSubtitle[]>("search_plugin_subtitles", { query }),
-  loadPluginSubtitle: (plugin: string, id: string) => call<string>("load_plugin_subtitle", { plugin, id }),
+  subtitleTool: async (target: SubtitleSelection, primary: number,
+    action: { type: "sync"; audio: number } | { type: "translate"; address: string },
+    signal: AbortSignal, progress: (percent: number) => void) => {
+    signal.throwIfAborted();
+    const requestId = ++subtitleRequest;
+    const cancel = () => { if (inTauri()) void emit("subtitle-cancel-" + requestId).catch(() => {}); };
+    const unsubscribe = await on<number>("subtitle-progress-" + requestId, progress);
+    try {
+      signal.throwIfAborted();
+      signal.addEventListener("abort", cancel, { once: true });
+      return await call<number | null>("subtitle_tool", { requestId, target, primary, action });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      unsubscribe();
+    }
+  },
+  searchPluginSubtitles: (plugin: string, query: SubtitleQuery) => call<PluginSubtitle[]>("search_plugin_subtitles", { plugin, query }),
+  loadPluginSubtitle: (plugin: string, id: string, target: SubtitleSelection) => call<string>("load_plugin_subtitle", { plugin, id, target }),
   pluginItemActions: (itemId: number) => call<PluginAction[]>("plugin_item_actions", { itemId }),
   runPluginItemAction: (plugin: string, id: string, itemId: number) => call<ActionOutcome>("run_plugin_item_action", { plugin, id, itemId }),
   openPluginLink: (url: string) => call<void>("open_plugin_link", { url }),
@@ -400,8 +418,8 @@ export const backend = {
   },
   retireStreamTorrent: (url: string) => call<void>("retire_stream_torrent", { url }),
   streamPluginTorrent: (request: StreamTorrentRequest, location: string) => call<StreamTorrentStream>("stream_plugin_torrent", { request, location }),
-  loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string }) =>
-    call<string>("load_stream_subtitle", request),
+  loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string; target: SubtitleSelection }) =>
+    call<string>("load_stream_subtitle", { request }),
   setRemoteStreamQuality: (id: number, maxHeight: number | null) =>
     call<RemoteServer>("set_remote_stream_quality", { id, maxHeight }),
   remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),

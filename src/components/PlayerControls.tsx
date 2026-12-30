@@ -26,10 +26,11 @@ import {
 import type { PlaybackSnapshot } from "@/types/api";
 import { trackLabel } from "@/lib/format";
 import { locale, t } from "@/i18n";
-import { usePlayer } from "@/stores/player";
+import { rememberExternal, usePlayer } from "@/stores/player";
 import { pickSubtitleFile } from "@/services/backend";
 import { toggleFullscreen } from "@/hooks/usePlayerShortcuts";
 import { FindSubtitlesDialog } from "./FindSubtitles";
+import { SubtitleTools } from "./SubtitleTools";
 import { IconButton, Select } from "./ui";
 import { AudioMode } from "./AudioMode";
 import { MenuItem, MenuLabel, Popover } from "./Popover";
@@ -124,9 +125,11 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
   const tracks = s.tracks.filter((track) => track.kind === "subtitle");
   const [finding, setFinding] = useState(false);
+  const [tools, setTools] = useState(false);
   return (
     <>
     <FindSubtitlesDialog open={finding} onClose={() => setFinding(false)} />
+    {tools && !s.castDevice && <SubtitleTools s={s} onClose={() => setTools(false)} />}
     <Popover trigger={(open, toggle) => <IconButton icon={Captions} label={t("Subtitles")} active={open || s.subtitleTrack !== null} onClick={toggle} disabled={!s.hasVideo || (!!s.castDevice && s.buffering)} />}>
       {(close) => (
         <>
@@ -143,6 +146,9 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
           ))}
           {!s.castDevice && <>
           <div className="my-1 border-t border-line" />
+          {s.subtitleTrack != null && <MenuItem onClick={() => { close(); setTools(true); }}>
+            {t("Subtitle timing and translation")}
+          </MenuItem>}
           {s.subtitleTrack != null && tracks.length > 1 && <>
             <MenuLabel>{t("Second subtitle")}</MenuLabel>
             <div className="max-w-80 px-2.5 pb-2 [&>select]:max-w-full">
@@ -156,7 +162,10 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
             onClick={async () => {
               close();
               const path = await pickSubtitleFile();
-              if (path) await send({ type: "add_subtitle", path });
+              if (path && usePlayer.getState().snapshot?.location === s.location) {
+                await send({ type: "add_subtitle", path });
+                void rememberExternal(s, false);
+              }
             }}
           >
             {t("Load subtitle file…")}

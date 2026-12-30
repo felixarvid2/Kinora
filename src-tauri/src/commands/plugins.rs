@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tauri::State;
 
+use crate::playback::subtitles::SubtitleSelection;
 use crate::plugins::{BundledPlugin, PluginOffer, PluginService, PluginView, StreamPlugin};
 use crate::{AppState, CommandResult};
 
@@ -56,18 +57,33 @@ pub async fn stream_plugin_fetch(
     plugins.stream_fetch(&id, &request.url, &headers).await
 }
 
-/// Download a subtitle a stream plugin found and load it into the player.
-/// Returns the saved file's path.
-#[tauri::command]
-pub async fn load_stream_subtitle(
-    state: State<'_, AppState>,
-    plugins: State<'_, Arc<PluginService>>,
-    playback: State<'_, crate::playback::PlaybackService>,
+#[derive(Deserialize)]
+pub struct StreamDownload {
     plugin: String,
     url: String,
     language: String,
     name: String,
+    target: SubtitleSelection,
+}
+
+/// Download a subtitle a stream plugin found and load it into the player.
+/// Returns the saved file's path.
+#[tauri::command]
+pub async fn load_stream_subtitle(
+    request: StreamDownload,
+    state: State<'_, AppState>,
+    plugins: State<'_, Arc<PluginService>>,
+    playback: State<'_, crate::playback::PlaybackService>,
 ) -> CommandResult<String> {
+    let StreamDownload {
+        plugin,
+        url,
+        language,
+        name,
+        target,
+    } = request;
+    provider_allowed(&state, &plugin).await?;
+    let target = playback.subtitle_target(target)?;
     let page = plugins.stream_subtitle(&plugin, &url).await?;
     let head = page.body.trim_start();
     let format = if head.starts_with("WEBVTT") {
@@ -107,10 +123,9 @@ pub async fn load_stream_subtitle(
         .await
         .map_err(|e| crate::CommandError::Internal(e.to_string()))?;
     let path_string = path.to_string_lossy().into_owned();
-    playback.with_player(|p| p.add_subtitle(&path_string))?;
-    if let Some(location) = playback.session_location() {
-        state.db.remember_subtitle(&location, &path_string).await?;
-    }
+    playback
+        .attach_subtitle(&state, &target, &path_string)
+        .await?;
     Ok(path_string)
 }
 
@@ -289,32 +304,51 @@ pub async fn subtitle_query(
     Ok(query)
 }
 
-/// Ask the running subtitle plugins for subtitles.
+async fn provider_allowed(state: &AppState, plugin: &str) -> CommandResult<()> {
+    if state
+        .settings
+        .read()
+        .await
+        .subtitles
+        .providers
+        .as_ref()
+        .is_some_and(|ids| !ids.iter().any(|id| id == plugin))
+    {
+        return Err(crate::CommandError::Invalid(
+            "Enable this subtitle provider in Settings first.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Ask one running subtitle plugin for subtitles.
 #[tauri::command]
 pub async fn search_plugin_subtitles(
+    state: State<'_, AppState>,
+    plugin: String,
     plugins: State<'_, Arc<PluginService>>,
     query: kinora_plugins::SubtitleQuery,
 ) -> CommandResult<Vec<crate::plugins::PluginSubtitle>> {
-    plugins.search_subtitles(&query).await
+    provider_allowed(&state, &plugin).await?;
+    plugins.search_subtitles(&plugin, &query).await
 }
 
 /// Download a subtitle a plugin offered and load it into the player.
 /// Returns the saved file's path.
 #[tauri::command]
 pub async fn load_plugin_subtitle(
+    target: SubtitleSelection,
     state: State<'_, AppState>,
     plugins: State<'_, Arc<PluginService>>,
     playback: State<'_, crate::playback::PlaybackService>,
     plugin: String,
     id: String,
 ) -> CommandResult<String> {
+    provider_allowed(&state, &plugin).await?;
+    let target = playback.subtitle_target(target)?;
     let path = plugins.fetch_subtitle(&state, &plugin, &id).await?;
     let path = path.to_string_lossy().into_owned();
-    playback.with_player(|p| p.add_subtitle(&path))?;
-    // Loaded again whenever this plays.
-    if let Some(location) = playback.session_location() {
-        state.db.remember_subtitle(&location, &path).await?;
-    }
+    playback.attach_subtitle(&state, &target, &path).await?;
     Ok(path)
 }
 

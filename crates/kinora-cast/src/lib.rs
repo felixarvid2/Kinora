@@ -21,6 +21,29 @@ use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
 pub use protocol::{Command as Control, LoadRejected, Session, SessionEnd, Status};
 
+/// Keep remote addresses out of FFmpeg arguments. The Android binary only
+/// understands HTTP. This short-lived loopback relay also handles HTTPS for
+/// local subtitle tools without disclosing the upstream URL to the WebView.
+pub struct LocalInput(Relay);
+
+impl LocalInput {
+    pub async fn bridge(source: &str) -> Result<Option<Self>> {
+        if !(source.starts_with("https://")
+            || (source.starts_with("http://") && !source.starts_with("http://127.0.0.1:")))
+        {
+            return Ok(None);
+        }
+        let ip = Ipv4Addr::LOCALHOST.into();
+        Ok(Some(Self(
+            Relay::start(ip, ip, source.to_string(), "application/octet-stream", None).await?,
+        )))
+    }
+
+    pub fn url(&self) -> &str {
+        &self.0.movie
+    }
+}
+
 /// libmpv, FFmpeg and Matroska may report different names for the same
 /// picture stream. These cannot be converted to WebVTT without OCR.
 pub fn bitmap_subtitle(codec: &str) -> bool {
@@ -311,19 +334,8 @@ impl Movie {
                 .subtitles
                 .as_ref()
                 .is_some_and(|s| s.source == self.source))
-            && (movie.source.starts_with("https://")
-                || (movie.source.starts_with("http://")
-                    && !movie.source.starts_with("http://127.0.0.1:")))
+            && let Some(LocalInput(input)) = LocalInput::bridge(&self.source).await?
         {
-            let ip = Ipv4Addr::LOCALHOST.into();
-            let input = Relay::start(
-                ip,
-                ip,
-                self.source.clone(),
-                "application/octet-stream",
-                None,
-            )
-            .await?;
             if let Some(sub) = movie.subtitles.as_mut().filter(|s| s.source == self.source) {
                 sub.source = input.movie.clone();
             }

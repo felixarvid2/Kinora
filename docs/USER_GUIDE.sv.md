@@ -230,9 +230,11 @@ HTTP. Gästnät som isolerar enheter fungerar inte.
 
 Pausa, spola och ändra volymen i Kinora. **Sluta casta** lämnar filmen pausad
 vid tv:ns position. Välj **Undertexter** för att byta spår eller stänga
-av texten. Kinora laddar om filmen på tv:n vid samma position. Bildbaserade
-undertexter stöds inte. För att byta ljudspår behöver du avbryta castingen,
-välja spår och casta igen.
+av texten. Kinora laddar om filmen på tv:n vid samma position. För inbäddade
+bildbaserade spår som PGS väljer du **Automatisk** med Kinora Server 3.5
+eller senare. Servern bränner in texten i videon. Håll fördröjningen inom
+tio sekunder och starta om castingen om du vill ändra inbränd text.
+På tv:n visas bara den första undertexten.
 
 Med automatisk uppspelning kan nästa strömmade avsnitt starta på samma tv.
 Du kan avbryta under de sista tio sekunderna. Nästa avsnitt ärver språk
@@ -848,7 +850,31 @@ Eftertexter och uppskattade hopp kräver alltid ett knapptryck.
 - Under **Föredragna språk** väljer du **Lägg till språk…** och väljer ett
   eller flera språk. Flytta upp ett språk med pilen eller ta bort det med
   krysset. Vid automatiskt val provar Kinora språken uppifrån och ner.
-- **Storlek**, **Typsnitt** och **Färger**. De gäller från nästa fil du öppnar.
+- Du kan ändra typsnitt, storlek, färger, bakgrund och placering medan du tittar.
+  Vissa spår styr själva hur texten visas. Välj **Andra undertexten** i
+  spelaren för att visa ytterligare ett språk på motsatt kant. Kinora
+  minns språkvalen per serie och profil. Ett påbörjat avsnitt kan behålla
+  sitt tidigare förstaval.
+- Under **Undertexter på nätet** väljer du vilka aktiva tillägg som ska få
+  söka. När du öppnar **Hitta undertexter…** kan tilläggen få titel,
+  avsnitt, filnamn och föredragna språk. Träffarna visas efter hand.
+  En bock visar att filnamnet matchar. Välj **Ladda som andra undertext**
+  för att behålla det första spåret synligt.
+- Öppna **Synkronisering och översättning** i spelarens undertextmeny och
+  välj **Synka mot ljudet** under en scen med dialog. Granska förslaget och
+  välj **Använd fördröjningen**. Jämförelsen görs på enheten och använder
+  upp till 100 sekunder. Manuell justering fungerar även för bildbaserad
+  text. En fast fördröjning kan inte rätta till skillnader i klippningen.
+- Maskinöversättning är frivillig. Ange adressen till en LibreTranslate-tjänst
+  du litar på som tar emot flera textrader åt gången utan API-nyckel.
+  Använd HTTPS eller HTTP på localhost. Välj **Skicka text och översätt**
+  för att skicka undertextens repliker för översättning till svenska.
+  För inbäddade spår kan Kinora behöva hämta hela videon. En separat
+  undertextfil sparar surf. Översättningen sparas som WebVTT för profilen.
+  Välj **Avbryt** för att stoppa fler anrop. Ta bort adressen för att stänga
+  av översättning.
+- I ljudmenyn kan du välja **Tydligare dialog** eller **Nattläge** på
+  enheter som stöder det. Välj **Originalljud** för att stänga av effekterna.
 
 ### Strömmar
 

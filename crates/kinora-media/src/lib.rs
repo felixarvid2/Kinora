@@ -9,6 +9,7 @@
 //! isolates crashes on broken files and keeps FFmpeg's licence at arm's
 //! length (see TECHNICAL_DECISIONS.md).
 
+pub mod caption_sync;
 pub mod identify;
 pub mod nfo;
 pub mod probe;
