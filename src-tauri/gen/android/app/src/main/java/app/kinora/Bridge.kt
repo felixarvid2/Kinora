@@ -45,6 +45,7 @@ object Bridge {
     context.getSystemService(WifiManager::class.java).createMulticastLock("Kinora Cast")
   }
   private val secrets by lazy { Secrets(context) }
+  private val audio by lazy { PlaybackAudio(context) }
 
   // Rust.
   @JvmStatic private external fun init(bridge: Class<*>, environment: Array<String>)
@@ -66,6 +67,7 @@ object Bridge {
       arrayOf(
         "KINORA_DATA_DIR", File(files, "kinora").path,
         "KINORA_FFMPEG_DIR", context.applicationInfo.nativeLibraryDir,
+        "KINORA_AUDIO_SESSION", audio.session.toString(),
         "HOME", files.path,
         "TMPDIR", cache.path,
         "XDG_CACHE_HOME", cache.path,
@@ -116,6 +118,7 @@ object Bridge {
           true
         }
         "app_update" -> AppUpdates.run(context, activity.get(), args)
+        "audio_mode" -> audio.select(args.getString("mode"))
         "wifi_connected" -> {
           val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
           val net = cm.activeNetwork

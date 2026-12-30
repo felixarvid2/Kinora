@@ -13,6 +13,7 @@ pub(crate) fn entry(row: QueueRow) -> QueueEntry {
     QueueEntry {
         subtitle: row.subtitle(),
         item_id: Some(row.item_id),
+        show_id: row.show_id,
         location: row.path,
         title: row.title,
         kind: Some(row.kind),

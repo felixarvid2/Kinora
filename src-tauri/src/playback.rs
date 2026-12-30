@@ -336,6 +336,41 @@ impl PlaybackService {
             .or_else(|| inner.player.as_ref().map(Player::snapshot))
     }
 
+    /// Settings are also accessible above a running video. Only touch the
+    /// relevant filters so changing a colour cannot interrupt audio.
+    pub fn apply_presentation(
+        &self,
+        before: &AppSettings,
+        after: &AppSettings,
+    ) -> CommandResult<()> {
+        let audio = before.playback.audio_mode != after.playback.audio_mode;
+        #[cfg(target_os = "android")]
+        if audio {
+            crate::android::audio_mode(after.playback.audio_mode)?;
+        }
+        let style = kinora_playback::SubtitleStyle::from(&after.subtitles);
+        let restyle = style != kinora_playback::SubtitleStyle::from(&before.subtitles);
+        let inner = self.lock();
+        if let Some(player) = inner
+            .player
+            .as_ref()
+            .filter(|p| p.is_alive() && !p.snapshot().idle)
+        {
+            if restyle {
+                player
+                    .set_subtitle_style(&style)
+                    .map_err(|e| CommandError::Playback(e.to_string()))?;
+            }
+            #[cfg(not(target_os = "android"))]
+            if audio {
+                player
+                    .set_audio_mode(after.playback.audio_mode)
+                    .map_err(|e| CommandError::Playback(e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Drop an idle player so the next file picks up new settings.
     pub fn settings_changed(&self) {
         let old = {
@@ -747,7 +782,13 @@ impl PlaybackService {
         let player = Player::new(config, move |event| handle_event(&event_app, &inner, event))
             .map_err(|e| CommandError::Playback(e.to_string()))?;
         #[cfg(target_os = "android")]
-        crate::android::give_surface(&player);
+        {
+            crate::android::give_surface(&player);
+            if crate::android::audio_mode(settings.playback.audio_mode).is_err() {
+                tracing::warn!("Audio effects unavailable on the current output");
+                let _ = app.emit("player://audio-effect-unavailable", ());
+            }
+        }
         #[cfg(target_os = "linux")]
         app.state::<crate::video_area::VideoArea>()
             .connect_player(&player);

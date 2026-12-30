@@ -81,6 +81,7 @@ export interface AppSettings {
     default_speed: number;
     autoplay_stream_episodes: boolean;
     auto_skip_intro: boolean;
+    audio_mode: "original" | "dialogue" | "night";
     preload_stream_episodes: boolean;
     resume_threshold_percent: number;
     watched_threshold_percent: number;
@@ -108,6 +109,9 @@ export interface AppSettings {
     font: string;
     color: string;
     border_color: string;
+    background_color: string;
+    background_opacity: number;
+    position: number;
   };
 }
 
@@ -182,6 +186,7 @@ export interface PlaybackSnapshot {
   tracks: Track[];
   audioTrack: number | null;
   subtitleTrack: number | null;
+  secondarySubtitleTrack?: number | null;
   videoTrack: number | null;
   subtitleDelay: number;
   audioDelay: number;
@@ -232,6 +237,7 @@ export type PlayerCommand =
   | { type: "set_speed"; speed: number }
   | { type: "set_audio_track"; id: number | null }
   | { type: "set_subtitle_track"; id: number | null }
+  | { type: "set_secondary_subtitle_track"; id: number | null }
   | { type: "add_subtitle"; path: string }
   | { type: "set_subtitle_delay"; seconds: number }
   | { type: "set_audio_delay"; seconds: number }
@@ -667,6 +673,7 @@ export type RepeatMode = "off" | "all" | "one";
 
 export interface QueueEntry {
   itemId: number | null;
+  showId?: number;
   location: string;
   title: string;
   subtitle: string | null;

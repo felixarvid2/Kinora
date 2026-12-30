@@ -6,6 +6,7 @@ use crate::{Database, DbError, DbResult};
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct QueueRow {
     pub item_id: i64,
+    pub show_id: Option<i64>,
     pub kind: String,
     pub title: String,
     pub runtime_ms: Option<i64>,
@@ -31,6 +32,7 @@ impl QueueRow {
 
 const SELECT_HEAD: &str = "SELECT * FROM (
     SELECT i.id AS item_id, i.kind, i.title, i.runtime_ms, COALESCE(i.season_number, p.season_number) AS season_number, i.episode_number,
+           CASE WHEN i.kind = 'episode' AND gp.kind = 'show' THEN gp.id END AS show_id,
            gp.title AS context, i.sort_title, i.disc_number, i.track_number,
            p.year AS parent_year, p.sort_title AS parent_sort, p.season_number AS parent_season,
            (SELECT f.path FROM media_item_files m JOIN media_files f ON f.id = m.file_id

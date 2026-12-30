@@ -12,6 +12,7 @@ import { Button, Card, EmptyState, ErrorState, Field, IconButton, PageHeader, Se
 import { castHistory, type CastStage, diagnosticSnapshot, setMeasuring, startupTimes, timingReport } from "@/services/startupTimes";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
+import { AudioMode } from "@/components/AudioMode";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { backend, pickBackupDestination, pickBackupFile, pickDiagnosticsDestination, pickFolder, pickHistoryDestination } from "@/services/backend";
@@ -298,6 +299,9 @@ function PlaybackTab({ s }: { s: AppSettings }) {
         <Field label={t("Volume")} description={t("Starting volume for new players (0–150).")}>
           <LazyInput label={t("Default volume")} type="number" min={0} max={150} className="w-24" value={String(p.default_volume)} onCommit={(v) => update((d) => void (d.playback.default_volume = Math.round(Number(v))))} />
         </Field>
+        <Field label={t("Listening mode")} description={t("Bring voices forward or reduce sudden changes in volume on this device.")}>
+          <AudioMode />
+        </Field>
         <Field label={t("Seek step")} description={t("Seconds skipped by the arrow keys.")}>
           <LazyInput label={t("Seek step")} type="number" min={1} max={600} className="w-24" value={String(p.seek_step_seconds)} onCommit={(v) => update((d) => void (d.playback.seek_step_seconds = Number(v)))} />
         </Field>
@@ -332,6 +336,17 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
         <Toggle label={t("Select subtitles automatically")} description={t("Pick a track in a preferred language when a file starts. External .srt/.ass files next to a video are always found.")} checked={sub.auto_select} onChange={(v) => update((d) => void (d.subtitles.auto_select = v))} />
       </Group>
       <Group title={t("Style")}>
+        <div className="relative my-2 h-36 overflow-hidden rounded-xl border border-line bg-linear-to-br from-slate-400 via-slate-600 to-slate-900">
+          <div className="absolute inset-x-0 flex justify-center px-2" style={{
+            top: sub.position + "%", transform: "translateY(-" + sub.position + "%)",
+          }}>
+            <span className="rounded px-2 text-center" style={{
+              fontFamily: sub.font, fontSize: sub.font_scale + "rem", color: sub.color,
+              backgroundColor: sub.background_color + Math.round(sub.background_opacity * 255 / 100).toString(16).padStart(2, "0"),
+              textShadow: "0 1px 2px " + sub.border_color + ", 0 0 2px " + sub.border_color,
+            }}>{t("Subtitle preview")}</span>
+          </div>
+        </div>
         <Field label={t("Size")} description={t("Scale relative to the default size.")}>
           <LazyInput label={t("Subtitle scale")} type="number" step={0.1} min={0.3} max={3} className="w-24" value={String(sub.font_scale)} onCommit={(v) => update((d) => void (d.subtitles.font_scale = Number(v)))} />
         </Field>
@@ -347,8 +362,26 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
             <input type="color" aria-label={t("Subtitle outline colour")} value={sub.border_color} onChange={(e) => update((d) => void (d.subtitles.border_color = e.target.value.toUpperCase()))} className="h-9 w-12 cursor-pointer rounded-lg border border-line bg-surface-2" />
           </div>
         </Field>
+        <Field label={t("Background")}>
+          <div className="flex items-center gap-2">
+            <input type="color" aria-label={t("Subtitle background colour")} value={sub.background_color}
+              onChange={e => update(d => { d.subtitles.background_color = e.target.value.toUpperCase(); })}
+              className="h-9 w-12 cursor-pointer rounded-lg border border-line bg-surface-2" />
+            <Select label={t("Background opacity")} value={String(sub.background_opacity)}
+              onChange={value => update(d => { d.subtitles.background_opacity = Number(value); })}
+              options={[0, 25, 50, 75, 100].map(v => ({ value: String(v), label: v ? v + " %" : t("Transparent") }))} />
+          </div>
+        </Field>
+        <Field label={t("Position")} description={t("The second subtitle appears on the opposite edge. Choose it in the player.")}>
+          <Select label={t("Subtitle position")} value={String(sub.position)}
+            onChange={value => update(d => { d.subtitles.position = Number(value); })}
+            options={[
+              { value: "0", label: t("Top") }, { value: "15", label: t("Below the top") },
+              { value: "85", label: t("Above the bottom") }, { value: "100", label: t("Bottom") },
+            ]} />
+        </Field>
       </Group>
-      <p className="text-xs text-muted">{t("Style changes apply to the next file you open.")}</p>
+      <p className="text-xs text-muted">{t("Style applies to text subtitles on this device. Picture subtitles keep their original appearance.")}</p>
     </>
   );
 }

@@ -30,7 +30,8 @@ import { usePlayer } from "@/stores/player";
 import { pickSubtitleFile } from "@/services/backend";
 import { toggleFullscreen } from "@/hooks/usePlayerShortcuts";
 import { FindSubtitlesDialog } from "./FindSubtitles";
-import { IconButton } from "./ui";
+import { IconButton, Select } from "./ui";
+import { AudioMode } from "./AudioMode";
 import { MenuItem, MenuLabel, Popover } from "./Popover";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3];
@@ -99,6 +100,10 @@ export function AudioMenu({ s }: { s: PlaybackSnapshot }) {
               {trackLabel(track)}
             </MenuItem>
           ))}
+          {!s.castDevice && <>
+            <MenuLabel>{t("Listening mode")}</MenuLabel>
+            <div className="px-2.5 pb-2"><AudioMode /></div>
+          </>}
           {s.audioDevices.length > 1 && (
             <>
               <MenuLabel>{t("Output device")}</MenuLabel>
@@ -138,6 +143,15 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
           ))}
           {!s.castDevice && <>
           <div className="my-1 border-t border-line" />
+          {s.subtitleTrack != null && tracks.length > 1 && <>
+            <MenuLabel>{t("Second subtitle")}</MenuLabel>
+            <div className="max-w-80 px-2.5 pb-2 [&>select]:max-w-full">
+              <Select label={t("Second subtitle")} value={String(s.secondarySubtitleTrack ?? "")}
+                onChange={v => { void send({ type: "set_secondary_subtitle_track", id: v ? Number(v) : null }); close(); }}
+                options={[{ value: "", label: t("Off") }, ...tracks.filter(track => track.id !== s.subtitleTrack)
+                  .map(track => ({ value: String(track.id), label: trackLabel(track) }))]} />
+            </div>
+          </>}
           <MenuItem
             onClick={async () => {
               close();

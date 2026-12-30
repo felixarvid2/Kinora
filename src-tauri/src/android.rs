@@ -357,6 +357,16 @@ pub fn wifi_connected() -> bool {
         .unwrap_or(false)
 }
 
+pub fn audio_mode(mode: kinora_core::settings::AudioMode) -> CommandResult<()> {
+    if call("audio_mode", json!({ "mode": mode }))?.as_bool() == Some(true) {
+        Ok(())
+    } else {
+        Err(CommandError::Playback(
+            "Audio effects are unavailable on this output.".into(),
+        ))
+    }
+}
+
 pub fn storage_allowed() -> CommandResult<bool> {
     Ok(call("storage_allowed", json!({}))?.as_bool() == Some(true))
 }

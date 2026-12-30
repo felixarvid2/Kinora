@@ -385,7 +385,38 @@ impl Player {
 
     /// Select a subtitle track by mpv id, or `None` to hide subtitles.
     pub fn set_subtitle_track(&self, id: Option<i64>) -> PlaybackResult<()> {
+        if id.is_none() || self.mpv.get_property::<i64>("secondary-sid").ok() == id {
+            self.set("secondary-sid", "no")?;
+        }
         self.set("sid", track_value(id).as_str())
+    }
+
+    pub fn set_secondary_subtitle_track(&self, id: Option<i64>) -> PlaybackResult<()> {
+        if let Some(id) = id {
+            let primary = self.mpv.get_property::<i64>("sid").unwrap_or(0);
+            if primary <= 0 || primary == id || id <= 0 {
+                return Err(PlaybackError::Invalid(
+                    "Choose a different second subtitle.".into(),
+                ));
+            }
+        }
+        self.set("secondary-sid", track_value(id).as_str())
+    }
+
+    pub fn set_subtitle_style(&self, style: &crate::SubtitleStyle) -> PlaybackResult<()> {
+        for (name, value) in style.options() {
+            // Older versions use sub-back-color without a border style.
+            if let Err(e) = self.set(name, value.as_str())
+                && name != "sub-border-style"
+            {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_audio_mode(&self, mode: kinora_core::settings::AudioMode) -> PlaybackResult<()> {
+        self.set("af", crate::config::audio_filter(mode))
     }
 
     /// Load an external subtitle file and select it.
@@ -636,6 +667,7 @@ const OBSERVED: &[(&str, Format)] = &[
     ("track-list", Format::String),
     ("aid", Format::String),
     ("sid", Format::String),
+    ("secondary-sid", Format::String),
     ("vid", Format::String),
     ("sub-delay", Format::Double),
     ("audio-delay", Format::Double),
@@ -907,6 +939,9 @@ fn apply_load_options(mpv: &Mpv, o: &LoadOptions) {
             tracing::warn!(property = name, %value, error = %describe(&e), "could not restore playback option");
         }
     };
+    // Track numbers never carry over from another cut. The UI restores an
+    // optional second language only once the current tracks are available.
+    set("secondary-sid", "no".into());
     for path in &o.external_subtitles {
         if let Err(e) = mpv.command("sub-add", &[path, "auto"]) {
             tracing::warn!(%path, error = %describe(&e), "could not add subtitle");
@@ -993,6 +1028,7 @@ fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: Value<'_>) -> bo
         "track-list" => s.tracks = text().map(parse_tracks).unwrap_or_default(),
         "aid" => s.audio_track = track_id(),
         "sid" => s.subtitle_track = track_id(),
+        "secondary-sid" => s.secondary_subtitle_track = track_id(),
         "vid" => {
             s.video_track = track_id();
             s.has_video = s.video_track.is_some();

@@ -168,6 +168,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
           {!!s.audioDelay && " · " + Math.round(s.audioDelay * 1000) + " ms"}</p>}
         <p className="mb-4 text-sm">{track ? t("Subtitles on TV · {track}", { track: trackLabel(track) })
           : t("No subtitles selected. Choose a track in the player before casting.")}</p>
+        {s.secondarySubtitleTrack != null && <p className="mb-3 text-xs text-muted">
+          {t("The TV shows the primary subtitle only. Both languages return on this device.")}
+        </p>}
         {connecting ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p role="status" className="flex items-center gap-2">

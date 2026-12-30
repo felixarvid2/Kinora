@@ -1135,3 +1135,75 @@ fn continue_on_linux() {
     });
     assert!(queue.advance_after_end().is_none());
 }
+
+#[test]
+fn two_languages_live_style_and_audio_modes_do_not_restart_playback() {
+    use kinora_core::settings::{AudioMode, SubtitleSettings};
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, ext) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    p.load(
+        clip.to_str().unwrap(),
+        LoadOptions {
+            paused: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    wait_event(&rx, "file loaded", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    p.add_subtitle(ext.to_str().unwrap()).unwrap();
+    let state = wait_state(&rx, "Swedish and English subtitles", |s| {
+        s.tracks
+            .iter()
+            .any(|t| t.external && Some(t.id) == s.subtitle_track)
+    });
+    let swedish = state.subtitle_track.unwrap();
+    let english = state
+        .tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Subtitle && !t.external)
+        .unwrap()
+        .id;
+    // The automatic sidecar and explicit sub-add can have separate IDs.
+    // Select the observed one before making a second selection.
+    p.set_subtitle_track(Some(swedish)).unwrap();
+    assert!(p.set_secondary_subtitle_track(Some(swedish)).is_err());
+    p.set_secondary_subtitle_track(Some(english)).unwrap();
+    wait_state(&rx, "both languages", |s| {
+        s.secondary_subtitle_track == Some(english) && s.subtitle_track == Some(swedish)
+    });
+    let style = SubtitleSettings {
+        background_color: "#112233".into(),
+        background_opacity: 80,
+        position: 15,
+        font: "serif".into(),
+        font_scale: 1.3,
+        ..Default::default()
+    };
+    p.set_subtitle_style(&(&style).into()).unwrap();
+    p.seek_to(2.).unwrap();
+    wait_state(&rx, "seek with two languages", |s| {
+        s.paused && (s.position - 2.).abs() < 0.2 && s.secondary_subtitle_track == Some(english)
+    });
+    for mode in [AudioMode::Dialogue, AudioMode::Night, AudioMode::Original] {
+        p.set_audio_mode(mode).unwrap();
+    }
+    p.set_subtitle_track(None).unwrap();
+    let s = wait_state(&rx, "both languages off", |s| {
+        s.secondary_subtitle_track.is_none() && s.subtitle_track.is_none()
+    });
+    assert!(s.paused && (s.position - 2.).abs() < 0.25);
+    assert!(p.set_secondary_subtitle_track(Some(english)).is_err());
+    p.set_subtitle_track(Some(english)).unwrap();
+    p.set_secondary_subtitle_track(Some(swedish)).unwrap();
+    p.set_subtitle_track(Some(swedish)).unwrap();
+    wait_state(&rx, "promoted language is not duplicated", |s| {
+        s.secondary_subtitle_track.is_none() && s.subtitle_track == Some(swedish)
+    });
+    p.set_subtitle_style(&(&SubtitleSettings::default()).into())
+        .unwrap();
+    p.play().unwrap();
+    wait_state(&rx, "playback continues", |s| s.position > 2.4 && !s.paused);
+}

@@ -20,8 +20,18 @@ pub async fn save_settings(
     playback: State<'_, PlaybackService>,
     settings: AppSettings,
 ) -> CommandResult<AppSettings> {
-    state.db.save_settings(&settings).await?;
-    *state.settings.write().await = settings.clone();
+    settings.validate()?;
+    let mut current = state.settings.write().await;
+    if let Err(error) = playback.apply_presentation(&current, &settings) {
+        let _ = playback.apply_presentation(&settings, &current);
+        return Err(error);
+    }
+    if let Err(error) = state.db.save_settings(&settings).await {
+        let _ = playback.apply_presentation(&settings, &current);
+        return Err(error.into());
+    }
+    *current = settings.clone();
+    drop(current);
     playback.settings_changed();
     library.refresh_watcher(&app).await?;
     Ok(settings)

@@ -110,6 +110,32 @@ impl AppSettings {
             "font_scale",
             "subtitle scale must be more than 0 and at most 10",
         );
+        check(
+            self.subtitles.position <= 100,
+            "subtitles",
+            "position",
+            "subtitle position must be between 0 and 100",
+        );
+        check(
+            self.subtitles.background_opacity <= 100,
+            "subtitles",
+            "background_opacity",
+            "background opacity must be between 0 and 100",
+        );
+        for (field, value) in [
+            ("color", &self.subtitles.color),
+            ("border_color", &self.subtitles.border_color),
+            ("background_color", &self.subtitles.background_color),
+        ] {
+            check(
+                value.len() == 7
+                    && value.starts_with('#')
+                    && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit),
+                "subtitles",
+                field,
+                "choose a colour in #RRGGBB format",
+            );
+        }
         found
     }
 
@@ -296,9 +322,19 @@ pub enum VideoSurfaceMode {
     Embedded,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioMode {
+    #[default]
+    Original,
+    Dialogue,
+    Night,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybackSettings {
+    pub audio_mode: AudioMode,
     pub hardware_decoding: HwDecode,
     pub video_surface: VideoSurfaceMode,
     /// 0-150, as mpv accepts.
@@ -325,6 +361,7 @@ pub struct PlaybackSettings {
 impl Default for PlaybackSettings {
     fn default() -> Self {
         Self {
+            audio_mode: AudioMode::Original,
             hardware_decoding: HwDecode::AutoSafe,
             video_surface: VideoSurfaceMode::Window,
             default_volume: 100,
@@ -400,6 +437,11 @@ pub struct SubtitleSettings {
     pub font: String,
     pub color: String,
     pub border_color: String,
+    pub background_color: String,
+    /// Opacity and primary baseline are percentages. The second language
+    /// uses the opposite edge so the two rows do not overlap.
+    pub background_opacity: u8,
+    pub position: u8,
 }
 
 impl Default for SubtitleSettings {
@@ -411,6 +453,9 @@ impl Default for SubtitleSettings {
             font: "sans-serif".into(),
             color: "#FFFFFF".into(),
             border_color: "#000000".into(),
+            background_color: "#000000".into(),
+            background_opacity: 0,
+            position: 100,
         }
     }
 }
@@ -498,6 +543,7 @@ mod tests {
             ("playback", "hardware_decoding", json!("magic")),
             ("playback", "watched_threshold_percent", json!(140)),
             ("playback", "audio_languages", json!("sv")),
+            ("playback", "audio_mode", json!("arbitrary-filter")),
             ("interface", "language", json!("")),
             ("interface", "language", json!("xx")),
             ("interface", "theme", json!(3)),
@@ -506,6 +552,9 @@ mod tests {
             ("metadata", "language", json!("")),
             ("metadata", "language", json!("  ")),
             ("subtitles", "font_scale", json!(0)),
+            ("subtitles", "position", json!(101)),
+            ("subtitles", "background_opacity", json!(255)),
+            ("subtitles", "background_color", json!("#12q456")),
         ] {
             // Every other field, in every section, has a value of its own.
             let mut mine = AppSettings::default();

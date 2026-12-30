@@ -55,6 +55,7 @@ export const defaultSettings = (): AppSettings => ({
     default_speed: 1,
     autoplay_stream_episodes: true,
     auto_skip_intro: false,
+    audio_mode: "original",
     preload_stream_episodes: true,
     resume_threshold_percent: 2,
     watched_threshold_percent: 90,
@@ -64,7 +65,8 @@ export const defaultSettings = (): AppSettings => ({
   },
   library: { watch_folders: true, scan_on_startup: false, generate_thumbnails: true, network_rescan_minutes: 60 },
   metadata: { online_lookup: true, language: "en-US", tmdb_api_key: null, enabled_providers: ["tmdb", "tvmaze", "musicbrainz"] },
-  subtitles: { languages: [], auto_select: true, font_scale: 1, font: "sans-serif", color: "#FFFFFF", border_color: "#000000" },
+  subtitles: { languages: [], auto_select: true, font_scale: 1, font: "sans-serif", color: "#FFFFFF", border_color: "#000000",
+    background_color: "#000000", background_opacity: 0, position: 100 },
 });
 
 const idleSnapshot = (): PlaybackSnapshot => ({
@@ -82,6 +84,7 @@ const idleSnapshot = (): PlaybackSnapshot => ({
   tracks: [],
   audioTrack: null,
   subtitleTrack: null,
+  secondarySubtitleTrack: null,
   videoTrack: null,
   subtitleDelay: 0,
   audioDelay: 0,
@@ -181,7 +184,14 @@ function command(c: PlayerCommand) {
     case "set_muted": s.muted = c.muted; break;
     case "set_speed": s.speed = c.speed; break;
     case "set_audio_track": s.audioTrack = c.id; break;
-    case "set_subtitle_track": s.subtitleTrack = c.id; break;
+    case "set_subtitle_track":
+      s.subtitleTrack = c.id;
+      if (c.id == null || c.id === s.secondarySubtitleTrack) s.secondarySubtitleTrack = null;
+      break;
+    case "set_secondary_subtitle_track":
+      if (c.id != null && (c.id === s.subtitleTrack || s.subtitleTrack == null)) throw new Error("Choose a different second subtitle.");
+      s.secondarySubtitleTrack = c.id;
+      break;
     case "add_subtitle": {
       const id = Math.max(0, ...s.tracks.filter((t) => t.kind === "subtitle").map((t) => t.id)) + 1;
       s.tracks = [...s.tracks, { id, kind: "subtitle", title: c.path.split(/[\\/]/).pop() ?? c.path, language: null, codec: "subrip", default: false, forced: false, external: true, selected: true, channels: null, width: null, height: null }];
@@ -374,7 +384,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       const d = lib.detail(Number(args.id));
       const path = d.files[0]?.path;
       if (!path) throw { kind: "not_found", message: "nothing to play" };
-      queue = { entries: [{ itemId: d.id, location: path, title: d.title, subtitle: d.parentTitle, kind: d.kind, durationMs: d.runtimeMs }], current: 0, repeat: "off", hasNext: false, hasPrevious: false };
+      const showId = d.kind === "episode" ? lib.items.find(i => i.id === d.parentId)?.parentId ?? undefined : undefined;
+      queue = { entries: [{ itemId: d.id, showId, location: path, title: d.title, subtitle: d.parentTitle, kind: d.kind, durationMs: d.runtimeMs }], current: 0, repeat: "off", hasNext: false, hasPrevious: false };
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: path, resume: args.resume, fromQueue: true, startPaused: args.startPaused });
     }

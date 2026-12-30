@@ -1,4 +1,18 @@
 export default {
+  "Bring voices forward or reduce sudden changes in volume on this device.": "Lyft fram röster eller dämpa plötsliga volymändringar på den här enheten.",
+  "Subtitle preview": "Exempel på undertext",
+  "Background": "Bakgrund",
+  "Subtitle background colour": "Undertextens bakgrundsfärg",
+  "Background opacity": "Bakgrundens täckning",
+  "Transparent": "Genomskinlig",
+  "Position": "Placering",
+  "Subtitle position": "Undertextens placering",
+  "Below the top": "Under överkanten",
+  "Above the bottom": "Ovanför nederkanten",
+  "Top": "Överst",
+  "Bottom": "Nederst",
+  "The second subtitle appears on the opposite edge. Choose it in the player.": "Den andra undertexten visas vid motsatt kant. Du väljer den i spelaren.",
+  "Style applies to text subtitles on this device. Picture subtitles keep their original appearance.": "Stilen gäller textbaserade undertexter på den här enheten. Bildbaserade undertexter behåller sitt utseende.",
   "Hide spoilers": "Dölj avslöjanden",
   "Hide pictures and plot summaries for episodes you haven't finished.": "Dölj bilder och beskrivningar för avsnitt du inte har sett klart.",
   "Skip intros automatically": "Hoppa över intron automatiskt",
@@ -135,7 +149,6 @@ export default {
   "Text and outline.": "Text och kontur.",
   "Subtitle colour": "Undertextfärg",
   "Subtitle outline colour": "Undertexternas konturfärg",
-  "Style changes apply to the next file you open.": "Ändringar av stilen gäller från nästa fil du öppnar.",
 
   // Libraries
   Never: "Aldrig",

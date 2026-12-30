@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct QueueEntry {
     /// Library item, if the entry came from the library.
     pub item_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_id: Option<i64>,
     pub location: String,
     pub title: String,
     /// Show and episode code, or artist.
@@ -35,6 +37,7 @@ impl QueueEntry {
             .to_string();
         Self {
             item_id: None,
+            show_id: None,
             location: location.to_string(),
             title,
             subtitle: None,

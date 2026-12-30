@@ -1,5 +1,6 @@
 import { castRetry, countFailure, observeCast } from "@/services/startupTimes";
 import { introSkipper } from "@/services/autoIntro";
+import { libraryTracks } from "@/services/libraryTracks";
 import { learnOnProgress } from "@/services/playPreferences";
 import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
 import { mobileBudget } from "@/services/preloadPolicy";
@@ -64,6 +65,7 @@ function resumingAt(start: number): string {
 }
 
 let learn: ReturnType<typeof learnOnProgress>;
+const libraryLanguages = libraryTracks();
 
 export const usePlayer = create<PlayerStore>((set, get) => ({
   castError: null,
@@ -87,6 +89,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     let last: PlaybackSnapshot | undefined;
     let remembered: string | undefined;
     const intros = introSkipper();
+    libraryLanguages.observe(get());
     window.addEventListener("kinora-preload-policy", cancelPreload);
     const offs = await Promise.all([
       useSettings.subscribe(({ settings }) => {
@@ -109,11 +112,13 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
           remembered = snapshot.location;
         }
         set({ snapshot, episode, error: null });
+        libraryLanguages.observe(get());
         const seconds = intros.target(snapshot, useSettings.getState().settings);
         if (seconds !== undefined) void get().send({ type: "seek_to", seconds });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
       on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
+      on("player://audio-effect-unavailable", () => toast.info(t("Audio effects are unavailable on this output."))),
       on<string>("cast-failed", (castError) => { countFailure("castPlayback"); set({ castError }); }),
       on("cast-subtitles-missing", () => {
         countFailure("castSubtitles");
@@ -136,6 +141,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
       }),
       on<{ reason: string; location: string; cast?: CastTarget }>(PLAYER_ENDED_EVENT, ({ reason, location, cast }) => {
         intros.ended(location);
+        libraryLanguages.clear();
         if (offline?.location === location) {
           const { id } = offline;
           offline = undefined;
@@ -162,10 +168,12 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (episode && current(queue) !== episode.location) set({ episode: null });
         if (current(queue) !== current(get().queue)) set({ cloudFailure: undefined, playingCloudKey: undefined });
         set({ queue });
+        libraryLanguages.observe(get());
       }),
     ]);
     return () => {
       window.removeEventListener("kinora-preload-policy", cancelPreload);
+      libraryLanguages.clear();
       offs.forEach((off) => off());
       manual?.abort();
       cancelAutoplay();
@@ -242,7 +250,10 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     try {
       const { snapshot } = get();
       await backend.player(command);
-      if (snapshot) rememberTrack(snapshot, command);
+      if (snapshot) {
+        rememberTrack(snapshot, command);
+        libraryLanguages.remember(snapshot, command);
+      }
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -390,9 +401,13 @@ function applySeriesTracks(location: string, start: number) {
     if (!s || s.location !== location || s.idle || !s.tracks.length || s.buffering || s.checkingResume) return false;
     if (!s.castDevice) {
       if (start > 0 && !s.tracks.some((track) => track.kind === "audio")) return false;
-      for (const command of seriesTracks(s, start)) {
-        void backend.player(command).catch(() => { /* Keep the native default. */ });
-      }
+      // The secondary language requires its primary to be selected first.
+      void (async () => {
+        for (const command of seriesTracks(s, start)) {
+          if (current(usePlayer.getState().queue) !== location) return;
+          await backend.player(command);
+        }
+      })().catch(() => { /* Keep the native default. */ });
     }
     return true;
   }
@@ -546,6 +561,7 @@ function trackApplied(s: PlaybackSnapshot, command: PlayerCommand) {
   switch (command.type) {
     case "set_audio_track": return s.audioTrack === command.id;
     case "set_subtitle_track": return s.subtitleTrack === command.id;
+    case "set_secondary_subtitle_track": return s.secondarySubtitleTrack === command.id;
     case "set_audio_delay": return Math.abs(s.audioDelay - command.seconds) < 0.001;
     case "set_subtitle_delay": return Math.abs(s.subtitleDelay - command.seconds) < 0.001;
     default: return true;

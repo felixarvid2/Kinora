@@ -1,4 +1,11 @@
 export default {
+  "Listening mode": "Ljudläge",
+  "Original sound": "Originalljud",
+  "Clear dialogue": "Tydligare dialog",
+  "Night mode": "Nattläge",
+  "Audio effects are unavailable on this output.": "Ljudeffekter är inte tillgängliga för den här ljudutgången.",
+  "Second subtitle": "Andra undertexten",
+  "The TV shows the primary subtitle only. Both languages return on this device.": "Tv:n visar bara den första undertexten. Båda språken visas igen när du fortsätter på den här enheten.",
   "SDH and CC include sounds and speaker names.": "SDH och CC beskriver även ljud och vem som talar.",
   "Previous (P)": "Föregående (P)",
   "Back 10 seconds": "Hoppa bakåt 10 sekunder",

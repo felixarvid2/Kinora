@@ -134,3 +134,24 @@ it("uses an explicit audio choice even on resume and leaves the saved preference
     .toEqual([{ type: "set_audio_track", id: 8 }]);
   expect(seriesTracks(next, 720)).toEqual([{ type: "set_audio_track", id: 2 }]);
 });
+
+it("restores both languages by identity, including on resume, without duplicates", () => {
+  const first = state(1);
+  first.tracks.push({kind: "subtitle", id: 1, language: "eng"} as Track);
+  rememberTrack(first, {type: "set_subtitle_track", id: 3});
+  rememberTrack(first, {type: "set_secondary_subtitle_track", id: 1});
+  const next = state(2);
+  next.tracks = [
+    {kind: "subtitle", id: 1, language: "fr"},
+    {kind: "subtitle", id: 7, language: "sv", hearingImpaired: true},
+    {kind: "subtitle", id: 4, language: "en"},
+  ] as Track[];
+  const both = [{ type: "set_subtitle_track", id: 7 }, { type: "set_secondary_subtitle_track", id: 4 }];
+  expect(seriesTracks(next, 0)).toEqual(both);
+  expect(seriesTracks({ ...next, subtitleTrack: 7 }, 1740)).toEqual(both.slice(1));
+  expect(seriesTracks({ ...next, subtitleTrack: 4 }, 1740)).toEqual([]);
+  expect(seriesTracks({ ...next, subtitleTrack: null }, 1740)).toEqual([]);
+  expect(seriesTracks({ ...next, tracks: next.tracks.slice(0, 2) }, 0)).toEqual(both.slice(0, 1));
+  rememberTrack(first, { type: "set_subtitle_track", id: null });
+  expect(seriesTracks(next, 0)).toEqual([{type: "set_subtitle_track", id: null}]);
+});

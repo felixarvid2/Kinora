@@ -24,6 +24,7 @@ pub struct PlaybackSnapshot {
     pub tracks: Vec<Track>,
     pub audio_track: Option<i64>,
     pub subtitle_track: Option<i64>,
+    pub secondary_subtitle_track: Option<i64>,
     pub video_track: Option<i64>,
     pub subtitle_delay: f64,
     pub audio_delay: f64,
