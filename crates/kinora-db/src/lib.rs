@@ -28,7 +28,7 @@ mod plugins;
 mod profile_sync;
 pub use profile_sync::{
     ProfileBatch, ProfileEntry, ProfileReply, ProfileTrack, ProfileValue, catalogue_root,
-    portable_title,
+    portable_title, valid_title,
 };
 #[cfg(test)]
 mod query_plans;
@@ -39,6 +39,8 @@ mod search;
 mod settings;
 mod stream_titles;
 mod users;
+mod watch_next;
+pub use watch_next::TvVideo;
 
 use std::path::Path;
 use std::str::FromStr;

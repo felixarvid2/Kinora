@@ -26,6 +26,7 @@ import { useDevicePicker } from "@/stores/devicePicker";
 
 // Keep player controls and Cast setup out of the idle home screen, while
 // the store and native video lifecycle stay connected across every route.
+const TvServices = lazy(async () => ({ default: (await import("@/components/TvServices")).TvServices }));
 const FocusPreview = lazy(async () => ({ default: (await import("@/components/TvPreview")).TvFocusPreview }));
 const NowPlayingBar = lazy(async () => ({ default: (await import("@/components/NowPlayingBar")).NowPlayingBar }));
 const CastFailure = lazy(async () => ({ default: (await import("@/components/CastButton")).CastFailure }));
@@ -102,6 +103,7 @@ export function AppLayout() {
         {phone && !watching && <BottomNav />}
       </div>
       {isAndroid() && <AndroidVideo page={page} fullscreen={pathname === "/player"} />}
+      {isTv() && <Suspense fallback={null}><TvServices /></Suspense>}
       {previews && !watching && <Suspense fallback={null}><FocusPreview /></Suspense>}
       <DevicePicker />
       <Toasts />

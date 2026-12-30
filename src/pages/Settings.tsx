@@ -211,6 +211,12 @@ function InterfaceTab({ s }: { s: AppSettings }) {
         onChange={(v) => update((d) => void (d.interface.hide_spoilers = v))}
       />
       {isTv() && <Toggle
+        label={t("Watch Next on the TV home screen")}
+        description={t("Show titles and progress from this profile to everyone who uses this TV. The launcher decides which programmes appear.")}
+        checked={s.interface.tv_watch_next}
+        onChange={(v) => update((d) => void (d.interface.tv_watch_next = v))}
+      />}
+      {isTv() && <Toggle
         label={t("Preview on focus")}
         description={t("Pause on a poster to see details. Local videos can show a short silent clip. Streams only show artwork.")}
         checked={s.interface.tv_previews}

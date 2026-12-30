@@ -110,7 +110,7 @@ fn language(tag: &str) -> bool {
 }
 
 // Titles come from the public catalogue, never from app labels or filenames.
-fn valid_title(title: &str) -> bool {
+pub fn valid_title(title: &str) -> bool {
     !title.trim().is_empty()
         && title.len() <= 320
         && !title.contains(['/', '\\', '@', '='])

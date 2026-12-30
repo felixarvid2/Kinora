@@ -10,7 +10,8 @@ import { settleRoute } from "./test/app";
 import { goBack } from "@/lib/back";
 import { choices, distance, next } from "@/lib/remote";
 import { backend } from "@/services/backend";
-import { mockCall, resetMock } from "@/services/mock";
+import { emit, mockCall, resetMock } from "@/services/mock";
+import { useSettings } from "@/stores/settings";
 import { resetDevice } from "@/services/mockDevice";
 import { usePlayer } from "@/stores/player";
 import { useDevicePicker } from "@/stores/devicePicker";
@@ -164,6 +165,37 @@ describe("a page", () => {
     press("ArrowRight");
     expect(cards[1]).toHaveFocus();
     expect(layout.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("uses the system voice result for the full search, never as a navigation URL", async () => {
+    const voice = vi.spyOn(backend, "tvVoiceSearch").mockResolvedValue(true);
+    const ready = vi.spyOn(backend, "tvPendingWatch");
+    await start("/movies");
+    await waitFor(() => expect(ready).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Voice search" }));
+    expect(voice).toHaveBeenCalledOnce();
+    act(() => emit("device://voice-search", "  Heat & Ice #2  "));
+    await waitFor(() => expect(at()).toBe("/search"));
+    expect(new URLSearchParams(router.state.location.search).get("q")).toBe("Heat & Ice #2");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Search all libraries" })).toHaveTextContent("Heat & Ice #2"));
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("checks launcher links on a cold and warm start and resumes the exact local version only after opt-in", async () => {
+    const take = vi.spyOn(backend, "tvPendingWatch").mockResolvedValue(null);
+    const save = vi.spyOn(backend, "tvWatchNext");
+    const play = vi.spyOn(backend, "playVersion").mockResolvedValue({ location: FILM, start: 1740 });
+    await start("/movies");
+    await waitFor(() => expect(take).toHaveBeenCalled());
+    take.mockResolvedValueOnce({ source: "library", id: 11, file: 27 });
+    await act(async () => emit("device://watch-next", null));
+    expect(play).not.toHaveBeenCalled();
+    await act(async () => { await useSettings.getState().update(d => { d.interface.tv_watch_next = true; }); });
+    expect(save).toHaveBeenCalled();
+    take.mockResolvedValueOnce({ source: "library", id: 11, file: 27 });
+    await act(async () => emit("device://watch-next", null));
+    await waitFor(() => expect(play).toHaveBeenCalledWith(11, 27, true));
+    expect(at()).toBe("/player");
   });
 
   it("does not turn the volume or seek with the arrows", async () => {

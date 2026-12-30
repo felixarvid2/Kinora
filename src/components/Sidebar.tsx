@@ -6,6 +6,7 @@ import {
   Globe,
   House,
   ListMusic,
+  Mic,
   type LucideIcon,
   Music,
   Popcorn,
@@ -24,6 +25,10 @@ import { BrowseSearch } from "./BrowseSearch";
 import { isTv } from "@/lib/device";
 import { useBack } from "@/lib/back";
 import { leaveRail } from "@/lib/remote";
+import { backend } from "@/services/backend";
+import { toast } from "@/stores/toasts";
+
+const noVoice = () => toast.info(t("Voice search is unavailable on this TV. Use the search field instead."));
 
 export interface NavItem {
   to: string;
@@ -104,8 +109,7 @@ export function SearchBox() {
   useEffect(() => {
     if (!onSearchPage) setText("");
     else setText(params.get("q") ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onSearchPage]);
+  }, [onSearchPage, params]);
   useEffect(() => {
     // A repeat navigation to the current query would cancel a pending
     // navigation to a result whose page module is still loading.
@@ -161,6 +165,10 @@ export function Sidebar() {
         <span className="nav-label font-display text-xl font-semibold tracking-tight">Kinora</span>
       </div>
       <SearchBox />
+      {isTv() && <button type="button" className="flex items-center gap-3 rounded-lg px-3 text-muted"
+        onClick={() => void backend.tvVoiceSearch().then(ok => { if (!ok) noVoice(); }, noVoice)}>
+        <Mic aria-hidden /><span className="nav-label">{t("Voice search")}</span>
+      </button>}
       <Group items={[...MAIN, MUSIC]} />
       <Group title={t("Organise")} items={ORGANISE} />
       <Group title={t("Sources")} items={[STREAMS, ...SOURCES]} />

@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.util.Log
 import android.util.Rational
 import android.view.KeyEvent
@@ -19,6 +20,7 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
@@ -38,6 +40,33 @@ class MainActivity : TauriActivity() {
     !Bridge.isTv(this) && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
   }
   private var pipAspect = Rational(16, 9)
+
+  // The system recognizer owns the microphone. Kinora receives an accepted
+  // search phrase only and never requests permission to record audio.
+  private var listening = false
+  private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    listening = false
+    if (result.resultCode == RESULT_OK) {
+      val query = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        ?.firstOrNull()?.trim()?.take(180)
+      if (!query.isNullOrEmpty()) Bridge.event("tv_voice", query)
+    }
+  }
+
+  fun voiceSearch() {
+    if (listening || !started || !Bridge.isTv(this) || isFinishing) return
+    listening = true
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+      .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+      .putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_search))
+    try {
+      speech.launch(intent)
+    } catch (_: RuntimeException) {
+      listening = false
+      Bridge.event("tv_voice", "")
+    }
+  }
 
   fun videoState(playing: Boolean, width: Int, height: Int) {
     videoPlaying = playing
@@ -235,11 +264,21 @@ class MainActivity : TauriActivity() {
   /** "Open with Kinora" from a file manager, a browser and so on. */
   private fun open(intent: Intent?) {
     val uri = intent?.data ?: return
-    if (intent.action == Intent.ACTION_VIEW) Bridge.event("open", uri.toString())
+    if (intent.action != Intent.ACTION_VIEW) return
+    if (uri.scheme == "kinora") {
+      // Retain a cold start until the foreground profile can resolve the ID.
+      if (Bridge.isTv(this) && WatchNext.open(uri.toString())) Bridge.event("tv_watch", "")
+      return
+    }
+    Bridge.event("open", uri.toString())
   }
 
   /** The player's own keys on a remote control, a keyboard or a headset. */
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.keyCode == KeyEvent.KEYCODE_SEARCH && Bridge.isTv(this)) {
+      if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) voiceSearch()
+      return true
+    }
     val what = when (event.keyCode) {
       KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> "toggle"
       KeyEvent.KEYCODE_MEDIA_PLAY -> "play"

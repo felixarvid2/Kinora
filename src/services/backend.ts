@@ -455,6 +455,13 @@ export const backend = {
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
   resumeThumbnail: (location: string, cachedFilename?: string) => call<string | null>("resume_thumbnail", { location, cachedFilename }),
   previewFrames: (itemId: number) => call<ArrayBuffer | null>("preview_frames", { itemId }),
+  tvVoiceSearch: () => call<boolean>("tv_voice_search"),
+  tvWatchNext: () => call<boolean>("tv_watch_next"),
+  tvPendingWatch: () => call<
+    | { source: "library"; id: number; file: number | null }
+    | { source: "stream"; location: string; title: string; position: number }
+    | { source: "unavailable" } | null
+  >("tv_pending_watch"),
   playbackPosition: (location: string) => call<PlaybackPosition | null>("playback_position", { location }),
   continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
   playableExtensions: () => call<string[]>("playable_extensions"),

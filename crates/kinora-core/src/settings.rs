@@ -256,6 +256,8 @@ pub struct InterfaceSettings {
     pub hide_spoilers: bool,
     /// Delay until focus settles and never open a network video for a preview.
     pub tv_previews: bool,
+    /// Publish this profile's eligible programmes to the Android TV launcher.
+    pub tv_watch_next: bool,
     /// The language of the interface.
     pub language: UiLanguage,
 }
@@ -280,6 +282,7 @@ impl Default for InterfaceSettings {
             separate_stream_tabs: true,
             hide_spoilers: false,
             tv_previews: false,
+            tv_watch_next: false,
             language: UiLanguage::En,
         }
     }
@@ -496,6 +499,7 @@ mod tests {
         s.interface.home_order = vec!["next_up".into(), "featured".into()];
         s.interface.hide_spoilers = true;
         s.interface.tv_previews = true;
+        s.interface.tv_watch_next = true;
         s.playback.auto_skip_intro = true;
         s.interface.home_sections = vec!["next_up".into()];
         s.playback.default_volume = 80;
@@ -516,6 +520,7 @@ mod tests {
         assert!(s.interface.home_order.is_empty());
         assert!(!s.interface.hide_spoilers);
         assert!(!s.interface.tv_previews);
+        assert!(!s.interface.tv_watch_next);
         s.apply_section("playback", serde_json::json!({ "default_volume": 50 }))
             .unwrap();
         assert_eq!(s.playback.default_volume, 50);

@@ -199,9 +199,18 @@ pub fn ready(app: AppHandle) {
 fn handle(app: &AppHandle, name: &str, value: &str) {
     let app = app.clone();
     match name {
+        "tv_voice" => {
+            use tauri::Emitter;
+            let _ = app.emit("device://voice-search", value);
+        }
+        "tv_watch" => {
+            use tauri::Emitter;
+            let _ = app.emit("device://watch-next", ());
+        }
         "visible" => {
             // Nobody sees a film with the screen off; music plays on.
             if value == "false" {
+                crate::commands::tv::update(&app);
                 // Not on Android's main thread: see `Java_app_kinora_Bridge_surface`.
                 tauri::async_runtime::spawn_blocking(move || {
                     let playback = app.state::<PlaybackService>();
@@ -287,7 +296,7 @@ fn handle(app: &AppHandle, name: &str, value: &str) {
 }
 
 /// Call `Bridge.call` from any thread.
-fn call(name: &str, args: Value) -> CommandResult<Value> {
+pub(crate) fn call(name: &str, args: Value) -> CommandResult<Value> {
     let error = |e: String| CommandError::Internal(format!("Android ({name}): {e}"));
     let java = JAVA.get().ok_or_else(|| error("not started".into()))?;
     let mut env = java

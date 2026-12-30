@@ -119,6 +119,9 @@ object Bridge {
         }
         "app_update" -> AppUpdates.run(context, activity.get(), args)
         "audio_mode" -> audio.select(args.getString("mode"))
+        "tv_voice" -> onMain { activity.get()?.voiceSearch() }
+        "tv_pending_watch" -> WatchNext.take()
+        "tv_watch_next" -> isTv(context) && WatchNext.sync(context, args.getJSONArray("programs"))
         "wifi_connected" -> {
           val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
           val net = cm.activeNetwork

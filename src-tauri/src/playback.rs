@@ -1163,6 +1163,8 @@ async fn finish(
             tracing::warn!(error = %e, "could not finish history entry");
         }
     }
+    #[cfg(target_os = "android")]
+    crate::commands::tv::update(app);
 }
 
 async fn save_position(
@@ -1180,6 +1182,10 @@ async fn save_position(
         let _ = app.emit("player://paused-checkpoint", location);
     }
     drop(done);
+    #[cfg(target_os = "android")]
+    if snapshot.paused {
+        crate::commands::tv::update(app);
+    }
     let sent = app
         .state::<crate::remote::RemoteService>()
         .report(

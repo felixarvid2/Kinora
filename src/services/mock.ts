@@ -47,6 +47,7 @@ export const defaultSettings = (): AppSettings => ({
     separate_stream_tabs: true,
     hide_spoilers: false,
     tv_previews: false,
+    tv_watch_next: false,
     language: "en",
   },
   playback: {
@@ -649,6 +650,12 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r(db.history.slice(0, Number(args.limit ?? 50)));
     case "preview_frames":
     case "resume_thumbnail":
+      return r(null);
+    case "tv_voice_search":
+      return r(false);
+    case "tv_watch_next":
+      return r(true);
+    case "tv_pending_watch":
       return r(null);
     case "playback_position":
       return r(db.positions.find((p) => p.location === args.location) ?? null);
