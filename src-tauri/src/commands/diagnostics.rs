@@ -96,11 +96,11 @@ pub async fn export_diagnostics(destination: String, report: Diagnostics) -> Com
     // selected destination while the save dialog was open.
     use tokio::io::AsyncWriteExt;
     let write = async {
-        let mut file = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .await?;
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(path).await?;
         file.write_all(&bytes).await?;
         file.flush().await
     };
@@ -126,6 +126,14 @@ mod tests {
         let file = dir.path().join("private-name.json");
         let target = file.to_str().unwrap().to_owned();
         export_diagnostics(target.clone(), parse()).await.unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
         let saved = std::fs::read_to_string(&file).unwrap();
         assert!(!saved.contains("private-name"));
         assert_eq!(

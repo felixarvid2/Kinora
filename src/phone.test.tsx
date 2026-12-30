@@ -6,7 +6,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "./App";
 import { goBack } from "@/lib/back";
-import { backend, pickFolder, pickHistoryDestination, pickMediaFile } from "@/services/backend";
+import { backend, pickDiagnosticsDestination, pickFolder, pickHistoryDestination, pickMediaFile } from "@/services/backend";
 import { emit, mockCall, resetMock } from "@/services/mock";
 import { resetDevice } from "@/services/mockDevice";
 import { useDevicePicker } from "@/stores/devicePicker";
@@ -251,6 +251,24 @@ describe("the file picker", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "File name" }), { target: { value: "seen.json" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await expect(picked!).resolves.toBe("/storage/emulated/0/Movies/seen.json");
+  });
+
+  it("only offers to save a new diagnostics file with the JSON extension", async () => {
+    await start();
+    let picked: Promise<string | null>;
+    act(() => void (picked = pickDiagnosticsDestination()));
+    await openMovies();
+    const name = screen.getByRole("textbox", { name: "File name" });
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.change(name, { target: { value: "REPORT.json" } });
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("This name is taken.");
+    fireEvent.change(name, { target: { value: "test.txt" } });
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(".json");
+    fireEvent.change(name, { target: { value: "new.json" } });
+    fireEvent.click(save);
+    await expect(picked!).resolves.toBe("/storage/emulated/0/Movies/new.json");
   });
 
   it("shows what another app opens, whatever was in the way", async () => {

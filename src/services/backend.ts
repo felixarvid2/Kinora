@@ -537,7 +537,7 @@ export async function pickBackupFile(): Promise<string | null> {
 
 export async function pickDiagnosticsDestination(): Promise<string | null> {
   const name = `kinora-diagnostics-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}.json`;
-  if (isAndroid()) return pickOnDevice({ mode: "save", title: t("Save diagnostics as"), name, extensions: ["json"] });
+  if (isAndroid()) return pickOnDevice({ mode: "save", title: t("Save diagnostics as"), name, extensions: ["json"], newFileOnly: true });
   if (!inTauri()) return name;
   const { save } = await import("@tauri-apps/plugin-dialog");
   return save({ defaultPath: name, filters: [{ name: "JSON", extensions: ["json"] }] });
