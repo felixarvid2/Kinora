@@ -1,6 +1,7 @@
 //! One Google Cast V2 sender per movie. The Default Media Receiver pulls
 //! bytes over LAN while Kinora continues to handle torrent pieces locally.
 
+pub mod phone;
 mod protocol;
 mod receiver;
 pub use receiver::{Jump, Receiver, TrackChoice};
