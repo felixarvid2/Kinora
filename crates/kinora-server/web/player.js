@@ -1,5 +1,6 @@
 import { api, button, el, notice, tr } from "./app.js";
 import { together } from "./rooms.js";
+import { captions } from "./captions.js";
 
 function trackName(track) {
   let language;
@@ -129,14 +130,7 @@ export function player(view, item, joined, back) {
     }
     const caption = subtitle.value && session.subtitles.find(t => String(t.index) === subtitle.value);
     if (caption && !session.burn) {
-      const track = el("track");
-      Object.assign(track,{ kind:"subtitles",label:trackName(caption),srclang:caption.language || "und",
-        src:root+"captions.vtt",default:true });
-      track.addEventListener("error",() => {
-        if (!signal.aborted) notice(tr("Subtitles unavailable. Try another track.","Undertexten kunde inte läsas. Prova ett annat spår."));
-      },{signal});
-      video.append(track);
-      track.track.mode = "showing";
+      captions(video,session,target,trackName(caption),caption.language,signal);
     }
     // Let HLS.js reattach to recover once. Some browsers also surface an
     // element error without a corresponding fatal HLS.js event.

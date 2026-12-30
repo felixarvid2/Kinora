@@ -21,7 +21,9 @@ def serve(binary, root, player=False):
         media = root / "library"
         media.mkdir()
         cues = root / "test.srt"
-        cues.write_text("1\n00:00:00,000 --> 00:00:30,000\nSwedish test caption\n", encoding="utf-8")
+        cues.write_text("1\n00:00:00,000 --> 00:00:08,000\nSwedish opening\n\n"
+                        "2\n00:00:14,000 --> 00:00:33,000\nSwedish test caption\n\n"
+                        "3\n00:00:34,000 --> 00:00:43,000\nSwedish ending\n", encoding="utf-8")
         sp.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=480x270:rate=24:duration=45",
                 "-f","lavfi","-i","sine=frequency=400:duration=45",
                 "-f","lavfi","-i","sine=frequency=800:duration=45","-i",str(cues),
@@ -131,7 +133,9 @@ def check_player(browser,origin,out,errors):
     guest.set_viewport_size({"width":390,"height":830})
     video="document.querySelector('video')"
     segments=[]
+    captions=[]
     host.on("response", lambda r: segments.append(r.url.rsplit("/",1)[1]) if r.url.endswith(".ts") and r.ok else None)
+    host.on("response", lambda r: captions.append(r.url.rsplit("/",1)[1]) if r.url.endswith(".vtt") and r.ok else None)
     for p in (host,guest):
         p.on("console",lambda msg: print("Browser:",msg.type,msg.text[:120]) if msg.type in ("error","warning") else None)
         p.set_default_timeout(32000)
@@ -185,6 +189,19 @@ def check_player(browser,origin,out,errors):
         guest.locator("#login").wait_for()
         host.get_by_role("combobox",name="Subtitles").select_option(index=1)
         wait_clock(host,"()=>{const v="+video+";return v.readyState>=2 && v.textTracks[0]?.activeCues?.[0]?.text==='Swedish test caption'}")
+        assert captions[0]=="captions-1.vtt",captions
+        # A long cue occurs in two windows. The native track must show it
+        # exactly once, including after jumping forward and back.
+        host.locator("video").evaluate("v=>{v.currentTime=24.5;return v.play();}")
+        wait_clock(host,video+".currentTime<32 && "+video+".textTracks[0]?.cues?.length>=2")
+        wait_clock(host,video+".textTracks[0]?.activeCues?.[0]?.text==='Swedish ending'")
+        host.locator("video").evaluate("v=>{v.pause();v.currentTime=32.5;}")
+        wait_clock(host,"()=>{const c="+video+".textTracks[0]?.activeCues;return c?.length===1 && c[0].text==='Swedish test caption'}")
+        host.locator("video").evaluate("v=>{v.currentTime=5;}")
+        wait_clock(host,video+".textTracks[0]?.activeCues?.[0]?.text==='Swedish opening'")
+        assert "captions-0.vtt" in captions and "captions-2.vtt" in captions,captions
+        host.locator("video").evaluate("v=>{v.currentTime=21;}")
+        wait_clock(host,video+".textTracks[0]?.activeCues?.[0]?.text==='Swedish test caption' && !"+video+".seeking")
         assert host.request.get(direct).status==404
         host.get_by_role("combobox",name="Subtitles").select_option(index=2)
         wait_clock(host,"()=>{const v="+video+";return v.readyState>=2 && v.textTracks[0]?.activeCues?.[0]?.text==='English test caption'}")
@@ -195,7 +212,7 @@ def check_player(browser,origin,out,errors):
         wait_clock(host,"()=>{const v="+video+";return v.paused && !v.seeking && v.readyState>=2 && Math.abs(v.currentTime-5)<0.3}")
         assert segments and int(segments[0].split('-')[-1].split('.')[0])>=4,segments
         host.screenshot(path=out/"player-server.png",full_page=True)
-        print("Resume, embedded and sidecar captions, audio switch and HLS seek OK",segments[:8],flush=True)
+        print("Resume, embedded and sidecar captions, audio switch and HLS seek OK",segments[:8],captions[:8],flush=True)
         host.get_by_role("button",name="Back to library").click()
         host.locator(".shelves").wait_for()
         host.screenshot(path=out/"library-web.png",full_page=True)

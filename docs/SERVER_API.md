@@ -563,7 +563,7 @@ read; the answer does not name the location or its address.
 default audio and no subtitles. Optional `audio` and `subtitle` are integer
 indices from the previous response for this item. The server checks them
 against the selected library file. The reply contains `item`, `durationMs`,
-`positionMs`, `type`, `video`, `audio`, `subtitles`, `burn`, `convert` and
+`positionMs`, `type`, `video`, `audio`, `subtitles`, `burn`, `convert`, `captionWindowMs` and
 `play`. Use same-origin credentials so the browser stores the response's
 HttpOnly, SameSite=Strict cookie. The cookie has a unique path and an
 eight-hour upper bound. An HTTPS origin receives a Secure cookie.
@@ -573,8 +573,13 @@ selector alone conveys no authority. The endpoint checks the same file is
 still selected and does not grant cross-origin access. `original` supports
 byte ranges. When `convert` is true, `master.m3u8`, `low.m3u8` and
 `high.m3u8` use the same four-second, on-demand segments and limits as
-server Cast. `captions.vtt` supplies selected embedded text or a supported
-file alongside the video. Picture subtitles require conversion. Close via
+server Cast. For a selected text track with a positive `captionWindowMs`,
+request `captions-N.vtt` where N is the zero-based window number at
+`floor(positionMs / captionWindowMs)`. Each window uses the video's clock.
+Fetch the next window before the current one ends. A cue that spans the
+boundary appears in both windows and should only be displayed once. With
+a null `captionWindowMs`, `captions.vtt` supplies a short embedded track
+or a supported file alongside the video. Picture subtitles require conversion. Close via
 `DELETE /api/web/{play}` with the original bearer. The browser keeps no
 login in local storage and sends progress on its own account.
 

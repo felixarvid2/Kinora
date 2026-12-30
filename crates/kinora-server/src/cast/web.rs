@@ -8,6 +8,71 @@ use axum::http::HeaderMap;
 const LIFETIME: Duration = Duration::from_secs(8 * 3600);
 const COOKIE: &str = "kinora_play";
 const SIDECAR: u32 = 10_000;
+const WINDOW_MS: u64 = PART * TEXT_PARTS;
+
+// A single WebVTT file can require reading an entire network share before
+// playback starts. Extract just the window at the viewer's playhead. Keep
+// the browser's clock in absolute seconds across seeks and track changes.
+fn window_size(target: &Target) -> Option<u64> {
+    (target.receiver.is_unspecified()
+        && target.subtitle.is_some()
+        && !target.burn_in
+        && target.duration_ms > WINDOW_MS)
+        .then_some(WINDOW_MS)
+}
+
+pub(super) fn window_start(target: &Target, name: &str) -> Option<u64> {
+    let ms = window_size(target)?;
+    name.strip_prefix("captions-")?
+        .strip_suffix(".vtt")?
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(ms)
+        .filter(|start| *start < target.duration_ms)
+}
+
+pub(super) fn captions(start_ms: u64, output: &[u8]) -> axum::body::Bytes {
+    let mut vtt = String::from("WEBVTT\n\n");
+    kinora_media::webvtt::append_cues(
+        &mut vtt,
+        output,
+        0.,
+        start_ms as f64 / 1000.,
+        (start_ms + WINDOW_MS) as f64 / 1000.,
+    );
+    vtt.into_bytes().into()
+}
+
+#[test]
+fn caption_windows_belong_only_to_selected_browser_text_and_stay_inside_the_movie() {
+    let mut target = Target {
+        receiver: Ipv4Addr::UNSPECIFIED,
+        duration_ms: WINDOW_MS * 2 + 1,
+        audio: None,
+        subtitle: Some(3),
+        burn_in: false,
+        delay_ms: 0,
+        audio_delay_ms: 0,
+        external: None,
+    };
+    assert_eq!(window_start(&target, "captions-2.vtt"), Some(2 * WINDOW_MS));
+    for bad in [
+        "captions-3.vtt",
+        "captions--1.vtt",
+        "captions-18446744073709551615.vtt",
+        "captions-0.ts",
+    ] {
+        assert_eq!(window_start(&target, bad), None);
+    }
+    target.receiver = Ipv4Addr::LOCALHOST;
+    assert_eq!(window_size(&target), None);
+    target.receiver = Ipv4Addr::UNSPECIFIED;
+    target.burn_in = true;
+    assert_eq!(window_size(&target), None);
+    target.burn_in = false;
+    target.subtitle = None;
+    assert_eq!(window_size(&target), None);
+}
 
 struct Player {
     grant: Grant,
@@ -190,7 +255,7 @@ pub(crate) async fn open(
     // This target is passed only to render(). It can never enter state.casts.
     let target = Target {
         receiver: Ipv4Addr::UNSPECIFIED,
-        duration_ms: duration.unwrap_or_default() as u64,
+        duration_ms: duration.filter(|_| can_convert).unwrap_or_default() as u64,
         audio: selection.audio,
         subtitle: selection.subtitle.filter(|n| *n < SIDECAR),
         burn_in: burn,
@@ -202,6 +267,7 @@ pub(crate) async fn open(
     let play = auth::new_token();
     let secret = auth::new_token();
     let reply = json!({"play":play,"durationMs":duration,"positionMs":detail.summary.position_ms,
+        "captionWindowMs":window_size(&target),
         "audio":audio,"subtitles":subtitles,"burn":burn,"convert":can_convert,"type":mime,
         "video":video.and_then(|t|t.codec.as_ref()),"item":detail.summary});
     let mut players = state.browsers.lock();
@@ -309,7 +375,9 @@ pub(crate) async fn media(
     {
         sidecar_text(&state, user.id, &path, sidecar).await?
     } else {
-        if grant.target.duration_ms == 0 && name != "captions.vtt" {
+        if (grant.target.duration_ms == 0 && name != "captions.vtt")
+            || (name == "captions.vtt" && window_size(&grant.target).is_some())
+        {
             return Err(missing());
         }
         let ticket;

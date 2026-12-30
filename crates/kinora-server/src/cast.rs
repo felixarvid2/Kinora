@@ -655,34 +655,34 @@ async fn render(
         && !g.target.burn_in
         && g.target.subtitle.is_some()
         && g.language.is_none();
+    let browser_text = web::window_start(&g.target, &name);
+    let window = text_part.map(|index| index * PART).or(browser_text);
     let mut command = tokio::process::Command::new(state.transcoder.ffmpeg());
     command.args([
-        if text_part.is_some() {
+        if window.is_some() {
             "-stdin"
         } else {
             "-nostdin"
         },
         "-v",
-        if text_part.is_some() {
-            "quiet"
-        } else {
-            "error"
-        },
+        if window.is_some() { "quiet" } else { "error" },
         "-protocol_whitelist",
         protocols,
         "-format_whitelist",
         "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,asf",
     ]);
     let mut stop_ms = None;
-    if let Some(index) = text_part {
-        if let Some(cues) = &g.target.external {
+    if let Some(window_ms) = window {
+        if let Some(index) = text_part
+            && let Some(cues) = &g.target.external
+        {
             let bytes = text_segment(index, g.target.delay_ms, cues);
             return Ok(([(header::CONTENT_TYPE, "text/vtt")], bytes).into_response());
         }
         // Include eight seconds of overlap and two seconds of video
         // past the window to flush reordered packets. Limit read-ahead
         // between clock checks, including on very fast local connections.
-        let first = (index * PART) as i64 - g.target.delay_ms;
+        let first = window_ms as i64 - g.target.delay_ms;
         let end = first + (TEXT_PARTS * PART) as i64;
         if end <= 0 || first >= ms as i64 {
             return Ok(data("text/vtt", b"WEBVTT\n\n".to_vec()));
@@ -817,7 +817,7 @@ async fn render(
     if !active() || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
-    let mime = if text_part.is_some() || captions {
+    let mime = if window.is_some() || captions {
         "text/vtt"
     } else {
         "video/mp2t"
@@ -843,7 +843,9 @@ async fn render(
     if !active() || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
-    let bytes = if let Some(index) = text_part {
+    let bytes = if let Some(start_ms) = browser_text {
+        web::captions(start_ms, &output)
+    } else if let Some(index) = text_part {
         let bytes = text_segment(index, g.target.delay_ms, &output);
         if output.len() <= 256 * 1024 {
             recent.text = Some((index, output));
@@ -1076,7 +1078,12 @@ mod tests {
     }
 
     use std::sync::atomic::{AtomicU64, Ordering};
-    struct Metered(axum::body::Body, Arc<AtomicU64>);
+    struct Metered {
+        body: axum::body::Body,
+        bytes: Arc<AtomicU64>,
+        slow: bool,
+        delay: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+    }
 
     impl hyper::body::Body for Metered {
         type Data = axum::body::Bytes;
@@ -1085,21 +1092,31 @@ mod tests {
             mut self: std::pin::Pin<&mut Self>,
             cx: &mut std::task::Context<'_>,
         ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
-            let frame = std::pin::Pin::new(&mut self.0).poll_frame(cx);
+            if let Some(wait) = &mut self.delay {
+                std::task::ready!(wait.as_mut().poll(cx));
+                self.delay = None;
+            }
+            let frame = std::pin::Pin::new(&mut self.body).poll_frame(cx);
             if let std::task::Poll::Ready(Some(Ok(part))) = &frame
                 && let Some(data) = part.data_ref()
             {
-                self.1.fetch_add(data.len() as u64, Ordering::Relaxed);
+                self.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+                if self.slow {
+                    // Bound the share to about 4 MiB/s. A full pass over the
+                    // hour-long fixture cannot finish within the encoder limit.
+                    let delay = Duration::from_secs_f64(data.len() as f64 / 4194304.);
+                    self.delay = Some(Box::pin(tokio::time::sleep(delay)));
+                }
             }
             frame
         }
     }
 
-    #[tokio::test]
-    #[ignore = "900 FFmpeg segments with the generated 720p clock"]
-    async fn server_episode() {
+    async fn metered_movie(
+        dir: &tempfile::TempDir,
+        slow: bool,
+    ) -> (Shared, Session, Target, String, Arc<AtomicU64>) {
         let path = std::env::var("KINORA_CAST_CLOCK").unwrap();
-        let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::at(dir.path().join("data"));
         paths.ensure().unwrap();
         let db = Database::open_in_memory().await.unwrap();
@@ -1120,7 +1137,16 @@ mod tests {
         let counter = bytes.clone();
         let meter = axum::middleware::map_response(move |response: axum::response::Response| {
             let counter = counter.clone();
-            async move { response.map(|body| axum::body::Body::new(Metered(body, counter))) }
+            async move {
+                response.map(|body| {
+                    axum::body::Body::new(Metered {
+                        body,
+                        bytes: counter,
+                        slow,
+                        delay: None,
+                    })
+                })
+            }
         });
         tokio::spawn(async move {
             axum::serve(
@@ -1142,6 +1168,57 @@ mod tests {
             audio_delay_ms: 0,
             external: None,
         };
+        (state, session, target, url, bytes)
+    }
+
+    #[tokio::test]
+    #[ignore = "generated 720p clock over a throttled local share"]
+    async fn browser_captions_at_29_minutes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, session, mut target, url, bytes) = metered_movie(&dir, true).await;
+        target.receiver = Ipv4Addr::UNSPECIFIED;
+        let grant = Grant {
+            target,
+            owner: session.token_hash,
+            input: Arc::new(Input::TestReader(url.clone())),
+            language: None,
+            _permit: None,
+            height: 720,
+            last: Instant::now(),
+            slot: Default::default(),
+        };
+        let before = Instant::now();
+        let response = render(
+            &state,
+            &grant,
+            session.user.id,
+            (&url, "http,tcp"),
+            "captions-108.vtt".to_owned(),
+            || true,
+        )
+        .await
+        .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(
+            text.contains("Svenska 29:00") && !text.contains("Svenska 00:00"),
+            "{text}"
+        );
+        let read = bytes.load(Ordering::Relaxed);
+        eprintln!(
+            "29:00 web subtitle input: {read} bytes in {:?}",
+            before.elapsed()
+        );
+        assert!(read < 32 * 1024 * 1024);
+    }
+
+    #[tokio::test]
+    #[ignore = "900 FFmpeg segments with the generated 720p clock"]
+    async fn server_episode() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, session, target, url, bytes) = metered_movie(&dir, false).await;
         let grant = register(
             &state,
             session,

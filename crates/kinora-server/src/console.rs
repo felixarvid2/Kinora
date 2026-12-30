@@ -26,6 +26,10 @@ pub(super) async fn file(UrlPath(name): UrlPath<String>) -> ApiResult<Response> 
             "text/javascript; charset=utf-8",
             include_str!("../web/player.js"),
         ),
+        "captions.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../web/captions.js"),
+        ),
         "rooms.js" => (
             "text/javascript; charset=utf-8",
             include_str!("../web/rooms.js"),
