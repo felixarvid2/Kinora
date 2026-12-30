@@ -5,10 +5,10 @@ server. It is written from `router()` in
 [`crates/kinora-server/src/lib.rs`](../crates/kinora-server/src/lib.rs), and
 `crates/kinora-server/tests/api_docs.rs` fails when a route in that router has
 no row in the [route table](#routes) below, or when a row names a route the
-router no longer has. The server reads the same `library.db` as the desktop app;
-see [TD-14](TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built)
-for the security model and [RASPBERRY_PI.md](RASPBERRY_PI.md) for running it
-headless.
+router no longer has. The server uses the same `library.db` format as the
+desktop app. See [TD-14](../TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built)
+for the security model and [RASPBERRY_PI.md](RASPBERRY_PI.md) for running
+the server without a desktop.
 
 The server speaks plain HTTP, never HTTPS. It listens on `127.0.0.1:8686` by
 default; another address needs `--allow-lan` and an administrator with a

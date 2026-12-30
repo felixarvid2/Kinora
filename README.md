@@ -4,7 +4,7 @@
 
 **A local-first media center for your computer, your Android phone and your TV.**
 Play almost any file, turn your folders into a movie, TV and music library, and stream it to your
-other devices. No account, no subscription, no cloud.
+other devices. Local playback needs no account or subscription.
 
 ![Kinora's home page: continue watching, next up and recently added films](docs/images/home.webp)
 
@@ -30,7 +30,9 @@ other devices. No account, no subscription, no cloud.
 | 🏷️ **Metadata** | Titles, artwork, cast and episode names from TMDB (your own free key), TVmaze and MusicBrainz. Your `.nfo` files, local artwork and your own edits always win. |
 | 🌐 **Network shares** | Browse and play SMB, WebDAV and DLNA without mounting anything, or make a share a library. Passwords stay in the system keychain. |
 | 📺 **Chromecast** | Cast video and text subtitles on the local network. Automatic mode can convert video for the receiver. See [compatibility and setup](docs/USER_GUIDE.md#cast-to-chromecast-experimental). |
-| 🖥️ **Media server** | `kinora-server` serves your library to other computers on your home network, with accounts, transcoding and offline downloads. Runs on a Raspberry Pi. |
+| 🖥️ **Media server** | [Kinora Server](docs/LINUX_SERVER.md) shares your library with signed-in viewers. It supports transcoding, offline downloads, account management and scheduled backups. Run it on Linux, a Raspberry Pi or with Docker Compose. |
+| 🎬 **Watch together** | [Open the server in a browser](docs/USER_GUIDE.md#watch-in-a-browser-and-invite-others) and choose **Library**. Start a film and invite other viewers on the same server. The host can pause or seek for everyone. Each viewer chooses their own audio and subtitles. |
+| 🏠 **Profiles** | Organize your home screen, follow shows, hide spoilers and set a PIN for your profile. Suggestions use local history. You can also [compare your history with Trakt or AniList](docs/USER_GUIDE.md#compare-watch-history-with-trakt-or-anilist-v39). |
 | 🧩 **Plugins** | Sandboxed WebAssembly plugins for metadata, subtitles and item actions, which get no file access, and network access only to the hosts you allow. Stream plugins are scripts that run inside Kinora, outside the sandbox: install only ones you trust. |
 | 🍿 **Streams** | Browse public-domain and openly licensed films and TV series from the Internet Archive with the [Open Streams plugin](https://github.com/felixarvid2/kinora-plugins/tree/main/plugins/open-streams): popular and newest catalogs, episode lists, quality choices from 4K to 480p, torrent and HTTPS sources, subtitles, custom pages, and streaming over BitTorrent or HTTPS. It comes with Kinora: press **Install** on the Streams page and it runs inside the app, on Android too; the Stremio-compatible HTTP add-on still works for other clients. |
 | ▶️ **One-tap playback** | Choose **Play now** or **Resume** on a title in Streams. [Set source preferences](docs/USER_GUIDE.md#one-tap-playback-in-streams) for your profile in **Settings → Playback**, or pick a file with **Choose source**. Manage Real-Debrid and Stremio add-ons under **Settings → Streams**. |
