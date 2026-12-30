@@ -1,8 +1,8 @@
 # Kinora v3.1 och v3.2 · prov och mätningar
 
-[Färdplanen](../ROADMAP.sv.md#v31--stabilitet-och-prestanda) · [Användarguiden](USER_GUIDE.sv.md#spela-med-ett-tryck-i-strömmar-utvecklingsversion)
+[Färdplanen](../ROADMAP.sv.md#v31--stabilitet-och-prestanda) · [Användarguiden](USER_GUIDE.sv.md#spela-med-ett-tryck-i-strömmar)
 
-Proven gäller utvecklingsgrenen efter v3.0.0. De använder genererade
+Proven gäller arbetet med v3.1 och v3.2 som ingår i v3.2.0. De använder genererade
 mediefiler, lokala testservrar, en simulerad mottagare och påhittade
 tilläggssvar. De kräver varken ett RD-konto eller en fysisk Chromecast.
 De kan inte avgöra hur snabbt en viss tv, ett visst wifi eller en extern

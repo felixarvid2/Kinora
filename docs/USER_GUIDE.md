@@ -156,7 +156,7 @@ If artwork is missing or online metadata is off, Kinora can take a frame from
 a local video or a cached torrent file. You can turn this off with
 **Generate thumbnails** under **Settings → Libraries**.
 
-### One-tap playback in Streams (development builds)
+### One-tap playback in Streams
 
 Open a title and select **Play now** or **Resume**. For a series, Kinora
 suggests the most recent unfinished episode, then the first unwatched one.

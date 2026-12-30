@@ -161,7 +161,7 @@ katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
 kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.
 Du styr det med **Skapa miniatyrbilder** under **Inställningar → Bibliotek**.
 
-### Spela med ett tryck i Strömmar (utvecklingsversion)
+### Spela med ett tryck i Strömmar
 
 Öppna en titel och tryck på **Spela** eller **Fortsätt**. För en serie
 föreslår Kinora det senast påbörjade avsnittet, annars det första osedda.

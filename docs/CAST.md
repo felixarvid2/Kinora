@@ -185,7 +185,7 @@ The regular receiver tests interrupt the TLS channel separately, including
 a failed first reconnect. See the [local results and remaining release
 checks](V2_VALIDATION.sv.md) before interpreting these numbers.
 
-## Server segments and repeated reads in 3.1 development builds
+## Server segments and repeated reads in 3.2.0
 
 Use the same clock file and keep `KINORA_CAST_CLOCK` set. The first test
 requests one hour of four-second segments with Swedish subtitles. It
