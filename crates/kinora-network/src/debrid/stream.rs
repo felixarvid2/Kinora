@@ -235,8 +235,10 @@ fn media_error(status: StatusCode) -> &'static str {
 // repeat the same media GET. Never replay a provider API operation, change
 // the byte range, or retry a refusal or a server-requested backoff.
 async fn media_get(client: &Client, url: &Url, range: Option<String>) -> Result<Response> {
+    const DELAYS_MS: [u64; 2] = [150, 450];
+    const RETRY_WINDOW: Duration = Duration::from_secs(4);
     let start = tokio::time::Instant::now();
-    let mut delays = [150, 450].into_iter();
+    let mut delays = DELAYS_MS.into_iter();
     loop {
         let mut get = client
             .get(url.clone())
@@ -244,12 +246,12 @@ async fn media_get(client: &Client, url: &Url, range: Option<String>) -> Result<
         if let Some(range) = &range {
             get = get.header(header::RANGE, range);
         }
-        let result = if delays.len() == 2 {
+        let result = if delays.len() == DELAYS_MS.len() {
             get.send().await
         } else {
             // The first GET already has the client's connect/read timeouts.
             // Bound additional waiting for headers across both retries.
-            let left = Duration::from_secs(4).saturating_sub(start.elapsed());
+            let left = RETRY_WINDOW.saturating_sub(start.elapsed());
             timeout(left, get.send()).await.map_err(|_| "rd_network")?
         };
         let transient = match &result {
@@ -261,7 +263,7 @@ async fn media_get(client: &Client, url: &Url, range: Option<String>) -> Result<
         };
         if transient
             && let Some(ms) = delays.next()
-            && start.elapsed() + Duration::from_millis(ms) < Duration::from_secs(4)
+            && start.elapsed() + Duration::from_millis(ms) < RETRY_WINDOW
         {
             drop(result);
             tokio::time::sleep(Duration::from_millis(ms)).await;

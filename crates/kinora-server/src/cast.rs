@@ -1106,6 +1106,7 @@ mod tests {
         let mut last = "";
         let mut slowest_av = (Duration::ZERO, 0);
         let mut slowest_text = (Duration::ZERO, 0);
+        let mut checkpoint = None;
         for i in 0..900 {
             let capacity = if (60..90).contains(&(i % 150)) {
                 2_000_000
@@ -1125,11 +1126,17 @@ mod tests {
             let file = format!("{quality}-{i}.ts");
             let before = Instant::now();
             let video = get(&file).await;
-            slowest_av = slowest_av.max((before.elapsed(), i));
+            let av_time = before.elapsed();
+            slowest_av = slowest_av.max((av_time, i));
             assert!(video.len() > 188 && video.chunks(188).all(|p| p[0] == 0x47));
             let text_started = Instant::now();
             let cue = String::from_utf8(get(&format!("text-{i}.vtt")).await.to_vec()).unwrap();
-            slowest_text = slowest_text.max((text_started.elapsed(), i));
+            let text_time = text_started.elapsed();
+            slowest_text = slowest_text.max((text_time, i));
+            if i == 632 {
+                eprintln!("42:08 · AV {av_time:?}, text {text_time:?}");
+                checkpoint = Some(video.clone());
+            }
             assert!(cue.starts_with("WEBVTT") && !cue.contains("English"));
             if [0, 180, 225, 435, 480].contains(&i) {
                 assert!(
@@ -1160,5 +1167,33 @@ mod tests {
         eprintln!("total input: {} bytes", bytes.load(Ordering::Relaxed));
         assert_eq!(switches, 12);
         assert!(stalls < 10.);
+        // The server produces one MPEG-TS containing both streams. Time
+        // each decoder independently on that exact part after the run,
+        // so neither measurement can cost the simulated viewer buffer.
+        let sample = dir.path().join("checkpoint.ts");
+        std::fs::write(&sample, checkpoint.unwrap()).unwrap();
+        for track in ["0:v:0", "0:a:0"] {
+            let start = Instant::now();
+            let frames = tokio::process::Command::new(state.transcoder.ffmpeg())
+                .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+                .arg(&sample)
+                .args(["-map", track, "-f", "framecrc", "-"])
+                .output()
+                .await
+                .unwrap();
+            let elapsed = start.elapsed();
+            assert!(
+                frames.status.success(),
+                "{}",
+                String::from_utf8_lossy(&frames.stderr)
+            );
+            let count = frames
+                .stdout
+                .split(|b| *b == b'\n')
+                .filter(|line| line.starts_with(b"0,"))
+                .count();
+            assert!(count > 0, "missing decoded {track}");
+            eprintln!("42:08 · decode {track} in {elapsed:?} ({count} frames)");
+        }
     }
 }
