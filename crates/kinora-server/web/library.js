@@ -11,6 +11,13 @@ function heading(item) {
   return [item.parentTitle, "S" + number(item.seasonNumber) + "E" + number(item.episodeNumber), item.title].filter(Boolean).join(" · ");
 }
 
+function clock(ms) {
+  const seconds = Math.floor(ms / 1000);
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+  if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+  return parts.map((value,i) => i ? String(value).padStart(2,"0") : value).join(":");
+}
+
 export function library(view) {
   let screen, timer, playerClose, depth = [], generation = 0;
   let closed = false, focus, scroll = 0;
@@ -115,7 +122,9 @@ export function library(view) {
       } else start(item.id, b);
     }, "cover");
     box.dataset.id = item.id;
-    box.setAttribute("aria-label", heading(item));
+    // Let the visible title and metadata name the button together. The
+    // decorative initials, poster and check mark stay out of its name.
+    if (item.watched && !item.positionMs) box.setAttribute("aria-description", tr("Watched","Sett"));
     const cover = el("span",undefined,"art");
     cover.setAttribute("aria-hidden","true");
     cover.append(el("span", item.title.slice(0,2).toLocaleUpperCase()));
@@ -128,13 +137,17 @@ export function library(view) {
       progress.value = item.positionMs;
       cover.append(progress);
     } else if (item.watched) cover.append(el("strong","✓","seen"));
-    const minutes = item.runtimeMs ? Math.ceil(item.runtimeMs / 60000) + " min" : null;
+    const title = heading(item);
+    const year = item.year && !title.includes(String(item.year)) ? item.year : null;
+    const time = !item.runtimeMs ? null : item.positionMs
+      ? clock(item.positionMs) + " / " + clock(item.runtimeMs)
+      : Math.ceil(item.runtimeMs / 60000) + " min";
     const type = {
       movie:tr("Movie","Film"), episode:tr("Episode","Avsnitt"), show:tr("TV show","Serie"),
       season:tr("Season","Säsong"), track:tr("Song","Låt"), album:tr("Album","Album"),
     }[item.kind];
-    const meta = [type,item.year,item.positionMs && minutes ? Math.floor(item.positionMs/60000) + " / " + minutes : minutes].filter(Boolean).join(" · ");
-    box.append(cover, el("strong",heading(item)), el("small",meta));
+    const meta = [type,year,time].filter(Boolean).join(" · ");
+    box.append(cover, el("strong",title), el("small",meta));
     if (item.missing) { box.disabled = true; box.append(el("small",tr("File missing","Filen saknas"))); }
     return box;
   }

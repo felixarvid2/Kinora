@@ -59,13 +59,31 @@ def serve(binary, root, player=False):
         server.wait(timeout=10)
 
 
-def open_page(browser, origin, locale, user, errors):
+def check_accessibility(page, label, axe):
+    if not axe:
+        return
+    # Run the repository's copy through Playwright. No external scripts
+    # or changes to the server's content security policy are required.
+    if not page.evaluate("() => typeof window.axe === 'object'"):
+        page.evaluate("() => {\n" + axe + "\n}")
+    issues = page.evaluate("""async () => {
+        const {violations} = await axe.run(document, {resultTypes: ["violations"]});
+        return violations.map(v => ({
+            rule: v.id, nodes: v.nodes.slice(0, 3).map(n => [n.target, n.failureSummary])
+        }));
+    }""")
+    assert not issues, (label, issues)
+    print("axe OK", label, flush=True)
+
+
+def open_page(browser, origin, locale, user, errors, axe):
     ctx = browser.new_context(viewport={"width":1360,"height":920},locale=locale)
     p = ctx.new_page()
     p.set_default_timeout(20000)
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("request", lambda r: None if r.url.startswith((origin+"/","blob:"+origin+"/")) else errors.append("Unexpected request"))
     p.goto(origin)
+    check_accessibility(p, "Sign in " + locale, axe)
     p.locator("#name").fill(user)
     p.locator("#password").fill("offline-test-only")
     p.locator("#login button").click()
@@ -73,8 +91,8 @@ def open_page(browser, origin, locale, user, errors):
     return p
 
 
-def check_admin(browser, origin, out, errors):
-    p = open_page(browser,origin,"en-GB","Ada",errors)
+def check_admin(browser, origin, out, errors, axe):
+    p = open_page(browser,origin,"en-GB","Ada",errors,axe)
     p.get_by_text("Server overview",exact=True).wait_for()
     expect(p.locator(".status")).to_contain_text("Online",timeout=20000)
     expect(p.locator("#accounts + div")).to_contain_text("Bea")
@@ -84,8 +102,10 @@ def check_admin(browser, origin, out, errors):
     expect(p.locator("#backups ~ small")).to_contain_text("1 / 2",timeout=17000)
     p.get_by_role("button",name="Back up now").click()
     expect(p.locator("#backups ~ small")).to_contain_text("2 / 2",timeout=17000)
+    check_accessibility(p, "Server overview", axe)
     p.screenshot(path=out/"server-status.png",full_page=True)
     p.get_by_role("button",name="Make admin · Bea").click()
+    check_accessibility(p, "Role confirmation", axe)
     p.locator("#cancel").click()
     p.get_by_role("button",name="Make admin · Bea").click()
     p.locator("#accept").click()
@@ -93,10 +113,11 @@ def check_admin(browser, origin, out, errors):
     p.locator("#leave").click()
     p.locator("#login").wait_for()
     p.context.close()
-    p=open_page(browser,origin,"sv-SE","Bea",errors)
+    p=open_page(browser,origin,"sv-SE","Bea",errors,axe)
     p.set_viewport_size({"width":360,"height":800})
     p.get_by_text("Serveröversikt",exact=True).wait_for()
     expect(p.locator(".status")).to_contain_text("Ansluten",timeout=20000)
+    check_accessibility(p, "Server overview on phone", axe)
     p.screenshot(path=out/"server-phone.png",full_page=True)
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     p.get_by_role("button",name="RD+-behörigheter").click()
@@ -107,6 +128,7 @@ def check_admin(browser, origin, out, errors):
     permissions.get_by_role("checkbox").nth(0).check()
     expect(permissions.locator("button.primary")).to_be_enabled()
     expect(permissions.get_by_role("checkbox").nth(1)).not_to_be_checked()
+    check_accessibility(p, "RD+ permissions", axe)
     p.screenshot(path=out/"server-permissions.png",full_page=True)
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert p.evaluate("localStorage.length + sessionStorage.length") == 0
@@ -127,9 +149,9 @@ def wait_clock(page,condition):
     raise TimeoutError(condition)
 
 
-def check_player(browser,origin,out,errors):
-    host=open_page(browser,origin,"en-GB","Ada",errors)
-    guest=open_page(browser,origin,"sv-SE","Bea",errors)
+def check_player(browser,origin,out,errors,axe):
+    host=open_page(browser,origin,"en-GB","Ada",errors,axe)
+    guest=open_page(browser,origin,"sv-SE","Bea",errors,axe)
     guest.set_viewport_size({"width":390,"height":830})
     video="document.querySelector('video')"
     segments=[]
@@ -144,7 +166,11 @@ def check_player(browser,origin,out,errors):
         guest.get_by_role("button",name="Festival").first.wait_for()
         host.locator("input[type=search]").fill("Festival")
         host.get_by_text("Results",exact=True).wait_for()
-        host.get_by_role("button",name="Festival").first.click()
+        card = host.get_by_role("button",name="Festival").first
+        # A speech or screen reader user can identify both the title
+        # and the release from the same words shown on the card.
+        expect(card).to_have_accessible_name("Festival (2024) Movie · 1 min")
+        card.click()
         wait_clock(host,video+".currentTime > 0.3 && !"+video+".paused")
         direct=host.locator("video").evaluate("v=>v.currentSrc")
         assert direct.startswith(origin+"/web-play/") and direct.endswith("/original") and "?" not in direct
@@ -165,6 +191,7 @@ def check_player(browser,origin,out,errors):
         wait_clock(guest,video+".currentTime>11 && !"+video+".paused")
         host.locator("video").evaluate("v=>{v.pause();v.currentTime=21;}")
         wait_clock(guest,video+".paused && Math.abs("+video+".currentTime-21)<0.2")
+        check_accessibility(guest, "Watch together on phone", axe)
         guest.screenshot(path=out/"room-phone.png",full_page=True)
         assert guest.evaluate("document.documentElement.scrollWidth <= innerWidth")
         # A host replacing the source must not send the temporary zero clock
@@ -211,10 +238,14 @@ def check_player(browser,origin,out,errors):
         host.locator("video").evaluate("v=>{v.pause();v.currentTime=5;}")
         wait_clock(host,"()=>{const v="+video+";return v.paused && !v.seeking && v.readyState>=2 && Math.abs(v.currentTime-5)<0.3}")
         assert segments and int(segments[0].split('-')[-1].split('.')[0])>=4,segments
+        check_accessibility(host, "Player", axe)
         host.screenshot(path=out/"player-server.png",full_page=True)
         print("Resume, embedded and sidecar captions, audio switch and HLS seek OK",segments[:8],captions[:8],flush=True)
         host.get_by_role("button",name="Back to library").click()
         host.locator(".shelves").wait_for()
+        resumed = host.locator(".grid .cover").first
+        expect(resumed).to_have_accessible_name("Festival (2024) Movie · 0:05 / 0:45")
+        check_accessibility(host, "Library", axe)
         host.screenshot(path=out/"library-web.png",full_page=True)
         assert host.evaluate("localStorage.length + sessionStorage.length") == 0
     except Exception:
@@ -235,16 +266,18 @@ def main():
     parser.add_argument("--chromium")
     parser.add_argument("--screenshots",type=Path)
     parser.add_argument("--player-only",action="store_true")
+    parser.add_argument("--axe",action="store_true",help="Check accessibility using axe-core from npm ci")
     args = parser.parse_args()
+    axe = (Path(__file__).resolve().parents[1] / "node_modules/axe-core/axe.min.js").read_text() if args.axe else None
     errors=[]
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         out=args.screenshots or Path(tmp)
         out.mkdir(exist_ok=True,parents=True)
         with serve(args.binary,Path(tmp),player=True) as origin:
             browser = pw.chromium.launch(executable_path=args.chromium)
-            check_player(browser,origin,out,errors)
+            check_player(browser,origin,out,errors,axe)
             if not args.player_only:
-                check_admin(browser,origin,out,errors)
+                check_admin(browser,origin,out,errors,axe)
             browser.close()
     assert not errors, errors
 
