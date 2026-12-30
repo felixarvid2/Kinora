@@ -53,9 +53,22 @@ try {
   results.tvText = await text();
   const show = await invoke("list_items", { query: { kinds: ["show"] } });
   await go(`#/item/${show.ok[0].id}`);
-  results.showText = await text();
+  // WebKit can paint the route shell before it mounts the show details.
+  // Read the title and poster from the same rendered page.
+  for (let i = 0; i < 40; i++) {
+    const detail = await exec(`const main = document.querySelector("main");
+      const image = main?.querySelector("img");
+      arguments[0]({
+        ready: !!main?.querySelector('button[aria-label="Fix match"]') && image?.complete,
+        text: main?.innerText ?? "",
+        poster: image ? {src: decodeURIComponent(image.src).split("/").slice(-3).join("/"), ok: image.complete && image.naturalWidth > 0} : null
+      })`);
+    results.showText = detail.text;
+    results.showPoster = detail.poster;
+    if (detail.ready && detail.text) break;
+    await sleep(200);
+  }
   await shot("show");
-  results.showPoster = await exec(`const i=document.querySelector("main img"); arguments[0](i ? {src: decodeURIComponent(i.src).split("/").slice(-3).join("/"), ok: i.complete && i.naturalWidth > 0} : null)`);
   // Fix match: the dialog searches TVmaze and lists the show.
   await exec(`document.querySelector('button[aria-label="Fix match"]').click(); arguments[0]()`);
   for (let i = 0; i < 20; i++) {
