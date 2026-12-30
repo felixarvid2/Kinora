@@ -38,6 +38,10 @@ pub struct StreamServer {
     username: String,
     created_at: i64,
     pub kind: String,
+    #[serde(default)]
+    pub renew: bool,
+    #[serde(default)]
+    pub auto_next: bool,
 }
 
 pub(crate) struct CastGrant {
@@ -260,7 +264,7 @@ impl RemoteService {
             })?;
             request["item"] = json!(item);
             request["queue"] = json!(
-                queue
+                (if choice.auto_next { queue } else { &[] })
                     .iter()
                     .take(100)
                     .map_while(|url| item_of(&server.url, url))
@@ -284,8 +288,12 @@ impl RemoteService {
         }
         // Older versions have no independent sender. Discover that before
         // transmitting any subtitle contents or temporary links.
-        if request.get("presentation").is_some() || request.get("preload").is_some() {
+        if request.get("presentation").is_some()
+            || request.get("preload").is_some()
+            || request.get("delegation").is_some()
+        {
             let support = self.get(&server, "/api/me/cast?capabilities=true").await?;
+            validate_delegation(&request, &support)?;
             limit_cast_options(&mut request, &support);
         } else {
             self.get(&server, "/api/me/cast").await?;
@@ -994,6 +1002,19 @@ impl RemoteService {
     }
 }
 
+fn validate_delegation(request: &Value, support: &Value) -> CommandResult<()> {
+    if let Some(delegation) = request.get("delegation")
+        && ["renew", "next"]
+            .iter()
+            .any(|&key| delegation[key] == true && support["delegation"][key] != true)
+    {
+        return Err(CommandError::Invalid(
+            "Enable these RD+ permissions in the Kinora Server web app first.".into(),
+        ));
+    }
+    Ok(())
+}
+
 // A 2.8–3.5 server replies to the capability query with its session array
 // and rejects unknown fields on POST. Never replay a one-use RD+ link.
 fn limit_cast_options(request: &mut Value, support: &Value) {
@@ -1011,6 +1032,18 @@ fn limit_cast_options(request: &mut Value, support: &Value) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn protected_links_are_not_posted_before_consent() {
+        let assist = json!({"delegation":{"renew":true,"next":true}});
+        let support = json!({"delegation":{"renew":true,"next":false}});
+        assert!(validate_delegation(&assist, &json!([])).is_err());
+        assert!(validate_delegation(&assist, &support).is_err());
+        assert!(
+            validate_delegation(&json!({"delegation":{"renew":true,"next":false}}), &support)
+                .is_ok()
+        );
+        assert!(validate_delegation(&json!({}), &json!([])).is_ok());
+    }
     #[test]
     fn older_servers_keep_the_original_cast_contract() {
         let body = json!({"target":{"audio":0},"presentation":{"appId":"1234abcd"},"preload":true,"queue":[3]});
@@ -1047,6 +1080,8 @@ mod tests {
             url: server.url,
             created_at: server.created_at,
             kind: "rd".into(),
+            renew: false,
+            auto_next: false,
         };
         let location = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/1";
         let session = service.hand_off(&db, &choice, location, &[], json!({
@@ -1312,6 +1347,8 @@ mod tests {
             url: server.url.clone(),
             created_at: server.created_at,
             kind: "library".into(),
+            renew: false,
+            auto_next: false,
         };
         let proxy = service.proxy().await.unwrap();
         let preview = proxy.hls_url(server.id, "preview");

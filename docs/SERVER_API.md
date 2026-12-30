@@ -119,6 +119,9 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `GET` | `/` | none |
 | `GET` | `/web/{file}` | none |
 | `GET` | `/api/admin/status` | administrator |
+| `GET` | `/api/me/debrid` | account |
+| `PUT` | `/api/me/debrid` | account, local console or trusted HTTPS proxy |
+| `DELETE` | `/api/me/debrid` | account |
 | `PUT` | `/api/admin/users/{id}/role` | administrator |
 | `DELETE` | `/api/admin/sessions/{id}` | administrator |
 | `DELETE` | `/api/admin/cast/{id}` | administrator |
@@ -312,7 +315,41 @@ replaces it when moving to the next file. A second login can use
 `POST /api/me/cast/{id}` with an `action` of `play`, `pause`, `stop`,
 `seek` (with `positionMs`), `volume` (with `volume` from 0 to 100) or
 `mute` (with `muted`). `needs_phone` asks the client to select a fresh RD+
-source at the saved position. The server cannot renew a provider link.
+source at the saved position. The server only renews a provider link with
+the separate permission below. A session with `autoNext` or `canStopAfter`
+accepts `stopAfterCurrent` to discard the remaining queue. A `track`
+command includes the current `revision`, boolean `audio` and an opaque
+track `id` from the session or null to turn subtitles off.
+
+### Real-Debrid permissions
+
+`GET /api/me/debrid` reports `renew`, `next` and seconds remaining.
+Both permissions default to false. The console sends
+`PUT /api/me/debrid` with `token` and both booleans. A same-origin loopback
+browser or a local reverse proxy with an authoritative HTTPS header is
+required. Kinora verifies the provider login and holds the token in memory
+for at most four hours. The permission belongs to this user and issuing
+sign-in. Logout on that browser, session revocation, a new grant, restarting
+the server or `DELETE /api/me/debrid` invalidates it. A Cast session with
+active rights also accepts `revokeDebrid` for account-wide revocation.
+
+Ask `GET /api/me/cast?capabilities=true` before sending a handoff. Older
+servers return a list or lack `delegation`. With consent in both places,
+the body of `POST /api/me/cast` can include a separate `delegation` object.
+It has booleans `renew` and `next`, plus `identity` with `size` in bytes
+and `header` holding the lowercase SHA-256 digest of the first 1,024 bytes
+(or the complete file if shorter). Set both `transfer` and `file` for an
+exact cloud torrent and file ID. Without those fields a renewal requires
+the identical download URL and size among the last 100 downloads. A new
+CDN response has to match size and header before the server resumes.
+Never include credentials in a Cast request.
+
+The `next` permission requires a portable series key. It is limited to
+12 further episodes in the same season, using playable selections already
+in the account. Kinora looks in the current pack and checks up to four
+matching ready transfers. Ambiguous files, missing requested languages,
+expiry and revocation interrupt automatic progression. No new transfer is
+created. The current temporary link can still finish after revocation.
 
 ### Cast from the home server
 

@@ -340,6 +340,9 @@ export interface TvSession {
   durationMs: number;
   receiver: string;
   remaining: number;
+  renew?: boolean;
+  autoNext?: boolean;
+  canStopAfter?: boolean;
   paused: boolean;
   buffering: boolean;
   volume: number;

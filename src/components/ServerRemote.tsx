@@ -153,6 +153,10 @@ export function ServerRemote() {
             {s.location && <Button onClick={() => { setOpen(undefined); void choose(s.location!, s.title, s.positionMs); }}>
               {t("Choose another source")}</Button>}
           </>}
+        {s.phase === "playing" && (s.autoNext || (s.remaining > 0 && s.canStopAfter)) &&
+          <Button onClick={() => void control({action: "stopAfterCurrent"})}>{t("Stop after this video")}</Button>}
+        {(s.renew || s.autoNext) && <Button onClick={() => void control({action: "revokeDebrid"})}>
+          {t("Revoke RD+ permissions for this account")}</Button>}
         <Button onClick={() => void control({action: "stop"})}>
           {s.phase === "playing" || s.phase === "starting" ? t("Stop casting") : t("Dismiss")}</Button>
       </div>

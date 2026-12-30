@@ -213,3 +213,31 @@ it.each(["hdmv_pgs_subtitle", "dvd_subtitle", "dvbsub"])("only renders %s with a
   expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind: "torrent" } }, location, "auto");
   await waitForCastDialogToClose();
 });
+
+it("asks again for RD+ actions after changing the selected server", async () => {
+  const tv = { name: "Den", address: "192.168.10.2" };
+  const id = { id: 8, username: "Ada", url: "https://nas:8686", createdAt: 123 };
+  const episode = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/1";
+  await mockCall("player_open", {location:episode,resume:false});
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  vi.spyOn(backend, "castStreamKind").mockResolvedValue("rd");
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([{ ...id, name: "Home", streamMaxHeight: null }]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  const from = await screen.findByLabelText("Play from");
+  const select = (value:string) => fireEvent.change(from, {target:{value}});
+  select("8");
+  const renew = () => screen.getByRole("switch",{name:"Renew expired RD+ links"});
+  const next = () => screen.getByRole("switch",{name:"Play matching episodes from my RD+ cloud"});
+  expect(renew()).toHaveAttribute("aria-checked","false");
+  fireEvent.click(renew());
+  expect(next()).toHaveAttribute("aria-checked","false");
+  select("");
+  select("8");
+  expect(renew()).toHaveAttribute("aria-checked","false");
+  fireEvent.click(next());
+  fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
+  expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...id, kind:"rd",autoNext:true } }, episode, "auto");
+  await waitForCastDialogToClose();
+});

@@ -3511,6 +3511,8 @@ dependencies = [
  "kinora-metadata",
  "kinora-network",
  "kinora-torrent",
+ "percent-encoding",
+ "regex",
  "reqwest",
  "rpassword",
  "serde",

@@ -1,4 +1,5 @@
 import { dashboard } from "./admin.js";
+import { permissions } from "./access.js";
 
 const sv = navigator.language.toLowerCase().startsWith("sv");
 export const tr = (en, swedish) => sv ? swedish : en;
@@ -90,8 +91,18 @@ function signedIn(data) {
   $("login").hidden = true;
   $("user").textContent = data.user.name;
   $("account").hidden = $("page").hidden = false;
-  if (data.user.isAdmin) showPage(dashboard);
-  else $("page").replaceChildren(el("h1", tr("Ask a server administrator for access.", "Kontakta serveradministratören för åtkomst.")));
+  const pages = [];
+  if (data.user.isAdmin) pages.push(["Server", dashboard]);
+  pages.push([tr("RD+ permissions","RD+-behörigheter"), permissions]);
+  const nav = $("nav");
+  nav.hidden = false;
+  const select = (tab, render) => {
+    for (const b of nav.children) b.removeAttribute("aria-current");
+    tab.setAttribute("aria-current", "page");
+    showPage(render);
+  };
+  for (const [label, render] of pages) nav.append(button(label, b => select(b, render)));
+  select(nav.firstElementChild, pages[0][1]);
 }
 
 $("leave").onclick = async () => {

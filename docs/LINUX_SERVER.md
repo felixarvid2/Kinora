@@ -175,9 +175,22 @@ server {
 Check with `sudo nginx -t`, reload nginx, and verify
 `curl https://kinora.example.net/api/health` from the client network.
 Use the same HTTPS address under **Add server**. Keep proxy request bodies
-out of logs. Only the temporary Real-Debrid media link is shared with this
-server. A fresh link may require opening **TV remote** on a phone and
-choosing the source again. Your provider API key stays on your device.
+out of logs. Cast sends the temporary Real-Debrid media link. The app
+keeps its provider API key on the device. By default a fresh link may
+require opening **TV remote** and choosing the source again.
+
+For optional help, open the trusted server's HTTPS page and sign in to
+your own account. Choose **RD+ permissions**. Supply your own Real-Debrid
+API token there and enable renewal, next episodes or both. The server
+operator has access to that process and the token has provider-wide
+privileges. Only use a server you trust. Kinora stores this grant in
+memory for at most four hours. Use the same public IP for both devices.
+
+Choose the permissions again when you select this server for Cast.
+The server can only play matching episodes that are ready in your account.
+Use **Stop after this video** for one session. **Revoke access** in the
+browser, signing out there, or **Revoke RD+ permissions for this account**
+on the TV remote stops future use. See the [limits and API](SERVER_API.md#real-debrid-permissions).
 
 If the phone still offers only local RD+ playback, check that the saved
 login starts with `https://`. If handoff fails, check that nginx forwards

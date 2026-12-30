@@ -24,6 +24,7 @@ struct Sample {
 
 // /proc/stat includes the two guest counters in user and nice. Exclude
 // those extra columns. Paused CPUs and I/O wait do not count as busy.
+#[cfg(any(test, target_os = "linux"))]
 fn cpu_ticks(line: &str) -> Option<(u64, u64)> {
     let mut fields = line.split_whitespace();
     if fields.next()? != "cpu" {

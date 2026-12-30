@@ -26,6 +26,10 @@ pub(super) async fn file(UrlPath(name): UrlPath<String>) -> ApiResult<Response> 
             "text/javascript; charset=utf-8",
             include_str!("../web/admin.js"),
         ),
+        "access.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../web/access.js"),
+        ),
         _ => return Err(ApiError::NotFound("asset unavailable".into())),
     };
     Ok(([(header::CONTENT_TYPE, kind)], body).into_response())
@@ -63,6 +67,7 @@ pub(super) async fn change_role(
         .db
         .change_role(&s.token_hash, id, role.is_admin)
         .await?;
+    state.delegations.clear(id);
     state.lock_playing().retain(|_, entry| entry.user_id != id);
     Ok(Json(user))
 }
@@ -85,6 +90,7 @@ pub(super) async fn revoke(
         .end_sign_in(id, query.user_id, query.created_at, &s.token_hash)
         .await?;
     state.lock_playing().remove(&key);
+    state.delegations.sign_out(&key);
     Ok(StatusCode::NO_CONTENT)
 }
 

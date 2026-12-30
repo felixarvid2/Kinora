@@ -78,6 +78,7 @@ pub struct AppState {
     invitations: devices::Invitations,
     casts: cast::Grants,
     tv: cast::owned::Sessions,
+    delegations: cast::owned::rd::access::Grants,
     listening: std::sync::OnceLock<SocketAddr>,
     torrent_cast: bool,
     stream_slots: Arc<tokio::sync::Semaphore>,
@@ -135,6 +136,7 @@ impl AppState {
             invitations: Default::default(),
             casts: Default::default(),
             tv: Default::default(),
+            delegations: Default::default(),
             listening: Default::default(),
             torrent_cast: false,
             stream_slots: Arc::new(tokio::sync::Semaphore::new(max_transcodes.clamp(1, 8))),
@@ -482,6 +484,8 @@ fn refused(r: auth::Refused) -> ApiError {
 
 async fn logout(State(state): State<Shared>, s: Session) -> ApiResult<StatusCode> {
     state.db.delete_session(&s.token_hash).await?;
+    state.delegations.sign_out(&s.token_hash);
+    state.lock_playing().remove(&s.token_hash);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -534,6 +538,7 @@ async fn change_password(
     };
     attempt.succeeded();
     state.db.set_password_hash(s.user.id, &new_hash).await?;
+    state.delegations.clear(s.user.id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -579,6 +584,8 @@ async fn delete_user(
         ));
     }
     state.db.delete_user(id).await?;
+    state.delegations.clear(id);
+    state.lock_playing().retain(|_, entry| entry.user_id != id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1078,6 +1085,12 @@ pub fn router(state: Shared) -> Router {
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
         .route("/api/me", get(me))
+        .route(
+            "/api/me/debrid",
+            get(cast::owned::rd::access::permissions)
+                .put(cast::owned::rd::access::configure)
+                .delete(cast::owned::rd::access::revoke),
+        )
         .route("/api/me/devices", get(devices::list))
         .route("/api/me/devices/{id}", delete(devices::revoke))
         .route(
@@ -1336,6 +1349,7 @@ pub async fn serve_with(
             loop {
                 tick.tick().await;
                 state.transcoder.reap(transcode::IDLE).await;
+                state.delegations.reap();
             }
         })
     };

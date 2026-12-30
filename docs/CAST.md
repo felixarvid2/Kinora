@@ -87,7 +87,10 @@ torrent access on the server must leave RD delivery independent.
 
 With Automatic quality, choose the paired server under **Play from**.
 It controls Cast V2, renews the receiver-bound HLS grant while the original
-login remains valid and advances its library queue. Reconnecting from
+login remains valid. Enable **Play queued items on the server** to hand
+over the library queue as well. Choose **Stop after this video** on the
+TV remote to cancel it. [RD+ assistance](SERVER_API.md#real-debrid-permissions)
+requires a separate temporary permission and a choice at handoff. Reconnecting from
 another login of the same account must never issue a second LOAD. For RD+
 use the [local HTTPS proxy](LINUX_SERVER.md#rd-over-https). For public
 torrents enable `--allow-torrent-cast` explicitly. The sender transfers

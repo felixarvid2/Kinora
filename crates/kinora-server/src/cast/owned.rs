@@ -1,5 +1,6 @@
 //! Server-owned Cast control. A login can reconnect to a session of the
 //! same account. Only the original login renews its receiver capability.
+pub(crate) mod rd;
 mod tracks;
 use super::*;
 use kinora_cast::{Control, Media, Movie, SessionEnd, Subtitles, TrackChoice};
@@ -24,6 +25,9 @@ pub(crate) struct Handoff {
     language: Option<String>,
     audio_language: Option<String>,
     external_vtt: Option<String>,
+    delegation: Option<rd::Request>,
+    #[serde(skip)]
+    plan: Option<rd::Plan>,
     #[serde(default)]
     presentation: kinora_cast::Receiver,
     #[serde(default)]
@@ -49,6 +53,12 @@ pub(crate) struct View {
     muted: bool,
     volume: f64,
     remaining: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    renew: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    auto_next: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    can_stop_after: bool,
     phase: &'static str,
     tracks: Vec<TrackChoice>,
     jumps: Vec<kinora_cast::Jump>,
@@ -65,6 +75,8 @@ struct Entry {
     user: i64,
     commands: mpsc::Sender<Control>,
     stop: watch::Sender<bool>,
+    stop_after: watch::Sender<bool>,
+    permission: Option<rd::Rights>,
     view: View,
     changed: Instant,
 }
@@ -117,7 +129,8 @@ pub(crate) async fn list(
 ) -> Json<serde_json::Value> {
     // Older servers ignore this query and return the normal array.
     if options.capabilities == Some(true) {
-        return Json(json!({"presentation": 1, "preload":true}));
+        return Json(json!({"presentation":1,"preload":true,
+            "delegation":state.delegations.capabilities(&s).await}));
     }
     Json(json!(
         state
@@ -125,7 +138,14 @@ pub(crate) async fn list(
             .lock()
             .values()
             .filter(|entry| entry.user == s.user.id)
-            .map(|entry| entry.view.clone())
+            .map(|entry| {
+                let mut v = entry.view.clone();
+                if entry.permission.as_ref().is_some_and(|p| !p.active()) {
+                    v.renew = false;
+                    v.auto_next = false;
+                }
+                v
+            })
             .collect::<Vec<_>>()
     ))
 }
@@ -136,6 +156,8 @@ pub(crate) enum Action {
     Pause,
     Play,
     Stop,
+    StopAfterCurrent,
+    RevokeDebrid,
     Seek {
         #[serde(rename = "positionMs")]
         position_ms: u64,
@@ -170,6 +192,18 @@ pub(crate) async fn control(
         } else {
             entries.remove(&id);
         }
+        return Ok(Json(true));
+    }
+    if matches!(action, Action::RevokeDebrid)
+        && entry.permission.as_ref().is_some_and(rd::Rights::active)
+    {
+        state.delegations.clear(s.user.id);
+        return Ok(Json(true));
+    }
+    if matches!(action, Action::StopAfterCurrent) && entry.view.active() {
+        entry.stop_after.send_replace(true);
+        entry.view.auto_next = false;
+        entry.view.remaining = 0;
         return Ok(Json(true));
     }
     if entry.view.phase != "playing" {
@@ -257,6 +291,9 @@ pub(crate) async fn start(
     if let Some(source) = &req.source {
         require_tls(source, peer, &headers)?;
     }
+    if let Some(access) = req.delegation.take() {
+        req.plan = Some(rd::Plan::authorize(&state, &s, &mut req, access).await?);
+    }
     if let Some(vtt) = req.external_vtt.take() {
         if !vtt.starts_with("WEBVTT\n")
             || vtt.len() > 8 * 1024 * 1024
@@ -297,6 +334,9 @@ pub(crate) async fn start(
         muted: false,
         volume: 100.,
         remaining: req.queue.len(),
+        renew: req.plan.as_ref().is_some_and(|p| p.renew),
+        auto_next: req.plan.as_ref().is_some_and(|p| p.next),
+        can_stop_after: !req.queue.is_empty(),
         phase: "starting",
         tracks: vec![],
         jumps: req.presentation.jumps.clone(),
@@ -304,6 +344,7 @@ pub(crate) async fn start(
     };
     let (commands, rx) = mpsc::channel(16);
     let (stop, cancelled) = watch::channel(false);
+    let (stop_after, last_item) = watch::channel(false);
     {
         let mut entries = state.tv.lock();
         entries.retain(|_, entry| {
@@ -330,6 +371,8 @@ pub(crate) async fn start(
                 view: view.clone(),
                 commands,
                 stop,
+                stop_after,
+                permission: req.plan.as_ref().map(rd::Plan::rights),
                 changed: Instant::now(),
             },
         );
@@ -341,6 +384,7 @@ pub(crate) async fn start(
         base,
         rx,
         cancelled,
+        last_item,
     };
     tokio::spawn(async move {
         let rd = matches!(req.source, Some(StreamSource::Rd { .. }));
@@ -370,6 +414,7 @@ struct Playback {
     base: String,
     rx: mpsc::Receiver<Control>,
     cancelled: watch::Receiver<bool>,
+    last_item: watch::Receiver<bool>,
 }
 
 struct Lease {
@@ -664,6 +709,7 @@ impl Playback {
             {
                 return Ok(false);
             }
+            let advancing = matches!(req.source, Some(StreamSource::PreparedRd(_)));
             let mut key = tokio::select! {
                 _ = self.cancelled.changed() => return Ok(false),
                 key = req.prepare(&self.state, &self.s) => key?,
@@ -672,6 +718,12 @@ impl Playback {
                 state: self.state.clone(),
                 hash: auth::token_hash(&key),
             };
+            if advancing
+                && let Some(plan) = req.plan.as_ref()
+                && !plan.may_start().await
+            {
+                return Ok(true);
+            }
             let warm = req
                 .preload
                 .then(|| next.as_slice().first().copied())
@@ -705,12 +757,31 @@ impl Playback {
             if !result || *self.cancelled.borrow() {
                 return Ok(false);
             }
-            let Some(item) = next.next() else {
+            if *self.last_item.borrow() {
+                return Ok(true);
+            }
+            let title = if let Some(item) = next.next() {
+                req.advance(&self.s.db, item).await?
+            } else if let Some(mut plan) = req.plan.take() {
+                let result = tokio::select! {
+                    _=self.cancelled.changed()=>return Ok(false),
+                    _=self.last_item.changed()=>return Ok(true),
+                    result=tokio::time::timeout(Duration::from_secs(40),plan.advance(&mut req))=>result,
+                };
+                let Some(title) = result.map_err(|_| missing())?? else {
+                    return Ok(true);
+                };
+                req.plan = Some(plan);
+                title
+            } else {
                 return Ok(true);
             };
-            let title = req.advance(&self.s.db, item).await?;
+            if *self.last_item.borrow() {
+                return Ok(true);
+            }
             self.state.tv.update(&self.id, |v| {
-                v.item = Some(item);
+                v.item = req.item;
+                v.location.clone_from(&req.location);
                 v.title = title;
                 v.duration_ms = req.target.duration_ms;
                 v.position_ms = 0;
@@ -850,6 +921,7 @@ impl Playback {
                     && !view.buffering
                     && view.phase == "playing"
                     && (8_000..=60_000).contains(&view.duration_ms.saturating_sub(view.position_ms))
+                    && !*self.last_item.borrow()
                     && let Some(item) = warm.take()
                 {
                     // This monitor is polled alongside the live player. A

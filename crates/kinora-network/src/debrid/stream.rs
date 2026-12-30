@@ -17,14 +17,38 @@ use tokio::{
 
 pub struct DebridStream {
     local: String,
+    identity: CastIdentity,
     current: Arc<Mutex<Option<Url>>>,
     failure: Arc<Mutex<Option<&'static str>>>,
     task: JoinHandle<()>,
 }
 
+/// Check the exact file when a handed-off URL expired before the first
+/// server read. Retain no original link, file name or fragment of video.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CastIdentity {
+    pub size: u64,
+    header: String,
+}
+
+impl CastIdentity {
+    fn new(size: u64, bytes: &[u8]) -> Self {
+        use sha2::{Digest, Sha256};
+        Self {
+            size,
+            header: format!("{:x}", Sha256::digest(bytes)),
+        }
+    }
+}
+
+/// The server checks its separate permission inside each renewal operation.
+pub type CastRenewal =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Result<Url>> + Send>> + Send + Sync>;
+
 // Only the final RD CDN response may be handed to the paired server.
 // Never transport add-on redirects, API endpoints, credentials or arbitrary URLs.
-fn cdn(url: &Url) -> bool {
+pub(super) fn cdn(url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
@@ -42,6 +66,9 @@ fn cdn(url: &Url) -> bool {
 }
 
 impl DebridStream {
+    pub fn cast_identity(&self) -> &CastIdentity {
+        &self.identity
+    }
     pub fn cast_link(&self) -> Option<String> {
         self.current
             .lock()
@@ -52,6 +79,14 @@ impl DebridStream {
     }
 
     pub async fn from_cast_link(link: &str) -> Result<Self> {
+        Self::cast(link, None, None).await
+    }
+
+    pub async fn cast(
+        link: &str,
+        expected: Option<&CastIdentity>,
+        renew: Option<CastRenewal>,
+    ) -> Result<Self> {
         let url = Url::parse(link).map_err(|_| "rd_access")?;
         if !cdn(&url) {
             return Err("rd_access");
@@ -67,7 +102,29 @@ impl DebridStream {
             .read_timeout(Duration::from_secs(25))
             .build()
             .map_err(|_| "rd_network")?;
-        Self::open(client, url, "video.bin", Some(CastBlocks::default())).await
+        let load = |url| {
+            Self::probe(
+                client.clone(),
+                url,
+                "video.bin",
+                Some(CastBlocks::default()),
+            )
+        };
+        let mut media = match load(url).await {
+            Err("rd_access" | "rd_expired") if renew.is_some() && expected.is_some() => {
+                let fresh = renew.as_ref().ok_or("rd_access")?().await?;
+                if !cdn(&fresh) {
+                    return Err("rd_access");
+                }
+                load(fresh).await?
+            }
+            other => other?,
+        };
+        if expected.is_some_and(|id| id != &CastIdentity::new(media.size, &media.signature)) {
+            return Err("rd_file");
+        }
+        media.renewal = renew.map(Renewal::Cast);
+        media.listen().await
     }
 
     /// Resolve a provider's HTTPS link without exporting it to mpv or the UI.
@@ -82,6 +139,18 @@ impl DebridStream {
         filename: &str,
         cast: Option<CastBlocks>,
     ) -> Result<Self> {
+        Self::probe(client, url, filename, cast)
+            .await?
+            .listen()
+            .await
+    }
+
+    async fn probe(
+        client: Client,
+        url: Url,
+        filename: &str,
+        cast: Option<CastBlocks>,
+    ) -> Result<Media> {
         // A server-side encoder will usually close the first request
         // immediately after probing the header to seek to its segment.
         let probe = if cast.is_some() {
@@ -125,7 +194,7 @@ impl DebridStream {
             failure: Arc::default(),
         };
         media.validate(response).await?;
-        media.listen().await
+        Ok(media)
     }
 
     pub fn failure(&self) -> Option<&'static str> {
@@ -319,6 +388,7 @@ impl CastBlocks {
 enum Renewal {
     File(Debrid, String),
     Redirect(Url),
+    Cast(CastRenewal),
 }
 
 struct Media {
@@ -534,7 +604,11 @@ impl Media {
         let mut complete_prefix = true;
         let mut prefix = Vec::new();
         let retain_probe = !full && self.cast.is_some() && length <= CastBlocks::PAGE;
-        let goal = if retain_probe { length as usize } else { 32 };
+        let goal = if retain_probe {
+            length as usize
+        } else {
+            length.min(1024) as usize
+        };
         while prefix.len() < goal {
             let Some(chunk) = response.chunk().await.map_err(|_| "rd_network")? else {
                 break;
@@ -542,7 +616,7 @@ impl Media {
             // Bound retained data even if the server sends a giant first frame.
             if prefix.len() + chunk.len() > 256 * 1024 {
                 complete_prefix = false;
-                prefix.extend_from_slice(&chunk[..chunk.len().min(64)]);
+                prefix.extend_from_slice(&chunk[..chunk.len().min(1024)]);
                 break;
             }
             prefix.extend_from_slice(&chunk);
@@ -599,6 +673,7 @@ impl Media {
         let current = self.current.clone();
         *current.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.url.clone());
         let failure = self.failure.clone();
+        let identity = CastIdentity::new(self.size, &self.signature);
         let media = Arc::new(self);
         // A cancelled or superseded open may never send its first GET.
         let weak = Arc::downgrade(&media);
@@ -627,6 +702,7 @@ impl Media {
         });
         Ok(DebridStream {
             local,
+            identity,
             current,
             task,
             failure,
@@ -665,6 +741,13 @@ impl Media {
         let next = match source {
             Renewal::File(api, link) => api.unrestrict(link).await?,
             Renewal::Redirect(original) => original.clone(),
+            Renewal::Cast(renew) => {
+                let next = renew().await?;
+                if !cdn(&next) {
+                    return Err("rd_access");
+                }
+                next
+            }
         };
         let next = if self.signature.is_empty() {
             next

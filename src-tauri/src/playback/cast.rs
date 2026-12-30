@@ -91,10 +91,26 @@ impl Origin {
             "language":sub.map(|s|kinora_core::language::canonical(&s.language)),
             "audioLanguage":self.audio_language.as_deref().map(kinora_core::language::canonical), "externalVtt":external,
         });
+        if choice.kind == "rd" && (choice.renew || choice.auto_next) {
+            let StreamSource::Debrid(stream, replay) = &self.stream else {
+                return Err(invalid("RD+ permission applies only to a cloud video"));
+            };
+            let (transfer, file) = match replay {
+                StreamReplay::Debrid { id, file_id, .. } => (Some(id), Some(file_id)),
+                StreamReplay::Stremio { cached: true, .. } => (None, None),
+                _ => return Err(invalid("RD+ permission applies only to a cloud video")),
+            };
+            request["delegation"] = serde_json::json!({
+                "identity":stream.cast_identity(),
+                "renew":choice.renew, "next":choice.auto_next,
+                "transfer":transfer,"file":file
+            });
+        }
         if movie.receiver.enabled() {
             request["presentation"] = serde_json::json!(movie.receiver);
         }
-        if !self.following.is_empty()
+        if choice.auto_next
+            && !self.following.is_empty()
             && choice.kind == "library"
             && app
                 .state::<AppState>()

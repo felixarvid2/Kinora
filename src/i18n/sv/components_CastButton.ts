@@ -1,4 +1,12 @@
 export default {
+  "Optional. Enable RD+ permissions in the Kinora Server web app first. These choices apply to this Cast session only.": "Frivilligt. Ge först behörighet för RD+ i Kinora Servers webbapp. Valen här gäller bara den här Cast-sessionen.",
+  "Renew expired RD+ links": "Förnya utgångna RD+-länkar",
+  "Play matching episodes from my RD+ cloud": "Spela följande avsnitt från mitt RD+-moln",
+  "Play queued items on the server": "Spela kön på servern",
+  "The server plays this file only.": "Servern spelar endast den här filen.",
+  "Enable these RD+ permissions in the Kinora Server web app first.": "Ge först dessa behörigheter för RD+ i Kinora Servers webbapp.",
+  "Stop after this video": "Stoppa efter den här videon",
+  "Revoke RD+ permissions for this account": "Återkalla kontots RD+-behörigheter",
   Chromecast: "Chromecast",
   "Choose an embedded picture track or a text subtitle to cast.": "Välj en inbäddad bildbaserad undertext eller en textbaserad undertext för att casta.",
   "Set the picture subtitle delay to 10 seconds or less.": "Justera den bildbaserade undertexten med högst 10 sekunder.",

@@ -26,7 +26,13 @@ enum Input {
 enum StreamSource {
     Rd {
         link: String,
+        #[serde(skip)]
+        identity: Option<kinora_network::debrid::CastIdentity>,
+        #[serde(skip)]
+        renew: Option<kinora_network::debrid::CastRenewal>,
     },
+    #[serde(skip)]
+    PreparedRd(DebridStream),
     Torrent {
         torrent: kinora_torrent::CastTorrent,
     },
@@ -409,7 +415,12 @@ async fn prepare_stream(
     let cache = scratch(state).join("torrent");
     let input = tokio::time::timeout(Duration::from_secs(12), async {
         match req.source {
-            StreamSource::Rd { link } => DebridStream::from_cast_link(&link)
+            StreamSource::PreparedRd(stream) => Ok(Input::Rd(stream)),
+            StreamSource::Rd {
+                link,
+                identity,
+                renew,
+            } => DebridStream::cast(&link, identity.as_ref(), renew)
                 .await
                 .map(Input::Rd)
                 .map_err(|_| missing()),
