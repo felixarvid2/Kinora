@@ -3,7 +3,7 @@ import type { AppSettings } from "@/types/api";
 import { languages, saveProfile } from "@/services/profileQueue";
 import { backend } from "@/services/backend";
 import { toast } from "./toasts";
-import { t } from "@/i18n";
+import { prepareLanguage, t } from "@/i18n";
 
 interface SettingsStore {
   settings: AppSettings | null;
@@ -20,6 +20,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   load: async () => {
     try {
       const settings = await backend.getSettings();
+      await prepareLanguage(settings.interface.language);
       set({ settings, error: null });
       applyInterface(settings);
     } catch (e) {
@@ -33,6 +34,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     const draft = structuredClone(current);
     change(draft);
     try {
+      if (current.interface.language !== draft.interface.language) await prepareLanguage(draft.interface.language);
       const saved = await backend.saveSettings(draft);
       set({ settings: saved });
       applyInterface(saved);
