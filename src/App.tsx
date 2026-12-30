@@ -1,13 +1,19 @@
 import { createHashRouter, RouterProvider } from "react-router";
 import { AppLayout } from "@/layouts/AppLayout";
 import { HomePage } from "@/pages/Home";
-import { PlayerPage } from "@/pages/Player";
-import { LibraryPage } from "@/pages/Library";
 import { SearchPage } from "@/pages/Search";
-import { StreamsPage } from "@/pages/Streams";
 import { MorePage } from "@/pages/More";
 import { useSettings } from "@/stores/settings";
 import { setLanguage } from "@/i18n";
+
+// Keep the initial home screen independent of the player and catalogue
+// views. All three library routes reuse the same downloaded module.
+function library(section: "movies" | "tv" | "music") {
+  return async () => {
+    const { LibraryPage } = await import("@/pages/Library");
+    return { element: <LibraryPage section={section} /> };
+  };
+}
 
 export const routes = [
   {
@@ -16,10 +22,10 @@ export const routes = [
     hydrateFallbackElement: <div className="h-1 w-full animate-pulse bg-accent" role="progressbar" />,
     children: [
       { index: true, element: <HomePage /> },
-      { path: "player", element: <PlayerPage /> },
-      { path: "movies", element: <LibraryPage section="movies" /> },
-      { path: "tv", element: <LibraryPage section="tv" /> },
-      { path: "music", element: <LibraryPage section="music" /> },
+      { path: "player", lazy: async () => ({ Component: (await import("@/pages/Player")).PlayerPage }) },
+      { path: "movies", lazy: library("movies") },
+      { path: "tv", lazy: library("tv") },
+      { path: "music", lazy: library("music") },
       { path: "item/:id", lazy: async () => ({ Component: (await import("@/pages/ItemDetail")).ItemDetailPage }) },
       { path: "search", element: <SearchPage /> },
       { path: "person/:id", lazy: async () => ({ Component: (await import("@/pages/Person")).PersonPage }) },
@@ -32,7 +38,7 @@ export const routes = [
       { path: "network/:id", lazy: async () => ({ Component: (await import("@/pages/Network")).NetworkBrowserPage }) },
       { path: "remote/:id", lazy: async () => ({ Component: (await import("@/pages/RemoteServer")).RemoteServerPage }) },
       { path: "downloads", lazy: async () => ({ Component: (await import("@/pages/Downloads")).DownloadsPage }) },
-      { path: "streams", element: <StreamsPage /> },
+      { path: "streams", lazy: async () => ({ Component: (await import("@/pages/Streams")).StreamsPage }) },
       { path: "plugins", lazy: async () => ({ Component: (await import("@/pages/Plugins")).PluginsPage }) },
       { path: "more", element: <MorePage /> },
       { path: "settings", lazy: async () => ({ Component: (await import("@/pages/Settings")).SettingsPage }) },

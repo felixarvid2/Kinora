@@ -88,3 +88,16 @@ it("shares simultaneous Internet Archive metadata requests, keeping headers and 
   await Promise.all([host.fetch(stream), host.fetch(stream)]);
   expect(fetch).toHaveBeenCalledTimes(4);
 });
+
+it("reuses several recently visited public titles without saving redirects", async () => {
+  const host = await pluginHost();
+  const first = "https://v3-cinemeta.strem.io/meta/movie/tt1122334.json";
+  const second = "https://v3-cinemeta.strem.io/meta/movie/tt5544332.json";
+  const redirect = "https://v3-cinemeta.strem.io/meta/movie/tt9988765.json";
+  const fetch = vi.spyOn(backend, "streamPluginFetch").mockImplementation(async (_, { url }) => ({
+    url: url === redirect ? url + "?secret=temp" : url, status: 200, contentType: "application/json",
+    body: JSON.stringify({ meta: { type: "movie", name: "Example", id: url.split("/").pop()!.split(".")[0] } }),
+  }));
+  for (const link of [first, second, first, second, redirect, redirect]) await host.fetch(link);
+  expect(fetch).toHaveBeenCalledTimes(4);
+});

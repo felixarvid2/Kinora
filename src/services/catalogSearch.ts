@@ -1,20 +1,22 @@
+import { MetadataCache } from "./metadataCache";
 import { fetchAddonCatalog, PLUGIN_ADDON_URL, type AddonCatalog, type AddonManifest, type CatalogResponse } from "./openStreams";
 
 // Only public catalogue pages, never sources, personal URLs or custom pages.
-const pages = new Map<string, { expires: number; page: CatalogResponse }>();
+const pages = new MetadataCache<CatalogResponse>(32, 2 * 1024 * 1024, 120_000);
 
 export async function catalogPage(
   base: string, manifest: AddonManifest, catalog: AddonCatalog,
   options: { search: string; skip: number; genre?: string },
   signal: AbortSignal, preview: (page: CatalogResponse) => void,
 ): Promise<CatalogResponse> {
+  signal.throwIfAborted();
   const { search, skip, genre } = options;
   if (base !== PLUGIN_ADDON_URL || manifest.id !== "org.kinora.open-streams" || catalog.id.startsWith("custom-")) {
     return fetchAddonCatalog(base, catalog, options, signal);
   }
   const key = JSON.stringify([manifest.version, catalog.type, catalog.id, search.trim(), skip, genre || ""]);
   const cached = pages.get(key);
-  if (cached && cached.expires > Date.now()) return cached.page;
+  if (cached) return cached;
   // The combined catalogue waits for the Archive whenever Cinemeta
   // returns fewer than 24 hits. Show that first batch as soon as it arrives.
   const fast = !!search && !skip && !genre && catalog.id.endsWith("-popular")
@@ -28,8 +30,7 @@ export async function catalogPage(
   try {
     const page = await fetchAddonCatalog(base, catalog, options, signal);
     if (!signal.aborted && page.metas.length) {
-      if (pages.size >= 32) pages.delete(pages.keys().next().value!);
-      pages.set(key, { page, expires: Date.now() + 120_000 });
+      pages.put(key, page, JSON.stringify(page).length);
     }
     return page;
   } finally { complete = true; }

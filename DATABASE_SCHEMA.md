@@ -95,7 +95,7 @@ The central design choice is to keep **what is on disk** (`media_files`) apart f
 
 | Table | Purpose |
 | --- | --- |
-| `metadata_cache` | Raw provider responses keyed by `(provider, request_key)` with an expiry (7 days for searches, 14 for details). Rescans do not hit rate-limited APIs again, and fetched data stays usable offline. Empty search results are not cached. "Refresh metadata" bypasses the cache. The request key never contains an API key. |
+| `metadata_cache` | Raw provider responses keyed by `(provider, request_key)` with an expiry (7 days for searches, 14 for details). Cleanup keeps up to 4,096 of the newest responses within 64 MiB after the first write and then about every 4 MiB or 128 small replies. Empty searches and replies over 4 MiB are skipped. Matched library data survives eviction. "Refresh metadata" bypasses the cache. The request key never contains an API key. |
 | `network_sources` | Saved SMB, NFS, HTTP, FTP, WebDAV and DLNA locations. **No secrets**: `credential_ref` names an entry in the OS keychain. |
 | `plugins` | Installed plugins: manifest (as JSON), version, enabled flag and the JSON array of permissions the user granted (`["network:api.example.org"]`). The plugin host lets a plugin reach only the granted hosts; an update replaces the grants. The plugin's files are in `plugins/<id>/` below the data folder. |
 | `artwork.source = 'user'` | An image the user chose in the artwork picker or from a file. Automatic matching and local artwork never replace it; "Use automatic" deletes these rows and selects the newest earlier image whose file still exists. |

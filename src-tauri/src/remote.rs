@@ -8,6 +8,8 @@
 //! keychain entry's name. The token is sent only to the server it came
 //! from, and never to mpv (see `kinora_network::server_proxy`).
 
+mod images;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -85,6 +87,7 @@ pub struct RemoteListing {
 }
 
 pub struct RemoteService {
+    images: images::Images,
     client: ServerClient,
     creds: Arc<dyn CredentialStore>,
     /// Tokens read from the keychain, by server id.
@@ -157,6 +160,7 @@ fn fresh(path: &Path) -> bool {
 impl RemoteService {
     pub fn with_store(creds: Arc<dyn CredentialStore>) -> Self {
         Self {
+            images: Default::default(),
             client: ServerClient::new(),
             creds,
             tokens: Mutex::new(HashMap::new()),
@@ -516,6 +520,7 @@ impl RemoteService {
         }
         let mut set = JoinSet::new();
         let mut done = Vec::new();
+        let mut refresh = false;
         let mut pending = jobs.into_iter();
         loop {
             while set.len() < PARALLEL_IMAGES {
@@ -526,17 +531,21 @@ impl RemoteService {
                     done.push((i, kind, relative));
                     continue;
                 }
+                refresh = true;
+                let shared = self.images.request(&local);
                 let client = self.client.clone();
                 let (base, token) = (server.url.clone(), token.clone());
                 set.spawn(async move {
-                    let ok = match client.download(&base, &token, &path, &local).await {
-                        Ok(found) => found,
-                        Err(e) => {
-                            tracing::debug!(error = %e, path, "could not fetch a server image");
-                            // An older copy still beats no picture.
-                            local.exists()
+                    let ok = *shared.get_or_init(|| async {
+                        match client.download(&base, &token, &path, &local).await {
+                            Ok(found) => found,
+                            Err(e) => {
+                                tracing::debug!(error = %e, path, "could not fetch a server image");
+                                // An older copy still beats no picture.
+                                local.exists()
+                            }
                         }
-                    };
+                    }).await;
                     ok.then_some((i, kind, relative))
                 });
             }
@@ -545,6 +554,15 @@ impl RemoteService {
                 Some(_) => {}
                 None => break,
             }
+        }
+        if refresh {
+            let visible = done
+                .iter()
+                .filter_map(|(_, _, relative)| {
+                    relative.rsplit_once('/').map(|(_, file)| file.to_owned())
+                })
+                .collect();
+            tokio::task::spawn_blocking(move || images::trim(&dir, &visible));
         }
         for (i, kind, relative) in done {
             items[i][kind] = Value::String(relative);
@@ -597,17 +615,20 @@ impl RemoteService {
             _ => return Err(CommandError::Invalid("the server sent no item list".into())),
         };
         let first_page = query["offset"].as_i64().unwrap_or(0) == 0;
-        let total = if first_page {
-            // Servers before the count endpoint answer 404: no total then.
+        let count = async {
+            if !first_page {
+                return None;
+            }
+            // Servers before the count endpoint answer 404.
             self.post(&server, "/api/items/count", &query)
                 .await
                 .ok()
                 .and_then(|n| n.as_i64())
-        } else {
-            None
         };
-        self.localise_images(&server, paths, &mut items, &["poster"])
-            .await;
+        let (total, ()) = tokio::join!(
+            count,
+            self.localise_images(&server, paths, &mut items, &["poster"]),
+        );
         Ok(RemoteListing {
             server,
             items,

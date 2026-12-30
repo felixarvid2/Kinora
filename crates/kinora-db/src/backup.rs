@@ -276,6 +276,7 @@ mod tests {
         let db = Database {
             pool,
             user_id: crate::LOCAL_USER_ID,
+            cache_bytes: Default::default(),
         };
         assert_eq!(db.schema_version().await.unwrap(), 21);
         db.create_library("Films", kinora_core::LibraryKind::Movies)
