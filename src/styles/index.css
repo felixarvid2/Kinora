@@ -186,3 +186,47 @@
 :root.light .text-accent {
   color: var(--k-accent-text);
 }
+
+/* Keep equal space for the rail when it is open. No reflow of the grid
+   while holding down an arrow or returning from a details page. */
+html.tv [data-tv-rail] {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 20;
+  width: 4.5rem;
+  padding: 1rem .75rem;
+  overflow-x: hidden;
+  gap: clamp(.4rem, 1.8vh, 1.5rem);
+  background: var(--k-surface);
+  white-space: nowrap;
+  scrollbar-width: none;
+  transition: width 120ms ease-out;
+}
+html.tv [data-tv-rail]:focus-within {
+  width: 16rem;
+  box-shadow: 1.5rem 0 4rem #0007;
+}
+html.tv [data-tv-rail]:not(:focus-within) .nav-label {
+  opacity: 0;
+}
+html.tv [data-tv-rail]:not(:focus-within) #search-all-libraries { color: transparent; }
+html.tv [data-tv-rail] > :first-child { padding-left: .375rem; }
+html.tv [data-tv-rail] a,
+html.tv [data-tv-rail] button {
+  min-height: 2.45rem;
+  flex: none;
+  font-size: 1rem;
+}
+html.tv [data-tv-rail] svg { width: 1.3rem; height: 1.3rem; flex: none; }
+html.tv [data-tv-rail] > * { flex-shrink: 0; }
+html.tv main :focus { scroll-margin: 1.25rem; }
+html.tv [data-tv-card] { scroll-margin: 1.75rem .5rem; }
+html.tv [data-tv-card] .text-sm { font-size: 1rem; }
+html.tv [data-tv-card] .text-xs { font-size: .9rem; }
+html.tv [data-tv-row] { padding-block: .5rem; padding-inline: .5rem; scroll-snap-type: none; }
+html.tv [data-tv-row="poster"] > *,
+html.tv [data-tv-row="square"] > * { width: var(--tv-poster, 13rem); }
+html.tv [data-tv-row="wide"] > * { width: calc(var(--tv-poster, 13rem) * 1.75); }
+html.tv [data-tv-grid="posters"] { --tv-stream-min: var(--tv-poster, 13rem); }
+html.tv [data-tv-grid="actions"] { grid-template-columns: repeat(auto-fill, minmax(var(--tv-poster, 13rem), 1fr)); }
+html.tv [data-tv-grid="posters"] > * { min-width: 0; }

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { Info, LoaderCircle, Play } from "lucide-react";
 import clsx from "clsx";
 import { t } from "@/i18n";
+import { previewOnFocus } from "@/lib/tvPreview";
 import { useLoad } from "@/hooks/useLoad";
 import { useOpenHistory } from "@/hooks/useOpenHistory";
 import { usePlayItem } from "@/hooks/usePlayItem";
@@ -123,7 +124,10 @@ function StreamTile({ card, images, wide }: { card: Extract<HomeCard, { kind: "s
   const { busy, play } = usePlayStreamTitle(stream);
   const src = wide && card.backdrop || stream.poster;
   return <div className="relative min-w-0">
-    <button className="group w-full rounded-xl text-left" aria-label={t("Open {title}", { title: stream.title })}
+    <button data-tv-card="" data-tv-link={stream.title + stream.year}
+      onFocus={event => previewOnFocus(event, { title: stream.title, detail: streamSubtitle(stream),
+        artwork: images && validImage(src) ? src : null })}
+      className="group w-full rounded-xl text-left" aria-label={t("Open {title}", { title: stream.title })}
       onClick={() => navigate("/streams", { state: { streamTitle: stream } })}>
       <StreamPoster captioned title={stream.title} src={images && validImage(src) ? src : undefined}
         className={clsx("shadow-card ring-1 ring-line group-hover:ring-accent", wide && "aspect-video!")} />
@@ -141,7 +145,7 @@ export function HomeShelf({ cards, images, wide = false }: { cards: HomeCard[]; 
   const play = usePlayMedia();
   const open = useOpenHistory();
   const [opening, setOpening] = useState<string | null>(null);
-  return <div className={clsx("flex snap-x snap-proximity gap-4 overflow-x-auto py-2 px-1 [&>*]:shrink-0 [&>*]:snap-start",
+  return <div data-tv-row={wide ? "wide" : "poster"} className={clsx("flex snap-x snap-proximity gap-4 overflow-x-auto py-2 px-1 [&>*]:shrink-0 [&>*]:snap-start",
     wide ? "[&>*]:w-[min(90%,19rem)]" : "[&>*]:w-40 phone:[&>*]:w-32")}>
     {cards.map(card => {
       const key = cardId(card);

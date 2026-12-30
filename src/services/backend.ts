@@ -454,6 +454,7 @@ export const backend = {
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
   resumeThumbnail: (location: string, cachedFilename?: string) => call<string | null>("resume_thumbnail", { location, cachedFilename }),
+  previewFrames: (itemId: number) => call<ArrayBuffer | null>("preview_frames", { itemId }),
   playbackPosition: (location: string) => call<PlaybackPosition | null>("playback_position", { location }),
   continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
   playableExtensions: () => call<string[]>("playable_extensions"),

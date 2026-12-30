@@ -7,6 +7,36 @@ use tokio::process::Command;
 
 use crate::tools::tool_path;
 
+/// One small JPEG contact sheet, 4 columns by 6 rows. No audio, stream
+/// protocols, temporary files or backlog of requests from rapid navigation.
+pub async fn preview_frames(video: &Path, at_seconds: f64) -> Option<Vec<u8>> {
+    static DECODER: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _permit = DECODER.try_acquire().ok()?;
+    if !video.is_absolute()
+        || kinora_core::MediaKind::from_path(video) != Some(kinora_core::MediaKind::Video)
+        || !tokio::fs::metadata(video).await.ok()?.is_file()
+    {
+        return None;
+    }
+    let mut cmd = Command::new(tool_path("ffmpeg"));
+    cmd.args(["-v", "quiet", "-nostdin", "-threads", "2", "-protocol_whitelist", "file",
+            "-ss", &format!("{:.2}", at_seconds.max(0.0)), "-t", "3.2", "-i"])
+        .arg(video)
+        .args(["-map", "0:V:0", "-an", "-sn", "-filter_threads", "1",
+            "-vf", "fps=8,scale=384:216:force_original_aspect_ratio=decrease,pad=384:216:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=4x6",
+            "-threads", "1", "-frames:v", "1", "-q:v", "6", "-f", "mjpeg", "pipe:1"])
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let out = tokio::time::timeout(Duration::from_secs(5), crate::start::output(&mut cmd))
+        .await
+        .ok()?
+        .ok()?;
+    (out.status.success() && out.stdout.starts_with(&[0xff, 0xd8]) && out.stdout.len() <= 1_500_000)
+        .then_some(out.stdout)
+}
+
 /// A small, reusable still for a loose file or an already cached torrent.
 /// Decode one at a time even when the home screen requests a whole row.
 pub async fn resume_frame(
@@ -125,6 +155,15 @@ mod tests {
                 .success()
         );
         let paths = kinora_core::AppPaths::at(dir.path());
+        let sheet = preview_frames(&video, 0.0).await.unwrap();
+        let header = sheet.windows(2).position(|x| x == [0xff, 0xc0]).unwrap();
+        assert_eq!(&sheet[header + 5..header + 7], &(216u16 * 6).to_be_bytes());
+        assert_eq!(&sheet[header + 7..header + 9], &(384u16 * 4).to_be_bytes());
+        assert!(
+            preview_frames(Path::new("https://example.com/v.mp4"), 0.0)
+                .await
+                .is_none()
+        );
         let first = resume_frame(&paths, &video, 5000).await.unwrap();
         assert_eq!(
             resume_frame(&paths, &video, 6000).await,

@@ -10,9 +10,10 @@ import { usePlayItem } from "@/hooks/usePlayItem";
 import { episodeCode } from "@/lib/items";
 import { artUrl } from "@/services/backend";
 import { artShape, hueOf, progressOf, subtitleOf, type ArtShape } from "@/lib/items";
-import { usePhone } from "@/lib/device";
-import { useSettings } from "@/stores/settings";
+import { isTv, usePhone } from "@/lib/device";
+import { TV_POSTER, useSettings } from "@/stores/settings";
 import { t } from "@/i18n";
+import { previewOnFocus } from "@/lib/tvPreview";
 
 const ASPECT: Record<ArtShape, string> = { poster: "aspect-[2/3]", square: "aspect-square", wide: "aspect-video" };
 
@@ -89,7 +90,14 @@ export type LinkFor = (item: ItemSummary) => string;
 export function PosterCard({ item, shape, onPlay, linkFor }: { item: ItemSummary; shape?: ArtShape; onPlay?: (item: ItemSummary) => void; linkFor?: LinkFor }) {
   return (
     <div className="group min-w-0">
-      <Link to={linkFor ? linkFor(item) : `/item/${item.id}`} className="block rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+      <Link data-tv-card="" onFocus={event => {
+        if (!isTv() || (item.kind === "episode" && !item.watched && useSettings.getState().settings?.interface.hide_spoilers)) return;
+        previewOnFocus(event, {
+          title: item.title, detail: subtitleOf(item), description: item.overview,
+          artwork: artUrl(item.backdrop ?? item.poster),
+          localId: !linkFor && !item.missing && ["movie", "episode"].includes(item.kind) ? item.id : undefined,
+        });
+      }} to={linkFor ? linkFor(item) : `/item/${item.id}`} className="block rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
         <Artwork
           item={item}
           shape={shape}
@@ -131,13 +139,18 @@ export function NextLocal({ show }: { show: Pick<ItemSummary, "id" | "unwatchedC
 const MIN_WIDTH: Record<ArtShape, number> = { poster: 150, square: 160, wide: 240 };
 /** On a phone: three posters, or two covers, beside each other. */
 const MIN_WIDTH_PHONE: Record<ArtShape, number> = { poster: 100, square: 140, wide: 160 };
-const useMinWidth = (s: ArtShape) => (usePhone() ? MIN_WIDTH_PHONE : MIN_WIDTH)[s];
+function useMinWidth(s: ArtShape) {
+  const phone = usePhone();
+  const size = useSettings(x => x.settings?.interface.poster_size ?? "medium");
+  if (isTv()) return Math.round(TV_POSTER[size] * (s === "wide" ? 1.65 : 1));
+  return (phone ? MIN_WIDTH_PHONE : MIN_WIDTH)[s];
+}
 
 export function MediaGrid({ items, shape, onPlay, linkFor }: { items: ItemSummary[]; shape?: ArtShape; onPlay?: (item: ItemSummary) => void; linkFor?: LinkFor }) {
   const s = shape ?? (items[0] ? artShape(items[0].kind) : "poster");
   const minWidth = useMinWidth(s);
   return (
-    <div className="grid gap-x-5 gap-y-7 phone:gap-x-3 phone:gap-y-5" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minWidth}px, 1fr))` }}>
+    <div data-tv-grid="media" className="grid gap-x-5 gap-y-7 phone:gap-x-3 phone:gap-y-5" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minWidth}px, 1fr))` }}>
       {items.map((i) => (
         <PosterCard key={i.id} item={i} shape={s} onPlay={onPlay} linkFor={linkFor} />
       ))}
@@ -231,7 +244,7 @@ export function VirtualMediaGrid({ items, shape, onPlay, linkFor }: { items: Ite
   return (
     <div ref={outer} style={{ height: rows > 0 ? rows * stride - box.gapY : 0, position: "relative" }}>
       <div
-        ref={grid}
+        ref={grid} data-tv-grid="media"
         className="grid gap-x-5 gap-y-7 phone:gap-x-3 phone:gap-y-5"
         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, transform: `translateY(${first * stride}px)` }}
       >
@@ -248,7 +261,7 @@ export function MediaRow({ items, shape, onPlay, linkFor }: { linkFor?: LinkFor;
   const s = shape ?? (items[0] ? artShape(items[0].kind) : "poster");
   const width = s === "wide" ? "w-64" : s === "square" ? "w-40" : "w-36";
   return (
-    <div className="-mx-2 flex snap-x gap-4 overflow-x-auto px-2 pb-3 [scrollbar-width:thin]">
+    <div data-tv-row={s} className="-mx-2 flex snap-x gap-4 overflow-x-auto px-2 pb-3 [scrollbar-width:thin]">
       {items.map((i) => (
         <div key={i.id} className={clsx("shrink-0 snap-start", width)}>
           <PosterCard item={i} shape={s} onPlay={onPlay} linkFor={linkFor} />

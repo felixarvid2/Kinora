@@ -295,6 +295,39 @@ pub async fn resume_thumbnail(
     Ok(kinora_media::thumbnail::resume_frame(&state.paths, &video, point.position_ms).await)
 }
 
+/// Only already indexed local media from the active profile. Avoid competing
+/// with playback, revealing unwatched episode frames, or receiving file paths
+/// from cards (particularly remote catalogue cards).
+#[tauri::command]
+pub async fn preview_frames(
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    item_id: i64,
+) -> CommandResult<tauri::ipc::Response> {
+    let allow_episodes = {
+        let s = state.settings.read().await;
+        if !s.interface.tv_previews
+            || s.interface.reduce_motion
+            || !s.library.generate_thumbnails
+            || playback.session_location().is_some()
+        {
+            return Ok(tauri::ipc::Response::new(Vec::new()));
+        }
+        !s.interface.hide_spoilers
+    };
+    let item = state.db.item_summary(item_id).await?;
+    if (item.kind == "movie" || (item.kind == "episode" && (item.watched || allow_episodes)))
+        && let Some(duration) = item.runtime_ms.filter(|ms| *ms >= 4000)
+    {
+        let (_, path) = state.db.playable_file(item_id).await?;
+        let from = (duration as f64 / 10000.0).min(60.0);
+        let bytes =
+            kinora_media::thumbnail::preview_frames(std::path::Path::new(&path), from).await;
+        return Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()));
+    }
+    Ok(tauri::ipc::Response::new(Vec::new()))
+}
+
 /// Extensions for the "Open file" dialog filter.
 #[tauri::command]
 pub fn playable_extensions() -> Vec<&'static str> {

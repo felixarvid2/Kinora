@@ -573,11 +573,12 @@ if (TV) {
   });
   await part("A television's search", async () => {
     await go("/");
-    await walkTo("the search box", `(n, e) => e.type === "search"`);
+    await walkTo("the search box", `(n, e) => e.id === "search-all-libraries"`);
     screen("tv-search-focus");
-    await press("DPAD_CENTER");
     // Which of them says it differs between versions of Android.
     const keyboard = () => /mInputShown=true|mIsInputViewShown=true/.test(shell("dumpsys input_method"));
+    check(!keyboard(), "arrows leave the keyboard closed");
+    await press("DPAD_CENTER");
     await until("OK opens Android's keyboard", 10, keyboard);
     screen("tv-keyboard");
     shell("input text dune");

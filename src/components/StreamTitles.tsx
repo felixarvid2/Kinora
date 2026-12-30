@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { Bookmark, BookmarkCheck, LoaderCircle, Popcorn } from "lucide-react";
 import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
+import { previewOnFocus } from "@/lib/tvPreview";
 import { formatTime } from "@/lib/format";
 import { episodeCode } from "@/services/openStreams";
 import { VersionPicker } from "./VersionPicker";
@@ -50,7 +51,7 @@ export function StreamTitles({ items, reload }: { items: LibraryStream[]; reload
   if (!items.length) return null;
   return (
     <Section title={t("From Streams")}>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(145px,1fr))] gap-x-4 gap-y-6 phone:grid-cols-2">
+      <div data-tv-grid="actions" className="grid grid-cols-[repeat(auto-fill,minmax(145px,1fr))] gap-x-4 gap-y-6 phone:grid-cols-2">
         {items.map((item) => <TitleCard key={item.location} item={item} reload={reload} />)}
       </div>
     </Section>
@@ -86,6 +87,8 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
   return (
     <div className="relative min-w-0 self-start">
       <button type="button" aria-label={t("Open {title}", { title })}
+        data-tv-card="" data-tv-link={title + year + series}
+        onFocus={event => previewOnFocus(event, { title, detail: status || String(year ?? ""), artwork: online ? poster : null })}
         className="group w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-accent"
         onClick={() => navigate("/streams", { state: { streamTitle: item } })}>
         <div className="relative overflow-hidden rounded-xl ring-1 ring-line group-hover:ring-accent">

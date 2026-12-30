@@ -129,6 +129,43 @@ describe("a page", () => {
     expect(screen.getByRole("main")).toContainElement(document.activeElement as HTMLElement);
   });
 
+  it("uses Back to close the rail and only mounts the global search editor on OK", async () => {
+    await start("/movies");
+    const film = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("main [data-tv-card]");
+      expect(el).toHaveFocus();
+      return el!;
+    });
+    press("ArrowLeft");
+    expect(document.activeElement).toHaveAttribute("href", "/movies");
+    act(() => { expect(goBack()).toBe(true); });
+    expect(film).toHaveFocus();
+    press("ArrowLeft");
+    const search = screen.getByRole("button", { name: "Search all libraries" });
+    act(() => search.focus());
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    press("Enter");
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+    act(() => { window.dispatchEvent(new Event("kinora:keyboard-hidden")); });
+    expect(screen.getByRole("button", { name: "Search all libraries" })).toHaveFocus();
+    press("ArrowRight");
+    expect(film).toHaveFocus();
+  });
+
+  it("reads just the two neighbouring poster boxes when holding Right", async () => {
+    await start("/movies");
+    const cards = [...document.querySelectorAll<HTMLElement>("main [data-tv-card]")];
+    expect(cards.length).toBeGreaterThan(1);
+    cards[0]!.focus();
+    const layout = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return box(cards.indexOf(this as HTMLElement) * 215, 0, 205, 320) as DOMRect;
+    });
+    layout.mockClear();
+    press("ArrowRight");
+    expect(cards[1]).toHaveFocus();
+    expect(layout.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
   it("does not turn the volume or seek with the arrows", async () => {
     await start("/movies");
     await act(async () => void (await mockCall("player_open", { location: "/music/Song.mp3" })));

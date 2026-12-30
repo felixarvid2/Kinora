@@ -72,6 +72,7 @@ export interface AppSettings {
     reduce_motion: boolean;
     separate_stream_tabs: boolean;
     hide_spoilers: boolean;
+    tv_previews: boolean;
     language: UiLanguage;
   };
   playback: {

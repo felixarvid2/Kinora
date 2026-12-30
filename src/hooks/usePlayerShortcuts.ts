@@ -62,9 +62,10 @@ export function usePlayerShortcuts() {
       }
       if (action === "search") {
         e.preventDefault();
-        const box = document.getElementById(SEARCH_BOX_ID) as HTMLInputElement | null;
+        const box = document.getElementById(SEARCH_BOX_ID);
         box?.focus();
-        box?.select();
+        if (box instanceof HTMLInputElement) box.select();
+        else box?.click();
         return;
       }
       if (!isActive(s) || action === null) return;

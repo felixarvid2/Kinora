@@ -20,6 +20,10 @@ import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router
 import { SEARCH_BOX_ID } from "@/hooks/usePlayerShortcuts";
 import { isActive, usePlayer } from "@/stores/player";
 import { msg, t } from "@/i18n";
+import { BrowseSearch } from "./BrowseSearch";
+import { isTv } from "@/lib/device";
+import { useBack } from "@/lib/back";
+import { leaveRail } from "@/lib/remote";
 
 export interface NavItem {
   to: string;
@@ -70,7 +74,7 @@ function Item({ item }: { item: NavItem }) {
         <>
           {isActive && <span className="accent-gradient absolute top-2 bottom-2 left-0 w-[3px] rounded-full" />}
           <item.icon size={17} strokeWidth={2} className={clsx(isActive && "text-accent")} aria-hidden />
-          {t(item.label)}
+          <span className="nav-label">{t(item.label)}</span>
         </>
       )}
     </NavLink>
@@ -80,7 +84,7 @@ function Item({ item }: { item: NavItem }) {
 function Group({ title, items }: { title?: string; items: NavItem[] }) {
   return (
     <div className="flex flex-col gap-0.5">
-      {title && <div className="mb-1 px-3 text-[11px] font-semibold tracking-[0.08em] text-faint uppercase">{title}</div>}
+      {title && <div className="mb-1 px-3 text-[11px] font-semibold tracking-[0.08em] text-faint uppercase tv:hidden">{title}</div>}
       {items.map((i) => (
         <Item key={i.to} item={i} />
       ))}
@@ -109,6 +113,13 @@ export function SearchBox() {
     const timer = setTimeout(() => navigate(`/search?q=${encodeURIComponent(text.trim())}`, { replace: onSearchPage }), 250);
     return () => clearTimeout(timer);
   }, [text, navigate, onSearchPage, params]);
+  if (isTv()) return (
+    <div className="relative">
+      <Search size={20} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-accent" aria-hidden />
+      <BrowseSearch id={SEARCH_BOX_ID} label={t("Search all libraries")} value={text} onChange={setText}
+        className="h-10 w-full pl-11! pr-2" />
+    </div>
+  );
   return (
     <label className="relative mx-1 block">
       <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
@@ -135,11 +146,19 @@ export function SearchBox() {
 
 export function Sidebar() {
   const playing = usePlayer((s) => isActive(s.snapshot));
+  const [expanded, setExpanded] = useState(false);
+  useBack(expanded, () => { leaveRail(); });
   return (
-    <nav aria-label={t("Main")} className="flex w-60 shrink-0 flex-col gap-7 overflow-y-auto border-r border-line bg-surface/60 px-3 pt-5 pb-4">
+    <div className="contents tv:relative tv:block tv:w-18 tv:shrink-0">
+    <nav aria-label={t("Main")} data-tv-rail={isTv() ? "" : undefined}
+      onFocus={isTv() ? () => setExpanded(true) : undefined}
+      onBlur={isTv() ? (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+      } : undefined}
+      className="flex w-60 shrink-0 flex-col gap-7 overflow-y-auto border-r border-line bg-surface/60 px-3 pt-5 pb-4">
       <div className="flex items-center gap-2.5 px-3">
         <img src="/kinora.svg" alt="" className="size-8" />
-        <span className="font-display text-xl font-semibold tracking-tight">Kinora</span>
+        <span className="nav-label font-display text-xl font-semibold tracking-tight">Kinora</span>
       </div>
       <SearchBox />
       <Group items={[...MAIN, MUSIC]} />
@@ -150,5 +169,6 @@ export function Sidebar() {
         <Item item={SETTINGS} />
       </div>
     </nav>
+    </div>
   );
 }

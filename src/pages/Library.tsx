@@ -1,3 +1,4 @@
+import { BrowseSearch } from "@/components/BrowseSearch";
 import { MorePages } from "@/components/MorePages";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -310,14 +311,8 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         {/* A phone has the search at the top of the page. */}
         <label className="relative phone:hidden">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
-          <input
-            type="search"
-            aria-label={t(meta.searchLabel)}
-            placeholder={t("Search")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-9 w-56 rounded-lg border border-line bg-surface-2 pr-3 pl-9 text-sm outline-none placeholder:text-faint focus:border-accent"
-          />
+          <BrowseSearch label={t(meta.searchLabel)} placeholder={t("Search")} value={search}
+            onChange={setSearch} className="h-9 w-56 pr-3 pl-9!" />
         </label>
         <div className="flex items-center gap-1">
           <Select

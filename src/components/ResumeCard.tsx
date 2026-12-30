@@ -4,6 +4,7 @@ import { cloudFile } from "@/services/debrid";
 import { ListVideo, LoaderCircle, Play } from "lucide-react";
 import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
+import { previewOnFocus } from "@/lib/tvPreview";
 import { formatTime, relativeTime } from "@/lib/format";
 import { artUrl, backend } from "@/services/backend";
 import { archiveArtwork, resumeTitle, streamCard } from "@/services/resumeArtwork";
@@ -38,6 +39,10 @@ export function ResumeCard({ position: p, onPlay, busy }: { position: PlaybackPo
     <div className="relative min-w-0">
       <button
         type="button"
+        data-tv-card="" onFocus={event => {
+          if (!hide && card.data) previewOnFocus(event, { title: card.data.title,
+            detail: formatTime(p.positionMs / 1000), artwork: src });
+        }}
         disabled={busy} onClick={() => onPlay(false)}
         className="group relative isolate flex h-44 w-full min-w-0 flex-col justify-end overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-surface-2 to-surface p-4 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-accent/40"
       >

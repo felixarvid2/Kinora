@@ -35,6 +35,7 @@ import { parseStreamTitle, streamLocation, type CloudFailure, type StreamResume 
 import { useStreamSearch } from "@/hooks/useStreamSearch";
 import { StreamSearchResults } from "@/components/StreamSearchResults";
 import { MorePages } from "@/components/MorePages";
+import { BrowseSearch } from "@/components/BrowseSearch";
 import { StreamGrid } from "@/components/StreamGrid";
 import { StreamPoster } from "@/components/StreamPoster";
 import { useDownloads } from "@/hooks/useDownloads";
@@ -400,57 +401,6 @@ function QualityChip({ active, available, onClick, children }: { active: boolean
     >
       {children}
     </button>
-  );
-}
-
-// A focused editor can open Android TV's keyboard even if focus came
-// from an arrow key. Only mount the editor in response to OK or a click.
-function StreamSearch({ label, value, onChange, className, onBack }: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  className: string;
-  onBack?: () => void;
-}) {
-  const [mode, setMode] = useState<"browse" | "edit" | "return">("browse");
-  const editing = mode === "edit";
-  useBack(editing || !!onBack, () => {
-    if (editing) setMode("return");
-    else onBack?.();
-  });
-  useEffect(() => {
-    if (!editing) return;
-    // The IME usually consumes Back before the activity receives it.
-    const closed = () => setMode("return");
-    window.addEventListener("kinora:keyboard-hidden", closed);
-    return () => window.removeEventListener("kinora:keyboard-hidden", closed);
-  }, [editing]);
-
-  if (isTv() && !editing) {
-    return (
-      <button type="button" aria-label={label} autoFocus={mode === "return"}
-        className={clsx("truncate rounded-lg border border-line bg-surface-2 text-left text-sm",
-          value ? "text-fg" : "text-faint", className)}
-        onClick={() => setMode("edit")}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter") return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!event.repeat) setMode("edit");
-        }}>
-        {value || label}
-      </button>
-    );
-  }
-  return (
-    <TextInput type="search" aria-label={label} placeholder={label} className={className}
-      value={value} onChange={(event) => onChange(event.target.value)}
-      autoFocus={editing} onBlur={editing ? () => setMode("browse") : undefined}
-      onKeyDown={(event) => {
-        if (!editing || event.nativeEvent.isComposing || !["Enter", "Escape"].includes(event.key)) return;
-        event.preventDefault();
-        if (!event.repeat) setMode("return");
-      }} />
   );
 }
 
@@ -855,7 +805,7 @@ export function StreamsPage() {
           {manifest && !activeCustomCatalog && (
             <div className="relative mb-5">
               <Search size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-accent" aria-hidden />
-              <StreamSearch label={searchLabel} value={allQuery} onChange={setAllQuery}
+              <BrowseSearch label={searchLabel} value={allQuery} onChange={setAllQuery}
                 onBack={combined && !selected ? () => setAllQuery("") : undefined}
                 className="h-12 w-full rounded-xl pl-11 pr-12 [&::-webkit-search-cancel-button]:hidden" />
               {allQuery && <IconButton icon={X} label={t("Clear search")} onClick={() => setAllQuery("")}
@@ -937,7 +887,7 @@ export function StreamsPage() {
               <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 {!merged && <label className="relative block w-full max-w-md">
                   <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
-                  <StreamSearch label={tabSearch} value={query} onChange={setQuery}
+                  <BrowseSearch label={tabSearch} value={query} onChange={setQuery}
                     className="h-10 w-full pl-9"
                   />
                 </label>}

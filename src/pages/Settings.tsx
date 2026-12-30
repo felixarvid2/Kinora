@@ -17,7 +17,7 @@ import { subtitleProviders } from "@/services/subtitleProviders";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { backend, pickBackupDestination, pickBackupFile, pickDiagnosticsDestination, pickFolder, pickHistoryDestination } from "@/services/backend";
-import { hasAppUpdates, isAndroid } from "@/lib/device";
+import { hasAppUpdates, isAndroid, isTv } from "@/lib/device";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { SHORTCUTS, keyLabel, shortcutLabel } from "@/lib/shortcuts";
@@ -210,6 +210,12 @@ function InterfaceTab({ s }: { s: AppSettings }) {
         checked={s.interface.hide_spoilers}
         onChange={(v) => update((d) => void (d.interface.hide_spoilers = v))}
       />
+      {isTv() && <Toggle
+        label={t("Preview on focus")}
+        description={t("Pause on a poster to see details. Local videos can show a short silent clip. Streams only show artwork.")}
+        checked={s.interface.tv_previews}
+        onChange={(v) => update((d) => void (d.interface.tv_previews = v))}
+      />}
       <Toggle
         label={t("Reduce motion")}
         description={t("Turn off transitions and animations.")}

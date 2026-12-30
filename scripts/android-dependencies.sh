@@ -139,7 +139,7 @@ DIFF
         --enable-jni --enable-mediacodec --disable-encoders --enable-encoder=h264_mediacodec,aac,mjpeg,png,rawvideo,pcm_s16le,wrapped_avframe,webvtt \
         --disable-muxers --enable-muxer=hls,mpegts,image2,mjpeg,mp4,mov,matroska,null,webvtt,pcm_s16le \
         --disable-protocols --enable-protocol=file,pipe,fd,http,tcp \
-        --disable-filters --enable-filter=fps,thumbnail,scale,format,null,anull,aresample,adelay,atrim,asetpts,aformat,transpose,hflip,vflip,rotate,crop \
+        --disable-filters --enable-filter=fps,thumbnail,scale,format,null,anull,aresample,adelay,atrim,asetpts,aformat,transpose,hflip,vflip,rotate,crop,tile,pad,setsar \
         --extra-ldflags='-Wl,-z,max-page-size=16384' > configure.log
       # The programs look for their libraries beside themselves. (Not the
       # libraries: make takes one more dollar from their flags.)

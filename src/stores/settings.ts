@@ -5,6 +5,8 @@ import { backend } from "@/services/backend";
 import { toast } from "./toasts";
 import { prepareLanguage, t } from "@/i18n";
 
+export const TV_POSTER = { small: 178, medium: 208, large: 242 };
+
 interface SettingsStore {
   settings: AppSettings | null;
   /** Why the settings could not be loaded. */
@@ -58,4 +60,5 @@ export function applyInterface(settings: AppSettings) {
   root.classList.toggle("light", !!light);
   root.classList.toggle("dark", !light);
   root.classList.toggle("reduce-motion", settings.interface.reduce_motion);
+  root.style.setProperty("--tv-poster", TV_POSTER[settings.interface.poster_size] + "px");
 }

@@ -196,6 +196,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         playback::stream_segments,
         playback::playback_position,
         playback::resume_thumbnail,
+        playback::preview_frames,
         playback::playable_extensions,
         playback::set_video_area,
         playback::video_area_available,
