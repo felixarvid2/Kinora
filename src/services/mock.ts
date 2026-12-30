@@ -263,6 +263,15 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "restart_app":
       window.location.reload();
       return r(null);
+    case "export_diagnostics": {
+      const file = new Blob([JSON.stringify({ os: "browser", measurements: args.report }, null, 2)], { type: "application/json" });
+      const link = document.createElement("a");
+      link.download = String(args.destination);
+      link.href = URL.createObjectURL(file);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      return r(null);
+    }
     case "export_history":
       return r(db.history?.length ?? 0);
     case "get_settings":

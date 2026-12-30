@@ -1,4 +1,8 @@
 export default {
+  "Save anonymous diagnostics…": "Spara anonym felsökningsrapport…",
+  "The report contains timings and error counts. The JSON file also includes the app version and platform. Nothing is sent.": "Rapporten innehåller tider och antal fel. JSON-filen innehåller också appversion och plattform. Inget skickas.",
+  "Diagnostics saved": "Felsökningsrapporten sparades",
+  "Choose a new JSON file in a writable folder.": "Välj en ny JSON-fil i en mapp där du kan spara filer.",
   "Timings copied": "Mätvärden kopierade",
   "Could not copy timings": "Det gick inte att kopiera mätvärdena",
   "Copy anonymous timings": "Kopiera anonyma mätvärden",

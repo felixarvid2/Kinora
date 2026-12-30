@@ -797,8 +797,11 @@ option off or closing the app clears them.
 Cast measurements include time to the first reported playback progress,
 buffering count and duration, and reconnect attempts. The TV can display
 its first frame at a different time. **Copy anonymous timings** copies
-timings, counts and delivery methods to the clipboard. The report excludes
-filenames, addresses and keys.
+timings, failure counts and delivery methods to the clipboard. **Save
+anonymous diagnostics…** writes a new JSON file with these measurements,
+the app version, operating system and CPU architecture. Choose an unused
+filename. Neither report includes titles, file paths, URLs, keys, raw
+errors or device names. Nothing is sent to Kinora.
 
 The version, the licence and where the metadata comes from.
 

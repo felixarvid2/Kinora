@@ -1,4 +1,4 @@
-import { castRetry, observeCast } from "@/services/startupTimes";
+import { castRetry, countFailure, observeCast } from "@/services/startupTimes";
 import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
 import { mobileBudget } from "@/services/preloadPolicy";
 import { isAndroid } from "@/lib/device";
@@ -106,11 +106,13 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (episode) prepareNext(episode, queue, snapshot);
       }),
       on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
-      on<string>("cast-failed", (castError) => set({ castError })),
+      on<string>("cast-failed", (castError) => { countFailure("castPlayback"); set({ castError }); }),
       on("cast-subtitles-missing", () => {
+        countFailure("castSubtitles");
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
       }),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
+        countFailure("playback");
         // The proxy can lose a signed link after playback has already started.
         // Leave switching to the viewer and keep unrelated queue entries intact.
         const { playingCloudKey, queue } = get();

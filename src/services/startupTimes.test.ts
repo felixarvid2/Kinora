@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { observeCast, castRetry, timingReport, castHistory, measureStartup, setMeasuring, startupTimes } from "./startupTimes";
+import { trackAttempt, countFailure, observeCast, castRetry, timingReport, castHistory, measureStartup, setMeasuring, startupTimes } from "./startupTimes";
 
 it("records only opted-in samples and drops late results when reset", () => {
   const clock = vi.spyOn(performance, "now").mockReturnValue(400);
@@ -77,4 +77,20 @@ it("counts distinct waits without including pauses or identifying media and rece
     setMeasuring(false);
     expect(castHistory()).toEqual([]);
   } finally { setMeasuring(false); clock.mockRestore(); }
+});
+
+it("exports fixed failure counters only for the current measurement session", () => {
+  const late = trackAttempt();
+  countFailure("streamStart");
+  setMeasuring(true);
+  try {
+    late("castStart");
+    trackAttempt()("sourceUnavailable");
+    countFailure("castSubtitles");
+    countFailure("castSubtitles");
+    expect(JSON.parse(timingReport())).toEqual({
+      startup: [], cast: [], failures: { sourceUnavailable: 1, castSubtitles: 2 },
+    });
+  } finally { setMeasuring(false); }
+  expect(JSON.parse(timingReport()).failures).toEqual({});
 });

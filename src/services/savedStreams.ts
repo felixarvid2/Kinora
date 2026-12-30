@@ -7,7 +7,7 @@ import { debridError } from "./debrid";
 import { backend } from "./backend";
 import type { AddonMeta, AddonStream } from "./openStreams";
 import { torrentHash } from "./rdPlus";
-import { measureStartup } from "./startupTimes";
+import { measureStartup, trackAttempt } from "./startupTimes";
 import { rememberArtwork, streamCard } from "./resumeArtwork";
 import { type CloudFailure, parseStreamLocation } from "./streamResume";
 import { rememberStream } from "./subtitleMatch";
@@ -98,6 +98,16 @@ function cloudError(selection: Selection, error: unknown) {
 /** Both the library and Streams must start a fresh torrent session and
  * report the same catalogue identity for resume, Cast and subtitle matching. */
 export async function openCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string, startPaused = false) {
+  const failed = trackAttempt();
+  try {
+    return await startStream(selection, signal, previous, startPaused);
+  } catch (error) {
+    if (!signal.aborted) failed(error instanceof UnavailableCloudSource ? "sourceUnavailable" : "streamStart");
+    throw error;
+  }
+}
+
+async function startStream(selection: Selection, signal: AbortSignal, previous: string | undefined, startPaused: boolean) {
   const { location, title, year, images, torrent } = selection;
   const key = parseStreamLocation(location);
   if (!key) throw new Error(t("Invalid stream"));

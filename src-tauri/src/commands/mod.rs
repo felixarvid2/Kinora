@@ -4,6 +4,7 @@
 mod app;
 mod browse;
 mod debrid;
+mod diagnostics;
 mod library;
 mod lists;
 mod metadata;
@@ -35,6 +36,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         app::cancel_restore,
         app::restart_app,
         app::export_history,
+        diagnostics::export_diagnostics,
         settings::get_settings,
         settings::save_settings,
         library::list_libraries,

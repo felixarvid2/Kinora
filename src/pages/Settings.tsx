@@ -6,12 +6,12 @@ import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
-import { castHistory, type CastStage, setMeasuring, startupTimes, timingReport } from "@/services/startupTimes";
+import { castHistory, type CastStage, diagnosticSnapshot, setMeasuring, startupTimes, timingReport } from "@/services/startupTimes";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
-import { backend, pickBackupDestination, pickBackupFile, pickFolder, pickHistoryDestination } from "@/services/backend";
+import { backend, pickBackupDestination, pickBackupFile, pickDiagnosticsDestination, pickFolder, pickHistoryDestination } from "@/services/backend";
 import { hasAppUpdates, isAndroid } from "@/lib/device";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
@@ -634,6 +634,17 @@ function RestoreField() {
 
 function SessionTimings() {
   const [timings, setTimings] = useState(startupTimes);
+  const [saving, setSaving] = useState(false);
+  async function saveReport() {
+    setSaving(true);
+    try {
+      const destination = await pickDiagnosticsDestination();
+      if (!destination || !startupTimes().active) return;
+      await backend.exportDiagnostics(destination, diagnosticSnapshot());
+      toast.success(t("Diagnostics saved"));
+    } catch { toast.error(t("Choose a new JSON file in a writable folder.")); }
+    finally { setSaving(false); }
+  }
   useEffect(() => {
     if (!timings.active) return;
     const id = setInterval(() => setTimings(startupTimes()), 1000);
@@ -654,31 +665,35 @@ function SessionTimings() {
         checked={timings.active} onChange={(on) => { setMeasuring(on); setTimings(startupTimes()); }} />
       {timings.active && (
         <>
-        <Button className="mt-2" onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(timingReport());
-            toast.success(t("Timings copied"));
-          } catch { toast.error(t("Could not copy timings")); }
-        }}>{t("Copy anonymous timings")}</Button>
-        <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
-          {castHistory().map((entry, i) => (
-            <li className="border-t border-line py-2" key={`cast-${i}`}>
-              <strong>{entry.route === "server" ? t("Cast via server") : t("Cast from this device")}</strong>
-              <p>{t("Buffering periods: {count} · {seconds} s · Reconnects: {retries}", { count: entry.waits, seconds: (entry.waitMs / 1000).toFixed(1), retries: entry.retries })}</p>
-              {entry.firstProgressMs != null && <p>{t("First reported progress: {ms} ms", { ms: entry.firstProgressMs })}</p>}
-            </li>
-          ))}
-          {timings.samples.map(({ category, ms, stages }, i) => (
-            <li className="border-t border-line py-2" key={i}>
-              <div className="flex justify-between"><span>{category}</span><span>{ms} ms</span></div>
-              {stages && (Object.keys(stages) as CastStage[]).map((stage) => (
-                <div className="flex justify-between gap-2 pl-3 text-xs text-muted" key={stage}>
-                  <span>{labels[stage]}</span><span>{stages[stage]} ms</span>
-                </div>
-              ))}
-            </li>
-          ))}
-        </ol>
+          <p className="mt-2 text-sm text-muted">{t("The report contains timings and error counts. The JSON file also includes the app version and platform. Nothing is sent.")}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button disabled={saving} onClick={() => void saveReport()}>{t("Save anonymous diagnostics…")}</Button>
+            <Button onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(timingReport());
+                toast.success(t("Timings copied"));
+              } catch { toast.error(t("Could not copy timings")); }
+            }}>{t("Copy anonymous timings")}</Button>
+          </div>
+          <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
+            {castHistory().map((entry, i) => (
+              <li className="border-t border-line py-2" key={`cast-${i}`}>
+                <strong>{entry.route === "server" ? t("Cast via server") : t("Cast from this device")}</strong>
+                <p>{t("Buffering periods: {count} · {seconds} s · Reconnects: {retries}", { count: entry.waits, seconds: (entry.waitMs / 1000).toFixed(1), retries: entry.retries })}</p>
+                {entry.firstProgressMs != null && <p>{t("First reported progress: {ms} ms", { ms: entry.firstProgressMs })}</p>}
+              </li>
+            ))}
+            {timings.samples.map(({ category, ms, stages }, i) => (
+              <li className="border-t border-line py-2" key={i}>
+                <div className="flex justify-between"><span>{category}</span><span>{ms} ms</span></div>
+                {stages && (Object.keys(stages) as CastStage[]).map((stage) => (
+                  <div className="flex justify-between gap-2 pl-3 text-xs text-muted" key={stage}>
+                    <span>{labels[stage]}</span><span>{stages[stage]} ms</span>
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ol>
         </>
       )}
     </div>

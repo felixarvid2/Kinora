@@ -827,8 +827,11 @@ mätningen eller avslutar appen.
 Vid casting ser du även hur snart mottagaren rapporterar att tiden går
 framåt, hur ofta videon buffrar, väntetid och återanslutningar. Tv:n kan
 visa första bilden vid en annan tidpunkt. **Kopiera anonyma mätvärden**
-kopierar tider, antal och uppspelningssätt till urklipp. Rapporten innehåller
-inga filnamn, adresser eller nycklar.
+kopierar tider, antal fel och uppspelningssätt till urklipp. Med **Spara
+anonym felsökningsrapport…** skapar du en JSON-fil med samma uppgifter
+samt appversion, operativsystem och processorarkitektur. Välj ett ledigt
+filnamn. Båda rapporterna utelämnar titlar, sökvägar, adresser, nycklar,
+feltexter och enhetsnamn. Inget skickas till Kinora.
 
 Versionen, licensen och varifrån metadata kommer.
 

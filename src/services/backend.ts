@@ -182,6 +182,8 @@ export const backend = {
   restoreDatabase: (path: string) => call<number>("restore_database", { path }),
   cancelRestore: () => call<boolean>("cancel_restore"),
   restartApp: () => call<void>("restart_app"),
+  exportDiagnostics: (destination: string, report: ReturnType<typeof import("./startupTimes").diagnosticSnapshot>) =>
+    call<void>("export_diagnostics", { destination, report }),
   exportHistory: (destination: string) => call<number>("export_history", { destination }),
 
   getSettings: () => call<AppSettings>("get_settings"),
@@ -531,6 +533,14 @@ export async function pickBackupFile(): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ multiple: false, filters: [{ name: "Kinora backups", extensions: ["db"] }] });
   return typeof picked === "string" ? picked : null;
+}
+
+export async function pickDiagnosticsDestination(): Promise<string | null> {
+  const name = `kinora-diagnostics-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}.json`;
+  if (isAndroid()) return pickOnDevice({ mode: "save", title: t("Save diagnostics as"), name, extensions: ["json"] });
+  if (!inTauri()) return name;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return save({ defaultPath: name, filters: [{ name: "JSON", extensions: ["json"] }] });
 }
 
 /** Ask where to save the exported watch history (.csv or .json). */
