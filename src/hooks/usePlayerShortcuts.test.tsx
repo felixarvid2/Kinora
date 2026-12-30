@@ -42,10 +42,13 @@ describe("keyboard shortcuts", () => {
     const listed = Array.from(main.querySelectorAll("kbd"), (k) => k.textContent!);
 
     const handled: string[] = [];
-    for (const key of [...NAMED, ...PRINTABLE]) {
-      if (press(key)) handled.push(keyLabel(key));
-      if (press(key, { ctrlKey: true })) handled.push(keyLabel(`Ctrl+${key}`));
-    }
+    // Some shortcuts, such as a screenshot, finish asynchronously.
+    await act(async () => {
+      for (const key of [...NAMED, ...PRINTABLE]) {
+        if (press(key)) handled.push(keyLabel(key));
+        if (press(key, { ctrlKey: true })) handled.push(keyLabel(`Ctrl+${key}`));
+      }
+    });
     expect(new Set(listed).size, "a key is listed twice").toBe(listed.length);
     expect(handled.sort()).toEqual(listed.sort());
   });

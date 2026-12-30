@@ -16,6 +16,10 @@ beforeEach(async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
+async function waitForCastDialogToClose() {
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Cast to Chromecast" })).toBeNull());
+}
+
 it("shows the selected track and sends the current movie and receiver to Kinora", async () => {
   const tv = { name: "Living room", address: "192.168.10.2" };
   const discover = vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
@@ -94,14 +98,17 @@ it("remembers a forced compatibility profile and passes it to a manual receiver"
   const start = vi.spyOn(backend, "castStart").mockResolvedValue();
   const view = renderApp("/player");
   fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  await screen.findByText(/No Chromecast found/);
   fireEvent.change(screen.getByLabelText("Cast quality"), { target: { value: "720p" } });
   view.unmount();
   renderApp("/player");
   fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  await screen.findByText(/No Chromecast found/);
   expect(screen.getByLabelText("Cast quality")).toHaveValue("720p");
   fireEvent.change(screen.getByLabelText("Chromecast IP address"), { target: { value: "192.168.1.25" } });
   fireEvent.click(screen.getByRole("button", { name: "Start casting" }));
   expect(start).toHaveBeenCalledWith(expect.objectContaining({address: "192.168.1.25"}), location, "720p");
+  await waitForCastDialogToClose();
 });
 
 it("reports progress while preparing the TV and lets the user cancel", async () => {
@@ -159,6 +166,7 @@ it("shows the chosen audio and prevents Original quality silently dropping its t
   fireEvent.change(screen.getByLabelText("Cast quality"), { target: { value: "auto" } });
   fireEvent.click(screen.getByRole("button", { name: /Living room/ }));
   expect(start).toHaveBeenCalledWith(tv, location, "auto");
+  await waitForCastDialogToClose();
 });
 
 it.each(["rd", "torrent"] as const)("only hands %s to the explicitly selected login in Automatic", async kind => {
@@ -177,4 +185,5 @@ it.each(["rd", "torrent"] as const)("only hands %s to the explicitly selected lo
   expect(start).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
   expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind } }, location, "auto");
+  await waitForCastDialogToClose();
 });

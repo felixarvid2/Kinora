@@ -171,7 +171,7 @@ describe("a film", () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(screen.getByText("+20 s")).toBeVisible();
     // The double tap did not show the controls.
-    await new Promise((r) => setTimeout(r, 350));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 350)));
     expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
     fireEvent.click(screenArea, { clientX: innerWidth / 2 });
     expect(await screen.findByRole("button", { name: "Pause" })).toBeVisible();
