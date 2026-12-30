@@ -1,6 +1,82 @@
-# Kinora – färdplan för v2.0 till v3.0
+# Kinora – färdplan
 
 [English roadmap and implementation history](ROADMAP.md)
+
+## Från v3.0.0 till v4.0.0
+
+I [v3.0.0](docs/releases/v3.0.0.md) går det att fortsätta ett avsnitt på en annan skärm. Målet för v4.0 är att det ska räcka att välja **Spela**. Kinora ska hitta rätt avsnitt, utgåva, ljud, text och sparad scen även om den gamla länken har gått ut.
+
+Versionsstegen är förslag i prioriterad ordning inom varje etapp. Börja med v3.1 och bygg källvalet i v3.2 så att även hemskärmen i v3.3 kan använda det. Behåll öppen källkod, reklamfri uppspelning och lokal användning utan obligatoriskt konto eller hemmaserver. Externa tjänster och synkronisering är frivilliga. Alla etapper ska kunna verifieras med programvara, emulatorer och simulerade mottagare. Fysiska prov är ett komplement.
+
+### v3.1 · Stabilitet och prestanda
+
+- Mät kallstart, minne och upprepad bläddring i stora bibliotek. Begränsa hur länge och hur mycket omslag och metadata sparas lokalt. Undvik att hämta samma innehåll flera gånger.
+- Undersök [fördröjningen vid 42:08](docs/V3_VALIDATION.sv.md#uppföljning-inför-v300) i Cast-provet. Mät video, ljud och undertexter var för sig. Låt tillfälliga avbrott återhämta sig med ett begränsat antal försök och behåll pausläge och position.
+- Gör det enkelt att exportera en anonymiserad felsökningsrapport. Följ upp felrapporter från riktiga enheter när de kommer in.
+
+**Kontroll** · Jämför samma arbetslast före och efter. Kör hela timmen med kvalitetsbyten och långa luckor mellan textrader. Redovisa längsta väntan och eventuella spelstopp. Testa också ett permanent fel och kontrollera att rapporten saknar titlar, sökvägar, adresser och hemligheter.
+
+### v3.2 · Spela med ett tryck
+
+- Visa **Spela** eller **Fortsätt** för en film eller det aktuella avsnittet. Behåll manuellt källval och visa varför ett alternativ valdes.
+- Låt tittaren prioritera verifierad RD+, upplösning, filstorlek, språk, HDR, Dolby Vision, surround och kompatibilitet med spelaren. Skilj kända egenskaper från gissningar i filnamn. Lär av lyckade starter lokalt.
+- Vid fel, prova nästa tillåtna källa för samma avsnitt och klippning. Behåll position och språk. Börja aldrig dela en torrent för att en RD+-länk gick ut. Be om ett val när ingen tillåten träff återstår.
+
+**Kontroll** · Testa ny film och fortsättning vid 29 minuter, långsam leverantör, utgången länk, olika klippningar, fel avsnitt, avbruten start och manuell överstyrning. Kontrollera att två profiler hålls åtskilda och att inget nytt källval sker efter att tittaren lämnat sidan.
+
+### v3.3 · Gemensam hemskärm
+
+Lyft fram en aktuell titel med en stor bild och samma spelknapp som i v3.2. Låt tittaren välja och ordna rader för Fortsätt titta, Nästa avsnitt, nytt från följda serier, populärt, lokala rekommendationer, senast tillagt och Min lista. Samla bibliotek, server och Strömmar utan dubbla kort. Kontrollera att lokala rader går att använda när nätet är nere.
+
+### v3.4 · Serier och bevakningar
+
+Följ en serie, visa kommande avsnitt i en kalender och erbjud aviseringar. Uppdatera säsonger automatiskt, visa antal återstående avsnitt och låt tittaren dölja avslöjande bilder och beskrivningar. Visa nästa avsnitt med bild och avbrytbar nedräkning. Automatisk överhoppning av intro ska vara valfri.
+
+### v3.5 · Undertexter och ljud
+
+Matcha och hämta text från flera valda leverantörer, synkronisera mot ljudet och erbjud frivillig maskinöversättning till svenska. Stöd två samtidiga språk, typsnitt, färg, bakgrund och placering. Kom ihåg språk per serie. Lägg till tydligare dialog och nattläge. Låt servern bränna in bildbaserad text vid Cast.
+
+### v3.6 · Chromecast 2.0
+
+Prova en egen Google Cast Web Receiver med Kinoras bilder vid laddning, spårbyte under uppspelning och knappar för intro och eftertexter där mottagaren tillåter det. Anpassa kvalitet och buffert efter mottagare och nät. Förbered nästa avsnitt och återanslut till samma session. En egen mottagare kräver registrering hos Google och HTTPS-drift. Behåll den nuvarande Cast-vägen som reserv.
+
+### v3.7 · Kinora Server 2.0
+
+Ge administratörer ett webbgränssnitt för behörigheter, aktiva sessioner, processor, minne och bandbredd. Erbjud Docker och Compose, automatiska uppdateringar och schemalagda säkerhetskopior. Visa och kontrollera befintlig hårdvarukodning med Intel QSV, NVIDIA NVENC och AMD via VA-API. Låt servern förnya RD+-länkar och starta nästa avsnitt själv bara med separat, återkallbar behörighet.
+
+### v3.8 · Android TV och Google TV
+
+Förbättra fokus, fjärrkontrollens svarstid och större affischer. Lägg till infällbar sidomeny, röstsökning, Watch Next på systemets startskärm och valfria förhandsvisningar vid fokus. Anpassa bildfrekvens, HDR och surround efter tv:n. Parkoppla mobilen som fjärrkontroll med QR-kod.
+
+### v3.9 · Personliga förslag och fler plattformar
+
+Bygg lokala rekommendationer från historik och liknande titlar. Ge varje profil en egen hemskärm och valfri PIN-kod. Prioritera därefter frivillig Trakt- och AniList-koppling, gemensamt tittande, webbspelare via servern och Steam Deck. Utred iOS och Apple TV innan plattformsstöd utlovas.
+
+### v4.0 · Ett helt avsnitt med ett tryck
+
+1. Öppna en profil på tv:n. Ett nytt avsnitt från en följd serie syns på hemskärmen.
+2. Tryck på **Spela** en gång. Verifiera utgåva, kvalitet, ljud och text. Hoppa över introt automatiskt om det är aktiverat.
+3. Förbered nästa avsnitt inom datagränsen. Stäng av tv:n och fortsätt på mobilen vid samma sekund.
+4. Låt länken gå ut. Kontrollera att en tillåten ersättare behåller rätt scen och språk. Upprepa med en annan profil, med och utan server där flödet stöds.
+
+#### Prestandamål för v4.0
+
+| Mätning | Mål |
+| --- | ---: |
+| Kallstart till användbar hemskärm | < 2 s |
+| Cachad sökning till synlig träff | < 0,3 s |
+| Onlinesökning till första användbara träff | < 1,5 s |
+| Verifierad RD+ till första bild | < 3 s |
+| Torrent med god tillgång till fildelare till första bild | < 8 s |
+| Fortsätt vid 29 minuter till rätt bild | < 4 s |
+| Kompatibel Cast-källa till första avkodade bild på mottagaren | < 4 s |
+| Förberett nästa avsnitt till första bild | < 2 s |
+| Synkronisering mellan anslutna klienter | < 3 s |
+| Återhämtning efter att nätet kommit tillbaka | < 5 s |
+
+Mät från användarens val eller motsvarande händelse. Ange maskin, testfilm, nätvillkor, cacheläge och källa. Redovisa median, 95:e percentil och antal misslyckanden per fall över minst 20 försök. Håll simuleringar och externa tjänster isär. Målen avser kontrollerade prov och påverkas av leverantörer och nät.
+
+## Tidigare plan för v2.0 till v3.0
 
 Kinora v2.0 ska spela rätt avsnitt från rätt sekund och behålla det valda språket. I v3.0 ska du kunna börja på mobilen, fortsätta på tv:n och senare öppna samma scen på datorn. Versionsstegen nedan anger en möjlig ordning. Inga datum är satta.
 
