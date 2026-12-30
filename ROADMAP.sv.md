@@ -28,6 +28,8 @@ Versionsstegen är förslag i prioriterad ordning inom varje etapp. Börja med v
 
 ### v3.3 · Gemensam hemskärm
 
+[Prov och resultat för v3.3 till v3.9](docs/V3_3_3_9_VALIDATION.sv.md)
+
 Lyft fram en aktuell titel med en stor bild och samma spelknapp som i v3.2. Låt tittaren välja och ordna rader för Fortsätt titta, Nästa avsnitt, nytt från följda serier, populärt, lokala rekommendationer, senast tillagt och Min lista. Samla bibliotek, server och Strömmar utan dubbla kort. Kontrollera att lokala rader går att använda när nätet är nere.
 
 ### v3.4 · Serier och bevakningar
