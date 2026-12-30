@@ -209,30 +209,34 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     const off = on<string>("player://stream-progress", () => void reloadTitles());
     return () => { void off.then((stop) => stop()); };
   }, [section, reloadTitles]);
-  const linked = (titles.data ?? []).filter((item) => parseStreamTitle(item.location)?.type === (section === "tv" ? "series" : "movie"));
-  const showStreams = libraryId === "all" && !genre && !favorites;
-  const matches = (item: { title: string }) => item.title.toLocaleLowerCase().includes(debounced.toLocaleLowerCase());
-  const visibleTitles = showStreams && !uhd ? linked.filter((item) =>
-    matches(item) && !(unwatched && item.total && item.completed === item.total && !item.resume),
-  ) : [];
-  const bookmarks = (saved.data ?? []).filter((stream) => {
-    const key = parseStreamLocation(stream.location);
-    return key && section === (key.episode ? "tv" : "movies");
-  });
-  const represented = new Set(visibleTitles.map(episodeKey));
-  const visible = showStreams ? bookmarks.filter((stream) =>
-    !represented.has(stream.location) && (!uhd || stream.quality === "4K") && matches(stream),
-  ) : [];
-  if (sort === "title" || sort === "year") {
-    const compare = (a: { title: string; year: number | null }, b: typeof a) =>
-      (sort === "title" ? a.title.localeCompare(b.title) : (a.year ?? 0) - (b.year ?? 0)) * (descending ? -1 : 1);
-    visible.sort(compare);
-    visibleTitles.sort(compare);
-  } else if (sort === "added" && !descending) {
-    visible.reverse();
-    visibleTitles.reverse();
-  }
-  const combined = combineLibrary(items ?? [], visibleTitles);
+  const { visible, visibleTitles, hasStreams } = useMemo(() => {
+    const linked = (titles.data ?? []).filter((item) => parseStreamTitle(item.location)?.type === (section === "tv" ? "series" : "movie"));
+    const showStreams = libraryId === "all" && !genre && !favorites;
+    const needle = debounced.toLocaleLowerCase();
+    const matches = (item: { title: string }) => !needle || item.title.toLocaleLowerCase().includes(needle);
+    const visibleTitles = showStreams && !uhd ? linked.filter((item) =>
+      matches(item) && !(unwatched && item.total && item.completed === item.total && !item.resume),
+    ) : [];
+    const bookmarks = (saved.data ?? []).filter((stream) => {
+      const key = parseStreamLocation(stream.location);
+      return key && section === (key.episode ? "tv" : "movies");
+    });
+    const represented = new Set(visibleTitles.map(episodeKey));
+    const visible = showStreams ? bookmarks.filter((stream) =>
+      !represented.has(stream.location) && (!uhd || stream.quality === "4K") && matches(stream),
+    ) : [];
+    if (sort === "title" || sort === "year") {
+      const compare = (a: { title: string; year: number | null }, b: typeof a) =>
+        (sort === "title" ? a.title.localeCompare(b.title) : (a.year ?? 0) - (b.year ?? 0)) * (descending ? -1 : 1);
+      visible.sort(compare);
+      visibleTitles.sort(compare);
+    } else if (sort === "added" && !descending) {
+      visible.reverse();
+      visibleTitles.reverse();
+    }
+    return { visible, visibleTitles, hasStreams: !!(bookmarks.length || linked.length) };
+  }, [titles.data, saved.data, section, libraryId, genre, favorites, debounced, uhd, unwatched, sort, descending]);
+  const combined = useMemo(() => combineLibrary(items ?? [], visibleTitles), [items, visibleTitles]);
   const visibleCount = visible.length + visibleTitles.length - combined.merged.size;
   const savedSection = (
     <>
@@ -255,7 +259,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     return (
       <>
         <PageHeader title={t(meta.title)} />
-        {saved.error || titles.error || bookmarks.length || linked.length ? savedSection : saved.data === null || titles.data === null ? <SkeletonGrid /> : (
+        {saved.error || titles.error || hasStreams ? savedSection : saved.data === null || titles.data === null ? <SkeletonGrid /> : (
           <EmptyState
             icon={meta.icon}
             title={t(meta.emptyTitle)}

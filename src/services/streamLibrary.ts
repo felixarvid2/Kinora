@@ -91,28 +91,41 @@ export function episodeKey(item: LibraryStream) {
 export function combineLibrary<T extends Pick<import("@/types/api").ItemSummary, "id" | "title" | "kind" | "year">>(
   local: T[], streams: LibraryStream[],
 ) {
-  function identity(title: string, year: number | null, kind?: string) {
-    return year && kind ? JSON.stringify([kind, title.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase(), year]) : "";
-  }
-  const matches = new Map<string, number>();
-  for (const item of local) {
-    const key = identity(item.title, item.year, item.kind === "show" ? "series" : item.kind === "movie" ? "movie" : undefined);
-    if (key) matches.set(key, matches.has(key) ? -1 : item.id);
-  }
-  const keys = streams.map((s) => identity(s.title, s.year, parseStreamTitle(s.location)?.type));
-  const seen = new Set<string>();
-  for (const key of keys) {
-    if (seen.has(key)) matches.delete(key);
-    seen.add(key);
-  }
   const merged = new Set<number>();
-  const linked = streams.map((s,i) => {
-    const localId = matches.get(keys[i]!);
+  const unchanged = { linked: streams, items: local, merged };
+  if (!streams.length || !local.length) return unchanged;
+
+  // Only index years and titles that can actually link to a stream. The
+  // local grid grows by a page on each scroll and can reach 50,000 rows.
+  const byYear = new Map<number, Map<string, number>>();
+  const identity = (kind: string, title: string) =>
+    kind + "/" + title.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  const keys = streams.map(s => {
+    const kind = s.year && parseStreamTitle(s.location)?.type;
+    if (!kind || !s.year) return;
+    let group = byYear.get(s.year);
+    if (!group) byYear.set(s.year, group = new Map());
+    const key = identity(kind, s.title);
+    // Zero is unmatched. Negative means ambiguous on either side.
+    group.set(key, group.has(key) ? -1 : 0);
+    return key;
+  });
+  if (!byYear.size) return unchanged;
+  for (const item of local) {
+    const group = item.year && byYear.get(item.year);
+    if (!group || (item.kind !== "show" && item.kind !== "movie")) continue;
+    const key = identity(item.kind === "show" ? "series" : "movie", item.title);
+    const previous = group.get(key);
+    if (previous !== undefined) group.set(key, previous === 0 ? item.id : -1);
+  }
+  const linked = streams.map((s, i) => {
+    const key = keys[i];
+    const localId = key && s.year && byYear.get(s.year)?.get(key);
     if (!localId || localId < 0) return s;
     merged.add(localId);
     return { ...s, localId };
   });
-  return { linked, items: local.filter((i) => !merged.has(i.id)), merged };
+  return merged.size ? { linked, items: local.filter((i) => !merged.has(i.id)), merged } : unchanged;
 }
 
 // Only a click in this session may initiate playback. Reopening a history
