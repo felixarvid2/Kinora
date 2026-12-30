@@ -28,16 +28,17 @@ function Clip({ item }: { item: number }) {
         if (++frame >= 24) clearInterval(timer);
       };
       draw();
+      ctx.canvas.hidden = false;
       timer = setInterval(draw, 125);
     }
     void show().catch(() => { /* Keep the still frame. */ });
     return () => { live = false; clearInterval(timer); decoded?.close(); };
   }, [item]);
-  return <canvas ref={canvas} width="384" height="216" className="absolute inset-0 size-full" />;
+  return <canvas hidden ref={canvas} width="384" height="216" className="col-start-1 row-start-1 aspect-video w-full" />;
 }
 
 export function TvFocusPreview() {
-  const [view, setView] = useState<{ preview: TvPreview; left: boolean } | null>(null);
+  const [view, setView] = useState<{ preview: TvPreview; left: boolean; space: number } | null>(null);
   const clip = useSettings(s => !s.settings?.interface.reduce_motion && s.settings?.library.generate_thumbnails);
   const playing = usePlayer(s => isActive(s.snapshot));
   useEffect(() => {
@@ -51,7 +52,11 @@ export function TvFocusPreview() {
         if (document.activeElement !== at || document.hidden || openPanel()) return;
         const rect = at.getBoundingClientRect();
         // Keep the focused artwork and its actions uncovered.
-        setView({ preview, left: rect.left + rect.width / 2 > innerWidth / 2 });
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+        const before = rect.left - 8 * rem;
+        const after = innerWidth - rect.right - 3.5 * rem;
+        const space = Math.max(before, after);
+        if (space >= 14 * rem) setView({ preview, left: before > after, space });
       }, 900);
     };
     document.addEventListener(FOCUS_PREVIEW, focus);
@@ -69,12 +74,14 @@ export function TvFocusPreview() {
   if (!view) return null;
   const { preview: p, left } = view;
   const motion = clip && !playing && p.localId && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  return <aside aria-hidden data-tv-preview className={clsx(
+  return <aside aria-hidden data-tv-preview style={{ maxWidth: view.space }} className={clsx(
     "pointer-events-none fixed bottom-10 z-10 w-[min(34vw,30rem)] overflow-hidden rounded-2xl border border-white/15 bg-surface shadow-2xl",
     left ? "left-28" : "right-10",
   )}>
-    {(p.artwork || motion) && <div className="relative aspect-video bg-surface-2">
-      {p.artwork && <img className="size-full object-cover" alt="" referrerPolicy="no-referrer" src={p.artwork} />}
+    {(p.artwork || motion) && <div className="grid bg-surface-2">
+      {p.artwork && <img key={p.artwork} hidden className="col-start-1 row-start-1 aspect-video w-full object-cover"
+        alt="" referrerPolicy="no-referrer" src={p.artwork}
+        onLoad={event => { event.currentTarget.hidden = false; }} />}
       {motion && <Clip key={p.localId} item={p.localId!} />}
     </div>}
     <div className="p-5">

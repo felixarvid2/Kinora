@@ -654,6 +654,14 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "preview_frames":
     case "resume_thumbnail":
       return r(null);
+    case "tv_invite_phone":
+      throw new Error("TV network unavailable");
+    case "tv_phone_status":
+      return r({ state: "closed" });
+    case "tv_confirm_phone":
+      return r(false);
+    case "tv_disconnect_phone":
+      return r(null);
     case "tv_voice_search":
       return r(false);
     case "tv_watch_next":

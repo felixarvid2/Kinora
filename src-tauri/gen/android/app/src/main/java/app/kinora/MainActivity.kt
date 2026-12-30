@@ -283,6 +283,42 @@ class MainActivity : TauriActivity() {
     Bridge.event("open", uri.toString())
   }
 
+  /** A phone can press these buttons in Kinora only. Never inject system
+   * input, launch an intent, or dispatch keys while another window owns focus. */
+  internal fun phoneKey(key: String) {
+    if (!started || !hasWindowFocus() || !Bridge.isTv(this) || isFinishing) return
+    val code = when (key) {
+      "up" -> KeyEvent.KEYCODE_DPAD_UP
+      "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
+      "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+      "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+      "ok" -> KeyEvent.KEYCODE_DPAD_CENTER
+      "back" -> return onBackPressedDispatcher.onBackPressed()
+      "toggle" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+      "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
+      "forward" -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+      "rewind" -> KeyEvent.KEYCODE_MEDIA_REWIND
+      else -> return
+    }
+    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+  }
+
+  internal fun phoneNetwork(): JSONObject? {
+    if (!started || !Bridge.isTv(this)) return null
+    val manager = getSystemService(android.net.ConnectivityManager::class.java)
+    val net = manager.activeNetwork ?: return null
+    val caps = manager.getNetworkCapabilities(net) ?: return null
+    if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+      !(caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))) return null
+    val link = manager.getLinkProperties(net)?.linkAddresses?.firstOrNull {
+      it.address is java.net.Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 1..30
+    } ?: return null
+    return JSONObject().put("ip", link.address.hostAddress).put("prefix", link.prefixLength)
+      .put("network", net.networkHandle.toString())
+  }
+
   /** The player's own keys on a remote control, a keyboard or a headset. */
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     if (event.keyCode == KeyEvent.KEYCODE_SEARCH && Bridge.isTv(this)) {

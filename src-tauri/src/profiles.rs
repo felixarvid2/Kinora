@@ -123,7 +123,9 @@ pub fn switch_profile(
     id: Option<String>,
     name: String,
 ) -> CommandResult<()> {
-    profiles.select(id, name)
+    profiles.select(id, name)?;
+    crate::commands::tv::phone::close();
+    Ok(())
 }
 
 #[cfg(test)]

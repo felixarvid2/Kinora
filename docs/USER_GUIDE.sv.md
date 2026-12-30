@@ -379,6 +379,64 @@ På Android TV och Google TV använder du samma app med fjärrkontrollen.
 - **Dina filer:** när Kinora ber om åtkomst till alla filer kan Android visa en
   lista med appar: slå på reglaget för Kinora och tryck sedan Tillbaka.
 
+#### Fjärrkontroll och startskärm i utvecklingsversionen
+
+Från en affisch går du åt vänster till sidomenyn. Höger eller Tillbaka
+stänger menyn och återgår till ditt senaste val. Välj **Röstsökning** i
+menyn eller använd sökknappen på fjärrkontrollen om Android skickar den
+till Kinora. Tv:ns rösttjänst hanterar mikrofonen och kan använda nätet.
+Kinora får söktexten. Det går också att passera sökfälten med pilarna
+och trycka OK när du vill skriva.
+
+Under **Inställningar → Gränssnitt** kan du välja affischstorlek och
+slå på två funktioner som är avstängda från början.
+
+- **Förhandsvisa vid fokus** visar information när du stannar på en
+  affisch. Lokala filmer och avsnitt kan visa tre sekunders ljudlös
+  förhandsvisning när miniatyrbilder är aktiverade. Strömmar kan visa
+  omslag utan att starta en videoström.
+- **Fortsätt titta på tv:ns startskärm** låter Android visa titlar och
+  tittpositioner från den aktiva profilen för alla som använder tv:n.
+  Kinora skickar upp till tolv påbörjade filmer och avsnitt eller nästa
+  avsnitt i en serie. Öppna ett kort för att fortsätta i rätt profil.
+  När du stänger av funktionen tar Kinora bort sina kort. Tv:ns startapp
+  avgör vilka kort som syns. Google TV kan kräva godkännande av Google.
+
+#### Använd mobilen som fjärrkontroll
+
+1. Anslut tv:n och mobilen till samma betrodda hemnät. Tv:n kan ha
+   nätverkskabel. Gästnät som isolerar enheterna fungerar inte.
+2. Välj **Inställningar → Gränssnitt → Parkoppla mobil** på tv:n.
+   Skanna QR-koden med mobilkameran inom två minuter. Öppna sidan i
+   webbläsaren och behåll fliken öppen. Du behöver inget serverkonto.
+3. Jämför de sex siffrorna i mobilen och på tv:n. Välj **Koderna stämmer**
+   med tv:ns fjärrkontroll inom en minut om de är lika. Välj annars Avbryt.
+4. Använd pilarna, OK och Tillbaka på mobilen. Knapparna för uppspelning,
+   paus, stopp och spolning styr Kinora. Tryck **Koppla från** på mobilen
+   eller **Koppla från mobilen** i tv:ns sidomeny eller inställningar.
+
+QR-koden gäller en gång för en mobil. Styrningen går via lokal HTTP utan
+kryptering. Använd den bara på nät där du litar på övriga deltagare. Den
+som styr mobilen kan navigera i Kinora på tv:n. Parkopplingen upphör vid
+nätverksbyte, profilbyte, när tv-appen går i bakgrunden, efter 20 minuter
+utan knapptryckningar eller senast efter fyra timmar. Skanna en ny kod
+om du läser om webbsidan.
+
+#### Anpassa bild och ljud
+
+Under **Inställningar → Uppspelning → Bild och ljud på tv** kan du stänga
+av automatiken separat. Inställningarna gäller uppspelning på tv:n i
+Kinora. En Cast-mottagare styr sin egen bild och sitt eget ljud.
+
+- Från Android 11 kan Kinora be om filmens bildfrekvens utan avbrott.
+  Android väljer om tv:n ska växla. Vid paus släpps önskemålet.
+- HDR10 och HLG används när filmen, skärmen och videoytan stöder samma
+  HDR-läge med tio bitar. Annars anpassar spelaren färgerna till SDR.
+  Starta om Kinora om du slår på HDR under pågående uppspelning.
+- Surroundljud skickas som avkodat PCM, upp till 7.1, när ljudutgången
+  anger stöd. Vid osäkerhet används stereo. Stäng av surround om ljudet
+  är fel med en viss tv eller förstärkare.
+
 ## Bygg ett bibliotek
 
 1. **Inställningar → Bibliotek → Lägg till ett bibliotek.** Välj en typ:

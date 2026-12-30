@@ -2,6 +2,7 @@ import { changeHomeSection, homeLabels, homeLayout } from "@/services/homeLayout
 import { mobileBudget, setMobileBudget, type MobileBudget } from "@/services/preloadPolicy";
 import { CustomPages } from "@/components/CustomPages";
 import { StreamConnections } from "@/components/StreamConnections";
+import { PairPhone } from "@/components/PairPhone";
 import { Profiles } from "@/components/Profiles";
 import { PlayPreferencesPanel } from "@/components/PlayPreferences";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -186,6 +187,7 @@ function InterfaceTab({ s }: { s: AppSettings }) {
           ]}
         />
       </Field>
+      {isTv() && <PairPhone />}
       <Field label={t("Poster size")} description={t("Size of artwork in library grids.")}>
         <Select
           label={t("Poster size")}

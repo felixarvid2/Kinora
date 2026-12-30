@@ -9,6 +9,7 @@ pub fn tv_voice_search() -> bool {
     false
 }
 
+pub(crate) mod phone;
 mod programs;
 use crate::{AppState, CommandResult};
 use serde_json::{Value, json};

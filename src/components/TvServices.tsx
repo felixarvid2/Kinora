@@ -8,11 +8,13 @@ import { parseStreamLocation } from "@/services/streamResume";
 import { useProfileRevision } from "@/services/profileQueue";
 import { usePlayer } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
+import { usePhoneSession } from "@/stores/phoneRemote";
 import { toast } from "@/stores/toasts";
 
 /** Launcher links and search work even on the full-screen player. Only the
  * native side knows the private key behind an opaque launcher intent. */
 export function TvServices() {
+  usePhoneSession();
   const navigate = useNavigate();
   const open = useOpenHistory();
   const enabled = useSettings(s => s.settings?.interface.tv_watch_next);

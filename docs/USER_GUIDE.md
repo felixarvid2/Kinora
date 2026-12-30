@@ -364,6 +364,65 @@ On Android TV and Google TV the same app is used with the remote control.
 - **Your files:** when Kinora asks for access to all files, Android may show a
   list of apps: turn on the switch for Kinora, then press Back.
 
+#### Remote and home screen in the development build
+
+Go left from a poster to open the sidebar. Right or Back closes it and
+returns to your previous selection. Choose **Voice search** in the sidebar
+or use the search key if Android passes it to Kinora. The system speech
+service handles the microphone and may use a network connection. Kinora
+receives the search text. You can also move past search fields with the
+arrows and press OK when you want to type.
+
+In **Settings → Interface** choose your poster size and optionally enable
+two features that start off.
+
+- **Preview on focus** shows details when you pause on a poster. Local
+  movies and episodes can show a silent three-second preview when thumbnail
+  generation is enabled. Streams can display artwork without starting a stream.
+- **Watch Next on the TV home screen** makes titles and progress from the
+  active profile visible to anyone using the TV. Kinora offers up to twelve
+  movies or episodes in progress and next episodes of series. Select a card
+  to continue in the matching profile. Turning the option off removes
+  Kinora's cards. The launcher decides which cards appear. Google TV may
+  require approval from Google.
+
+#### Use your phone as a remote
+
+1. Connect the TV and phone to the same trusted home network. The TV can
+   use Ethernet. Guest networks that isolate devices will prevent pairing.
+2. On the TV choose **Settings → Interface → Pair phone**. Scan the QR code
+   with the phone's camera within two minutes. Open the link in a browser
+   and keep the tab open. You can use this without a server account.
+3. Compare the six digits on the TV and phone. Use the TV remote to select
+   **Codes match** within one minute only if the numbers match. Otherwise
+   choose Cancel.
+4. Use the arrows, OK and Back on the phone. The media controls play,
+   pause, stop or skip ten seconds in Kinora. Tap **Disconnect** on the
+   phone or **Disconnect phone** in the TV sidebar or settings.
+
+The QR code is single-use and pairs one phone. Commands use unencrypted
+local HTTP. Only use this on networks where you trust the other participants.
+The person using the phone can navigate Kinora on the TV. Pairing ends on
+a network or profile change, when Kinora leaves the foreground on the TV,
+after 20 minutes without a key press, or after four hours at most. Scan
+a new code if you reload the browser page.
+
+#### Adjust picture and sound
+
+In **Settings → Playback → TV output** you can disable any of the automatic
+options. These settings apply to playback in Kinora on the TV. A Cast
+receiver manages its own picture and sound.
+
+- From Android 11 Kinora can request a seamless change to the film's frame
+  rate. Android decides whether to switch and Kinora releases the request
+  when paused.
+- HDR10 and HLG require matching content, display support and a ten-bit
+  video surface. The player otherwise tone maps to SDR. Restart Kinora if
+  you enable HDR during playback.
+- Kinora sends decoded PCM up to 7.1 channels where the output reports
+  support. It uses stereo when unsure. Switch off surround if a particular
+  TV or receiver has trouble with that mix.
+
 ## Building a library
 
 1. **Settings → Libraries → Add a library.** Choose a type: movies, TV shows,

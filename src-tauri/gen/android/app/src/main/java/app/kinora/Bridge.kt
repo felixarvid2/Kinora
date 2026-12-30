@@ -120,6 +120,8 @@ object Bridge {
         "app_update" -> AppUpdates.run(context, activity.get(), args)
         "audio_mode" -> audio.select(args.getString("mode"))
         "tv_voice" -> onMain { activity.get()?.voiceSearch() }
+        "tv_lan" -> activity.get()?.phoneNetwork()
+        "tv_phone_key" -> onMain { activity.get()?.phoneKey(args.getString("key")) }
         "tv_output" -> TvOutput.capabilities(context)
         "tv_rate" -> onMain { activity.get()?.updateTvRate(args.getInt("millihertz")) }
         "tv_pending_watch" -> WatchNext.take()

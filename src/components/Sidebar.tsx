@@ -13,6 +13,7 @@ import {
   Puzzle,
   Search,
   Settings,
+  Smartphone,
   Tv,
   CirclePlay,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import { isTv } from "@/lib/device";
 import { useBack } from "@/lib/back";
 import { leaveRail } from "@/lib/remote";
 import { backend } from "@/services/backend";
+import { useConnectedPhone, disconnectPhone } from "@/stores/phoneRemote";
 import { toast } from "@/stores/toasts";
 
 const noVoice = () => toast.info(t("Voice search is unavailable on this TV. Use the search field instead."));
@@ -149,6 +151,7 @@ export function SearchBox() {
 }
 
 export function Sidebar() {
+  const phone = useConnectedPhone(s => s.id);
   const playing = usePlayer((s) => isActive(s.snapshot));
   const [expanded, setExpanded] = useState(false);
   useBack(expanded, () => { leaveRail(); });
@@ -174,6 +177,10 @@ export function Sidebar() {
       <Group title={t("Sources")} items={[STREAMS, ...SOURCES]} />
       <div className="mt-auto flex flex-col gap-0.5">
         {playing && <Item item={{ to: "/player", label: msg("Now Playing"), icon: CirclePlay }} />}
+        {phone && isTv() && <button type="button" className="flex items-center gap-3 rounded-lg px-3 text-accent"
+          onClick={() => void disconnectPhone(phone)}>
+          <Smartphone aria-hidden /><span className="nav-label">{t("Disconnect phone")}</span>
+        </button>}
         <Item item={SETTINGS} />
       </div>
     </nav>

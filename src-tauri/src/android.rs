@@ -216,6 +216,7 @@ fn handle(app: &AppHandle, name: &str, value: &str) {
         "visible" => {
             // Nobody sees a film with the screen off; music plays on.
             if value == "false" {
+                crate::commands::tv::phone::close();
                 crate::commands::tv::update(&app);
                 // Not on Android's main thread: see `Java_app_kinora_Bridge_surface`.
                 tauri::async_runtime::spawn_blocking(move || {

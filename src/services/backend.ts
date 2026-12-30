@@ -455,6 +455,14 @@ export const backend = {
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
   resumeThumbnail: (location: string, cachedFilename?: string) => call<string | null>("resume_thumbnail", { location, cachedFilename }),
   previewFrames: (itemId: number) => call<ArrayBuffer | null>("preview_frames", { itemId }),
+  tvInvitePhone: () => call<{ id: string; url: string }>("tv_invite_phone"),
+  tvPhoneStatus: (id: string) => call<
+    | { state: "scanning"; seconds: number }
+    | { state: "pending"; code: number }
+    | { state: "connected" | "closed" }
+  >("tv_phone_status", { id }),
+  tvConfirmPhone: (id: string, code: number) => call<boolean>("tv_confirm_phone", { id, code }),
+  tvDisconnectPhone: (id: string | null) => call<void>("tv_disconnect_phone", { id }),
   tvVoiceSearch: () => call<boolean>("tv_voice_search"),
   tvWatchNext: () => call<boolean>("tv_watch_next"),
   tvPendingWatch: () => call<

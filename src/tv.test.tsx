@@ -198,6 +198,46 @@ describe("a page", () => {
     expect(at()).toBe("/player");
   });
 
+  it("pairs with a matching phone code only after local consent, and supports disconnect", async () => {
+    const startPair = vi.spyOn(backend, "tvInvitePhone").mockResolvedValue({ id: "phone-1", url: "http://192.168.1.2:4500/#secret" });
+    const check = vi.spyOn(backend, "tvPhoneStatus").mockResolvedValue({ state: "pending", code: 453921 });
+    const confirm = vi.spyOn(backend, "tvConfirmPhone").mockResolvedValue(true);
+    const stop = vi.spyOn(backend, "tvDisconnectPhone");
+    await start("/settings/interface");
+    const button = await screen.findByRole("button", { name: "Pair phone" });
+    expect(startPair).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(await screen.findByText("453921")).toBeInTheDocument();
+    expect(check).toHaveBeenCalledWith("phone-1");
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Codes match" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("phone-1", 453921));
+    const rail = screen.getByRole("navigation", { name: "Main" });
+    const disconnect = await waitFor(() => {
+      const button = screen.getAllByRole("button", { name: "Disconnect phone" }).find(el => rail.contains(el));
+      expect(button).toBeDefined();
+      return button!;
+    });
+    expect(stop).not.toHaveBeenCalledWith("phone-1");
+    fireEvent.click(disconnect);
+    await waitFor(() => expect(stop).toHaveBeenCalledWith("phone-1"));
+    expect(await screen.findByRole("button", { name: "Pair phone" })).toBeVisible();
+  });
+
+  it("discards a QR invitation on cancel and never displays the pairing secret as text", async () => {
+    vi.spyOn(backend, "tvInvitePhone").mockResolvedValue({ id: "phone-2", url: "http://192.168.1.2:4500/#secret" });
+    vi.spyOn(backend, "tvPhoneStatus").mockResolvedValue({ state: "scanning", seconds: 61 });
+    const stop = vi.spyOn(backend, "tvDisconnectPhone");
+    await start("/settings/interface");
+    fireEvent.click(await screen.findByRole("button", { name: "Pair phone" }));
+    expect(await screen.findByText("Code expires in 61 s")).toBeInTheDocument();
+    expect(screen.queryByText(/#secret/)).toBeNull();
+    expect(document.querySelector("dialog svg[viewBox]")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Codes match" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(stop).toHaveBeenCalledWith("phone-2");
+  });
+
   it("can turn off each automatic TV output capability independently", async () => {
     await start("/settings/playback");
     for (const [name, field] of [
