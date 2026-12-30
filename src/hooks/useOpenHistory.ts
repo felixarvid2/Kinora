@@ -3,8 +3,10 @@ import { useNavigate } from "react-router";
 import { cloudFile, debridError, playCloudFile } from "@/services/debrid";
 import { toast } from "@/stores/toasts";
 import { backend } from "@/services/backend";
+import { playPreferences } from "@/services/playPreferences";
+import { quickPlay } from "@/services/streamLibrary";
 import { type CloudFailure, parseStreamLocation, streamResume } from "@/services/streamResume";
-import { replaySelection, UnavailableCloudSource } from "@/services/savedStreams";
+import { replaySelection, UnavailableCloudSource, UnavailableSource } from "@/services/savedStreams";
 import { isActive, playCatalogueStream, playDownloaded, usePlayer } from "@/stores/player";
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
@@ -55,6 +57,8 @@ export function useOpenHistory({ chooseSource = false } = {}) {
       return;
     }
     let cloudFailure: CloudFailure | undefined;
+    let failedReplay = false;
+    let checkLimits = false;
     if (!choose && parseStreamLocation(location)) {
       // Resolve local history while checking for a completed download.
       // Only start a stream if the offline copy cannot play.
@@ -70,14 +74,24 @@ export function useOpenHistory({ chooseSource = false } = {}) {
         if (history.status === "rejected") throw history.reason;
         const selection = await replaySelection(location, history.value, title);
         if (signal.aborted) return;
-        if (selection) {
+        const prefs = playPreferences();
+        // History identifies a file but carries no reliable size. Resolve
+        // the latest listing before applying an explicit hard limit.
+        checkLimits = !!selection && (prefs.maxGiB !== "any"
+          || (prefs.delivery === "cloudOnly" && !selection.viaDebrid && !selection.stremio?.cached));
+        if (selection && !checkLimits) {
+          // Probe stored web links before the player adopts the queue entry.
+          // A torrent the user explicitly chose to resume stays a torrent.
+          selection.automatic = !!history.value && history.value.kind !== "torrent";
           if (await playCatalogueStream(selection, signal)) showPlayer();
           return;
         }
       } catch (e) {
         if (signal.aborted) return;
-        if (e instanceof UnavailableCloudSource) cloudFailure = e.failure;
-        else toast.info(e instanceof Error && e.message ? e.message : t("The saved source could not be opened. Choose another source."));
+        if (e instanceof UnavailableSource) {
+          if (e instanceof UnavailableCloudSource) cloudFailure = e.failure;
+          failedReplay = history.status === "fulfilled" && !!history.value;
+        } else toast.info(e instanceof Error && e.message ? e.message : t("The saved source could not be opened. Choose another source."));
       }
     }
     if (signal.aborted) return;
@@ -85,11 +99,19 @@ export function useOpenHistory({ chooseSource = false } = {}) {
     if (signal.aborted) return;
     if (resume) {
       if (cloudFailure) resume.cloudFailure = cloudFailure;
+      if (failedReplay) resume.failedReplay = true;
       if (positionMs == null) {
         const point = await backend.playbackPosition(location).catch(() => null);
         resume.positionMs = point?.positionMs ?? 0;
       }
-      if (!signal.aborted) navigate("/streams", { state: { resume } });
+      if (signal.aborted) return;
+      // Only an explicit Resume on a known title can initiate a new lookup.
+      const retry = !choose && resume.provider && resume.itemId && (checkLimits || (failedReplay && playPreferences().retry));
+      const streamTitle = retry ? quickPlay({
+        location: resume.episode ? location.replace(/\/\d+\/\d+$/, "") : location,
+        title: resume.title, episode: resume.episode, poster: null, year: null,
+      }) : undefined;
+      navigate("/streams", { state: { resume, streamTitle } });
     } else if (await usePlayer.getState().open(location)) {
       showPlayer();
     }

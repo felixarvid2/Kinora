@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Bookmark, BookmarkCheck, LoaderCircle, Popcorn } from "lucide-react";
 import { useLoad } from "@/hooks/useLoad";
@@ -36,7 +36,7 @@ export function SaveStreamTitle({ item, onSave }: { item: StreamTitle; onSave?: 
 
   if (error) return <ErrorState error={error} onRetry={reload} />;
   return (
-    <Button className="mt-4 border border-line" variant={saved ? "secondary" : "primary"}
+    <Button className="border border-line"
       icon={busy ? LoaderCircle : saved ? BookmarkCheck : Bookmark}
       disabled={!data || busy} aria-pressed={saved} onClick={() => void toggle()}>
       {saved
@@ -65,6 +65,8 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
   const series = parseStreamTitle(location)?.type === "series";
   const progress = resume?.durationMs ? resume.positionMs / resume.durationMs : total ? (completed ?? 0) / total : 0;
   const playable = episodeKey(item);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => { pending.current?.abort(); }, [playable]);
   const time = resume && formatTime(resume.positionMs / 1000);
   const status = [
     episode && episodeCode(episode.season, episode.episode),
@@ -72,22 +74,31 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
   ].filter(Boolean).join(" · ");
 
   const start = async () => {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
     setBusy(true);
     try {
       if (playable) {
         const key = playable;
         const copies = await backend.downloads().catch(() => []);
+        if (request.signal.aborted) return;
         const copy = copies.find(d => d.streamLocation === key && d.status === "done");
         if (copy) {
           await playDownloaded(copy.id, key);
-          navigate("/player");
+          if (!request.signal.aborted) navigate("/player");
           return;
         }
       }
       navigate("/streams", { state: { streamTitle: quickPlay(item) } });
     } catch (e) {
-      toast.error((e as Error).message);
-    } finally { setBusy(false); }
+      if (!request.signal.aborted) toast.error((e as Error).message);
+    } finally {
+      if (pending.current === request) {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
   };
 
   const save = async () => {

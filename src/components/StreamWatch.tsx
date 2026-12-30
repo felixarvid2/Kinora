@@ -12,14 +12,15 @@ import type { StreamProgress } from "@/types/api";
 // Load all seasons together, including completed plays older than Recent history.
 export function useStreamProgress(title: string) {
   const revision = useScans(s => s.revision);
-  const { data, reload } = useLoad(() => backend.streamProgress(title), [title, revision]);
+  const { data, error, reload } = useLoad(() => backend.streamProgress(title), [title, revision]);
   useEffect(() => {
     const off = on<string>("player://stream-progress", (location) => {
       if (location === title || location.startsWith(title + "/")) void reload();
     });
     return () => { void off.then((stop) => stop()); };
   }, [title, reload]);
-  return useMemo(() => new Map(data?.map((row) => [row.location, row])), [data]);
+  const progress = useMemo(() => new Map(data?.map((row) => [row.location, row])), [data]);
+  return { progress, ready: !!data || !!error };
 }
 
 export function StreamWatch({ location, saved }: { location: string; saved?: StreamProgress }) {

@@ -9,7 +9,7 @@ import { Button, IconButton, TextInput } from "./ui";
 
 export function StremioAddons({ connected, connect, onChange, open, setOpen }: {
   open: boolean; setOpen: (open: boolean) => void;
-  connected: boolean; connect: () => void; onChange: (addons: StremioAddon[]) => void;
+  connected?: boolean; connect: () => void; onChange: (addons: StremioAddon[]) => void;
 }) {
 
 
@@ -17,10 +17,15 @@ export function StremioAddons({ connected, connect, onChange, open, setOpen }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
+    // Resolve the local account state once, so an enabled account doesn't
+    // cause two listings and two rounds of source requests on first mount.
+    if (connected === undefined) return;
     let active = true;
     backend.stremioList().then((items) => {
       if (active) { setList(items); onChange(items); }
-    }).catch((e) => { if (active) setError(addonError(e)); });
+    }).catch((e) => {
+      if (active) { setList([]); onChange([]); setError(addonError(e)); }
+    });
     return () => { active = false; };
   }, [connected, onChange]);
 

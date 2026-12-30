@@ -67,7 +67,8 @@ export function RealDebrid({ onConnection, onAddons }: { onAddons?: (addons: Str
   return (
     <>
       <Button icon={Cloud} className={connection ? "text-accent!" : ""} onClick={() => setOpen(true)}>Real-Debrid</Button>
-      {onAddons && <StremioAddons open={addonsOpen} setOpen={setAddonsOpen} connected={!!connection} onChange={onAddons}
+      {onAddons && <StremioAddons open={addonsOpen} setOpen={setAddonsOpen}
+        connected={connection === undefined ? undefined : !!connection} onChange={onAddons}
         connect={() => { fromAddons.current = true; setOpen(true); }} />}
       <Dialog open={open} title="Real-Debrid" onClose={() => { fromAddons.current = false; setOpen(false); }}>
         {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}

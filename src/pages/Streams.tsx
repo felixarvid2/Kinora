@@ -6,7 +6,9 @@ import { Dialog } from "@/components/Dialog";
 // and runs inside it once installed here; an add-on on the network works too.
 
 import { browsePage, browseSources, mergeTitles, type BrowseKind, type BrowseSort, type BrowseSource } from "@/services/streamBrowse";
-import { playingTracks, preferredAudio } from "@/services/seriesTracks";
+import { playingTracks, preferences, preferredAudio } from "@/services/seriesTracks";
+import { automaticSources, type Choice } from "@/services/automaticSource";
+import { playPreferences } from "@/services/playPreferences";
 import { consumeQuickPlay } from "@/services/streamLibrary";
 import { nextEpisode } from "@/services/streamEpisodes";
 import { downloadTracks, queueFollowing, saveOfflineTracks } from "@/services/offlineEpisodes";
@@ -33,8 +35,9 @@ import { StreamPoster } from "@/components/StreamPoster";
 import { useDownloads } from "@/hooks/useDownloads";
 import { useLoad } from "@/hooks/useLoad";
 import { isAndroid, isTv } from "@/lib/device";
+import { focusOn, onRemote } from "@/lib/remote";
 import { isActive, playCatalogueStream, usePlayer } from "@/stores/player";
-import { canDownload, cloudSourceKey, permanentSource, sameSource, UnavailableCloudSource } from "@/services/savedStreams";
+import { canDownload, cloudSourceKey, permanentSource, sameSource, UnavailableCloudSource, UnavailableSource } from "@/services/savedStreams";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import clsx from "clsx";
@@ -439,6 +442,8 @@ function StreamSearch({ label, value, onChange, className, onBack }: {
   );
 }
 
+const NO_ADDONS: StremioAddon[] = [];
+
 export function StreamsPage() {
   const route = useLocation();
   const navigate = useNavigate();
@@ -447,7 +452,7 @@ export function StreamsPage() {
   const [resume, setResume] = useState<StreamResume | null>(() => route.state?.resume ?? null);
   const initialSearch = resume?.previous ? resume.title : "";
   const origin = useRef<{ main: HTMLElement; top: number; button: HTMLButtonElement } | null>(null);
-  const [addons, setAddons] = useState<StremioAddon[]>([]);
+  const [addons, setAddons] = useState<StremioAddon[]>();
   const [debrid, setDebrid] = useState<DebridConnection>(null);
   const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
@@ -1037,7 +1042,7 @@ function StreamDetail({
   pluginId?: string | null;
   provider: string;
   debrid: DebridConnection;
-  addons: StremioAddon[];
+  addons?: StremioAddon[];
   fromLibrary?: LibraryStream;
   resume: StreamResume | null;
   onBack: () => void;
@@ -1048,11 +1053,10 @@ function StreamDetail({
   const [videoId, setVideoId] = useState<string | null>(null);
   const [metaLoading, setMetaLoading] = useState(true);
   const [metaError, setMetaError] = useState<Error | null>(null);
-  const [primary, setStreams] = useState<AddonStream[] | null>(null);
-  const [primaryLoading, setStreamsLoading] = useState(item.type !== "series");
-  const [primaryError, setStreamsError] = useState<Error | null>(null);
+  const [prefs] = useState(playPreferences);
+  const [primaryResult, setPrimary] = useState<{ key: string; streams?: AddonStream[]; error?: Error }>();
   const [quality, setQuality] = useState<string | null>(null);
-  const [starting, setStarting] = useState<{ url: string; viaDebrid: boolean } | null>(null);
+  const [starting, setStarting] = useState<{ url: string; viaDebrid: boolean; reason?: string; retry?: boolean } | null>(null);
   const [run, setRun] = useState(0);
 
   const [delayedStart, setDelayedStart] = useState<typeof starting>(null);
@@ -1063,7 +1067,7 @@ function StreamDetail({
   }, [starting]);
 
   const titleLocation = streamLocation(provider, item, null);
-  const progress = useStreamProgress(titleLocation);
+  const { progress, ready: progressReady } = useStreamProgress(titleLocation);
   const [marking, setMarking] = useState(false);
   async function mark(list: SeriesVideo[], watched: boolean) {
     setMarking(true);
@@ -1074,6 +1078,9 @@ function StreamDetail({
     finally { setMarking(false); }
   }
   const wanted = resume?.episode;
+  const backButton = useRef<HTMLButtonElement>(null);
+  const playActions = useRef<HTMLDivElement>(null);
+  const awaitingFirstAction = useRef(true);
   const sources = useRef<HTMLElement>(null);
   const scrolled = useRef(false);
   const opening = useRef<AbortController | null>(null);
@@ -1112,8 +1119,7 @@ function StreamDetail({
             : (fromLibrary?.quick && suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
               || (playing && list.find((v) => playing === streamLocation(provider, item, v)))
               || (suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
-              || (watched.size > 0 && list.find((v) => !watched.has(streamLocation(provider, item, v))))
-              || list[0];
+              || (watched.size > 0 ? list.find((v) => !watched.has(streamLocation(provider, item, v))) : undefined);
           setVideoId((previous) => previous && list.some((v) => v.id === previous) ? previous : preferred?.id ?? null);
         }
       })
@@ -1131,34 +1137,40 @@ function StreamDetail({
     return () => controller.abort();
   }, [baseUrl, item, provider, run, wanted, fromLibrary]);
 
-  const streamItemId = item.type === "series" ? videoId : item.id;
-
+  // The initial choice follows the most recent unfinished episode. Once
+  // chosen, progress events must never move focus to a different episode.
   useEffect(() => {
-    if (!streamItemId) {
-      setStreams(null);
-      setStreamsLoading(false);
-      setStreamsError(null);
-      return;
-    }
+    if (videoId || wanted || !videos.length || !progressReady) return;
+    const episodes = new Map(videos.map(v => [streamLocation(provider, item, v), v]));
+    const partial = [...progress.values()].find(row => row.positionMs > 0 && episodes.has(row.location));
+    const first = (partial && episodes.get(partial.location))
+      || videos.find(v => !progress.get(streamLocation(provider, item, v))?.watched)
+      || videos[0];
+    if (first) setVideoId(first.id);
+  }, [videoId, wanted, videos, progress, progressReady, item, provider]);
+
+  const streamItemId = item.type === "series" ? videoId : item.id;
+  // Never render the previous episode's sources, even for the render
+  // before the abort effect for a changed episode has run.
+  const primaryKey = JSON.stringify([baseUrl, item.type, streamItemId, run]);
+  const currentResult = primaryResult?.key === primaryKey ? primaryResult : null;
+  const primary = currentResult?.streams ?? null;
+  const primaryError = currentResult?.error ?? null;
+  const primaryLoading = !!streamItemId && !currentResult;
+  useEffect(() => {
+    if (!streamItemId) return;
     const controller = new AbortController();
-    setStreams(null);
-    setStreamsLoading(true);
-    setStreamsError(null);
     fetchAddonStreams(baseUrl, item.type, streamItemId, controller.signal)
       .then((found) => {
         if (controller.signal.aborted) return;
-        setStreams(found.streams);
+        setPrimary({ key: primaryKey, streams: found.streams });
       })
       .catch((e) => {
         if (controller.signal.aborted) return;
-        setStreams(null);
-        setStreamsError(e as Error);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setStreamsLoading(false);
+        setPrimary({ key: primaryKey, error: e as Error });
       });
     return () => controller.abort();
-  }, [baseUrl, item.type, streamItemId, run]);
+  }, [baseUrl, item.type, streamItemId, primaryKey]);
 
   const selectedVideo = videos.find((v) => v.id === videoId) ?? null;
   const imdbVideo = videoIdFor(item, meta, selectedVideo);
@@ -1168,7 +1180,7 @@ function StreamDetail({
     [failed, location]);
   const recovery = excluded.size > 0;
   const [retry, setRetry] = useState(0);
-  const remote = useStremioSources(addons, item.type, imdbVideo, run + (recovery ? retry + 1 : 0));
+  const remote = useStremioSources(addons ?? NO_ADDONS, item.type, imdbVideo, run + (recovery ? retry + 1 : 0));
   const extra = remote.data?.streams;
   const streams = useMemo(() => extra?.length
     ? [...extra.filter((s) => s.stremio?.cached), ...(primary ?? []), ...extra.filter((s) => !s.stremio?.cached)]
@@ -1177,11 +1189,14 @@ function StreamDetail({
   const streamsError = extra?.length ? null : primaryError;
   const resuming = resume && (!wanted || (selectedVideo?.season === wanted.season && selectedVideo.episode === wanted.episode));
   useEffect(() => {
-    if (resuming && !metaLoading && !streamsLoading && !scrolled.current) {
+    if (resuming && !fromLibrary?.quick && !metaLoading && !streamsLoading && !scrolled.current) {
       scrolled.current = true;
       sources.current?.scrollIntoView?.({ block: "start" });
+      if (isTv() && document.activeElement === backButton.current) {
+        sources.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+      }
     }
-  }, [resuming, metaLoading, streamsLoading]);
+  }, [resuming, fromLibrary, metaLoading, streamsLoading]);
 
   const seasons = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
   const activeSeason = selectedVideo?.season ?? seasons[0] ?? 0;
@@ -1215,16 +1230,21 @@ function StreamDetail({
     setOnlyCached(false);
     setQuality(null);
   };
-  const cachedSource = (s: AddonStream) => s.stremio?.cached || rd.cached(s);
-  const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
-  const candidates = rdFilter ? byQuality.filter(cachedSource) : byQuality;
+  const cachedSource = useCallback((s: AddonStream) => s.stremio?.cached || rd.cached(s), [rd.cached]);
   const language = useSettings((s) => s.settings?.playback.audio_languages[0]);
-  const ranking = { episode: selectedVideo, language: preferredAudio(location, 1)?.language ?? language };
-  const mismatches = candidates.filter((s) => episodeRank(s, selectedVideo) < 0);
-  const filteredStreams = orderedSources(recovery ? candidates.filter((s) => {
-    const key = cloudSourceKey(s);
-    return !key || !excluded.has(key);
-  }) : candidates, order, cachedSource, ranking);
+  const lastAudio = preferredAudio(location, 1)?.language;
+  const ranking = useMemo(() => ({ episode: selectedVideo, language: prefs.languages ? lastAudio ?? language : undefined }),
+    [selectedVideo, prefs.languages, lastAudio, language]);
+  const { ordered, mismatches } = useMemo(() => {
+    const byQuality = castFilter ? castSources : (streams ?? []).filter((s) => !quality || s.quality === quality);
+    const candidates = rdFilter ? byQuality.filter(cachedSource) : byQuality;
+    const mismatches = candidates.filter((s) => episodeRank(s, selectedVideo) < 0);
+    const ordered = orderedSources(recovery ? candidates.filter((s) => {
+      const key = cloudSourceKey(s);
+      return !key || !excluded.has(key);
+    }) : candidates, order, cachedSource, ranking);
+    return { ordered, mismatches };
+  }, [castFilter, castSources, streams, quality, rdFilter, cachedSource, selectedVideo, recovery, excluded, order, ranking]);
 
   const title = meta?.name ?? item.name;
   const description = meta?.description ?? item.description;
@@ -1246,16 +1266,23 @@ function StreamDetail({
   }
   const [saving, setSaving] = useState(false);
   const [savedRevision, setSavedRevision] = useState(0);
-  const saved = useLoad(() => streamItemId ? backend.savedStreams(location) : Promise.resolve([]), [location, streamItemId, savedRevision]);
+  const saved = useLoad(async () => {
+    if (!streamItemId) return null;
+    const [bookmarks, replay] = await Promise.all([backend.savedStreams(location), backend.streamReplay(location)]);
+    return { location, bookmark: bookmarks.find((row) => row.location === location), replay };
+  }, [location, streamItemId, savedRevision]);
   const verifiedKey = usePlayer((p) => p.snapshot?.location === location && !p.snapshot.idle
     && p.snapshot.hasVideo && !p.snapshot.checkingResume && !p.snapshot.resumeReview
     && !p.snapshot.buffering && !p.cloudFailure ? p.playingCloudKey : undefined);
-  const bookmark = saved.data?.find((row) => row.location === location);
+  const prior = saved.data?.location === location ? saved.data : null;
+  const bookmark = prior?.bookmark;
   // A renewed signed URL may now be far down the provider's source list.
-  if (resuming && bookmark) {
-    const index = filteredStreams.findIndex((stream) => sameSource(bookmark, stream));
-    if (index > 0) filteredStreams.unshift(...filteredStreams.splice(index, 1));
-  }
+  const filteredStreams = useMemo(() => {
+    if (!resuming || !bookmark) return ordered;
+    const index = ordered.findIndex((stream) => sameSource(bookmark, stream));
+    if (index <= 0) return ordered;
+    return [ordered[index]!, ...ordered.slice(0, index), ...ordered.slice(index + 1)];
+  }, [ordered, resuming, bookmark]);
 
   const downloads = useDownloads();
   const copy = downloads.data?.find((d) => d.streamLocation === location);
@@ -1300,35 +1327,118 @@ function StreamDetail({
     }
   };
 
-  const play = async (stream: AddonStream, viaDebrid = false) => {
+  const subtitle = useSettings((s) => s.settings?.subtitles.auto_select ? s.settings.subtitles.languages[0] : undefined);
+  const remembered = preferences(location).subtitle;
+  const textLanguage = remembered === undefined ? subtitle : remembered?.language;
+  const failedReplay = !!resuming && resume?.failedReplay;
+  const maxAttempts = prefs.retry ? (failedReplay && fromLibrary?.quick ? 2 : 3) : 1;
+  const choices = useMemo(() => prior ? automaticSources(filteredStreams, {
+    episode: selectedVideo, imdbVideo, cached: cachedSource, verifiedKey, audio: ranking.language, keepAudio: !!lastAudio,
+    subtitles: textLanguage, bookmark, replay: prior.replay, failedReplay,
+  }, prefs).slice(0, maxAttempts) : [], [prior, filteredStreams, selectedVideo, imdbVideo, cachedSource,
+    verifiedKey, ranking.language, lastAudio, textLanguage, bookmark, prefs, maxAttempts, failedReplay]);
+  const suggestion = choices[0];
+  const pending = primaryLoading || !addons || !!remote.data?.pending
+    || (remote.supported && (metaLoading || (!!imdbVideo && !remote.data)))
+    || rd.loading || (!prior && !saved.error);
+  const point = progress.get(location)?.positionMs || (resuming ? resume.positionMs : 0);
+  const playing = usePlayer(({ snapshot: s }) => !recovery && !quality && !rdFilter && isActive(s) && s.hasVideo
+    && s.location === location && !s.buffering && !s.checkingResume && !s.resumeReview ? (s.paused ? "paused" : "playing") : null);
+  const action = playing ? (playing === "paused" ? t("Resume") : t("Now playing"))
+    : point > 0 ? t("Resume at {time}", { time: formatTime(point / 1000) }) : t("Play now");
+  const quick = useRef(false);
+  const waitUntil = useRef(0);
+  // The left column contains a poster. Geometric D-pad navigation from
+  // Back would jump over Play and land on Mark season watched.
+  useEffect(() => {
+    if (!isTv()) return;
+    return onRemote((key) => {
+      if (key !== "ArrowDown" || document.activeElement !== backButton.current) return false;
+      const first = playActions.current?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+      if (!first) return false;
+      focusOn(first);
+      return true;
+    });
+  }, []);
+  useLayoutEffect(() => {
+    if (!isTv() || !awaitingFirstAction.current || resuming || fromLibrary?.quick
+        || !streamItemId || (pending && !playing && !suggestion)) return;
+    awaitingFirstAction.current = false;
+    if (document.activeElement !== backButton.current) return;
+    const first = playActions.current?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    if (first) focusOn(first);
+  }, [resuming, fromLibrary, streamItemId, pending, playing, suggestion]);
+  useEffect(() => {
+    // Consume on arrival, including when Back is pressed during lookup.
+    // Re-entering this history entry must never silently start a video.
+    if (consumeQuickPlay(fromLibrary)) quick.current = true;
+  }, [fromLibrary]);
+  const chooseEpisode = (id: string) => {
+    quick.current = false;
+    opening.current?.abort();
+    setVideoId(id);
+  };
+  const showSources = () => {
+    quick.current = false;
+    sources.current?.scrollIntoView?.({ block: "start" });
+    const first = isTv() && sources.current?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    (first || sources.current)?.focus({ preventScroll: true });
+  };
+
+  const start = async (attempts: Pick<Choice, "stream" | "viaDebrid" | "reason">[], automatic: boolean) => {
+    quick.current = false;
     const previous = usePlayer.getState().snapshot;
     const request = new AbortController();
     playOrigin.current = document.activeElement as HTMLElement | null;
     opening.current?.abort();
     opening.current = request;
-    setStarting({ url: stream.url, viaDebrid });
+    const failures: CloudFailure[] = [];
     try {
-      const result = await playCatalogueStream({
-        location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
-        kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
-        stremio: stream.stremio, addonId: stream.addonId,
-        viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url, torrent: (!!pluginId || !!stream.addonId) && stream.kind === "torrent",
-      }, request.signal, resuming ? resume?.previous : undefined);
-      if (result) remember();
-      if (!result || request.signal.aborted) return;
-      // AppLayout already opens new videos on Android. Pushing twice makes
-      // Back land on another player instead of the saved episode list.
-      const current = usePlayer.getState().snapshot;
-      const alreadyPlaying = isActive(previous) && previous.hasVideo && previous.location === location;
-      if (isAndroid() && !alreadyPlaying && isActive(current) && current.hasVideo && current.location === location) return;
-      navigate("/player");
-    } catch (e) {
-      if (!request.signal.aborted && e instanceof UnavailableCloudSource) {
-        setFailed((old) => [...old, e.failure]);
+      // Reuse an already loaded file, including its current tracks, cast
+      // session and position. Only an explicit manual choice reopens it.
+      if (automatic && playing && isActive(previous) && previous.location === location) {
+        if (previous.paused) await usePlayer.getState().send({ type: "play" });
+        if (!request.signal.aborted) navigate("/player");
+        return;
+      }
+      // Only a source-specific error before player acceptance can advance
+      // this snapshot. No background provider can extend it or change titles.
+      for (const [index, { stream, viaDebrid, reason }] of attempts.entries()) {
+        if (request.signal.aborted) return;
+        setStarting({ url: stream.url, viaDebrid, reason, retry: index > 0 });
+        try {
+          const result = await playCatalogueStream({
+            location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
+            kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
+            stremio: stream.stremio, addonId: stream.addonId, automatic,
+            viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url,
+            torrent: (!!pluginId || !!stream.addonId) && stream.kind === "torrent",
+          }, request.signal, resuming ? resume?.previous : undefined);
+          if (!result || request.signal.aborted) return;
+          remember();
+          if (index > 0 || (automatic && (recovery || failedReplay))) toast.info(t("Switched source · {reason}", { reason }));
+          // AppLayout already opens new videos on Android. A second push
+          // makes Back land on another player instead of the episode list.
+          const current = usePlayer.getState().snapshot;
+          const alreadyPlaying = isActive(previous) && previous.hasVideo && previous.location === location;
+          if (isAndroid() && !alreadyPlaying && isActive(current) && current.hasVideo && current.location === location) return;
+          navigate("/player");
+          return;
+        } catch (e) {
+          if (request.signal.aborted) return;
+          if (!(e instanceof UnavailableSource)) throw e;
+          if (e instanceof UnavailableCloudSource) failures.push(e.failure);
+        }
+      }
+      if (failures.length) {
+        setFailed((old) => [...old, ...failures]);
         setQuality(null);
         setRetry((n) => n + 1);
-        sources.current?.scrollIntoView?.({ block: "start" });
-      } else if (!request.signal.aborted) toast.error(errorText(e));
+      }
+      if (automatic) toast.info(t("No matching source could start. Choose a source manually."));
+      showSources();
+    } catch (e) {
+      if (!request.signal.aborted) toast.error(errorText(e));
     } finally {
       if (opening.current === request) {
         opening.current = null;
@@ -1336,27 +1446,29 @@ function StreamDetail({
       }
     }
   };
-
+  const play = (stream: AddonStream, viaDebrid = false) => start([{ stream, viaDebrid, reason: "" }], false);
   const licenseUrl = meta?.["x-kinora"]?.licenseUrl;
-  const quick = useRef(!!fromLibrary?.quick);
   useEffect(() => {
-    if (!quick.current || !selectedVideo || (!streams && !primaryError) || starting || !saved.data) return;
-    if (fromLibrary?.episode && (fromLibrary.episode.season !== selectedVideo.season || fromLibrary.episode.episode !== selectedVideo.episode)) return;
-    // Do not block a usable source on unrelated providers. Give a saved
-    // selection priority while the provider that could supply it is pending.
-    const pending = primaryLoading || remote.data?.pending || (remote.supported && imdbVideo && !remote.data) || rd.loading;
-    const usable = filteredStreams.filter((s) => s.kind === "direct" || cachedSource(s));
-    const preferred = bookmark && usable.find((s) => sameSource(bookmark, s));
-    if (pending && (!usable.length || (bookmark && !preferred))) return;
-    const recommended = preferred || usable[0];
-    quick.current = false;
-    if (!consumeQuickPlay(fromLibrary)) return;
-    // Never start peer traffic just because a previous cloud hit expired.
-    if (recommended) void play(recommended, recommended.kind === "torrent");
-    else {
-      sources.current?.scrollIntoView?.({ block: "start" });
-      toast.info(t("Choose a torrent to start peer-to-peer playback."));
+    if (!quick.current || !streamItemId || starting) return;
+    if (fromLibrary?.episode && (fromLibrary.episode.season !== selectedVideo?.season || fromLibrary.episode.episode !== selectedVideo.episode)) return;
+    if (playing) { void start([], true); return; }
+    if (!prior && !saved.error) return;
+    if (pending && !suggestion) return;
+    if (!suggestion) {
+      showSources();
+      toast.info(t("Choose a source manually to play this title."));
+      return;
     }
+    const prefersOther = prefs.delivery === "cloud" ? !cachedSource(suggestion.stream)
+      : prefs.delivery === "direct" && cachedSource(suggestion.stream);
+    if (pending && (bookmark || prior?.replay || prefersOther) && !suggestion.preferred) {
+      // Share a single deadline across waves of results. An exact match
+      // can start immediately, even when another provider is still busy.
+      waitUntil.current ||= performance.now() + 1200;
+      const timer = setTimeout(() => { if (quick.current) void start(choices, true); }, Math.max(0, waitUntil.current - performance.now()));
+      return () => clearTimeout(timer);
+    }
+    void start(choices, true);
   });
 
   const [queueLength, setQueueLength] = useState("3");
@@ -1408,6 +1520,10 @@ function StreamDetail({
   return (
     <>
       {starting && <Dialog open title={t("Starting…")} onClose={cancelStart}>
+        {starting.reason && <p className="mb-3 text-sm text-muted" role="status">
+          {starting.retry && <span className="mb-1 block text-accent">{t("Trying another matching source…")}</span>}
+          {starting.reason}
+        </p>}
         {delayedStart === starting && <Button variant="primary" onClick={() => {
           cancelStart();
           sources.current?.scrollIntoView?.({ block: "start" });
@@ -1415,19 +1531,21 @@ function StreamDetail({
         <Button autoFocus onClick={cancelStart}>{t("Cancel")}</Button>
       </Dialog>}
       <button
+        ref={backButton}
         type="button"
         autoFocus={isTv()}
+        onBlur={() => { awaitingFirstAction.current = false; }}
         onClick={onBack}
         className="mb-6 inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
         <ArrowLeft size={16} aria-hidden />
-        {fromLibrary ? t("Back") : t("Back to films")}
+        {fromLibrary ? t("Back") : item.type === "series" ? t("Back to shows") : t("Back to films")}
       </button>
 
-      <div className="mb-8 grid gap-6 md:grid-cols-[210px_minmax(0,1fr)]">
-        <StreamPoster src={poster} title={title} className="shadow-card ring-1 ring-line" />
-        <div className="min-w-0">
-          <h2 className="font-display text-2xl font-semibold tracking-tight">{title}</h2>
+      <div className="mb-8 grid grid-cols-[clamp(5rem,27vw,9rem)_minmax(0,1fr)] gap-x-4 md:grid-cols-[210px_minmax(0,1fr)] md:grid-rows-[auto_1fr] md:gap-x-6">
+        <StreamPoster src={poster} title={title} captioned className="w-full self-start shadow-card ring-1 ring-line md:row-span-2" />
+        <div className="min-w-0 self-center md:self-start">
+          <h2 className="font-display text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{title}</h2>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-muted">
             {meta?.releaseInfo && <span>{meta.releaseInfo}</span>}
             {meta?.releaseInfo && <span aria-hidden>·</span>}
@@ -1441,7 +1559,28 @@ function StreamDetail({
               </>
             )}
           </div>
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
+        </div>
+        <div className="col-span-2 min-w-0 md:col-span-1">
+          {streamItemId && <div className="mt-4">
+            <div ref={playActions} className="flex flex-wrap gap-2">
+              {(playing || suggestion || pending) && (
+                <Button variant="primary" icon={playing || suggestion ? Play : LoaderCircle}
+                  className="min-h-11 max-w-full phone:grow" disabled={(!playing && !suggestion) || !!starting}
+                  onClick={() => void start(choices, true)} aria-describedby="play-reason">
+                  {selectedVideo ? action + " " + episodeCode(selectedVideo.season, selectedVideo.episode) : action}
+                </Button>
+              )}
+              <Button className="min-h-11 phone:grow" variant={playing || suggestion || pending ? "secondary" : "primary"}
+                icon={SlidersHorizontal} onClick={showSources}>
+                {t("Choose source")}
+              </Button>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-muted" id="play-reason">
+              {playing ? t("Continue with the current source and tracks.")
+                : suggestion?.reason ?? (pending ? t("Looking up sources…") : t("Choose a source manually to play this title."))}
+            </p>
+          </div>}
+          <div className="mt-4 flex flex-wrap items-baseline gap-2">
             <SaveStreamTitle item={{ location: titleLocation, title, year, poster: poster ?? null }} onSave={remember} />
             {(item.type === "movie" || selectedVideo) && <>
               <QueueToggle location={location} guide={{location: titleLocation, title, year, poster: null,
@@ -1510,7 +1649,7 @@ function StreamDetail({
                   aria-pressed={s === activeSeason}
                   onClick={() => {
                     const first = videos.find((v) => v.season === s);
-                    if (first) setVideoId(first.id);
+                    if (first) chooseEpisode(first.id);
                   }}
                   className={clsx(
                     "inline-flex h-8 items-center rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
@@ -1535,7 +1674,7 @@ function StreamDetail({
                   type="button"
                   aria-pressed={active}
                   aria-labelledby={`${label}-code ${label}-title ${label}-progress`}
-                  onClick={() => setVideoId(v.id)}
+                  onClick={() => chooseEpisode(v.id)}
                   className={clsx(
                     "flex min-w-0 flex-1 items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                     active ? "border-accent/60 bg-accent-soft" : "border-line bg-surface hover:border-fg/20",
@@ -1559,7 +1698,8 @@ function StreamDetail({
         </section>
       )}
 
-      <section ref={sources} aria-label={t("Sources")} className="scroll-mt-4">
+      <section ref={sources} tabIndex={-1} aria-label={t("Sources")} className="scroll-mt-4"
+        onClickCapture={() => { quick.current = false; }} onChangeCapture={() => { quick.current = false; }}>
         {resuming && (
           <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-accent-soft p-4 text-sm font-medium text-accent" role="status">
             <span className="w-full truncate text-fg">{title}{selectedVideo && " · " + episodeCode(selectedVideo.season, selectedVideo.episode)}</span>
@@ -1693,7 +1833,8 @@ function StreamDetail({
                 episode={selectedVideo}
                 onFile={(source, filename) => {
                   if (source.addonId) remote.update(source, withTorrentFile(source, filename));
-                  else setStreams((current) => current?.map((s) => s === source ? withTorrentFile(s, filename) : s) ?? null);
+                  else setPrimary((current) => current?.streams ? { ...current,
+                    streams: current.streams.map((s) => s === source ? withTorrentFile(s, filename) : s) } : current);
                 }}
               />
             )}
