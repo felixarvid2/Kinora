@@ -1,6 +1,43 @@
 # Roadmap
 
-[Färdplan på svenska för v2.0 till v3.0](ROADMAP.sv.md)
+[Färdplan på svenska för v3.0.0 till v4.0.0](ROADMAP.sv.md#från-v300-till-v400)
+
+## From 3.0.0 to 4.0.0
+
+[3.0.0](docs/releases/v3.0.0.md) lets a viewer continue on another screen.
+For 4.0, pressing **Play** once should find the right episode, cut, scene,
+audio and subtitles, even after a link expires. Start with stability, then
+reuse source selection from 3.2 on the new home screen. Keep Kinora open
+source, ad-free and usable locally without an account or a home server.
+Online services and sync remain optional. All milestones can be tested
+with software, emulators and simulated receivers.
+
+| Proposed version | What to build and verify |
+| --- | --- |
+| 3.1 | Measure startup and memory, bound artwork and metadata caches and avoid duplicate work. Investigate the [delay at 42:08](docs/V3_VALIDATION.sv.md#uppföljning-inför-v300), repeat the hour-long Cast test, recover from transient errors within a retry budget and export anonymous diagnostics. Follow up on device reports. |
+| 3.2 | Offer Play or Resume and keep manual selection. Rank compatible sources using verified RD+, resolution, size, languages, HDR, Dolby Vision, surround and past successes. Explain the choice. Retry only an allowed source for the same episode and cut. Preserve position and languages. Never silently switch from RD+ to public peer sharing. Test cancellation, manual overrides and profile isolation. |
+| 3.3 | Combine local, server and Streams titles in one home screen with featured artwork and configurable rows for Continue watching, Up next, followed shows, trending titles, local recommendations, recent additions and My list. Keep local rows usable offline. |
+| 3.4 | Follow shows with a calendar, optional alerts, season refresh, remaining episode counts, spoiler controls, an illustrated next-episode countdown and optional automatic intro skipping. |
+| 3.5 | Match and sync subtitles from selected providers. Offer optional Swedish translation, dual subtitles, styling, per-show language choices, dialogue boost and night mode. Burn in image subtitles for server Cast. |
+| 3.6 | Evaluate a custom Cast Web Receiver with loading artwork, track switching, intro and credits controls, adaptive quality, receiver capabilities, prefetch and reconnection. It needs Google registration and HTTPS hosting. Keep the existing receiver as a fallback. |
+| 3.7 | Add web administration for permissions, sessions and resource use, Docker Compose, optional updates and scheduled backups. Expose QSV, NVENC and AMD VA-API controls. Require separate revocable authorization for server RD+ renewal and unattended episode changes. |
+| 3.8 | Improve Android TV and Google TV focus, poster sizing and remote navigation. Add a collapsible sidebar, voice search, Watch Next, optional previews, refresh rate and HDR/audio matching, and QR pairing for phone control. |
+| 3.9 | Recommend related titles locally. Personalize home screens and offer profile PINs. Explore Trakt, AniList, Watch Together, server web playback, Steam Deck, iOS and Apple TV. |
+| 4.0 | Start a new episode on TV in one press with the right quality and languages. Honor intro and data preferences, prepare the next episode, turn off the TV and continue on the phone at the same second. Recover from an expired link. Repeat with a second profile. |
+
+### Performance targets for 4.0
+
+Measure cold start to a usable home screen (under 2 s), cached search
+(0.3 s) and first usable online result (1.5 s). Target the first decoded
+frame in under 3 s for verified RD+, 8 s for a well-seeded torrent, 4 s
+for resume at 29 minutes or compatible Cast and 2 s for a prepared next
+episode. Aim for sync in under 3 s between connected clients and recovery
+in under 5 s after connectivity returns.
+
+Record machine, media, network, cache state and source. Report median,
+95th percentile and failures over at least 20 attempts per case. Separate
+simulations from live services. These are controlled test targets.
+See the [detailed plan and acceptance scenarios](ROADMAP.sv.md#från-v300-till-v400).
 
 ## Priorities for 2.0 through 3.0
 
