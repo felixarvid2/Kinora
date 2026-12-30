@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
+import { CalendarButton } from "@/components/FollowShow";
 import { StreamTitles } from "@/components/StreamTitles";
 import { SavedStreams } from "@/components/SavedStreams";
 import { useLoad } from "@/hooks/useLoad";
@@ -246,10 +247,11 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     </>
   );
 
+  const calendar = section === "tv" && <CalendarButton compact />;
   if (!loaded && librariesError) {
     return (
       <>
-        <PageHeader title={t(meta.title)} />
+        <PageHeader title={t(meta.title)} actions={calendar} />
         <ErrorState error={librariesError} onRetry={() => useLibraries.getState().refresh()} />
       </>
     );
@@ -258,7 +260,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   if (loaded && libraries.length === 0) {
     return (
       <>
-        <PageHeader title={t(meta.title)} />
+        <PageHeader title={t(meta.title)} actions={calendar} />
         {saved.error || titles.error || hasStreams ? savedSection : saved.data === null || titles.data === null ? <SkeletonGrid /> : (
           <EmptyState
             icon={meta.icon}
@@ -282,6 +284,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         subtitle={items ? tn(total + visibleCount, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
         actions={
           <>
+            {calendar}
             {libraries.length > 1 && (
               <Select
                 label={t("Library")}

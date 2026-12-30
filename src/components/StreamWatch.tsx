@@ -20,7 +20,7 @@ export function useStreamProgress(title: string) {
     return () => { void off.then((stop) => stop()); };
   }, [title, reload]);
   const progress = useMemo(() => new Map(data?.map((row) => [row.location, row])), [data]);
-  return { progress, ready: !!data || !!error };
+  return { progress, ready: !!data || !!error, error };
 }
 
 export function StreamWatch({ location, saved }: { location: string; saved?: StreamProgress }) {

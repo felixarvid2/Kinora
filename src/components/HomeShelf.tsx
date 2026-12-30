@@ -13,7 +13,8 @@ import { artUrl, backend } from "@/services/backend";
 import { cardId, linkForMedia, type HomeCard } from "@/services/homeContent";
 import { episodeCode as streamCode } from "@/services/openStreams";
 import { resumeTitle, streamCard, validImage } from "@/services/resumeArtwork";
-import { parseStreamTitle } from "@/services/streamResume";
+import { parseStreamLocation, parseStreamTitle } from "@/services/streamResume";
+import { useSettings } from "@/stores/settings";
 import { toast } from "@/stores/toasts";
 import type { LibraryStream } from "@/services/streamLibrary";
 import { PosterCard } from "./Media";
@@ -54,6 +55,7 @@ export function Featured({ card, images }: { card: HomeCard; images: boolean }) 
   const open = useOpenHistory();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
+  const [wideCover, setWideCover] = useState<string>();
   const saved = useLoad(async () => history ? streamCard(history.position.location) : null, [history?.position.location]);
   const title = item ? (item.kind === "episode" ? item.parentTitle || item.title : item.title)
     : stream?.title || saved.data?.title || history?.title || resumeTitle(history?.position.location ?? "");
@@ -61,10 +63,13 @@ export function Featured({ card, images }: { card: HomeCard; images: boolean }) 
     : stream && streamSubtitle(stream);
   const position = item?.positionMs ?? history?.position.positionMs ?? stream?.resume?.positionMs;
   const duration = item?.runtimeMs ?? history?.position.durationMs ?? stream?.resume?.durationMs;
-  const overview = item?.overview || (card.kind === "stream" && card.overview);
-  const landscape = item ? !media?.server && artUrl(item.backdrop)
-    : images && ((card.kind === "stream" && card.backdrop) || saved.data?.images[0]);
-  const cover = item ? artUrl(item.poster) : images && stream?.poster;
+  const hide = useSettings(s => s.settings?.interface.hide_spoilers);
+  const concealed = hide && item?.kind === "episode" && !item.watched;
+  const hideStill = hide && history && parseStreamLocation(history.position.location)?.episode;
+  const overview = !concealed && (item?.overview || (card.kind === "stream" && card.overview));
+  const landscape = item ? !concealed && !media?.server && artUrl(item.backdrop)
+    : images && !hideStill && ((card.kind === "stream" && card.backdrop) || saved.data?.images[0]);
+  const cover = item ? !concealed && artUrl(item.poster) : images && stream?.poster;
   const picture = [landscape, cover].find((url): url is string => !!url && !failed.includes(url) && (!!item || validImage(url)));
   const hue = hueOf(title);
   const details = () => {
@@ -84,7 +89,8 @@ export function Featured({ card, images }: { card: HomeCard; images: boolean }) 
       <div aria-hidden className="absolute inset-0 -z-30" style={{ background: "radial-gradient(ellipse at 85% 20%, hsl(" + hue + " 42% 42%), hsl(" + hue + " 32% 14%) 66%)" }} />
       {picture && <img alt="" src={picture} referrerPolicy="no-referrer" decoding="async" fetchPriority="high"
         className={clsx("absolute inset-y-0 right-0 -z-20 h-full object-cover object-[center_30%]",
-          picture === landscape ? "w-full" : "w-[44%] phone:w-[66%]")}
+          picture === landscape || picture === wideCover ? "w-full" : "w-[44%] phone:w-[66%]")}
+        onLoad={({ currentTarget: img }) => { if (img.naturalWidth > img.naturalHeight * 1.2) setWideCover(picture); }}
         onError={() => setFailed(old => [...old, picture])} />}
       <div aria-hidden className="absolute inset-0 -z-10 bg-linear-to-r from-black/90 via-black/60 to-black/5 phone:via-black/45" />
       <div aria-hidden className="absolute inset-0 -z-10 bg-linear-to-t from-black/75 to-transparent" />

@@ -13,6 +13,7 @@ import { preferences } from "./seriesTracks";
 import type { Selection } from "./savedStreams";
 import { loadStreamPlugin } from "./streamPlugin";
 import { parseStreamLocation, streamLocation } from "./streamResume";
+import { upcoming } from "./episodeDates";
 
 // Only keep matching hints and series metadata while the episode plays.
 // An expiring link or a torrent's loopback address cannot play the next file.
@@ -26,10 +27,12 @@ export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "s
   const here = ordered.find((v) => v.season === current.season && v.episode === current.episode);
   if (!here) return;
   // Specials form their own sequence. Never jump back to them after the finale.
-  return ordered.find((v) => v.id !== here.id && (
+  const next = ordered.find((v) => v.id !== here.id && (
     (v.season === here.season && v.episode > here.episode)
     || (here.season > 0 && v.season > here.season)
   ));
+  // If the immediate next episode has not aired, do not jump over it.
+  return next && !upcoming(next) ? next : undefined;
 }
 
 type Hints = Pick<EpisodeContext, "audioLanguage" | "kind" | "quality" | "filename" | "container" | "codecs">;

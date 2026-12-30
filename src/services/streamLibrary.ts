@@ -1,6 +1,7 @@
 import type { PlaybackSnapshot, StreamActivity, StreamProgress, StreamTitle } from "@/types/api";
 import { backend } from "./backend";
 import { episodeOrder, type SeriesVideo } from "./openStreams";
+import { upcoming } from "./episodeDates";
 import { streamCard } from "./resumeArtwork";
 import { parseStreamLocation, parseStreamTitle } from "./streamResume";
 
@@ -18,7 +19,7 @@ export interface LibraryStream extends StreamTitle {
 // The catalogue may contain several encodes of an episode. Only season and
 // episode identify it, independently of the current torrent or playback URL.
 export function rememberCatalogue(item: StreamTitle, videos: SeriesVideo[] = []) {
-  const episodes = videos.filter((v) => v.id && Number.isInteger(v.season) && v.season >= 0
+  const episodes = videos.filter((v) => v.id && !upcoming(v) && Number.isInteger(v.season) && v.season >= 0
     && Number.isInteger(v.episode) && v.episode >= 0).sort(episodeOrder)
     .map((v): [number, number] => [v.season, v.episode]);
   return backend.rememberStreamCatalogue({ ...item, episodes });

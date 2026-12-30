@@ -18,6 +18,7 @@ import { useLibraries } from "@/stores/libraries";
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
 import { pageKey, useRouteFocus } from "@/hooks/useRouteFocus";
 import { useRemote } from "@/hooks/useRemote";
+import { useSeriesRefresh } from "@/hooks/useSeriesRefresh";
 import { useScans } from "@/stores/scans";
 import { useMetadata } from "@/stores/metadata";
 import { initArt, on, OPENED_EVENT } from "@/services/backend";
@@ -53,6 +54,7 @@ function useFilmOnScreen() {
 export function AppLayout() {
   usePlayerShortcuts();
   useRemote();
+  useSeriesRefresh();
   useCatalogueSync();
   const phone = usePhone();
   const page = useRef<HTMLDivElement>(null);

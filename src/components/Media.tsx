@@ -5,12 +5,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Link } from "react-router";
 import { Check, Disc3, Heart, Mic2, Play, TriangleAlert } from "lucide-react";
 import type { ItemSummary } from "@/types/api";
-import { useLoad } from "@/hooks/useLoad";
+import { useNextLocal } from "@/hooks/useNextLocal";
 import { usePlayItem } from "@/hooks/usePlayItem";
 import { episodeCode } from "@/lib/items";
-import { artUrl, backend } from "@/services/backend";
+import { artUrl } from "@/services/backend";
 import { artShape, hueOf, progressOf, subtitleOf, type ArtShape } from "@/lib/items";
 import { usePhone } from "@/lib/device";
+import { useSettings } from "@/stores/settings";
 import { t } from "@/i18n";
 
 const ASPECT: Record<ArtShape, string> = { poster: "aspect-[2/3]", square: "aspect-square", wide: "aspect-video" };
@@ -18,7 +19,8 @@ const ASPECT: Record<ArtShape, string> = { poster: "aspect-[2/3]", square: "aspe
 /** Artwork, or a generated title card when there is none (or it fails to load). */
 export function Artwork({ item, shape, className, children }: { item: ItemSummary; shape?: ArtShape; className?: string; children?: ReactNode }) {
   const s = shape ?? artShape(item.kind);
-  const src = artUrl(item.poster);
+  const conceal = useSettings(s => s.settings?.interface.hide_spoilers && item.kind === "episode" && !item.watched);
+  const src = conceal ? null : artUrl(item.poster);
   const [failed, setFailed] = useState(false);
   // Episodes, seasons and tracks share their show's or artist's colour.
   const hue = hueOf(item.parentTitle && ["season", "episode", "track"].includes(item.kind) ? item.parentTitle : item.title);
@@ -117,7 +119,7 @@ export function PosterCard({ item, shape, onPlay, linkFor }: { item: ItemSummary
 }
 
 export function NextLocal({ show }: { show: Pick<ItemSummary, "id" | "unwatchedCount"> }) {
-  const { data } = useLoad(() => backend.nextForShow(show.id), [show.id, show.unwatchedCount]);
+  const data = useNextLocal(show);
   const play = usePlayItem();
   if (!data) return null;
   return <button type="button" className="flex min-h-10 w-full items-center gap-1.5 rounded-lg bg-surface-2 px-2 text-xs font-semibold text-accent hover:bg-accent-soft"

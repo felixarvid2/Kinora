@@ -466,6 +466,21 @@ version, och du väljer vilken som spelas.
 
 ### Serier och nedladdningar i utvecklingsversionen
 
+Välj **Följ serien** i **Tv-serier**, **Strömmar** eller ett serverbibliotek.
+Öppna **Avsnittskalender** från Hem eller Tv-serier. Tryck på klockan för
+att få aviseringar i Kinora när nya avsnitt kommer. De sparas för profilen
+på den här enheten. Kalendern visar annonserade datum. Det kan dröja innan
+ett avsnitt har en spelbar källa.
+
+När du använder appen uppdateras lokala serier efter skanning och annars
+varje timme. Med nätuppslag aktiverade uppdateras serverbibliotek varje
+timme och strömmade serier var sjätte timme. Appen kontrollerar även
+förfallna uppdateringar när du återvänder. Välj **Uppdatera serier**
+för en extra kontroll. Sparade datum finns kvar offline.
+
+Under de sista tio sekunderna kan du avbryta nästa avsnitt genom att
+välja nedräkningen. Resten av kön finns kvar.
+
 Välj **Spela upp nästa avsnitt** på seriekortet. En påbörjad ström har
 förtur. Om nästa avsnitt finns i **Nedladdningar** öppnar Kinora kopian
 direkt. Med en aktiv Cast-mottagare kan du fortsätta på samma tv.
@@ -800,7 +815,12 @@ Du kan stänga av eller ta bort ett tillägg på samma sida.
 
 ### Gränssnitt
 
-Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och sparade titlar finns kvar när du döljer en rad.
+Välj och ordna rader under **Avsnitt på startsidan**. **Utvalt** hämtar en
+spelbar titel från synliga rader. Lokala titlar och redan hämtade avsnitt
+går att spela offline. **Nytt från serier du följer** visar det första
+osedda avsnittet även när en ny säsong släppts. Historik och sparade titlar
+finns kvar när du döljer en rad. Slå på **Dölj avslöjanden** för att
+dölja bilder och beskrivningar för avsnitt du inte har sett klart.
 
 - **Språk:** engelska eller svenska. Hela gränssnittet byter på en gång, men
   titlar och beskrivningar av dina medier ändras inte.
@@ -810,6 +830,10 @@ Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och spara
   inställning för minskad rörelse.
 
 ### Uppspelning
+
+Med **Hoppa över intron automatiskt** hoppar spelaren över markerade
+intron en gång per uppspelning. Funktionen är av från början.
+Eftertexter och uppskattade hopp kräver alltid ett knapptryck.
 
 - **Hårdvaruavkodning:** normalt automatisk. Stäng av den om en film får fel
   färger eller hackar.

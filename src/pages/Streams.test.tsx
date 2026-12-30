@@ -18,6 +18,7 @@ import { streamCard } from "@/services/resumeArtwork";
 import { backend, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT } from "@/services/backend";
 import { emit, mockCall } from "@/services/mock";
 import { useSettings } from "@/stores/settings";
+import { getShow, readFollows, useFollows } from "@/services/followedShows";
 import { setMockStreamPlugin } from "@/services/mockPlugins";
 import { ADDON_URL_KEY, DEFAULT_ADDON_URL } from "@/services/openStreams";
 import type { BundledPlugin, PluginView } from "@/types/api";
@@ -154,7 +155,7 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function mockAddon(movieSources: unknown = STREAMS) {
+function mockAddon(movieSources: unknown = STREAMS, series: unknown = SERIES_META) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === `${DEFAULT_ADDON_URL}/manifest.json`) return json(MANIFEST);
@@ -171,7 +172,7 @@ function mockAddon(movieSources: unknown = STREAMS) {
     if (url === `${DEFAULT_ADDON_URL}/catalog/series/series-newest.json`) return json(SERIES_CATALOG);
     if (url === `${DEFAULT_ADDON_URL}/meta/movie/ia%3Asample.json`) return json(META);
     if (url === `${DEFAULT_ADDON_URL}/stream/movie/ia%3Asample.json`) return json(movieSources);
-    if (url === `${DEFAULT_ADDON_URL}/meta/series/ia%3Aseries.json`) return json(SERIES_META);
+    if (url === `${DEFAULT_ADDON_URL}/meta/series/ia%3Aseries.json`) return json(series);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A1.json`) return json(SERIES_EPISODE_ONE);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A2.json`) {
       return json({ streams: [
@@ -206,6 +207,7 @@ async function renderStreamSettings() {
 
 beforeEach(() => {
   localStorage.clear();
+  useFollows.setState({ shows: [], pending: [], failed: [] });
   useSettings.setState({ settings: null });
   useToasts.setState({ toasts: [] });
   usePlayer.setState({ snapshot: null, queue: null, error: null });
@@ -231,6 +233,41 @@ async function installedAs(view: Partial<PluginView>, newer = false): Promise<Bu
 }
 
 describe("streams page", () => {
+  it("follows a whole show, keeps premieres out of playback and only reveals finished episodes", async () => {
+    const meta = SERIES_META.meta;
+    const fetch = mockAddon(STREAMS, { meta: { ...meta, videos: [
+      { ...meta.videos[0], overview: "The secret in the village." },
+      { ...meta.videos[1], released: "2999-05-01" },
+    ] } });
+    const user = userEvent.setup();
+    const location = streamLocation(MANIFEST.id, meta, null);
+    await useSettings.getState().load();
+    const settings = useSettings.getState().settings!;
+    useSettings.setState({ settings: { ...settings, interface: { ...settings.interface, hide_spoilers: true } } });
+    const { container } = renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await screen.findByRole("button", { name: "Play series-s01e01-4k.mkv" });
+    expect(screen.getByText("1 episode left")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Upcoming" })).toHaveTextContent("Stopover");
+    expect(screen.queryByRole("button", { name: /S01E02 Stopover/ })).toBeNull();
+    expect(container.querySelector('img[src="https://example.test/episode.jpg"]')).toBeNull();
+    expect(screen.queryByText("The secret in the village.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Follow show" }));
+    expect(getShow(location)?.episodes).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Notify me about new episodes of A Sample Series" }));
+    expect(readFollows()[0]?.notify).toBe(true);
+    expect((await backend.streamActivity()).catalogue.find(c => c.location === location)?.episodes).toEqual([[1, 1]]);
+    await user.click(screen.getByRole("button", { name: "Mark watched S01E01" }));
+    expect(await screen.findByText("The secret in the village.")).toBeVisible();
+    expect(container.querySelector('img[src="https://example.test/episode.jpg"]')).not.toBeNull();
+    expect(await screen.findByText("All available episodes watched")).toBeVisible();
+    expect(getShow(location)?.episodes[0]?.watched).toBe(true);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("stream/series/ia%3Aseries%3A1%3A2"))).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Following" }));
+    expect(readFollows()).toHaveLength(0);
+  });
+
   it("plays a film from the library card in one tap without resolving a torrent", async () => {
     mockAddon();
     resetStores();

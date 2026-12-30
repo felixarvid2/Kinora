@@ -1,0 +1,18 @@
+export default {
+  "{n} episode left": "{n} avsnitt kvar",
+  "{n} episodes left": "{n} avsnitt kvar",
+  "All available episodes watched": "Du har sett alla tillgängliga avsnitt",
+  "Episode calendar": "Avsnittskalender",
+  "{n} new episode available": "{n} nytt avsnitt tillgängligt",
+  "{n} new episodes available": "{n} nya avsnitt tillgängliga",
+  "Turn off alerts for {title}": "Stäng av aviseringar för {title}",
+  "Notify me about new episodes of {title}": "Avisera mig om nya avsnitt av {title}",
+  "Episode alerts off": "Aviseringar om avsnitt är avstängda",
+  "Kinora will notify you here when new episodes arrive.": "Kinora meddelar dig här när nya avsnitt kommer.",
+  "Stopped following {title}": "Du följer inte längre {title}",
+  "Could not load this show's episodes. Try again.": "Det gick inte att läsa in seriens avsnitt. Försök igen.",
+  "Following": "Följer",
+  "Follow show": "Följ serien",
+  "Could not save your followed shows. Check the free space on this device.": "Det gick inte att spara serierna du följer. Kontrollera hur mycket utrymme som är ledigt på enheten.",
+  "This show has no usable catalogue identifier.": "Serien saknar ett giltigt katalog-id.",
+};

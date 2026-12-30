@@ -93,3 +93,22 @@ it("can rearrange a row in Settings and still has its new place after another lo
   expect(toggles.indexOf(screen.getByRole("switch", { name: "Next up" }))).toBeLessThan(
     toggles.indexOf(screen.getByRole("switch", { name: "Continue watching" })));
 });
+
+it("offers the first unwatched episode offline with a TV-only library and shares the card lookup", async () => {
+  await seed("tv");
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const settings = defaultSettings();
+  settings.interface.home_sections = ["featured", "recently_added_shows"];
+  settings.interface.home_order = [...settings.interface.home_sections];
+  await backend.saveSettings(settings);
+  const lookup = vi.spyOn(backend, "nextForShow");
+  const play = vi.spyOn(backend, "playItem");
+  renderApp("/");
+  const feature = await screen.findByRole("region", { name: "Featured" });
+  const show = (await backend.homeRows()).recentlyAddedShows[0]!;
+  expect(feature).toHaveTextContent(show.title);
+  expect(lookup.mock.calls.filter(([id]) => id === show.id)).toHaveLength(1);
+  const next = await lookup.mock.results.find((_, i) => lookup.mock.calls[i]?.[0] === show.id)?.value;
+  fireEvent.click(within(feature).getAllByRole("button")[0]!);
+  await waitFor(() => expect(play.mock.calls[0]?.[0]).toBe(next?.id));
+});

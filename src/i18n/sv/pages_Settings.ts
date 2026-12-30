@@ -1,4 +1,8 @@
 export default {
+  "Hide spoilers": "Dölj avslöjanden",
+  "Hide pictures and plot summaries for episodes you haven't finished.": "Dölj bilder och beskrivningar för avsnitt du inte har sett klart.",
+  "Skip intros automatically": "Hoppa över intron automatiskt",
+  "Only skip marked intros. Estimated jumps and credits always require a press.": "Hoppa bara över markerade intron. Du behöver alltid trycka själv för uppskattade hopp och eftertexter.",
   "Streaming services": "Strömningstjänster",
   "Connected · My torrents and RD+ settings": "Ansluten · Mina torrenter och inställningar för RD+",
   "Connect your account to browse your torrents.": "Anslut ditt konto för att se dina torrenter.",

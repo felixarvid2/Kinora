@@ -203,6 +203,12 @@ function InterfaceTab({ s }: { s: AppSettings }) {
         onChange={(v) => update((d) => void (d.interface.separate_stream_tabs = v))}
       />
       <Toggle
+        label={t("Hide spoilers")}
+        description={t("Hide pictures and plot summaries for episodes you haven't finished.")}
+        checked={s.interface.hide_spoilers}
+        onChange={(v) => update((d) => void (d.interface.hide_spoilers = v))}
+      />
+      <Toggle
         label={t("Reduce motion")}
         description={t("Turn off transitions and animations.")}
         checked={s.interface.reduce_motion}
@@ -261,6 +267,12 @@ function PlaybackTab({ s }: { s: AppSettings }) {
         </Field>}
       </Group>
       <Group title={t("Defaults")}>
+        <Toggle
+          label={t("Skip intros automatically")}
+          description={t("Only skip marked intros. Estimated jumps and credits always require a press.")}
+          checked={p.auto_skip_intro}
+          onChange={(v) => update((d) => void (d.playback.auto_skip_intro = v))}
+        />
         <Toggle
           label={t("Autoplay the next streamed episode")}
           description={t("Choose a similar source when an episode ends, including across seasons.")}

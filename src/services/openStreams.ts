@@ -1,4 +1,5 @@
 import { profileKey } from "@/lib/profile";
+import { releaseDate } from "./episodeDates";
 // Client for the Stremio-protocol add-on that powers the Streams page.
 //
 // The add-on is a small local HTTP server (plugins/open-streams in
@@ -66,6 +67,7 @@ export interface SeriesVideo {
   episode: number;
   overview?: string;
   thumbnail?: string;
+  released?: string;
 }
 
 export interface AddonMeta {
@@ -370,6 +372,7 @@ export function parseAddonMeta(raw: unknown, type: string): AddonMeta {
         return [{
           id: v.id, title, season, episode,
           thumbnail: typeof v.thumbnail === "string" ? v.thumbnail : undefined,
+          released: releaseDate(v.released) ?? releaseDate(v.airDate) ?? releaseDate(v.firstAired),
           overview: typeof v.overview === "string" ? v.overview : undefined,
         }];
       })

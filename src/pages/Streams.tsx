@@ -17,6 +17,11 @@ import { useSettings } from "@/stores/settings";
 import { QueueToggle } from "@/components/ProfileQueue";
 import { VersionPicker } from "@/components/VersionPicker";
 import { SaveStreamTitle } from "@/components/StreamTitles";
+import { FollowShow, showCount } from "@/components/FollowShow";
+import { upcoming } from "@/services/episodeDates";
+import { getShow, saveShow } from "@/services/followedShows";
+import { streamedEpisodes, streamShow } from "@/services/seriesCalendar";
+import { validImage } from "@/services/resumeArtwork";
 import { StreamWatch, useStreamProgress } from "@/components/StreamWatch";
 import { videoIdFor } from "@/services/stremio";
 import { useStremioSources } from "@/hooks/useStremioSources";
@@ -94,7 +99,7 @@ import { rememberCatalogue, type LibraryStream } from "@/services/streamLibrary"
 import type { BundledPlugin, StreamPluginInfo } from "@/types/api";
 import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { toast } from "@/stores/toasts";
-import { t, tn } from "@/i18n";
+import { locale, t, tn } from "@/i18n";
 
 const CHROMECAST = "Chromecast";
 const FIXED_QUALITIES = ["4K", "1080p", "720p", "480p"] as const;
@@ -795,6 +800,7 @@ export function StreamsPage() {
           addons={addons}
           resume={resume}
           fromLibrary={linked}
+          fromCalendar={route.state?.calendar === true}
           onBack={closeDetail}
         />
       )}
@@ -1043,6 +1049,7 @@ function StreamDetail({
   debrid,
   addons,
   fromLibrary,
+  fromCalendar,
   resume,
   onBack,
 }: {
@@ -1053,6 +1060,7 @@ function StreamDetail({
   debrid: DebridConnection | undefined;
   addons?: StremioAddon[];
   fromLibrary?: LibraryStream;
+  fromCalendar: boolean;
   resume: StreamResume | null;
   onBack: () => void;
 }) {
@@ -1076,7 +1084,8 @@ function StreamDetail({
   }, [starting]);
 
   const titleLocation = streamLocation(provider, item, null);
-  const { progress, ready: progressReady } = useStreamProgress(titleLocation);
+  const { progress, ready: progressReady, error: progressError } = useStreamProgress(titleLocation);
+  const hideSpoilers = useSettings(s => s.settings?.interface.hide_spoilers);
   const [marking, setMarking] = useState(false);
   async function mark(list: SeriesVideo[], watched: boolean) {
     setMarking(true);
@@ -1116,7 +1125,7 @@ function StreamDetail({
       .then((details) => {
         if (controller.signal.aborted) return;
         setMeta(details);
-        const list = [...(details.videos ?? [])].sort(episodeOrder);
+        const list = (details.videos ?? []).filter(v => !upcoming(v)).sort(episodeOrder);
         setVideos(list);
         if (item.type === "series") {
           const { snapshot } = usePlayer.getState();
@@ -1125,7 +1134,7 @@ function StreamDetail({
           const watched = new Set(fromLibrary?.watchedWithoutCatalogue);
           const preferred = wanted
             ? list.find((v) => v.season === wanted.season && v.episode === wanted.episode)
-            : (fromLibrary?.quick && suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
+            : ((fromLibrary?.quick || fromCalendar) && suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
               || (playing && list.find((v) => playing === streamLocation(provider, item, v)))
               || (suggested && list.find((v) => v.season === suggested.season && v.episode === suggested.episode))
               || (watched.size > 0 ? list.find((v) => !watched.has(streamLocation(provider, item, v))) : undefined);
@@ -1144,7 +1153,7 @@ function StreamDetail({
         if (!controller.signal.aborted) setMetaLoading(false);
       });
     return () => controller.abort();
-  }, [baseUrl, item, provider, run, wanted, fromLibrary]);
+  }, [baseUrl, item, provider, run, wanted, fromLibrary, fromCalendar]);
 
   // The initial choice follows the most recent unfinished episode. Once
   // chosen, progress events must never move focus to a different episode.
@@ -1260,6 +1269,18 @@ function StreamDetail({
   const poster = meta?.poster ?? item.poster;
   const fullTitle = selectedVideo ? `${title} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : title;
   const year = Number((meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0]) || null;
+  const info = useMemo(() => streamShow({ location: titleLocation, title, year, poster: poster ?? null }),
+    [titleLocation, title, year, poster]);
+  const calendar = useMemo(() => {
+    if (item.type !== "series" || meta?.id !== item.id || meta.type !== "series" || !progressReady || progressError || metaLoading || metaError) return;
+    const seen = new Set([...progress.values()].filter(p => p.watched && p.location.startsWith(titleLocation + "/"))
+      .map(p => p.location.slice(titleLocation.length + 1)));
+    return streamedEpisodes(meta.videos ?? [], seen);
+  }, [item, meta, titleLocation, progress, progressReady, progressError, metaLoading, metaError]);
+  useEffect(() => {
+    if (calendar && getShow(titleLocation)) saveShow(info, calendar, "refresh");
+  }, [calendar, info, titleLocation]);
+  const upcomingEpisodes = useMemo(() => (meta?.videos ?? []).filter(e => upcoming(e)).sort(episodeOrder), [meta]);
   const remember = useCallback(() => {
     void rememberCatalogue({ location: titleLocation, title, year, poster: poster ?? null }, videos)
       .catch(() => { /* An optional catalogue update must never block playback. */ });
@@ -1488,7 +1509,7 @@ function StreamDetail({
   const queueOptions = [{ value: "", label: t("Use playback preferences") }, ...languages];
   const queueSupported = (s: AddonStream) => !rdFilter && !s.stremio && canDownload(s.kind, s.url)
     && (s.kind === "direct" || pluginId || s.addonId);
-  const following = selectedVideo && nextEpisode(videos, selectedVideo);
+  const following = selectedVideo && nextEpisode(meta?.videos ?? videos, selectedVideo);
   const queueAbort = useRef<AbortController | null>(null);
   useEffect(() => () => {
     queueAbort.current?.abort();
@@ -1591,6 +1612,7 @@ function StreamDetail({
           </div>}
           <div className="mt-4 flex flex-wrap items-baseline gap-2">
             <SaveStreamTitle item={{ location: titleLocation, title, year, poster: poster ?? null }} onSave={remember} />
+            {item.type === "series" && <FollowShow info={info} episodes={calendar} disabled={!calendar} />}
             {(item.type === "movie" || selectedVideo) && <>
               <QueueToggle location={location} guide={{location: titleLocation, title, year, poster: null,
                 episodes: videos.map(v => [v.season, v.episode])}} />
@@ -1624,7 +1646,21 @@ function StreamDetail({
         </div>
       )}
 
-      {item.type === "series" && !metaLoading && !metaError && videos.length === 0 && (
+      {item.type === "series" && !metaLoading && !metaError && !!upcomingEpisodes.length && (
+        <section className="mb-6" aria-label={t("Upcoming")}>
+          <h2 className="mb-2 text-lg font-semibold">{t("Upcoming")}</h2>
+          <ul className="divide-y divide-line rounded-xl border border-line bg-surface px-4">
+            {upcomingEpisodes.map(e => <li key={e.id} className="flex items-center gap-3 py-3 text-sm">
+              <span className="text-accent">{episodeCode(e.season, e.episode)}</span>
+              <span className="min-w-0 flex-1 truncate">{e.title}</span>
+              <time className="text-muted" dateTime={e.released}>
+                {new Date(e.released!.length === 10 ? e.released + "T12:00" : e.released!).toLocaleDateString(locale(), { dateStyle: "medium" })}
+              </time>
+            </li>)}
+          </ul>
+        </section>
+      )}
+      {item.type === "series" && !metaLoading && !metaError && videos.length === 0 && !upcomingEpisodes.length && (
         <EmptyState icon={Tv} title={t("No episodes found")}>
           {t("The add-on found no playable episodes for this series.")}
         </EmptyState>
@@ -1640,6 +1676,9 @@ function StreamDetail({
         <section aria-label={t("Episodes")} className="mb-8">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-lg font-semibold tracking-tight">{t("Episodes")}</h2>
+            {progressReady && !progressError && <span className="text-xs text-muted">
+              {showCount(videos.filter(v => !progress.get(streamLocation(provider, item, v))?.watched).length)}
+            </span>}
             <span className="text-xs text-faint">
               {videos.length === 1 ? t("1 episode") : t("{n} episodes", { n: videos.length })}
             </span>
@@ -1727,6 +1766,13 @@ function StreamDetail({
           )}
         </div>
 
+        {selectedVideo && (!hideSpoilers || progress.get(location)?.watched) && (selectedVideo.overview || validImage(selectedVideo.thumbnail)) && (
+          <div className="mb-4 flex flex-wrap items-start gap-3 text-sm leading-relaxed text-muted">
+            {validImage(selectedVideo.thumbnail) && <img alt="" className="aspect-video w-48 max-w-full rounded-lg object-cover"
+              src={selectedVideo.thumbnail} referrerPolicy="no-referrer" loading="lazy" decoding="async" />}
+            {selectedVideo.overview && <p className="min-w-[min(100%,14rem)] flex-1">{selectedVideo.overview}</p>}
+          </div>
+        )}
         {recovery && (
           <div className="mb-4 rounded-xl border border-line bg-surface p-4 text-sm">
             <p role="status">{t("This Real-Debrid source is no longer available. Choose another source.")}</p>

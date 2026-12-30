@@ -1,6 +1,8 @@
 import { Fragment, useMemo, type ReactNode } from "react";
 import { useOnline } from "@/hooks/useOnline";
 import { useHomeServers } from "@/hooks/useHomeServers";
+import { useFollowedCards } from "@/hooks/useFollowedCards";
+import { CalendarButton } from "@/components/FollowShow";
 import { homeLabels, homeLayout, type HomeSection } from "@/services/homeLayout";
 import { cardId, combineCards, mediaCards, recommendations, resumableStreams, trendingCards, type HomeCard } from "@/services/homeContent";
 import { libraryStreams } from "@/services/streamLibrary";
@@ -17,6 +19,7 @@ import { ProfileQueue } from "@/components/ProfileQueue";
 import { SavedStreams } from "@/components/SavedStreams";
 import { useScans } from "@/stores/scans";
 import { useLoad } from "@/hooks/useLoad";
+import { useNextLocal } from "@/hooks/useNextLocal";
 import { usePlayer } from "@/stores/player";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
@@ -49,6 +52,7 @@ export function HomePage() {
   const rows = home.data;
   const history = played.data;
   const remote = useHomeServers(visible, online, profile, location);
+  const following = useFollowedCards(visible.has("following"), online);
   const streams = useLoad(async () => {
     const [pinned, activity] = await Promise.all([backend.streamTitles(), backend.streamActivity()]);
     return libraryStreams(pinned, activity, usePlayer.getState().snapshot);
@@ -79,6 +83,7 @@ export function HomePage() {
   const shelves: Partial<Record<HomeSection, HomeCard[]>> = {
     continue_watching: resume,
     next_up: next,
+    following,
     recently_added_movies: added("movie"),
     recently_added_shows: added("show"),
     favorites,
@@ -88,16 +93,23 @@ export function HomePage() {
   };
   // Hidden rows must not reappear in the feature, even briefly during start-up.
   const candidates: HomeSection[] = ["continue_watching", "next_up", "following", "my_list", "recently_added_movies", "recommendations", "trending", "favorites"];
-  const featured = candidates.flatMap(key => visible.has(key) ? shelves[key] ?? [] : []).find(card => {
+  const selection = candidates.flatMap(key => visible.has(key) ? shelves[key] ?? [] : []).find(card => {
     if (card.kind === "media") return !card.item.missing && ["episode", "movie", "video"].includes(card.item.kind);
     return card.kind === "stream" || !!parseStreamLocation(card.position.location);
   });
+  const show = !selection && visible.has("featured") && visible.has("recently_added_shows")
+    ? rows?.recentlyAddedShows.find(item => !item.missing && item.unwatchedCount !== 0) : undefined;
+  const episode = useNextLocal(show);
+  const featured: HomeCard | undefined = selection ?? (show && episode ? { kind: "media", item: {
+    ...episode, parentTitle: show.title, backdrop: show.backdrop ?? episode.backdrop, poster: show.poster ?? episode.poster,
+  } } : undefined);
+  const hasSelection = visible.has("featured") && !!featured;
 
   function section(key: HomeSection): ReactNode {
     if (key === "featured") return featured && <Featured key={cardId(featured)} card={featured} images={images} />;
     if (key === "profile_queue") return <ProfileQueue revision={revision} showNext={false} />;
     if (key === "recently_added") return <SavedStreams items={saved.data ?? []} reload={saved.reload} row />;
-    if (key === "recently_watched") return history && <Section title={t("Recently played")}>
+    if (key === "recently_watched") return history && (!hasSelection || history.length > 0) && <Section title={t("Recently played")}>
         {history.length ? (
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
             {history.map((h) => (
@@ -126,6 +138,9 @@ export function HomePage() {
     const cards = shelves[key];
     if (!cards?.length) {
       if (key !== "continue_watching" || !inProgress.data || !rows) return null;
+      if (hasSelection) return <p className="mb-6 flex items-center gap-2 text-sm text-muted">
+        <Clock size={16} aria-hidden />{t("Nothing in progress")}
+      </p>;
       return <Section title={t("Continue watching")}>
         <EmptyState icon={Clock} title={t("Nothing in progress")}>
           {t("Files you stop part-way through appear here, and resume where you left off.")}
@@ -146,6 +161,7 @@ export function HomePage() {
         subtitle={t("Play anything, straight from disk or the network.")}
         actions={
           <>
+            <CalendarButton compact />
             <Button icon={Globe} onClick={() => navigate("/network")}>{t("Open URL")}</Button>
             <Button icon={FolderOpen} variant="primary" onClick={() => void openFileDialog().then(() => navigate("/player"))}>
               {t("Open file")}
@@ -162,7 +178,7 @@ export function HomePage() {
         <Button onClick={remote.reload}>{t("Try again")}</Button>
       </div>}
 
-      {libraries.loaded && !libraries.libraries.length && !saved.data?.length && !library.length && !recent.length && (
+      {libraries.loaded && !libraries.libraries.length && !saved.data?.length && !library.length && !recent.length && !following.length && (
         <Section title={t("Your library")}>
           <EmptyState
             icon={Sparkles}

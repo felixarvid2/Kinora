@@ -15,7 +15,7 @@ export function useHomeServers(visible: Set<HomeSection>, online: boolean, revis
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let live = true;
-    setResults([]);
+    setResults(old => old.length ? [] : old);
     setUnavailable(false);
     if (!online) return;
     const resume = visible.has("continue_watching");

@@ -3,6 +3,10 @@ import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
 import { Check, ChevronRight, Combine, FolderInput, Split, Circle, CircleCheck, FileVideo, FolderOpen, Heart, ImagePlus, ListEnd, ListStart, Lock, Pencil, Play, RefreshCw, RotateCcw, Search, Star, TriangleAlert, Undo2 } from "lucide-react";
 import { Artwork, MediaGrid } from "@/components/Media";
+import { FollowShow, showCount } from "@/components/FollowShow";
+import { libraryShow } from "@/services/seriesCalendar";
+import { refreshLibraryEpisode } from "@/services/followedShows";
+import { useSettings } from "@/stores/settings";
 import { Dialog } from "@/components/Dialog";
 import { AddToListMenu } from "@/components/Lists";
 import { PluginActions } from "@/components/PluginActions";
@@ -30,6 +34,7 @@ export function ItemDetailPage() {
   const [fixing, setFixing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const revision = useScans((s) => s.revision);
+  const hideSpoilers = useSettings(s => s.settings?.interface.hide_spoilers);
   const location = usePlayer((p) => p.snapshot?.location);
   const playing = usePlayer((p) => isActive(p.snapshot));
   const play = usePlayItem();
@@ -85,7 +90,12 @@ export function ItemDetailPage() {
   const playable = isPlayable(item.kind);
   const container = !playable;
   const progress = progressOf(item);
-  const backdrop = artUrl(item.backdrop);
+  const concealed = hideSpoilers && item.kind === "episode" && !item.watched;
+  const backdrop = concealed ? null : artUrl(item.backdrop);
+  const markWatched = (entry: ItemSummary) => mutate(async () => {
+    await backend.setWatched(entry.id, !entry.watched);
+    void refreshLibraryEpisode(entry.id, entry.kind, entry.parentId);
+  });
   const hue = hueOf(item.parentTitle ?? item.title);
   const file = item.files.find((f) => !f.missing) ?? item.files[0];
   const video = file?.streams.find((s) => s.kind === "video");
@@ -144,8 +154,10 @@ export function ItemDetailPage() {
                 ))}
               </div>
             )}
-            {item.tagline && <p className="mt-4 text-base text-fg/80 italic">{item.tagline}</p>}
-            {item.overview && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-fg/85">{item.overview}</p>}
+            {!concealed && item.tagline && <p className="mt-4 text-base text-fg/80 italic">{item.tagline}</p>}
+            {!concealed && item.overview && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-fg/85">{item.overview}</p>}
+            {(item.kind === "show" || item.kind === "season") && item.childCount > 0 &&
+              <p className="mt-3 text-sm text-muted">{showCount(item.unwatchedCount)}</p>}
 
             <div className="mt-6 flex flex-wrap items-center gap-2">
               {playable ? (
@@ -160,9 +172,10 @@ export function ItemDetailPage() {
               ) : (item.kind === "show" || item.kind === "season") && item.childCount > 0 ? (
                 <Button variant="primary" icon={Play} onClick={() => void playNext()}>{item.unwatchedCount > 0 ? t("Play next episode") : t("Play from the beginning")}</Button>
               ) : null}
+              {item.kind === "show" && <FollowShow info={libraryShow(item)} />}
               <Button
                 icon={item.watched ? CircleCheck : Circle}
-                onClick={() => void mutate(() => backend.setWatched(item.id, !item.watched))}
+                onClick={() => void markWatched(item)}
               >
                 {item.watched ? (music ? t("Played") : t("Watched")) : watchedLabel}
               </Button>
@@ -227,7 +240,7 @@ export function ItemDetailPage() {
       {["show", "season", "artist", "album"].includes(item.kind) && children.length === 0 && (
         <EmptyState icon={FolderOpen} title={t("Nothing here yet")}>{t("Add the files to the library's folder and scan the library.")}</EmptyState>
       )}
-      {item.kind === "season" && children.length > 0 && <EpisodeList episodes={children} onPlay={(e) => void play(e)} onToggle={(e) => void mutate(() => backend.setWatched(e.id, !e.watched))} />}
+      {item.kind === "season" && children.length > 0 && <EpisodeList episodes={children} onPlay={(e) => void play(e)} onToggle={e => void markWatched(e)} />}
       {item.kind === "album" && children.length > 0 && <TrackList tracks={children} onPlay={(track) => void play(track, false)} />}
       {item.kind === "show" && children.length > 0 && (
         <Section title={t("Seasons")}>
@@ -357,6 +370,7 @@ function Breadcrumbs({ item }: { item: ItemDetail }) {
 }
 
 function EpisodeList({ episodes, onPlay, onToggle }: { episodes: ItemSummary[]; onPlay: (e: ItemSummary) => void; onToggle: (e: ItemSummary) => void }) {
+  const hideSpoilers = useSettings(s => s.settings?.interface.hide_spoilers);
   return (
     <Section title={t("Episodes")}>
       <ol className="flex flex-col gap-2">
@@ -379,7 +393,7 @@ function EpisodeList({ episodes, onPlay, onToggle }: { episodes: ItemSummary[]; 
               <Link to={`/item/${e.id}`} className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-muted">{episodeCode(e)}{e.runtimeMs ? ` · ${formatRuntime(e.runtimeMs)}` : ""}</div>
                 <div className="mt-0.5 truncate font-medium">{e.title}</div>
-                {e.overview && <p className="mt-1 line-clamp-2 text-sm text-muted">{e.overview}</p>}
+                {(!hideSpoilers || e.watched) && e.overview && <p className="mt-1 line-clamp-2 text-sm text-muted">{e.overview}</p>}
               </Link>
               <IconButton
                 icon={e.watched ? CircleCheck : Circle}

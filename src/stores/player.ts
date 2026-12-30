@@ -1,4 +1,5 @@
 import { castRetry, countFailure, observeCast } from "@/services/startupTimes";
+import { introSkipper } from "@/services/autoIntro";
 import { learnOnProgress } from "@/services/playPreferences";
 import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
 import { mobileBudget } from "@/services/preloadPolicy";
@@ -85,6 +86,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     await get().refresh();
     let last: PlaybackSnapshot | undefined;
     let remembered: string | undefined;
+    const intros = introSkipper();
     window.addEventListener("kinora-preload-policy", cancelPreload);
     const offs = await Promise.all([
       useSettings.subscribe(({ settings }) => {
@@ -107,6 +109,8 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
           remembered = snapshot.location;
         }
         set({ snapshot, episode, error: null });
+        const seconds = intros.target(snapshot, useSettings.getState().settings);
+        if (seconds !== undefined) void get().send({ type: "seek_to", seconds });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
       on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
@@ -131,6 +135,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         toast.error(t("Could not play {name}: {message}", { name, message }));
       }),
       on<{ reason: string; location: string; cast?: CastTarget }>(PLAYER_ENDED_EVENT, ({ reason, location, cast }) => {
+        intros.ended(location);
         if (offline?.location === location) {
           const { id } = offline;
           offline = undefined;
@@ -299,6 +304,15 @@ let preload: {
 function cancelPreload() {
   preload?.controller.abort();
   preload = null;
+}
+
+// A replay may only have a catalogue ID. Share the existing preparation
+// without starting another lookup or exposing its playable links to the UI.
+export async function preparedMetadata(location: string) {
+  const task = preload;
+  if (task?.episode.location !== location) return;
+  const result = await task.lookup;
+  if (preload === task && !task.controller.signal.aborted) return result?.choices[0]?.meta;
 }
 
 function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: PlaybackSnapshot) {

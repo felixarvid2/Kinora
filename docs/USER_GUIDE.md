@@ -449,6 +449,21 @@ each version, and you can choose which one plays.
 
 ### Series and downloads in development builds
 
+Choose **Follow show** in **TV Shows**, **Streams** or a server library.
+Open **Episode calendar** from Home or TV Shows. Turn on the bell to
+receive in-app alerts when new episodes arrive. Kinora saves them for
+this profile on this device. Dates come from the catalogue. An episode
+may take longer to get a playable source.
+
+While the app is visible it checks local shows after a scan and once an
+hour. With online lookups enabled, it checks server shows hourly and
+streaming catalogues every six hours. It also checks for overdue updates
+when you return. Select **Refresh shows** to check again. Saved dates
+remain available offline.
+
+During the last ten seconds, select the countdown to cancel the next
+episode. The rest of the queue stays intact.
+
 Use **Play next episode** on a series card. Streams gives unfinished playback
 priority and opens a downloaded episode directly when available. You can
 continue on the current Cast receiver. On the episode list, use the check
@@ -765,7 +780,12 @@ Open **Settings** at the bottom of the sidebar.
 
 ### Interface
 
-Choose which rows to show under **Home sections**. Hiding a row keeps your history and saved items.
+Choose and reorder rows under **Home sections**. **Featured** offers a
+playable title from visible rows. Local titles and downloaded episodes
+remain playable offline. **New from followed shows** starts with the
+first unwatched episode even when a new season arrives. Hiding a row
+keeps your history and saved items. Enable **Hide spoilers** to hide
+pictures and plot summaries of episodes you haven't finished.
 
 - **Language:** English or Swedish (svenska). The whole interface changes
   at once; titles and descriptions of your media stay as they are.
@@ -775,6 +795,9 @@ Choose which rows to show under **Home sections**. Hiding a row keeps your histo
   reduced-motion setting.
 
 ### Playback
+
+**Skip intros automatically** skips a marked intro once per play. It is
+off by default. Credits and estimated jumps always require a press.
 
 - **Hardware decoding:** automatic by default; turn it off if a film shows
   the wrong colours or stutters.
