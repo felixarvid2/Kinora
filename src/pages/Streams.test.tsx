@@ -1020,8 +1020,10 @@ describe("streams page", () => {
     await settleRoute();
     await user.click(await screen.findByRole("button", { name: /S01E02 Stopover/ }));
     await user.click(await screen.findByRole("button", { name: "Play series-s01e02-480p.mp4" }));
+    await settleRoute();
     await screen.findByRole("slider", { name: "Seek" });
     await user.click(await screen.findByRole("button", { name: "Back" }));
+    await settleRoute();
     expect(await screen.findByRole("button", { name: /S01E02 Stopover/ })).toHaveAttribute("aria-pressed", "true");
     act(() => { expect(goBack()).toBe(true); });
     await screen.findByRole("heading", { name: "TV Shows" });
@@ -1468,7 +1470,9 @@ describe("streams page", () => {
     vi.spyOn(backend, "streamPluginTorrent").mockRejectedValueOnce(new Error("unavailable"));
     const user = userEvent.setup();
     renderApp("/movies");
+    await settleRoute();
     await user.click(await screen.findByRole("button", { name: "Play A Sample Film" }));
+    await settleRoute();
     expect(await screen.findByRole("button", { name: "Play sample-https.mp4" })).toBeVisible();
     expect((await backend.savedStreams()).length).toBe(1);
   });
