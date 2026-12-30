@@ -143,6 +143,21 @@ describe("a page", () => {
     for (const el of document.querySelectorAll<HTMLElement>("main button:not(:disabled), main a[href], main select, main input")) expect(reached.has(el)).toBe(true);
   });
 
+  it("waits for the Streams install button without focusing a temporary keyboard field", async () => {
+    const offer = await backend.bundledPlugin();
+    let finish!: () => void;
+    vi.spyOn(backend, "bundledPlugin").mockImplementation(() =>
+      new Promise((resolve) => { finish = () => resolve(offer); }));
+    const unavailable = vi.spyOn(window, "fetch").mockRejectedValue(new TypeError("offline"));
+    await start("/streams");
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(screen.queryByRole("textbox", { name: "Add-on address" })).toBeNull();
+    await act(async () => finish());
+    const install = await screen.findByRole("button", { name: "Install" });
+    await waitFor(() => expect(install).toHaveFocus());
+    unavailable.mockRestore();
+  });
+
   it("uses the remote for both streaming services in Settings and keeps Back on the same tab", async () => {
     await start("/settings/streams");
     const account = await screen.findByRole("button", { name: "Real-Debrid" });

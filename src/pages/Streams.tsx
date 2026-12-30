@@ -212,6 +212,18 @@ function AddonConnection({
 }) {
   const [ownAddon, setOwnAddon] = useState(() => storedAddonUrl() !== DEFAULT_ADDON_URL);
   const offline = !manifest && !!error;
+  // Don't give the TV remote a temporary address field to focus. The
+  // keyboard could open and focus would disappear with the form.
+  if (busy && !manifest) {
+    return (
+      <Card className="mb-8">
+        <div className="flex items-center gap-3 text-sm text-muted" role="status" aria-busy="true">
+          <LoaderCircle size={18} className="animate-spin text-accent" aria-hidden />
+          {checked ? t("Looking for the add-on at {url}…", { url: baseUrl }) : t("Loading…")}
+        </div>
+      </Card>
+    );
+  }
   if (manifest && plugin) {
     const own = bundled?.installed?.id === plugin.id ? bundled : null;
     const notAllowed = !!own && own.requested.some((p) => !own.installed!.granted.includes(p));
@@ -276,11 +288,6 @@ function AddonConnection({
             <h2 className="font-semibold">{t("The add-on is not answering")}</h2>
             <p className="mt-1 text-sm leading-relaxed text-muted">{error.message}</p>
           </div>
-        </div>
-      ) : busy && !manifest ? (
-        <div className="flex items-center gap-3 text-sm text-muted" role="status">
-          <LoaderCircle size={18} className="animate-spin text-accent" aria-hidden />
-          {checked ? t("Looking for the add-on at {url}…", { url: baseUrl }) : t("Loading…")}
         </div>
       ) : manifest ? (
         <div className="flex items-center gap-2 text-sm">
