@@ -1,6 +1,7 @@
 import { mobileBudget, setMobileBudget, type MobileBudget } from "@/services/preloadPolicy";
 import { CustomPages } from "@/components/CustomPages";
 import { Profiles } from "@/components/Profiles";
+import { PlayPreferencesPanel } from "@/components/PlayPreferences";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
@@ -284,6 +285,9 @@ function PlaybackTab({ s }: { s: AppSettings }) {
         <Field label={t("Preferred audio languages")} description={t("ISO codes in order of preference, e.g. sv, en.")}>
           <LazyInput label={t("Preferred audio languages")} className="w-56" value={p.audio_languages.join(", ")} onCommit={(v) => update((d) => void (d.playback.audio_languages = toList(v)))} />
         </Field>
+      </Group>
+      <Group title={t("One-tap playback in Streams")}>
+        <PlayPreferencesPanel />
       </Group>
       <Group title={t("Resume and watched state")}>
         <Field label={t("Resume after")} description={t("Offer to resume once at least this share of a file was played (%).")}>

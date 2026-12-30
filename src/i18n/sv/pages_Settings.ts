@@ -1,4 +1,5 @@
 export default {
+  "One-tap playback in Streams": "Spela med ett tryck i Strömmar",
   "Save anonymous diagnostics…": "Spara anonym felsökningsrapport…",
   "The report contains timings and error counts. The JSON file also includes the app version and platform. Nothing is sent.": "Rapporten innehåller tider och antal fel. JSON-filen innehåller också appversion och plattform. Inget skickas.",
   "Diagnostics saved": "Felsökningsrapporten sparades",

@@ -3,10 +3,12 @@ import { backend } from "./backend";
 import { asStream, videoIdFor } from "./stremio";
 import { permanentSource, replaySelection } from "./savedStreams";
 import { resolveNextEpisode } from "./streamEpisodes";
+import { defaults, savePlayPreferences } from "./playPreferences";
 import { streamLocation } from "./streamResume";
 import { DEFAULT_ADDON_URL } from "./openStreams";
 
 afterEach(() => {
+  localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -57,4 +59,27 @@ it("resumes a cloud selection by identity and restricts autoplay to cached HTTPS
   expect(next?.choices).toHaveLength(2);
   expect(next?.choices[1]?.stremio?.key).toBe("other");
   expect(next?.choices[0]).toMatchObject({ torrent: false, stremio: { key: "next", cached: true } });
+});
+
+it("keeps the automatic language, size and retry rules on a cloud episode change", async () => {
+  const location = streamLocation("test", series, series.videos[0]!);
+  const current = asStream(addon, "tt1234567:2:1", cached);
+  const replay = await replaySelection(location, current.stremio!, "Test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "test", name: "Test", version: "1", catalogs: [] })));
+  vi.spyOn(backend, "stremioList").mockResolvedValue([addon]);
+  vi.spyOn(backend, "streamReplay").mockResolvedValue(null);
+  vi.spyOn(backend, "stremioStreams").mockResolvedValue([
+    { ...cached, key: "peer", cached: false, hash: "a".repeat(40) },
+    { ...cached, key: "wrong", filename: "Show.S02E03.mkv", audioLanguages: ["sv"] },
+    { ...cached, key: "dub", filename: "Show.S02E02.mkv", audioLanguages: ["it"], subtitleLanguages: ["sv"] },
+    { ...cached, key: "huge", filename: "Show.S02E02.mkv", audioLanguages: ["sv"], size: 9 * 2 ** 30 },
+    { ...cached, key: "ok", filename: "Show.S02E02.mkv", audioLanguages: ["swe"] },
+    { ...cached, key: "another", filename: "Show.S02E02.mkv", audioLanguages: ["sv"] },
+  ]);
+  const next = () => resolveNextEpisode({ ...replay!, automatic: true, audioLanguage: "sv", meta: series,
+    baseUrl: DEFAULT_ADDON_URL }, new AbortController().signal);
+  savePlayPreferences({ ...defaults, maxGiB: "2" });
+  expect((await next())?.choices.map(c => c.stremio?.key)).toEqual(["ok", "another"]);
+  savePlayPreferences({ ...defaults, maxGiB: "2", retry: false });
+  expect((await next())?.choices).toMatchObject([{ automatic: true, torrent: false, stremio: { key: "ok" } }]);
 });
