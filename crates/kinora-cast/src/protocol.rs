@@ -438,12 +438,12 @@ impl PlaybackClock {
         }
     }
 
-    fn frozen_for(&mut self, status: Status, now: Instant) -> Duration {
+    fn frozen_for(&mut self, status: Status, reported_at: Instant) -> Duration {
         if status.paused || (status.position - self.position).abs() >= 0.1 {
             self.position = status.position;
-            self.changed = now;
+            self.changed = reported_at;
         }
-        now.duration_since(self.changed)
+        reported_at.saturating_duration_since(self.changed)
     }
 }
 
@@ -1377,7 +1377,10 @@ impl Session {
                             job.maintain(self.status.position - self.offset).await?;
                         }
                     }
-                    let frozen = clock.frozen_for(self.status, Instant::now());
+                    // A receiver fetching a new scene may be silent for several
+                    // polls. Only its reports can confirm a stalled playhead.
+                    // Missing replies have a separate transport timeout above.
+                    let frozen = clock.frozen_for(self.status, last_status);
                     if recovered_at.is_some_and(|at: f64| self.status.position >= at + 60.) {
                         recovered_at = None;
                     }

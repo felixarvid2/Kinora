@@ -167,10 +167,12 @@ python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --c
    original end and checking Content-Range before appending bytes.
 7. If the control socket drops, rejoin only the same receiver session.
    After a lost first LOAD acknowledgement, require the exact private URL.
-   An unchanged playing clock for eight seconds triggers a restart at the
-   last good position. A second stall within a minute of playback can
-   escalate to a compatibility retry in Automatic. An explicit pause stops
-   the stall timer. Stop cancels work in progress.
+   Restart at the last good position only when receiver reports confirm
+   an unchanged playhead for eight seconds. A receiver can be fetching a
+   new scene while the last report still says BUFFERING. The separate
+   control timeout handles a silent receiver. A second stall within a
+   minute of playback can escalate to a compatibility retry in Automatic.
+   An explicit pause stops the stall timer. Stop cancels work in progress.
 
 The receiver can fetch video without fetching its subtitles. Kinora
 selects the receiver's text track ID and warns if no subtitle GET arrives.
