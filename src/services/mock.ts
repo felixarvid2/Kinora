@@ -33,6 +33,7 @@ export function mockListen(event: string, handler: Handler): Promise<() => void>
 export const defaultSettings = (): AppSettings => ({
   interface: {
     theme: "dark",
+    home_order: [],
     home_sections: [
       "continue_watching",
       "recently_added_movies",

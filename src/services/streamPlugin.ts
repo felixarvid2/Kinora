@@ -62,10 +62,10 @@ function errorMessage(e: unknown): string {
 }
 
 /** Load the first installed, enabled stream plugin. */
-export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
+export async function loadStreamPlugin(expectedId?: string): Promise<LoadedStreamPlugin | null> {
   const plugins = await backend.streamPlugins();
   const info = plugins[0];
-  if (!info) return null;
+  if (!info || (expectedId && info.id !== expectedId)) return null;
   const key = profileKey(`kinora.streamPlugin.${info.id}.`);
   const storage = {
     getItem(name: string): string | null {

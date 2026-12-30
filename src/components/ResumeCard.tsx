@@ -8,6 +8,7 @@ import { formatTime, relativeTime } from "@/lib/format";
 import { artUrl, backend } from "@/services/backend";
 import { archiveArtwork, resumeTitle, streamCard } from "@/services/resumeArtwork";
 import { useSettings } from "@/stores/settings";
+import { useOnline } from "@/hooks/useOnline";
 import type { PlaybackPosition } from "@/types/api";
 
 export function ResumeCard({ position: p, onPlay, busy }: { position: PlaybackPosition; onPlay: (choose?: boolean) => void; busy?: boolean }) {
@@ -20,7 +21,8 @@ export function ResumeCard({ position: p, onPlay, busy }: { position: PlaybackPo
     return { title: saved?.title || resumeTitle(p.location), images: [...images], cachedFilename: saved?.cachedFilename };
   }, [p.location]);
   const online = useSettings((s) => s.settings?.metadata.online_lookup);
-  const image = online ? card.data?.images[index] : undefined;
+  const connected = useOnline();
+  const image = online && connected ? card.data?.images[index] : undefined;
   // Only decode a frame if all the catalogue pictures are missing or broken.
   const needFrame = !!card.data && online !== undefined && !image;
   const frame = useLoad(

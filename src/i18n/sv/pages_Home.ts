@@ -1,5 +1,16 @@
 export default {
   Home: "Hem",
+  Featured: "Utvalt",
+  "New from followed shows": "Nytt från serier du följer",
+  "Popular now": "Populärt just nu",
+  "My list": "Min lista",
+  "Recommended for you": "Rekommenderat för dig",
+  Details: "Mer information",
+  "Some server titles are unavailable.": "Vissa titlar på servern är inte tillgängliga.",
+  "Choose sections and move them into the order you want. Hidden sections keep their place.":
+    "Välj vilka rader som visas och flytta dem till önskad plats. Dolda rader behåller sin plats.",
+  "Move up · {section}": "Flytta upp {section}",
+  "Move down · {section}": "Flytta ner {section}",
   "Good night": "God natt",
   "Good morning": "God morgon",
   "Good afternoon": "God eftermiddag",

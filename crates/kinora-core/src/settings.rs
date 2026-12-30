@@ -209,8 +209,10 @@ pub enum Theme {
 #[serde(default)]
 pub struct InterfaceSettings {
     pub theme: Theme,
-    /// Home screen rows, in display order. Unknown ids are ignored by the UI.
+    /// Enabled home screen rows. Unknown ids are ignored by the UI.
     pub home_sections: Vec<String>,
+    /// All rows, including hidden ones. Empty for a pre-3.3 layout.
+    pub home_order: Vec<String>,
     /// Poster size in the library grids.
     pub poster_size: PosterSize,
     pub reduce_motion: bool,
@@ -224,6 +226,7 @@ impl Default for InterfaceSettings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            home_order: Vec::new(),
             home_sections: [
                 "continue_watching",
                 "recently_added_movies",
@@ -419,6 +422,8 @@ mod tests {
     fn sections_round_trip() {
         let mut s = AppSettings::default();
         s.interface.separate_stream_tabs = false;
+        s.interface.home_order = vec!["next_up".into(), "featured".into()];
+        s.interface.home_sections = vec!["next_up".into()];
         s.playback.default_volume = 80;
         let mut copy = AppSettings::default();
         for section in AppSettings::SECTIONS {
@@ -434,6 +439,7 @@ mod tests {
         s.apply_section("interface", serde_json::json!({ "theme": "light" }))
             .unwrap();
         assert!(s.interface.separate_stream_tabs);
+        assert!(s.interface.home_order.is_empty());
         s.apply_section("playback", serde_json::json!({ "default_volume": 50 }))
             .unwrap();
         assert_eq!(s.playback.default_volume, 50);

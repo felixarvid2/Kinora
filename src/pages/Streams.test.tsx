@@ -1515,6 +1515,7 @@ describe("streams page", () => {
     await backend.player({ type: "stop" });
     resetStores();
     const user = userEvent.setup();
+    await useSettings.getState().load();
     render(<MemoryRouter><Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/streams" element={<StreamsPage />} />
@@ -1602,6 +1603,7 @@ describe("streams page", () => {
     await backend.player({ type: "seek_to", seconds: 1740 });
     await backend.player({ type: "stop" });
     const user = userEvent.setup();
+    await useSettings.getState().load();
     render(<MemoryRouter><Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/streams" element={<StreamsPage />} />
@@ -2112,6 +2114,7 @@ describe("Stremio stream providers", () => {
     const local = vi.spyOn(backend, "streamPluginTorrent");
     const play = vi.spyOn(backend, "stremioPlay").mockRejectedValueOnce(new Error("rd_expired"));
     const user = userEvent.setup();
+    await useSettings.getState().load();
     render(<MemoryRouter><Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/streams" element={<StreamsPage />} />

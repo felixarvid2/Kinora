@@ -67,6 +67,7 @@ export interface AppSettings {
   interface: {
     theme: Theme;
     home_sections: string[];
+    home_order?: string[];
     poster_size: PosterSize;
     reduce_motion: boolean;
     separate_stream_tabs: boolean;

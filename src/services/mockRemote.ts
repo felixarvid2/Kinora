@@ -50,6 +50,8 @@ function server(id: unknown): RemoteServer {
 function query(q: ItemQuery): ItemSummary[] {
   let rows = ITEMS.filter((i) => (q.libraryId == null || i.libraryId === q.libraryId) && (q.parentId == null ? true : i.parentId === q.parentId));
   if (q.kinds?.length) rows = rows.filter((i) => q.kinds!.includes(i.kind));
+  if (q.favoritesOnly) rows = rows.filter(i => i.favorite);
+  if (q.unwatchedOnly) rows = rows.filter(i => !i.watched);
   if (q.ids?.length) rows = rows.filter((i) => q.ids!.includes(i.id));
   if (q.search) rows = rows.filter((i) => i.title.toLowerCase().includes(q.search!.toLowerCase()));
   return q.sort === "number" ? rows.sort((a, b) => (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0)) : rows.sort((a, b) => a.title.localeCompare(b.title));

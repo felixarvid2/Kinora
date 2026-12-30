@@ -1,3 +1,4 @@
+import { changeHomeSection, homeLabels, homeLayout } from "@/services/homeLayout";
 import { mobileBudget, setMobileBudget, type MobileBudget } from "@/services/preloadPolicy";
 import { CustomPages } from "@/components/CustomPages";
 import { StreamConnections } from "@/components/StreamConnections";
@@ -6,8 +7,8 @@ import { PlayPreferencesPanel } from "@/components/PlayPreferences";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
-import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
-import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
+import { ArrowDown, ArrowUp, FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
+import { Button, Card, EmptyState, ErrorState, Field, IconButton, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
 import { castHistory, type CastStage, diagnosticSnapshot, setMeasuring, startupTimes, timingReport } from "@/services/startupTimes";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
@@ -154,6 +155,7 @@ function LazyInput({ value, onCommit, label, ...rest }: { value: string; onCommi
 }
 
 function InterfaceTab({ s }: { s: AppSettings }) {
+  const { order, visible } = homeLayout(s.interface);
   const update = useSettings((x) => x.update);
   return (
     <>
@@ -208,20 +210,19 @@ function InterfaceTab({ s }: { s: AppSettings }) {
       />
     </Group>
     <Group title={t("Home sections")}>
-      {([
-        ["continue_watching", t("Continue watching") + " / " + t("Next up")],
-        ["recently_added", t("Saved streams")],
-        ["recently_added_movies", t("Recently added movies")],
-        ["recently_added_shows", t("Recently added shows")],
-        ["favorites", t("Favourites")],
-        ["recently_watched", t("Recently played")],
-      ] as const).map(([key, label]) => (
-        <Toggle key={key} label={label} checked={s.interface.home_sections.includes(key)}
-          onChange={(on) => update((d) => {
-            const sections = d.interface.home_sections.filter((id) => id !== key);
-            d.interface.home_sections = on ? [...sections, key] : sections;
-          })} />
-      ))}
+      <p className="py-3 text-xs leading-relaxed text-muted">{t("Choose sections and move them into the order you want. Hidden sections keep their place.")}</p>
+      {order.map((key, index) => {
+        const label = t(homeLabels[key]);
+        const change = (action: boolean | "up" | "down") =>
+          void update(d => changeHomeSection(d.interface, key, action));
+        return <div key={key} className="flex items-center gap-2">
+          <div className="min-w-0 flex-1"><Toggle label={label} checked={visible.has(key)} onChange={change} /></div>
+          <div className="flex shrink-0">
+            <IconButton icon={ArrowUp} disabled={index === 0} label={t("Move up · {section}", { section: label })} onClick={() => change("up")} />
+            <IconButton icon={ArrowDown} disabled={index === order.length - 1} label={t("Move down · {section}", { section: label })} onClick={() => change("down")} />
+          </div>
+        </div>;
+      })}
     </Group>
     </>
   );
