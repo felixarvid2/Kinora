@@ -780,6 +780,8 @@ impl PlaybackService {
             }),
         };
         let config = PlayerConfig::from_settings(settings, surface, shots.to_path_buf());
+        #[cfg(target_os = "android")]
+        let config = crate::android::output::configure(config, &settings.playback);
         let event_app = app.clone();
         let inner = Arc::clone(&self.inner);
         let player = Player::new(config, move |event| handle_event(&event_app, &inner, event))

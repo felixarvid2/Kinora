@@ -1221,3 +1221,60 @@ fn two_languages_live_style_and_audio_modes_do_not_restart_playback() {
     p.play().unwrap();
     wait_state(&rx, "playback continues", |s| s.position > 2.4 && !s.paused);
 }
+
+#[test]
+fn tv_reads_real_hdr_tags_and_switches_output_without_reloading() {
+    use kinora_playback::tv::{Capabilities, Transfer, Video};
+    let dir = tempfile::tempdir().unwrap();
+    let (p, rx) = player(dir.path());
+    for (tag, transfer) in [
+        ("smpte2084", Transfer::Pq),
+        ("arib-std-b67", Transfer::Hlg),
+        ("bt709", Transfer::Sdr),
+    ] {
+        let path = dir.path().join(format!("{tag}.mkv"));
+        assert!(Command::new("ffmpeg").args([
+            "-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=size=128x72:rate=24000/1001:duration=5,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc={tag}:colorspace=bt2020nc"),
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-c:v", "ffv1",
+            "-c:a", "pcm_s16le",
+        ]).arg(&path).status().unwrap().success());
+        p.load(
+            path.to_str().unwrap(),
+            LoadOptions {
+                paused: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        wait_event(&rx, "file loaded", |e| {
+            matches!(e, PlayerEvent::FileLoaded { .. })
+        });
+        let state = wait_state(&rx, "video transfer and frame rate", |s| {
+            s.paused
+                && s.has_video
+                && s.container_fps.is_some()
+                && s.transfer.is_some()
+                && Video::from(s).transfer == transfer
+        });
+        assert!((state.container_fps.unwrap() - 23.976).abs() < 0.01);
+        let caps = Capabilities {
+            channels: 6,
+            pq: true,
+            hlg: true,
+            nits: 750,
+            ten_bit: true,
+        };
+        p.set_tv_target(caps.target(Video::from(&state))).unwrap();
+        p.set_tv_audio(caps).unwrap();
+        p.seek_to(2.).unwrap();
+        wait_state(&rx, "paused seek", |s| {
+            s.paused && (s.position - 2.).abs() < 0.1
+        });
+        p.set_tv_target(Default::default()).unwrap();
+        p.set_tv_audio(Default::default()).unwrap();
+        p.play().unwrap();
+        let state = wait_state(&rx, "resumed", |s| !s.paused && s.position > 2.1);
+        assert_eq!(Video::from(&state).millihertz, 23976);
+        assert!(state.position < 3.5);
+    }
+}

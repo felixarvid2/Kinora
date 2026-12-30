@@ -503,6 +503,31 @@ impl Player {
         self.set("android-surface-size", format!("{width}x{height}").as_str())
     }
 
+    pub fn set_tv_audio(&self, caps: crate::tv::Capabilities) -> PlaybackResult<()> {
+        self.set("audio-channels", caps.layout())
+    }
+
+    /// Only select an HDR target after the window accepted the same transfer.
+    /// Returning to mpv's defaults also restores its HDR-to-SDR tone mapping.
+    pub fn set_tv_target(&self, target: crate::tv::Target) -> PlaybackResult<()> {
+        use crate::tv::Transfer;
+        let (prim, trc) = match target.transfer {
+            Transfer::Sdr => ("auto", "auto"),
+            Transfer::Pq => ("bt.2020", "pq"),
+            Transfer::Hlg => ("bt.2020", "hlg"),
+        };
+        let peak = target
+            .nits
+            .map_or_else(|| "auto".to_owned(), |v| v.to_string());
+        self.set("target-prim", prim)?;
+        self.set("target-trc", trc)?;
+        self.set("target-peak", peak.as_str())
+    }
+
+    pub fn use_default_egl(&self) -> PlaybackResult<()> {
+        self.set("egl-output-format", "auto")
+    }
+
     /// Let go of the surface; the sound goes on.
     pub fn detach_surface(&self) -> PlaybackResult<()> {
         self.hide_video()?;
@@ -714,6 +739,8 @@ const OBSERVED: &[(&str, Format)] = &[
     ("ontop", Format::Flag),
     ("hwdec-current", Format::String),
     ("video-codec", Format::String),
+    ("container-fps", Format::Double),
+    ("video-params/gamma", Format::String),
     ("video-params/pixelformat", Format::String),
     ("video-params/w", Format::Int64),
     ("video-params/h", Format::Int64),
@@ -1082,6 +1109,8 @@ fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: Value<'_>) -> bo
                 .map(String::from)
         }
         "video-codec" => s.video_codec = text().map(String::from),
+        "container-fps" => s.container_fps = double(),
+        "video-params/gamma" => s.transfer = text().map(String::from),
         "video-params/pixelformat" => s.pixel_format = text().map(String::from),
         "video-params/w" => s.width = int(),
         "video-params/h" => s.height = int(),

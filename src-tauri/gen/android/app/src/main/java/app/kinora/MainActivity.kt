@@ -33,7 +33,15 @@ import kotlin.math.roundToInt
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
   private var videoView: SurfaceView? = null
-  private var started = false
+  private var tvOutput: TvOutput? = null
+  private var rateHint = 0
+
+  internal fun updateTvRate(rate: Int) {
+    if (!started || tvOutput == null || rate == rateHint) return
+    rateHint = rate
+    TvOutput.frameRate(videoView?.holder?.surface, rate)
+  }
+  @Volatile private var started = false
   private var videoPlaying = false
   private var mini: Rect? = null
   private val supportsPip by lazy {
@@ -241,8 +249,10 @@ class MainActivity : TauriActivity() {
       object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
-        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
           Bridge.surface(holder.surface, width, height)
+          if (rateHint > 0) TvOutput.frameRate(holder.surface, rateHint)
+        }
 
         // mpv must have let go of the surface when this returns.
         override fun surfaceDestroyed(holder: SurfaceHolder) = Bridge.surface(null, 0, 0)
@@ -308,11 +318,15 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     started = true
+    if (Bridge.isTv(this)) tvOutput = TvOutput(this).also { it.start() }
     updateScreenOn()
     Bridge.event("visible", "true")
   }
 
   override fun onStop() {
+    updateTvRate(0)
+    tvOutput?.stop()
+    tvOutput = null
     started = false
     updateScreenOn()
     super.onStop()

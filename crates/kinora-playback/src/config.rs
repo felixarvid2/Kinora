@@ -103,6 +103,7 @@ pub struct PlayerConfig {
     pub speed: f64,
     pub audio_device: String,
     pub audio_mode: AudioMode,
+    pub tv: Option<crate::tv::Capabilities>,
     pub audio_languages: Vec<String>,
     pub subtitle_languages: Vec<String>,
     pub subtitle_auto_select: bool,
@@ -215,6 +216,7 @@ impl PlayerConfig {
             speed: p.default_speed,
             audio_device: p.audio_device.clone(),
             audio_mode: p.audio_mode,
+            tv: None,
             audio_languages: p.audio_languages.clone(),
             subtitle_languages: s.languages.clone(),
             subtitle_auto_select: s.auto_select,
@@ -337,6 +339,12 @@ impl PlayerConfig {
             }
             VideoSurface::Attached => {
                 o.extend(ANDROID.iter().map(|(k, v)| (*k, v.to_string())));
+                if let Some(tv) = self.tv {
+                    o.push(("audio-channels", tv.layout().into()));
+                    if tv.hdr() {
+                        o.push(("egl-output-format", "rgb10_a2".into()));
+                    }
+                }
             }
             VideoSurface::Headless => {
                 o.extend([("vo", "null".into()), ("osc", "no".into())]);

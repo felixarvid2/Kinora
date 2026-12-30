@@ -1,4 +1,11 @@
 export default {
+  "TV output": "Bild och ljud på tv",
+  "Match frame rate": "Anpassa bildfrekvens",
+  "Ask Android 11 or later to match the video when the TV can switch seamlessly.": "Be Android 11 eller senare att följa videons bildfrekvens när tv:n kan växla utan avbrott.",
+  "Match HDR": "Anpassa HDR",
+  "Use HDR10 or HLG on compatible 10-bit displays. Restart Kinora if you enable this during playback.": "Använd HDR10 eller HLG på kompatibla 10-bitarsskärmar. Starta om Kinora om du slår på detta under uppspelning.",
+  "Surround sound": "Surroundljud",
+  "Play up to 7.1 channels as PCM when supported. Switch off to use stereo.": "Spela upp till 7.1 kanaler som PCM när det stöds. Stäng av för att använda stereo.",
   "Watch Next on the TV home screen": "Fortsätt titta på tv:ns startskärm",
   "Show titles and progress from this profile to everyone who uses this TV. The launcher decides which programmes appear.": "Visa titlar och tittpositioner från den här profilen för alla som använder tv:n. Tv:ns startskärm avgör vilka program som syns.",
   "The TV could not update Watch Next. Check the home screen settings on your TV.": "Tv:n kunde inte uppdatera Fortsätt titta. Kontrollera inställningarna för tv:ns startskärm.",

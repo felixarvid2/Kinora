@@ -351,6 +351,11 @@ pub struct PlaybackSettings {
     /// Empty uses Google's Default Media Receiver, as on previous releases.
     pub cast_receiver_id: String,
     pub audio_mode: AudioMode,
+    /// Local Android TV playback only. Each feature also requires support
+    /// from the currently attached output.
+    pub tv_match_frame_rate: bool,
+    pub tv_match_hdr: bool,
+    pub tv_surround: bool,
     pub hardware_decoding: HwDecode,
     pub video_surface: VideoSurfaceMode,
     /// 0-150, as mpv accepts.
@@ -379,6 +384,9 @@ impl Default for PlaybackSettings {
         Self {
             cast_receiver_id: String::new(),
             audio_mode: AudioMode::Original,
+            tv_match_frame_rate: true,
+            tv_match_hdr: true,
+            tv_surround: true,
             hardware_decoding: HwDecode::AutoSafe,
             video_surface: VideoSurfaceMode::Window,
             default_volume: 100,

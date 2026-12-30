@@ -322,6 +322,17 @@ function PlaybackTab({ s }: { s: AppSettings }) {
           <LazyInput label={t("Preferred audio languages")} className="w-56" value={p.audio_languages.join(", ")} onCommit={(v) => update((d) => void (d.playback.audio_languages = toList(v)))} />
         </Field>
       </Group>
+      {isTv() && <Group title={t("TV output")}>
+        <Toggle label={t("Match frame rate")} checked={p.tv_match_frame_rate}
+          description={t("Ask Android 11 or later to match the video when the TV can switch seamlessly.")}
+          onChange={v => update(d => void (d.playback.tv_match_frame_rate = v))} />
+        <Toggle label={t("Match HDR")} checked={p.tv_match_hdr}
+          description={t("Use HDR10 or HLG on compatible 10-bit displays. Restart Kinora if you enable this during playback.")}
+          onChange={v => update(d => void (d.playback.tv_match_hdr = v))} />
+        <Toggle label={t("Surround sound")} checked={p.tv_surround}
+          description={t("Play up to 7.1 channels as PCM when supported. Switch off to use stereo.")}
+          onChange={v => update(d => void (d.playback.tv_surround = v))} />
+      </Group>}
       <Group title={t("Chromecast")}>
         <Field label={t("Kinora Web Receiver app ID")} description={t("Optional. Only enter an ID you trust. Its app receives the title, public artwork and a temporary video link. Leave blank for the standard receiver.")}>
           <LazyInput label={t("Kinora Web Receiver app ID")} className="w-44 font-mono" autoComplete="off" autoCapitalize="characters"

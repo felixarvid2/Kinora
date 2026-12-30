@@ -198,6 +198,21 @@ describe("a page", () => {
     expect(at()).toBe("/player");
   });
 
+  it("can turn off each automatic TV output capability independently", async () => {
+    await start("/settings/playback");
+    for (const [name, field] of [
+      ["Match frame rate", "tv_match_frame_rate"],
+      ["Match HDR", "tv_match_hdr"],
+      ["Surround sound", "tv_surround"],
+    ] as const) {
+      const control = await screen.findByRole("switch", { name });
+      expect(control).toBeChecked();
+      fireEvent.click(control);
+      await waitFor(() => expect(useSettings.getState().settings?.playback[field]).toBe(false));
+      expect((await backend.getSettings()).playback[field]).toBe(false);
+    }
+  });
+
   it("does not turn the volume or seek with the arrows", async () => {
     await start("/movies");
     await act(async () => void (await mockCall("player_open", { location: "/music/Song.mp3" })));

@@ -16,6 +16,8 @@ use crate::device::{Playing, Root};
 use crate::playback::{PlaybackService, Step};
 use crate::{CommandError, CommandResult};
 
+pub(crate) mod output;
+
 struct Java {
     vm: JavaVM,
     bridge: GlobalRef,
@@ -163,7 +165,7 @@ fn change_surface(mut new: Option<Surface>) {
         let now = lock(&SURFACE);
         match (&old, &*now) {
             (Some(o), Some(n)) if pointer(o) == pointer(n) => p.resize_surface(n.width, n.height),
-            (_, Some(n)) => p.attach_surface(pointer(n), n.width, n.height),
+            (_, Some(n)) => output::attach(p, n),
             (_, None) => p.detach_surface(),
         }
     });
@@ -173,6 +175,7 @@ fn change_surface(mut new: Option<Surface>) {
     }
     // Only now may the old reference go.
     drop(old);
+    output::refresh();
 }
 
 fn pointer(s: &Surface) -> i64 {
@@ -182,15 +185,17 @@ fn pointer(s: &Surface) -> i64 {
 /// A new player gets the surface there is.
 pub fn give_surface(player: &Player) {
     if let Some(s) = &*lock(&SURFACE)
-        && let Err(e) = player.attach_surface(pointer(s), s.width, s.height)
+        && let Err(e) = output::attach(player, s)
     {
         tracing::error!(error = %e, "the video cannot be shown");
     }
+    output::refresh();
 }
 
 /// The app is up: Kotlin's events get handled from here on.
 pub fn ready(app: AppHandle) {
     let _ = APP.set(app.clone());
+    output::start(app.clone());
     for (name, value) in std::mem::take(&mut *lock(&EARLY)) {
         handle(&app, &name, &value);
     }
@@ -199,6 +204,7 @@ pub fn ready(app: AppHandle) {
 fn handle(app: &AppHandle, name: &str, value: &str) {
     let app = app.clone();
     match name {
+        "tv_output" => output::refresh(),
         "tv_voice" => {
             use tauri::Emitter;
             let _ = app.emit("device://voice-search", value);
@@ -474,6 +480,7 @@ fn percent_decode(text: &str) -> String {
 /// Keep the notification and the lock screen up to date. Called for every
 /// state the player sends.
 pub fn show_playing(app: &AppHandle, s: &PlaybackSnapshot) {
+    output::observe(s);
     if s.idle || s.location.is_none() {
         // The next in the queue may be on its way: Android would not let the
         // service start again from the background.

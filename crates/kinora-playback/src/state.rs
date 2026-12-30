@@ -39,6 +39,10 @@ pub struct PlaybackSnapshot {
     pub video_codec: Option<String>,
     #[serde(skip)]
     pub pixel_format: Option<String>,
+    #[serde(skip)]
+    pub container_fps: Option<f64>,
+    #[serde(skip)]
+    pub transfer: Option<String>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub aspect_override: String,

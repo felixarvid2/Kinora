@@ -21,6 +21,7 @@ mod resume;
 pub use render::Renderer;
 mod state;
 mod subtitles;
+pub mod tv;
 pub use subtitles::SubtitleChoice;
 
 pub use config::{PlayerConfig, SubtitleStyle, VideoSurface};

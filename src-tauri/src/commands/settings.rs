@@ -37,6 +37,8 @@ pub async fn save_settings(
     }
     *current = settings.clone();
     drop(current);
+    #[cfg(target_os = "android")]
+    crate::android::output::refresh();
     playback.settings_changed();
     library.refresh_watcher(&app).await?;
     Ok(settings)

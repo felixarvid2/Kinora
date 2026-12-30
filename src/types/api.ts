@@ -84,6 +84,9 @@ export interface AppSettings {
     autoplay_stream_episodes: boolean;
     auto_skip_intro: boolean;
     cast_receiver_id: string;
+    tv_match_frame_rate: boolean;
+    tv_match_hdr: boolean;
+    tv_surround: boolean;
     audio_mode: "original" | "dialogue" | "night";
     preload_stream_episodes: boolean;
     resume_threshold_percent: number;
