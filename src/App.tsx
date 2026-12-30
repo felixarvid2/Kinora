@@ -1,18 +1,19 @@
+import { lazy, Suspense, type ReactElement } from "react";
 import { createHashRouter, RouterProvider } from "react-router";
 import { AppLayout } from "@/layouts/AppLayout";
 import { HomePage } from "@/pages/Home";
+import { PlayerPage } from "@/pages/Player";
 import { SearchPage } from "@/pages/Search";
 import { MorePage } from "@/pages/More";
 import { useSettings } from "@/stores/settings";
 import { setLanguage } from "@/i18n";
 
-// Keep the initial home screen independent of the player and catalogue
-// views. All three library routes reuse the same downloaded module.
-function library(section: "movies" | "tv" | "music") {
-  return async () => {
-    const { LibraryPage } = await import("@/pages/Library");
-    return { element: <LibraryPage section={section} /> };
-  };
+// Keep tab changes and the phone's Back stack synchronous. Only the
+// contents of a tab suspend while its code loads on the first visit.
+const LibraryPage = lazy(async () => ({ default: (await import("@/pages/Library")).LibraryPage }));
+const StreamsPage = lazy(async () => ({ default: (await import("@/pages/Streams")).StreamsPage }));
+function tab(page: ReactElement) {
+  return <Suspense fallback={<div className="h-1 w-full animate-pulse bg-accent" role="progressbar" />}>{page}</Suspense>;
 }
 
 export const routes = [
@@ -22,10 +23,10 @@ export const routes = [
     hydrateFallbackElement: <div className="h-1 w-full animate-pulse bg-accent" role="progressbar" />,
     children: [
       { index: true, element: <HomePage /> },
-      { path: "player", lazy: async () => ({ Component: (await import("@/pages/Player")).PlayerPage }) },
-      { path: "movies", lazy: library("movies") },
-      { path: "tv", lazy: library("tv") },
-      { path: "music", lazy: library("music") },
+      { path: "player", element: <PlayerPage /> },
+      { path: "movies", element: tab(<LibraryPage section="movies" />) },
+      { path: "tv", element: tab(<LibraryPage section="tv" />) },
+      { path: "music", element: tab(<LibraryPage section="music" />) },
       { path: "item/:id", lazy: async () => ({ Component: (await import("@/pages/ItemDetail")).ItemDetailPage }) },
       { path: "search", element: <SearchPage /> },
       { path: "person/:id", lazy: async () => ({ Component: (await import("@/pages/Person")).PersonPage }) },
@@ -38,7 +39,7 @@ export const routes = [
       { path: "network/:id", lazy: async () => ({ Component: (await import("@/pages/Network")).NetworkBrowserPage }) },
       { path: "remote/:id", lazy: async () => ({ Component: (await import("@/pages/RemoteServer")).RemoteServerPage }) },
       { path: "downloads", lazy: async () => ({ Component: (await import("@/pages/Downloads")).DownloadsPage }) },
-      { path: "streams", lazy: async () => ({ Component: (await import("@/pages/Streams")).StreamsPage }) },
+      { path: "streams", element: tab(<StreamsPage />) },
       { path: "plugins", lazy: async () => ({ Component: (await import("@/pages/Plugins")).PluginsPage }) },
       { path: "more", element: <MorePage /> },
       { path: "settings", lazy: async () => ({ Component: (await import("@/pages/Settings")).SettingsPage }) },
