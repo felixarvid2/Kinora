@@ -73,11 +73,7 @@ impl DebridStream {
     /// Resolve a provider's HTTPS link without exporting it to mpv or the UI.
     /// The actual size comes from the media server, never from a display hint.
     pub(crate) async fn from_addon(client: Client, url: Url, filename: &str) -> Result<Self> {
-        let response = client
-            .get(url.clone())
-            .header(header::RANGE, "bytes=0-")
-            .header(header::ACCEPT_ENCODING, "identity")
-            .send()
+        let response = media_get(&client, &url, Some("bytes=0-".into()))
             .await
             .map_err(|_| "addon_network")?;
         let size = match response.status() {
@@ -235,6 +231,46 @@ fn media_error(status: StatusCode) -> &'static str {
     }
 }
 
+// Retry a short CDN interruption before a response body arrives. Only
+// repeat the same media GET. Never replay a provider API operation, change
+// the byte range, or retry a refusal or a server-requested backoff.
+async fn media_get(client: &Client, url: &Url, range: Option<String>) -> Result<Response> {
+    let start = tokio::time::Instant::now();
+    let mut delays = [150, 450].into_iter();
+    loop {
+        let mut get = client
+            .get(url.clone())
+            .header(header::ACCEPT_ENCODING, "identity");
+        if let Some(range) = &range {
+            get = get.header(header::RANGE, range);
+        }
+        let result = if delays.len() == 2 {
+            get.send().await
+        } else {
+            // The first GET already has the client's connect/read timeouts.
+            // Bound additional waiting for headers across both retries.
+            let left = Duration::from_secs(4).saturating_sub(start.elapsed());
+            timeout(left, get.send()).await.map_err(|_| "rd_network")?
+        };
+        let transient = match &result {
+            Ok(response) => {
+                matches!(response.status().as_u16(), 408 | 500 | 502..=504)
+                    && !response.headers().contains_key(header::RETRY_AFTER)
+            }
+            Err(error) => (error.is_connect() || error.is_request()) && !error.is_redirect(),
+        };
+        if transient
+            && let Some(ms) = delays.next()
+            && start.elapsed() + Duration::from_millis(ms) < Duration::from_secs(4)
+        {
+            drop(result);
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            continue;
+        }
+        return result.map_err(|_| "rd_network");
+    }
+}
+
 impl Debrid {
     /// Use the exact transfer response that confirmed this file was ready.
     /// Always unrestrict a fresh URL and keep host links on the native side.
@@ -293,14 +329,8 @@ impl Media {
     }
 
     async fn fetch(&self, url: &Url, range: Option<(u64, u64)>) -> Result<Response> {
-        let mut get = self
-            .client
-            .get(url.clone())
-            .header(header::ACCEPT_ENCODING, "identity");
-        if let Some((start, end)) = range {
-            get = get.header(header::RANGE, format!("bytes={start}-{end}"));
-        }
-        let response = get.send().await.map_err(|_| "rd_network")?;
+        let range_header = range.map(|(start, end)| format!("bytes={start}-{end}"));
+        let response = media_get(&self.client, url, range_header).await?;
         match response.status() {
             StatusCode::OK if range.is_some_and(|(start, _)| start != 0) => return Err("rd_range"),
             StatusCode::OK => {}
@@ -889,6 +919,54 @@ mod tests {
         );
         assert_eq!(requests.load(Ordering::Relaxed), 1);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn temporary_cdn_failure_retries_only_the_missing_range() {
+        let (source, server) = media(vec![
+            ("range: bytes=2-8", "206 Partial Content\r\nContent-Range: bytes 2-8/10\r\nContent-Length: 7\r\n\r\n234"),
+            ("range: bytes=5-8", "503 Busy\r\nContent-Length: 0\r\n\r\n"),
+            ("range: bytes=5-8", "502 Gateway\r\nContent-Length: 0\r\n\r\n"),
+            ("range: bytes=5-8", "206 Partial Content\r\nContent-Range: bytes 5-8/10\r\nContent-Length: 4\r\n\r\n5678"),
+        ]).await;
+        let client = source.client.clone();
+        let stream = source.listen().await.unwrap();
+        let response = client
+            .get(stream.url())
+            .header(header::RANGE, "bytes=2-8")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.text().await.unwrap(), "2345678");
+        assert_eq!(stream.failure(), None);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stop_retrying_on_limits_or_after_two_extra_gets() {
+        const BUSY: &str = "503 Busy\r\nContent-Length: 0\r\n\r\n";
+        const OK: &str = "200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
+        for (mut replies, code) in [
+            (vec!["429 Limit\r\nContent-Length: 0\r\n\r\n"], "rd_limit"),
+            (
+                vec!["503 Busy\r\nRetry-After: 6\r\nContent-Length: 0\r\n\r\n"],
+                "rd_network",
+            ),
+            (vec![BUSY; 3], "rd_network"),
+        ] {
+            replies.push(OK);
+            let (mut video, server) = media(
+                replies
+                    .into_iter()
+                    .map(|r| ("range: bytes=0-9", r))
+                    .collect(),
+            )
+            .await;
+            assert_eq!(video.probe().await, Err(code));
+            // A new explicit request can use the next response.
+            assert!(video.probe().await.is_ok());
+            server.await.unwrap();
+        }
     }
 
     #[tokio::test]
