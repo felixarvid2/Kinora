@@ -118,7 +118,10 @@ const send = (method, params = {}) =>
   new Promise((ok, no) => {
     if (ws.readyState !== WebSocket.OPEN) throw new Error("the page is gone");
     const id = ++next;
-    const timer = setTimeout(() => no(new Error(`${method} got no answer`)), 40_000);
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      no(new Error(`${method} got no answer`));
+    }, 40_000);
     waiting.set(id, (m) => {
       clearTimeout(timer);
       if (m.error) no(new Error(`${method}: ${m.error.message}`));
@@ -297,13 +300,26 @@ if (process.env.PREVIOUS_APK) {
   for (const mode of ["seed", "upgrade", "restored"]) {
     if (mode === "seed") adb("install", "-g", process.env.PREVIOUS_APK);
     if (mode === "upgrade") adb("install", "-r", "-g", apk);
-    shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
-    launch();
-    await until("upgrade webview", 60, async () => {
-      if (ws?.readyState !== WebSocket.OPEN) await connect();
-      return evaluate('document.querySelector("h1")?.textContent');
-    });
-    await upgradeStep(mode, invoke, until, file);
+    for (let attempt = 0; ; attempt++) {
+      shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+      launch();
+      await until("upgrade webview", 60, async () => {
+        if (ws?.readyState !== WebSocket.OPEN) await connect();
+        return evaluate('document.querySelector("h1")?.textContent');
+      });
+      try {
+        await upgradeStep(mode, invoke, until, file);
+        break;
+      } catch (error) {
+        // A cold emulator sometimes loses the old WebView mid-invoke.
+        // Restart only this disposable fixture, never a migration or an
+        // assertion. Don't replay a write into a partially seeded library.
+        if (mode !== "seed" || attempt || error.message !== "Runtime.evaluate got no answer") throw error;
+        console.warn("The baseline WebView stopped responding. Seeding it again from scratch.");
+        ws.close();
+        shell(`pm clear ${APP}`);
+      }
+    }
     ws.close();
     shell(`am force-stop ${APP}`);
   }
@@ -883,7 +899,14 @@ await part("Open with Kinora", async () => {
     if (s?.location?.startsWith("content://") && s.position > 0.5) return true;
     throw new Error(`${s?.location} at ${s?.position}`);
   });
-  await until("it is shown with its name", 15, async () => (await evaluate("location.hash")) === "#/player" && /Gr.ns \(2018\)/.test(await evaluate("document.body.textContent")));
+  // The title lives in the controls, which can auto-hide while the
+  // debugger reconnects. Reveal them just as a viewer would.
+  await until("it is shown with its name", 15, async () => {
+    if (await evaluate(`!!document.querySelector('[aria-label="Show the controls"]')`)) {
+      await tap("the video", named("Show the controls"));
+    }
+    return evaluate(`location.hash === "#/player" && /Gr.ns \\(2018\\)/.test(document.querySelector("[data-watching] h1")?.textContent ?? "")`);
+  });
   await invoke("player_command", { command: { type: "stop" } });
   shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
   await sleep(1000);

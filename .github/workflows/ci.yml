@@ -114,7 +114,14 @@ jobs:
         run: brew install ffmpeg
       - name: ffmpeg (Windows)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
+        run: |
+          choco install ffmpeg -y --no-progress
+          # Stopping the Chocolatey shim leaves the actual encoder alive
+          # with both output pipes open. Test the binary directly, just
+          # as the installed app starts its bundled copy.
+          $encoder = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg\tools" -Filter ffmpeg.exe -File -Recurse | Select-Object -First 1
+          if (!$encoder) { throw "Missing FFmpeg executable" }
+          $encoder.DirectoryName >> $env:GITHUB_PATH
       - name: Tests of the crates without libmpv
         shell: bash
         run: |
