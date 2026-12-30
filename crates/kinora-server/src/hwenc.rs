@@ -135,21 +135,11 @@ impl Encoder {
             }
         }
         let mut filters = scale_to.map(|h| format!("scale=-2:'trunc(min({h},ih)/2)*2'"));
-        match self {
+        if matches!(self, Encoder::Vaapi(_)) {
             // Frames go to the graphics card as NV12.
-            Encoder::Vaapi(_) => {
-                let mut f = filters.take().map(|s| s + ",").unwrap_or_default();
-                f.push_str("format=nv12,hwupload");
-                filters = Some(f);
-            }
-            _ => {
-                let pix = if *self == Encoder::Qsv {
-                    "nv12"
-                } else {
-                    "yuv420p"
-                };
-                a.extend(["-pix_fmt".into(), pix.into()]);
-            }
+            let mut f = filters.take().map(|s| s + ",").unwrap_or_default();
+            f.push_str("format=nv12,hwupload");
+            filters = Some(f);
         }
         if let Some((index, delay)) = picture {
             // PGS and VobSub canvases can be larger or smaller than the
@@ -165,6 +155,11 @@ impl Encoder {
             a.extend(["-filter_complex".into(), graph]);
         } else if let Some(filter) = filters {
             a.extend(["-vf".into(), filter]);
+        }
+        match self {
+            Encoder::Vaapi(_) => (),
+            Encoder::Qsv => a.extend(["-pix_fmt".into(), "nv12".into()]),
+            _ => a.extend(["-pix_fmt".into(), "yuv420p".into()]),
         }
         a
     }
