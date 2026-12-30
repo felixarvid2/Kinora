@@ -50,9 +50,9 @@ Ge administratörer ett webbgränssnitt för behörigheter, aktiva sessioner, pr
 
 Förbättra fokus, fjärrkontrollens svarstid och större affischer. Lägg till infällbar sidomeny, röstsökning, Watch Next på systemets startskärm och valfria förhandsvisningar vid fokus. Anpassa bildfrekvens, HDR och surround efter tv:n. Parkoppla mobilen som fjärrkontroll med QR-kod.
 
-### v3.9 · Personliga förslag och fler plattformar
+### v3.9 · Profiler, personliga förslag och gemensamt tittande
 
-Bygg lokala rekommendationer från historik och liknande titlar. Ge varje profil en egen hemskärm och valfri PIN-kod. Prioritera därefter frivillig Trakt- och AniList-koppling, gemensamt tittande, webbspelare via servern och Steam Deck. Utred iOS och Apple TV innan plattformsstöd utlovas.
+Bygg lokala rekommendationer från historik och liknande titlar. Ge varje profil en egen hemskärm och valfri PIN-kod. Erbjud frivillig koppling till Trakt och AniList. Låt tittare spela från sitt bibliotek i Kinora Servers webbspelare och titta tillsammans med andra inloggade på samma server. Behåll dagens plattformar för apparna.
 
 ### v4.0 · Ett helt avsnitt med ett tryck
 

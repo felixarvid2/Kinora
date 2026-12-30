@@ -24,7 +24,7 @@ with software, emulators and simulated receivers.
 | 3.6 | Evaluate a custom Cast Web Receiver with loading artwork, track switching, intro and credits controls, adaptive quality, receiver capabilities, prefetch and reconnection. It needs Google registration and HTTPS hosting. Keep the existing receiver as a fallback. |
 | 3.7 | Add web administration for permissions, sessions and resource use, Docker Compose, optional updates and scheduled backups. Expose QSV, NVENC and AMD VA-API controls. Require separate revocable authorization for server RD+ renewal and unattended episode changes. |
 | 3.8 | Improve Android TV and Google TV focus, poster sizing and remote navigation. Add a collapsible sidebar, voice search, Watch Next, optional previews, refresh rate and HDR/audio matching, and QR pairing for phone control. |
-| 3.9 | Recommend related titles locally. Personalize home screens and offer profile PINs. Explore Trakt, AniList, Watch Together, server web playback, Steam Deck, iOS and Apple TV. |
+| 3.9 | Recommend related titles locally. Personalize home screens and offer profile PINs. Add optional Trakt and AniList connections, web playback and shared viewing rooms in Kinora Server. Keep the existing app platforms. |
 | 4.0 | Start a new episode on TV in one press with the right quality and languages. Honor intro and data preferences, prepare the next episode, turn off the TV and continue on the phone at the same second. Recover from an expired link. Repeat with a second profile. |
 
 ### Performance targets for 4.0
