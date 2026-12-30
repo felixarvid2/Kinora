@@ -3,6 +3,7 @@
 // development and tests) without code changes elsewhere.
 
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+import type { WatchRequest, WatchReplies } from "./watchHistory";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   BundledPlugin,
@@ -179,6 +180,8 @@ async function playDebrid(
 }
 
 export const backend = {
+  watchAccounts: <T extends WatchRequest>(command: T) =>
+    call<WatchReplies[T["action"]]>("watch_accounts", { command }),
   appUpdate: (action: "auto" | "check" | "install", version?: string) =>
     call<UpdateResult>("app_update", { action, version: version ?? null }),
   appInfo: () => call<AppInfo>("app_info"),

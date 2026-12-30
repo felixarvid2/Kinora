@@ -632,6 +632,33 @@ shows through TVmaze, films only with your own TMDB key) and runs as a
 service. `--hw-encoder auto` lets a server encode with the graphics hardware
 where it works (it falls back to the processor otherwise). [RASPBERRY_PI.md](RASPBERRY_PI.md) walks through it.
 
+### Compare watch history with Trakt or AniList (v3.9)
+
+Open **Settings → Streams → Watch history** in the app. Each connection is
+optional and needs your account and a personal client ID. Never enter
+a client secret.
+
+- **Trakt**. [Register your client](https://app.trakt.tv/settings/apps)
+  with redirect URI `urn:ietf:wg:oauth:2.0:oob`. Enter the client ID and
+  request a code. Enter it at [Trakt](https://auth.trakt.tv/activate).
+  Keep the dialog open until your account name appears.
+- **AniList**. [Register a client](https://anilist.co/settings/developer)
+  with redirect URL `https://anilist.co/api/v2/oauth/pin`. Enter the client
+  ID, choose **Get AniList token**, approve and paste the token into Kinora.
+
+Pick a library or Streams movie or season. Trakt looks up its IMDb ID.
+For AniList enter the link or ID for that exact season and verify that
+episode 1 matches. Select **Compare history** and check both titles and
+the episode numbers. Choose which account to update. Each preview is
+valid once for three minutes. Compare again after an interrupted request.
+
+Kinora adds watched items and leaves resume points alone. Exports include
+watch dates for Trakt and a consecutive episode count and status for
+AniList. Kinora skips specials and multi-episode files and never fills in
+gaps. It does not report playback automatically. Each profile saves its
+credentials in the device keychain. **Disconnect** removes them locally.
+To revoke access at the provider, visit its connected application settings.
+
 ### Profiles and devices in development builds
 
 Use **Settings → Interface → Local profile** to create or switch profiles.

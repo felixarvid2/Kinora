@@ -4,6 +4,7 @@ import { CustomPages } from "@/components/CustomPages";
 import { StreamConnections } from "@/components/StreamConnections";
 import { PairPhone } from "@/components/PairPhone";
 import { Profiles } from "@/components/Profiles";
+import { WatchAccounts } from "@/components/WatchAccounts";
 import { PlayPreferencesPanel } from "@/components/PlayPreferences";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
@@ -110,9 +111,14 @@ export function SettingsPage() {
           ) : tab === "subtitles" ? (
             <SubtitlesTab s={settings} />
           ) : tab === "streams" ? (
-            <Group title={t("Streaming services")}>
-              <StreamConnections />
-            </Group>
+            <>
+              <Group title={t("Streaming services")}>
+                <StreamConnections />
+              </Group>
+              <Group title={t("Watch history")}>
+                <WatchAccounts />
+              </Group>
+            </>
           ) : tab === "pages" ? (
             <CustomPages />
           ) : tab === "libraries" ? (

@@ -16,6 +16,7 @@ mod remote;
 mod settings;
 pub(crate) mod stremio;
 mod subtitles;
+pub(crate) mod tracking;
 pub(crate) mod tv;
 
 fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
@@ -162,6 +163,7 @@ fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         debrid::debrid_token_page,
         debrid::debrid_connected,
         debrid::debrid_provider,
+        tracking::watch_accounts,
         debrid::debrid_configure,
         debrid::debrid_cached,
         debrid::debrid_connect,

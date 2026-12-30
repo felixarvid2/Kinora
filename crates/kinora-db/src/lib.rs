@@ -39,6 +39,8 @@ mod search;
 mod settings;
 mod stream_titles;
 mod users;
+mod watch_lists;
+pub use watch_lists::{Watch, WatchTitle};
 mod watch_next;
 pub use watch_next::TvVideo;
 

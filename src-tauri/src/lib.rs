@@ -108,6 +108,7 @@ pub fn run() {
                 paths.root().join("cache").join("torrents"),
             ));
             app.manage(commands::stremio::Stremio::default());
+            app.manage(commands::tracking::Connections::default());
             app.manage(playback::PlaybackService::new());
             app.manage(video_area::VideoArea::default());
             app.manage(library::LibraryService::default());

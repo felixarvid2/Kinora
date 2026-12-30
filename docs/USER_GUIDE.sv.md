@@ -656,6 +656,35 @@ TMDB-nyckel) och körs som en tjänst. Med `--hw-encoder auto` kodar servern med
 grafikhårdvaran där det fungerar, annars med processorn.
 [RASPBERRY_PI.md](RASPBERRY_PI.md) går igenom det steg för steg.
 
+### Jämför visningshistorik med Trakt eller AniList (v3.9)
+
+Öppna **Inställningar → Strömmar → Visningshistorik** i appen. Båda
+kopplingarna är frivilliga. Du behöver ett eget konto och ett klient-id.
+Ange aldrig en klienthemlighet.
+
+- **Trakt**. Registrera en app hos [Trakt](https://app.trakt.tv/settings/apps)
+  med omdirigeringsadressen `urn:ietf:wg:oauth:2.0:oob`. Ange klient-id
+  och begär en kod. Ange koden på [Trakt](https://auth.trakt.tv/activate)
+  och håll dialogen öppen tills kontonamnet visas.
+- **AniList**. [Registrera en klient](https://anilist.co/settings/developer)
+  med adressen `https://anilist.co/api/v2/oauth/pin`. Ange klient-id,
+  välj **Hämta åtkomstkod till AniList**, godkänn och klistra in koden i appen.
+
+Välj en film eller säsong från biblioteket eller Strömmar. Trakt använder
+IMDb-id för uppslag. Ange en länk eller ett id till exakt rätt säsong
+på AniList. Kontrollera särskilt att avsnitt 1 motsvarar samma avsnitt.
+Välj **Jämför historik**. Granska namnen och avsnitten. Välj sedan vilket
+håll du vill uppdatera åt. Jämförelsen gäller i tre minuter och kan användas
+en gång. Vid avbrott kan du jämföra på nytt.
+
+Påbörjade avsnitt behåller sin position. Kinora lägger till markeringar
+för sedda titlar. Trakt får även visningsdatum vid export. AniList får
+antalet sedda avsnitt i följd och status. Luckor, specialavsnitt och
+filer med flera avsnitt förs aldrig över som en sammanhängande säsong.
+Ingen automatisk rapportering sker under uppspelning. Åtkomsten sparas
+per profil i enhetens nyckelring. **Koppla från** tar bort den lokalt.
+Återkalla även behörigheten hos tjänsten för att avsluta åtkomsten där.
+
 ### Profiler, parkoppling och tittarhistorik i utvecklingsversionen
 
 Under **Inställningar → Gränssnitt → Lokal profil** kan du skapa en profil
