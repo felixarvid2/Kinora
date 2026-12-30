@@ -100,10 +100,12 @@ account or a TV.
 
 ## Upgrade or remove
 
-Stop the service and back up `/var/lib/kinora-server` and
-`/etc/default/kinora-server` before an upgrade. Install the new package with
+Stop the service and back up the whole `/var/lib/kinora-server` folder and
+`/etc/default/kinora-server` before an upgrade. Up to 3.0.0 the latest changes
+could be in `library.db-wal` instead of `library.db`. Install the new package with
 `apt` as above, start the service again and check `/api/health`. Check
 `journalctl -u kinora-server` for problems. To roll back, stop the service,
-reinstall the matching old package, restore its backup with the original
+reinstall the matching old package, delete `library.db-wal` and
+`library.db-shm` if they are there, restore its backup with the original
 permissions and restart. `sudo apt remove kinora-server` removes the program
 and leaves the database on disk.
