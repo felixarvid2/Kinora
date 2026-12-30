@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { homeLayout } from "@/services/homeLayout";
+import { enableSuggestions } from "@/services/localSuggestions";
 import type { AppSettings } from "@/types/api";
 import { languages, saveProfile } from "@/services/profileQueue";
 import { backend } from "@/services/backend";
@@ -54,6 +56,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
 
 /** Reflect interface settings on the document root. */
 export function applyInterface(settings: AppSettings) {
+  enableSuggestions(homeLayout(settings.interface).visible.has("recommendations"));
   const root = document.documentElement;
   const theme = settings.interface.theme;
   const light = theme === "light" || (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)").matches);

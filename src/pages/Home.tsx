@@ -1,10 +1,11 @@
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useOnline } from "@/hooks/useOnline";
 import { useHomeServers } from "@/hooks/useHomeServers";
 import { useFollowedCards } from "@/hooks/useFollowedCards";
 import { CalendarButton } from "@/components/FollowShow";
 import { homeLabels, homeLayout, type HomeSection } from "@/services/homeLayout";
 import { cardId, combineCards, mediaCards, recommendations, resumableStreams, trendingCards, type HomeCard } from "@/services/homeContent";
+import { observeSuggestions, suggestionsRevision, streamSuggestions } from "@/services/localSuggestions";
 import { libraryStreams } from "@/services/streamLibrary";
 import { useProfileRevision } from "@/services/profileQueue";
 import { Featured, HomeShelf } from "@/components/HomeShelf";
@@ -55,17 +56,27 @@ export function HomePage() {
   const following = useFollowedCards(visible.has("following"), online);
   const streams = useLoad(async () => {
     const [pinned, activity] = await Promise.all([backend.streamTitles(), backend.streamActivity()]);
-    return libraryStreams(pinned, activity, usePlayer.getState().snapshot);
+    const library = await libraryStreams(pinned, activity, usePlayer.getState().snapshot);
+    return { library, activity, pinned };
   }, [location, profile]);
   const trending = useLoad(async () => images && visible.has("trending") ? trendingCards() : [], [images, visible]);
   const related = useLoad(async () => rows && visible.has("recommendations") ? recommendations(rows) : [], [rows, visible]);
+
+  const publicTitles = useSyncExternalStore(observeSuggestions, suggestionsRevision);
+  const similar = useLoad(async ():Promise<HomeCard[]> => {
+    if (!online || !visible.has("recommendations") || !streams.data) return [];
+    const matches=streamSuggestions(streams.data.activity,streams.data.pinned,history??[]);
+    if (!matches.length) return [];
+    const providers=await backend.streamPlugins().catch(()=>[]);
+    return providers.some(p=>p.id==="org.kinora.open-streams") ? matches.map(stream=>({kind:"stream",stream})) : [];
+  }, [online, visible, streams.data, publicTitles, history]);
 
   // One message, however many of them failed; the rest of the page stays.
   const error = settingsError ?? saved.error ?? home.error ?? inProgress.error ?? played.error ?? streams.error ?? (libraries.loaded ? null : libraries.error);
   const retry = () => Promise.all([saved.reload(), streams.reload(), home.reload(), inProgress.reload(), played.reload(),
     ...(!libraries.loaded ? [libraries.refresh()] : []), ...(settingsError ? [useSettings.getState().load()] : [])]);
 
-  const library = streams.data ?? [];
+  const library = streams.data?.library ?? [];
   const titles = new Map((history ?? []).map(h => [h.location, h.title]));
   const resume = combineCards(
     mediaCards(rows?.continueWatching ?? []), resumableStreams(inProgress.data ?? [], library, titles), remote.cards("continue"),
@@ -89,7 +100,8 @@ export function HomePage() {
     favorites,
     my_list: combineCards(pinned, visible.has("favorites") ? [] : favorites),
     trending: images ? combineCards(trending.data ?? []) : [],
-    recommendations: mediaCards(related.data ?? []),
+    recommendations: combineCards(mediaCards(related.data ?? []).slice(0,6),online ? similar.data ?? [] : [],
+      mediaCards(related.data ?? []).slice(6)).slice(0,20),
   };
   // Hidden rows must not reappear in the feature, even briefly during start-up.
   const candidates: HomeSection[] = ["continue_watching", "next_up", "following", "my_list", "recently_added_movies", "recommendations", "trending", "favorites"];
@@ -149,6 +161,7 @@ export function HomePage() {
     }
     const all = key === "recently_added_movies" ? "/movies" : key === "recently_added_shows" ? "/tv" : null;
     return <Section title={t(homeLabels[key])} action={all && <Button variant="ghost" onClick={() => navigate(all)}>{t("See all")}</Button>}>
+      {key === "recommendations" && <p className="mb-2 text-sm text-muted">{t("Based on this profile’s history and favourites. Matches are calculated on this device.")}</p>}
       <HomeShelf cards={cards} images={images} wide={key === "continue_watching" || key === "next_up" || key === "following"} />
     </Section>;
   }

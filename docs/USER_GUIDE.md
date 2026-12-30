@@ -638,6 +638,11 @@ Use **Settings → Interface → Local profile** to create or switch profiles.
 Kinora restarts on a switch. Your existing library stays in the main profile.
 Each profile keeps its own home rows and order, settings, downloads and history.
 
+**Recommended for you** uses local history and favourites, matching
+genres, credits, years and titles. Kinora can reuse public metadata from
+Open Streams without sending a viewing list to the catalogue. It keeps
+up to 320 public titles for up to 30 days. Hiding this row clears that cache.
+
 Use **Profile PIN → Set PIN** to require 4–8 digits at startup. Choose
 **Lock and restart** before passing the device to someone else. The viewer
 can select another existing profile or use a TV remote to enter the PIN.

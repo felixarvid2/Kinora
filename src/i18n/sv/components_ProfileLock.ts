@@ -1,4 +1,5 @@
 export default {
+  "Based on this profile’s history and favourites. Matches are calculated on this device.": "Bygger på profilens historik och favoriter. Förslagen tas fram på den här enheten.",
   "Profile PIN": "PIN-kod för profilen",
   "Incorrect PIN. Try again.": "Fel PIN-kod. Försök igen.",
   "Wait before trying again. Repeated attempts can lock the profile for up to five minutes.": "Vänta en stund innan du försöker igen. Upprepade försök kan låsa profilen i upp till fem minuter.",

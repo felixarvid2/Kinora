@@ -663,6 +663,12 @@ eller välja en befintlig. Kinora startar om vid bytet. Huvudprofilen behåller
 ditt bibliotek. Varje profil har egna inställningar, hämtningar och historik.
 Välj vilka rader som ska visas på din hemskärm och i vilken ordning.
 
+**Rekommenderat för dig** använder historik och favoriter i den aktuella
+profilen. Kinora jämför bland annat genre, medverkande, år och titlar.
+För Strömmar kan appen återanvända offentliga uppgifter från Open Streams
+som redan visats. Ingen tittarlista skickas till katalogen. Högst 320
+titlar sparas i upp till 30 dagar. Dölj raden för att rensa den cachen.
+
 Välj **PIN-kod för profilen → Skapa PIN-kod** om du delar enheten.
 Använd 4–8 siffror och upprepa dem. Välj **Lås och starta om** när
 du lämnar över enheten. Vid nästa start kan en annan tittare välja

@@ -1,3 +1,4 @@
+import { rememberPublicPage, rememberPublicTitles } from "./localSuggestions";
 import { MetadataCache } from "./metadataCache";
 import { releaseDate } from "./episodeDates";
 import { validImage } from "./resumeArtwork";
@@ -116,10 +117,14 @@ export async function loadStreamPlugin(expectedId?: string): Promise<LoadedStrea
       const running = pending.get(key);
       if (running) return running;
       const request = backend.streamPluginFetch(info.id, { url, headers }).then((response) => {
+        if (catalog && info.id === "org.kinora.open-streams" && response.status === 200 && response.url === url) {
+          rememberPublicPage(url,response.body);
+        }
         if (title && response.status === 200 && response.url === url && response.body.length <= 4 * 1024 * 1024) {
           try {
             const meta = JSON.parse(response.body)?.meta;
             if (meta?.id === title[2] && meta.type === title[1] && typeof meta.name === "string" && meta.name.trim()) {
+              if (info.id === "org.kinora.open-streams") rememberPublicTitles([meta]);
               if (response.body.length <= 512 * 1024) titles.put(url, { ...response }, response.body.length);
               if (info.id === "org.kinora.open-streams" && title[1] === "series" && Array.isArray(meta.videos)) {
                 const episodes = new Map<string, { released?: string; thumbnail?: string }>();
