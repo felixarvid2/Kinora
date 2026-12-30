@@ -1060,3 +1060,140 @@ async fn stream_cast_requires_login_and_rejects_non_rd_links_and_disabled_swarms
         StatusCode::UNPROCESSABLE_ENTITY
     );
 }
+
+#[tokio::test]
+async fn admin_console_gates_operations_and_ends_old_sign_ins() {
+    use reqwest::Method;
+    let f = start().await;
+    let ui = f.http.get(format!("{}/", f.base)).send().await.unwrap();
+    assert!(
+        ui.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'none'")
+    );
+    assert!(ui.text().await.unwrap().contains("/web/app.js"));
+    let admin = f.token("Ada", "ada password").await;
+    let viewer = f.token("Bea", "bea password").await;
+    for (method, path) in [
+        (reqwest::Method::GET, "/api/admin/status"),
+        (Method::PUT, "/api/admin/users/1/role"),
+        (Method::DELETE, "/api/admin/sessions/1"),
+        (Method::POST, "/api/admin/backups"),
+        (Method::POST, "/api/admin/encoder"),
+        (Method::DELETE, "/api/admin/cast/unknown"),
+    ] {
+        let r = f
+            .send(method, &viewer, path, json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let status = || async {
+        f.get(&admin, "/api/admin/status")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let report = status().await;
+    assert!(report["metrics"]["sentBytes"].as_u64().unwrap() > 0);
+    assert!(!report.to_string().contains(&admin) && !report.to_string().contains(&viewer));
+    let devices = report["devices"].as_array().unwrap();
+    assert_eq!(devices.len(), 2);
+    let own = devices.iter().find(|d| d["current"] == true).unwrap();
+    let other = devices.iter().find(|d| d["name"] == "Bea").unwrap();
+    let role = |d: &Value| format!("/api/admin/users/{}/role", d["userId"]);
+    let revoke = |d: &Value| {
+        format!(
+            "/api/admin/sessions/{}?userId={}&createdAt={}",
+            d["id"], d["userId"], d["createdAt"]
+        )
+    };
+    assert_eq!(
+        f.send(Method::PUT, &admin, &role(own), json!({"isAdmin":false}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        f.send(Method::DELETE, &admin, &revoke(own), json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        f.send(Method::PUT, &admin, &role(other), json!({"isAdmin":true}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.get(&viewer, "/api/me").send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let new_token = f.token("Bea", "bea password").await;
+    let latest = status().await;
+    let bea = latest["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == "Bea")
+        .unwrap();
+    assert_eq!(
+        f.send(Method::DELETE, &admin, &revoke(bea), json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        f.get(&new_token, "/api/admin/status")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        f.send(
+            Method::POST,
+            &admin,
+            "/api/admin/encoder",
+            json!({"encoder":"vaapi:/tmp/arbitrary","apply":true})
+        )
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        f.send(Method::POST, &admin, "/api/admin/backups", json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::ACCEPTED
+    );
+    for _ in 0..50 {
+        let result = status().await;
+        if result["backups"]["count"] == 1 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the backup did not finish");
+}

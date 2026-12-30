@@ -3,6 +3,19 @@ use std::path::Path;
 use crate::{Database, DbError, DbResult};
 
 impl Database {
+    /// Server restores must never make a signed-out device valid again.
+    /// Operate on a fresh private snapshot before publishing it.
+    pub async fn backup_server_to(&self, dest: &Path) -> DbResult<()> {
+        use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
+        self.backup_to(dest).await?;
+        let mut copy = SqliteConnectOptions::new().filename(dest).connect().await?;
+        let deleted = sqlx::query("DELETE FROM sessions").execute(&mut copy).await;
+        copy.close().await?;
+        deleted?;
+        Self::verify_backup(dest).await?;
+        Ok(())
+    }
+
     /// Write a consistent copy of the database to `dest` (which must not exist)
     /// using SQLite's `VACUUM INTO`. Safe while the app is running.
     pub async fn backup_to(&self, dest: &Path) -> DbResult<()> {

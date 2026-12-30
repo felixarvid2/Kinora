@@ -3500,6 +3500,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "kinora-cast",

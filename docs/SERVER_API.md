@@ -51,7 +51,8 @@ header naming the methods it does serve.
 
 ## Signing in
 
-All routes except `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/pair`
+All routes except the static pages `GET /` and `GET /web/{file}`,
+`GET /api/health`, `POST /api/auth/login`, `POST /api/auth/pair`
 and receiver media under `/api/cast/{key}/{file}` require this header.
 
 ```
@@ -115,6 +116,14 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | Method | Path | Sign-in |
 | --- | --- | --- |
 | `GET` | `/api/health` | none |
+| `GET` | `/` | none |
+| `GET` | `/web/{file}` | none |
+| `GET` | `/api/admin/status` | administrator |
+| `PUT` | `/api/admin/users/{id}/role` | administrator |
+| `DELETE` | `/api/admin/sessions/{id}` | administrator |
+| `DELETE` | `/api/admin/cast/{id}` | administrator |
+| `POST` | `/api/admin/backups` | administrator |
+| `POST` | `/api/admin/encoder` | administrator |
 | `POST` | `/api/auth/login` | none |
 | `POST` | `/api/auth/pair` | one-time code |
 | `POST` | `/api/me/invite` | account |
@@ -156,6 +165,35 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 <!-- routes:end -->
 
 ## Route reference
+
+### Server administration
+
+Open `/` in a browser to sign in. The page loads its own scripts, styles and
+icon from the allowlist under `/web/`. It holds the bearer in memory for the
+current page. Use HTTPS on a network. The admin endpoints check the user's
+current role on every call.
+
+* `GET /api/admin/status` returns the version, active sign-ins (public id,
+  userId, client, createdAt, lastUsedAt, expiresAt and current), Cast state,
+  number of transcodes, active encoder, backup schedule and server metrics.
+  Login times are Unix seconds. Backup times are Unix milliseconds. On Linux
+  hostCpuPercent measures the whole host and residentBytes measures this
+  server process. sentBytes counts response bodies as they stream, excluding
+  HTTP headers. bytesPerSecond and CPU need two samples at least 750 ms
+  apart. Missing measurements are null.
+* `PUT /api/admin/users/{id}/role` accepts `{"isAdmin":true}` or false. A
+  change ends existing logins of that account. The local user and your own
+  role cannot be changed through this endpoint.
+* `DELETE /api/admin/sessions/{id}?userId=3&createdAt=1700000000` ends a
+  different sign-in. Use the values from the same status entry.
+  `DELETE /api/admin/cast/{id}` stops an active server-owned cast.
+* `POST /api/admin/backups` queues one verified SQLite backup and replies
+  with 202. The status includes running, failed, count, last, keep and hours.
+  The operator sets the folder and schedule at startup.
+* `POST /api/admin/encoder` accepts e.g. `{"encoder":"qsv","apply":false}`.
+  The choices are qsv, nvenc, vaapi and cpu. A real FFmpeg trial must succeed
+  before apply can change the encoder for new streams. The response includes
+  tested, available and active. Restarting restores the command-line choice.
 
 ### `GET /api/health`
 

@@ -227,6 +227,9 @@ folder. `kinora-server --help` prints the same.
 | `--max-transcode-height LINES` | The tallest picture to encode (the service uses 720). |
 | `--hw-encoder KIND` | Encode with the graphics hardware; see [Hardware encoding](#hardware-encoding-pi-4). |
 | `--scan-every MINUTES` | Scan at start and then this often. |
+| `--backup-every HOURS` | Save a checked server database snapshot every 1 to 8760 hours. The default is manual. |
+| `--backup-dir PATH` | Store server snapshots here. The default is the backups directory under the data directory. |
+| `--keep-backups N` | Keep 1 to 365 verified server snapshots. Defaults to seven. |
 | `--match` | Look up metadata after each of those scans, in the language `--language TAG` gives. |
 
 | Option for every command | What it does |

@@ -26,6 +26,38 @@ startup and hourly. You can also run `kinora-server --help` or run the CLI as
 your own user without systemd. In that case the default database is the one
 used by your desktop app.
 
+## Open the dashboard and protect your library
+
+Visit [the local server](http://127.0.0.1:8686/) and sign in with the
+administrator account. On a network use a trusted HTTPS reverse proxy.
+The dashboard shows active streams, sign-ins, host CPU, server memory and
+outgoing response traffic. Use **Accounts** to create a viewer or change
+their role. A role change signs the account out everywhere. You can also
+end one sign-in or stop a server-controlled Cast session.
+
+Under **Video encoding**, choose Intel Quick Sync, NVIDIA NVENC, AMD or
+Intel VA-API, or CPU. **Test** encodes a short generated video. **Test and
+use** applies a successful result until restart. A failed trial preserves
+the current choice. Set `--hw-encoder` to persist your preferred encoder.
+For VA-API the service user needs access to its render device.
+
+**Back up now** writes a verified SQLite snapshot. To run daily and keep
+fourteen copies, add `--backup-every 24 --keep-backups 14` to
+`KINORA_SERVER_OPTIONS`. The first run is due on startup if there is no
+recent copy. The default destination is `backups` under the data directory.
+Choose another private, writable volume with `--backup-dir`. For systemd
+allow that directory under `ReadWritePaths` in a service override.
+The server checks database integrity before rotating old copies. It removes
+active session credentials from the copy. Protect the files because accounts,
+password hashes and viewing history are included. Keep a second copy off the
+host. Back up the media, proxy configuration and credentials separately.
+
+To restore, stop Kinora Server and any desktop client using that data
+directory. Preserve the current database and its WAL and SHM files together
+in a different directory. Copy the chosen snapshot into place under the
+original database name, with the original service ownership and owner-only
+permissions. Start the server and sign in again.
+
 ## Connect a phone or another computer
 
 After creating the password-protected administrator, edit

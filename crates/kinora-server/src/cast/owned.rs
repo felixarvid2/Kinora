@@ -73,6 +73,23 @@ struct Entry {
 pub(crate) struct Sessions(Mutex<HashMap<String, Entry>>);
 
 impl Sessions {
+    pub(crate) fn overview(&self) -> Vec<serde_json::Value> {
+        self.lock()
+            .values()
+            .filter(|e| e.view.active())
+            .map(|e| {
+                json!({"userId":e.user, "id":e.view.id, "phase":e.view.phase,
+                "buffering":e.view.buffering, "paused":e.view.paused})
+            })
+            .collect()
+    }
+
+    pub(crate) fn stop(&self, id: &str) -> bool {
+        self.lock()
+            .get(id)
+            .is_some_and(|e| e.view.active() && e.stop.send(true).is_ok())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
         let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
         entries.retain(|_, entry| entry.view.active() || entry.changed.elapsed() < IDLE);

@@ -16,7 +16,9 @@
 //! - Non-administrators never see paths on the server's disk.
 
 pub mod auth;
+mod backups;
 mod cast;
+mod console;
 mod devices;
 pub mod hwenc;
 pub mod libraries;
@@ -53,6 +55,10 @@ pub struct AppState {
     pub paths: AppPaths,
     pub throttle: Throttle,
     pub transcoder: transcode::Transcoder,
+    monitor: console::metrics::Monitor,
+    backups: backups::Backups,
+    vaapi: PathBuf,
+    check_encoder: tokio::sync::Mutex<()>,
     /// Saved network locations, connected when a file on one is first
     /// streamed; passwords come from `credentials`.
     shares: tokio::sync::OnceCell<Shares>,
@@ -102,6 +108,10 @@ impl AppState {
         );
         Self {
             db,
+            backups: backups::Backups::new(paths.root().join("backups"), None, 7),
+            monitor: Default::default(),
+            vaapi: hwenc::DEFAULT_VAAPI_DEVICE.into(),
+            check_encoder: Default::default(),
             paths,
             throttle: Throttle::default(),
             transcoder,
@@ -140,7 +150,24 @@ impl AppState {
         self
     }
 
-    pub fn with_video_encoder(self, encoder: hwenc::Encoder) -> Self {
+    pub fn with_backups(
+        mut self,
+        directory: Option<PathBuf>,
+        hours: Option<u64>,
+        keep: usize,
+    ) -> Self {
+        self.backups = backups::Backups::new(
+            directory.unwrap_or_else(|| self.paths.root().join("backups")),
+            hours,
+            keep,
+        );
+        self
+    }
+
+    pub fn with_video_encoder(mut self, encoder: hwenc::Encoder) -> Self {
+        if let hwenc::Encoder::Vaapi(path) = &encoder {
+            self.vaapi.clone_from(path);
+        }
         self.transcoder.set_encoder(encoder);
         self
     }
@@ -1038,7 +1065,15 @@ async fn not_found() -> ApiError {
 /// The API router.
 pub fn router(state: Shared) -> Router {
     Router::new()
+        .route("/", get(console::index))
+        .route("/web/{file}", get(console::file))
         .route("/api/health", get(health))
+        .route("/api/admin/status", get(console::status))
+        .route("/api/admin/users/{id}/role", put(console::change_role))
+        .route("/api/admin/sessions/{id}", delete(console::revoke))
+        .route("/api/admin/cast/{id}", delete(console::end_cast))
+        .route("/api/admin/backups", post(console::backup))
+        .route("/api/admin/encoder", post(console::encoder))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
         .route("/api/me", get(me))
@@ -1159,7 +1194,9 @@ async fn check_host(
         .and_then(|h| h.to_str().ok())
         .or_else(|| req.uri().authority().map(|a| a.as_str()));
     match host {
-        Some(h) if host_allowed(h, &state.allowed_hosts) => next.run(req).await,
+        Some(h) if host_allowed(h, &state.allowed_hosts) => {
+            state.monitor.count(next.run(req).await)
+        }
         Some(h) => {
             let name = h.rsplit_once(':').map_or(h, |(n, _)| n).to_string();
             (
@@ -1302,6 +1339,7 @@ pub async fn serve_with(
         })
     };
     let _stop_reaper = AbortOnDrop(reaper);
+    let _backups = backups::Backups::schedule(&state);
     let app = router(state.clone()).layer(tower_http::timeout::TimeoutLayer::with_status_code(
         StatusCode::REQUEST_TIMEOUT,
         limits.request_timeout,

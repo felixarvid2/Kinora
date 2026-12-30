@@ -76,7 +76,7 @@ pub use remote::RemoteServer;
 pub use saved_streams::SavedStream;
 pub use search::{SearchCount, SearchQuery, SearchResults};
 pub use stream_titles::{StreamActivity, StreamCatalogueEntry, StreamProgress, StreamTitle};
-pub use users::{SESSION_IDLE_SECS, User};
+pub use users::{SESSION_IDLE_SECS, SignIn, User};
 
 /// The local user that exists in every database.
 pub const LOCAL_USER_ID: i64 = 1;
