@@ -277,6 +277,7 @@ describe("streams page", () => {
     const direct = vi.spyOn(backend, "playStream");
     const user = userEvent.setup();
     renderApp("/movies");
+    await settleRoute();
     await user.click(await screen.findByRole("button", { name: "Play A Sample Film" }));
     await waitFor(() => expect(direct).toHaveBeenCalledTimes(1));
     expect(direct.mock.calls[0]?.slice(0, 2)).toEqual([location, STREAMS.streams[1]!.url]);
