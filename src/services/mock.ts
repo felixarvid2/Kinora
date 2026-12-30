@@ -474,6 +474,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "debrid_connected": return r(false);
     case "debrid_provider": return r("off");
     case "stream_segments": return r(null);
+    case "check_play_source": return r(null);
     case "stream_replay":
       return r(db.positions.some((p) => p.location === args.location) ? db.replays.get(String(args.location)) ?? null : null);
     case "debrid_play": {

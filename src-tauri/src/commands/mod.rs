@@ -146,6 +146,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         stremio::stremio_remove,
         stremio::stremio_streams,
         stremio::stremio_play,
+        stremio::check_play_source,
         debrid::debrid_token_page,
         debrid::debrid_connected,
         debrid::debrid_provider,

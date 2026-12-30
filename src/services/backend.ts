@@ -160,7 +160,7 @@ let preloadRequest = 0;
 // Keep preparation and playback under one cancellation listener. Only a
 // new magnet needs preparation. A replay already names the exact cloud file.
 async function playDebrid(
-  target: { torrent: StreamTorrentRequest } | { id: string; fileId: number },
+  target: { torrent: StreamTorrentRequest; existingOnly?: boolean } | { id: string; fileId: number },
   location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean,
 ) {
   signal?.throwIfAborted();
@@ -238,6 +238,7 @@ export const backend = {
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
   /** Play addresses in order; `titles` (same order) are shown instead of the file names. */
   streamReplay: (location: string) => call<StreamReplay | null>("stream_replay", { location }),
+  checkPlaySource: (source: string) => call<void>("check_play_source", { source }),
   streamSegments: (imdb: string, episode?: [number, number]) =>
     call<StreamSegments | null>("stream_segments", { imdb, episode }),
   playStream: (location: string, source: string, title: string, previous?: string, replay?: StreamReplay, startPaused?: boolean) =>
@@ -371,6 +372,8 @@ export const backend = {
   debridSelect: (id: string, fileId: number) => call<void>("debrid_select", { id, fileId }),
   debridPlayTorrent: (torrent: StreamTorrentRequest, location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean) =>
     playDebrid({ torrent }, location, title, previous, signal, startPaused),
+  debridPlayExisting: (torrent: StreamTorrentRequest, location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean) =>
+    playDebrid({ torrent, existingOnly: true }, location, title, previous, signal, startPaused),
   debridPlay: (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean) =>
     playDebrid({ id, fileId }, location, title, previous, signal, startPaused),
 
