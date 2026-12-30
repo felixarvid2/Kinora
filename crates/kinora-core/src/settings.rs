@@ -218,6 +218,8 @@ pub struct InterfaceSettings {
     pub reduce_motion: bool,
     /// Keep separate movie, series and anime tabs when browsing Streams.
     pub separate_stream_tabs: bool,
+    /// Conceal pictures and summaries for unwatched episodes.
+    pub hide_spoilers: bool,
     /// The language of the interface.
     pub language: UiLanguage,
 }
@@ -240,6 +242,7 @@ impl Default for InterfaceSettings {
             poster_size: PosterSize::Medium,
             reduce_motion: false,
             separate_stream_tabs: true,
+            hide_spoilers: false,
             language: UiLanguage::En,
         }
     }
@@ -303,6 +306,8 @@ pub struct PlaybackSettings {
     pub default_speed: f64,
     /// Continue a streamed series after a natural end of playback.
     pub autoplay_stream_episodes: bool,
+    /// Skip only intros with a known end time. Never use an estimated jump.
+    pub auto_skip_intro: bool,
     /// Prepare one matching episode near the end of playback.
     pub preload_stream_episodes: bool,
     /// Resume from the stored position when it is past this share of the file.
@@ -325,6 +330,7 @@ impl Default for PlaybackSettings {
             default_volume: 100,
             default_speed: 1.0,
             autoplay_stream_episodes: true,
+            auto_skip_intro: false,
             preload_stream_episodes: true,
             resume_threshold_percent: 2.0,
             watched_threshold_percent: 90.0,
@@ -423,6 +429,8 @@ mod tests {
         let mut s = AppSettings::default();
         s.interface.separate_stream_tabs = false;
         s.interface.home_order = vec!["next_up".into(), "featured".into()];
+        s.interface.hide_spoilers = true;
+        s.playback.auto_skip_intro = true;
         s.interface.home_sections = vec!["next_up".into()];
         s.playback.default_volume = 80;
         let mut copy = AppSettings::default();
@@ -440,9 +448,11 @@ mod tests {
             .unwrap();
         assert!(s.interface.separate_stream_tabs);
         assert!(s.interface.home_order.is_empty());
+        assert!(!s.interface.hide_spoilers);
         s.apply_section("playback", serde_json::json!({ "default_volume": 50 }))
             .unwrap();
         assert_eq!(s.playback.default_volume, 50);
+        assert!(!s.playback.auto_skip_intro);
         assert_eq!(s.playback.hardware_decoding, HwDecode::AutoSafe);
     }
 

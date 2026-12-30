@@ -71,6 +71,7 @@ export interface AppSettings {
     poster_size: PosterSize;
     reduce_motion: boolean;
     separate_stream_tabs: boolean;
+    hide_spoilers: boolean;
     language: UiLanguage;
   };
   playback: {
@@ -79,6 +80,7 @@ export interface AppSettings {
     default_volume: number;
     default_speed: number;
     autoplay_stream_episodes: boolean;
+    auto_skip_intro: boolean;
     preload_stream_episodes: boolean;
     resume_threshold_percent: number;
     watched_threshold_percent: number;
@@ -428,6 +430,8 @@ export interface ItemSummary {
   kind: ItemKind;
   title: string;
   year: number | null;
+  /** Older servers may only supply this on the detail page. */
+  releaseDate?: string | null;
   parentId: number | null;
   parentTitle: string | null;
   seasonNumber: number | null;
@@ -674,6 +678,7 @@ export interface QueueView {
   entries: QueueEntry[];
   current: number | null;
   repeat: RepeatMode;
+  stopAfterCurrent?: boolean;
   hasNext: boolean;
   hasPrevious: boolean;
 }
@@ -685,6 +690,7 @@ export type QueueCommand =
   | { type: "remove"; index: number }
   | { type: "move"; from: number; to: number }
   | { type: "clear_upcoming" }
+  | { type: "stop_after_current"; location: string }
   | { type: "shuffle" }
   | { type: "set_repeat"; mode: RepeatMode };
 

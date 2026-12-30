@@ -45,6 +45,7 @@ export const defaultSettings = (): AppSettings => ({
     poster_size: "medium",
     reduce_motion: false,
     separate_stream_tabs: true,
+    hide_spoilers: false,
     language: "en",
   },
   playback: {
@@ -53,6 +54,7 @@ export const defaultSettings = (): AppSettings => ({
     default_volume: 100,
     default_speed: 1,
     autoplay_stream_episodes: true,
+    auto_skip_intro: false,
     preload_stream_episodes: true,
     resume_threshold_percent: 2,
     watched_threshold_percent: 90,
@@ -229,6 +231,11 @@ function stopMock(reason: "stopped" | "eof") {
     });
   }
   emit("player://ended", { location: s.location, reason, position: s.position });
+  const item = queue.entries.find(row => row.location === s.location && row.kind === "episode");
+  if (item?.itemId != null) {
+    if (completed) lib.setWatched(item.itemId, true);
+    emit("player://library-progress", { itemId: item.itemId });
+  }
   emit("player://stream-progress", s.location);
   db.snapshot = idleSnapshot();
   publish();
@@ -528,12 +535,15 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     }
     case "queue_command": {
       const c = args.command as QueueCommand;
+      if (c.type === "stop_after_current" && queue.current != null && queue.entries[queue.current]?.location === c.location)
+        queue = { ...queue, stopAfterCurrent: true };
       if (c.type === "set_repeat") queue.repeat = c.mode;
       if (c.type === "remove" && c.index !== queue.current) queue.entries.splice(c.index, 1);
       if (c.type === "clear_upcoming") queue.entries = queue.current != null ? [queue.entries[queue.current]!] : [];
       if (c.type === "clear_upcoming") queue.current = queue.entries.length ? 0 : null;
       const target = c.type === "next" ? (queue.current ?? -1) + 1 : c.type === "previous" ? (queue.current ?? 1) - 1 : c.type === "jump" ? c.index : null;
       if (target != null && queue.entries[target]) {
+        queue.stopAfterCurrent = false;
         queue.current = target;
         await mockCall("player_open", { location: queue.entries[target]!.location, resume: true, fromQueue: true });
       }

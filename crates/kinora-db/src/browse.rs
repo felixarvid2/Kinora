@@ -15,6 +15,9 @@ pub struct ItemSummary {
     pub kind: String,
     pub title: String,
     pub year: Option<i64>,
+    /// First air date, when supplied. Expose it on lists so a calendar
+    /// doesn't have to load files, credits and tracks for every episode.
+    pub release_date: Option<String>,
     pub parent_id: Option<i64>,
     /// Show title for seasons and episodes, artist for albums and tracks.
     pub parent_title: Option<String>,
@@ -86,7 +89,7 @@ pub struct ItemQuery {
 }
 
 const SUMMARY_SELECT_TEMPLATE: &str = "
-SELECT i.id, i.library_id, i.kind, i.title, i.year, i.parent_id,
+SELECT i.id, i.library_id, i.kind, i.title, i.year, i.release_date, i.parent_id,
   CASE i.kind
     WHEN 'episode' THEN (SELECT s.title FROM media_items se JOIN media_items s ON s.id = se.parent_id WHERE se.id = i.parent_id)
     WHEN 'track' THEN (SELECT ar.title FROM media_items al JOIN media_items ar ON ar.id = al.parent_id WHERE al.id = i.parent_id)
@@ -557,7 +560,7 @@ impl Database {
     pub async fn item_detail(&self, id: i64) -> DbResult<ItemDetail> {
         let summary = self.item_summary(id).await?;
         let extra: ItemExtra = sqlx::query_as(
-            "SELECT original_title, tagline, release_date, content_rating, match_status, locked_fields
+            "SELECT original_title, tagline, content_rating, match_status, locked_fields
              FROM media_items WHERE id = ?",
         )
         .bind(id)
@@ -630,7 +633,6 @@ impl Database {
             summary,
             original_title: extra.original_title,
             tagline: extra.tagline,
-            release_date: extra.release_date,
             content_rating: extra.content_rating,
             match_status: extra.match_status,
             locked_fields: serde_json::from_str(&extra.locked_fields).unwrap_or_default(),
@@ -738,7 +740,6 @@ impl Database {
 struct ItemExtra {
     original_title: Option<String>,
     tagline: Option<String>,
-    release_date: Option<String>,
     content_rating: Option<String>,
     match_status: String,
     locked_fields: String,
@@ -802,7 +803,6 @@ pub struct ItemDetail {
     pub summary: ItemSummary,
     pub original_title: Option<String>,
     pub tagline: Option<String>,
-    pub release_date: Option<String>,
     pub content_rating: Option<String>,
     pub match_status: String,
     pub locked_fields: Vec<String>,

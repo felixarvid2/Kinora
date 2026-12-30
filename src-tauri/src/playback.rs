@@ -257,6 +257,7 @@ pub struct QueueView {
     pub entries: Vec<QueueEntry>,
     pub current: Option<usize>,
     pub repeat: RepeatMode,
+    pub stop_after_current: bool,
     pub has_next: bool,
     pub has_previous: bool,
 }
@@ -267,6 +268,7 @@ impl From<&Queue> for QueueView {
             entries: q.entries().to_vec(),
             current: q.current_index(),
             repeat: q.repeat(),
+            stop_after_current: q.stops_after_current(),
             has_next: q.has_next(),
             has_previous: q.has_previous(),
         }
@@ -907,7 +909,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             duration,
             error,
         } => {
-            let (session, turn, snapshot, cast_target) = {
+            let (session, turn, snapshot, cast_target, item_id) = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(r) = guard.restarting.as_ref().filter(|r| r.location == location) {
                     if !(r.loaded && reason == EndReason::Error) {
@@ -936,7 +938,15 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     .or_else(|| guard.player.as_ref().map(Player::snapshot));
                 let session = guard.session.take_if(|s| s.location == location);
                 let turn = guard.checkpoints.enqueue(&location);
-                (session, turn, snapshot, cast_target)
+                let item_id = guard
+                    .queue
+                    .entries()
+                    .iter()
+                    .find(|entry| {
+                        entry.location == location && entry.kind.as_deref() == Some("episode")
+                    })
+                    .and_then(|entry| entry.item_id);
+                (session, turn, snapshot, cast_target, item_id)
             };
             let reason = if cast_target.is_some() {
                 EndReason::Eof
@@ -983,6 +993,15 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                 .await;
                 if location.starts_with("kinora-stream://v1/") {
                     let _ = app.emit("player://stream-progress", &location);
+                } else if item_id.is_some()
+                    || (location.starts_with("http")
+                        && location.contains("/api/items/")
+                        && location.ends_with("/stream"))
+                {
+                    // This must follow finish_history and the server progress
+                    // report. The earlier ended event can race those writes.
+                    let _ = app.emit("player://library-progress",
+                        serde_json::json!({ "itemId": item_id, "remote": item_id.is_none().then_some(&location) }));
                 }
                 // Only a file that played to its end moves the queue on; a
                 // stop, an error or a replaced file does not.
