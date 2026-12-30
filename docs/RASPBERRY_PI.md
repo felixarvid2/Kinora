@@ -211,6 +211,7 @@ folder. `kinora-server --help` prints the same.
 | `set-password NAME` | Change an account's password and sign it out everywhere. Also takes `--password-stdin`. |
 | `delete-user NAME` | Delete an account with its progress, favourites and playlists. |
 | `list-users` | The accounts; `--json` for a script. |
+| `backup` | Write one checked database snapshot. Takes `--backup-dir` and `--keep-backups`. |
 | `add-library NAME FOLDER...` | Make a library of one or more local folders. `--kind` says what is in it. |
 | `remove-library NAME` | Remove a library. Your files are not touched. |
 | `list-libraries` | The libraries and their folders; `--json` for a script. |

@@ -19,6 +19,7 @@ Usage:
   kinora-server set-password NAME [--password-stdin]
   kinora-server delete-user NAME
   kinora-server list-users [--json]
+  kinora-server backup [--backup-dir PATH] [--keep-backups N]
   kinora-server add-library NAME --kind KIND FOLDER...
   kinora-server remove-library NAME
   kinora-server list-libraries [--json]
@@ -478,6 +479,15 @@ async fn main() -> anyhow::Result<()> {
                 tracing::info!("stopping");
             })
             .await?;
+        }
+        "backup" => {
+            kinora_server::snapshot(
+                &db,
+                args.backup_dir.unwrap_or_else(|| paths.backups()),
+                args.keep_backups,
+            )
+            .await?;
+            println!("Server database backup verified");
         }
         "add-user" => {
             let name = args.name.context("add-user needs a NAME")?;

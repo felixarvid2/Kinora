@@ -58,6 +58,63 @@ in a different directory. Copy the chosen snapshot into place under the
 original database name, with the original service ownership and owner-only
 permissions. Start the server and sign in again.
 
+## Docker and Compose on Linux
+
+The [Compose project](../compose.yaml) builds from this checkout. Make sure
+Docker Compose v2 can read your source and that container user 10001 can
+read the folder containing the films. Run these commands at the project root.
+
+```sh
+export KINORA_MEDIA=/mnt/media/Films
+docker compose build server
+docker compose run --rm server add-user Ada --admin
+docker compose run --rm server add-library Films --kind movies /media
+docker compose up -d
+docker compose ps
+curl -f http://127.0.0.1:8686/api/health
+```
+
+Keep the media directory mounted read-only. The named volumes `library`
+and `snapshots` persist across container replacement. The image scans at
+startup and hourly, and takes daily backups. Set `KINORA_LISTEN` to the
+host's private LAN IP when other devices need direct access. Do this only
+after creating an administrator. The default publishes on loopback.
+Keep both environment settings when running Compose commands.
+
+The default bridge supports browsing and streaming. For server-owned Cast
+on Linux the server must advertise a reachable LAN address. Use host
+networking on a trusted LAN and remove the port mapping in a local override.
+That also lets a same-host HTTPS proxy reach the server through loopback.
+Passing a GPU is optional. For VA-API or Quick Sync, map the appropriate
+render device under `/dev/dri` and add its numeric group using `group_add`.
+For NVENC use the NVIDIA Container Toolkit with video capabilities.
+Check the result in **Video encoding**. To update a source build, check out
+the desired release, then run `docker compose up --build -d`.
+
+## Optional automatic updates on Debian amd64
+
+The Debian package ships a disabled timer. Check for a newer stable release
+or opt into overnight installation with the following commands.
+
+```sh
+/usr/lib/kinora-server/kinora-server-update
+sudo systemctl enable --now kinora-server-update.timer
+systemctl list-timers kinora-server-update.timer
+```
+
+This option assumes the package's standard data directory and service name.
+It trusts the official GitHub release repository. The updater verifies the
+GitHub asset digests, the release checksum and the Debian package name,
+version and architecture. It skips release candidates and downgrades.
+It stops a running service, creates a checked database snapshot under
+`/var/lib/kinora-server/upgrade-backups` as the service user, installs the
+package with APT and starts the service again if it was previously running.
+A failed backup cancels installation. Schedule an update window because
+active streams can stop. To opt out, run
+`sudo systemctl disable --now kinora-server-update.timer`. Check the last
+run with `journalctl -u kinora-server-update.service`. An administrator can
+also run `kinora-server backup` under the service account.
+
 ## Connect a phone or another computer
 
 After creating the password-protected administrator, edit

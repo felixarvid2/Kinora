@@ -1,0 +1,12 @@
+[Unit]
+Description=Install a newer verified stable Kinora Server package
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/usr/bin/kinora-server
+
+[Service]
+Type=oneshot
+UMask=0077
+PrivateTmp=yes
+ExecStart=/usr/lib/kinora-server/kinora-server-update --apply
+TimeoutStartSec=20min

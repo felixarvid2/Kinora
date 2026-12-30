@@ -13,6 +13,11 @@ pub(crate) struct Backups {
     failed: AtomicBool,
 }
 
+/// One verified backup for an operator or a package upgrade.
+pub async fn snapshot(db: &Database, folder: PathBuf, keep: usize) -> anyhow::Result<()> {
+    Backups::new(folder, None, keep).write(db).await
+}
+
 fn millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

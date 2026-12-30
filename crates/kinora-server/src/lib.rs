@@ -49,6 +49,7 @@ use tower_http::services::ServeFile;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 pub use auth::Throttle;
+pub use backups::snapshot;
 
 pub struct AppState {
     pub db: Database,
@@ -108,7 +109,7 @@ impl AppState {
         );
         Self {
             db,
-            backups: backups::Backups::new(paths.root().join("backups"), None, 7),
+            backups: backups::Backups::new(paths.backups(), None, 7),
             monitor: Default::default(),
             vaapi: hwenc::DEFAULT_VAAPI_DEVICE.into(),
             check_encoder: Default::default(),
@@ -157,7 +158,7 @@ impl AppState {
         keep: usize,
     ) -> Self {
         self.backups = backups::Backups::new(
-            directory.unwrap_or_else(|| self.paths.root().join("backups")),
+            directory.unwrap_or_else(|| self.paths.backups()),
             hours,
             keep,
         );
