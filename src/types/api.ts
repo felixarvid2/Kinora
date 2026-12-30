@@ -81,6 +81,7 @@ export interface AppSettings {
     default_speed: number;
     autoplay_stream_episodes: boolean;
     auto_skip_intro: boolean;
+    cast_receiver_id: string;
     audio_mode: "original" | "dialogue" | "night";
     preload_stream_episodes: boolean;
     resume_threshold_percent: number;
@@ -339,6 +340,9 @@ export interface TvSession {
   volume: number;
   muted: boolean;
   phase: "starting" | "playing" | "needs_phone" | "failed" | "finished" | "stopped";
+  revision?: number;
+  tracks?: { id: number; audio: boolean; language: string; selected: boolean; hearingImpaired: boolean; forced: boolean }[];
+  jumps?: { kind: "intro" | "credits"; start: number; end: number }[];
 }
 
 export interface RemoteServer {

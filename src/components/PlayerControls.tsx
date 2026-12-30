@@ -90,9 +90,9 @@ export function VolumeControl({ s }: { s: PlaybackSnapshot }) {
 
 export function AudioMenu({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
-  const tracks = s.tracks.filter((track) => track.kind === "audio");
+  const tracks = s.tracks.filter((track) => track.kind === "audio" && (!s.castDevice || !track.external));
   return (
-    <Popover trigger={(open, toggle) => <IconButton icon={AudioLines} label={t("Audio track")} active={open} onClick={toggle} disabled={!tracks.length} />}>
+    <Popover trigger={(open, toggle) => <IconButton icon={AudioLines} label={t("Audio track")} active={open} onClick={toggle} disabled={!tracks.length || (!!s.castDevice && s.buffering)} />}>
       {(close) => (
         <>
           <MenuLabel>{t("Audio")}</MenuLabel>
@@ -105,7 +105,7 @@ export function AudioMenu({ s }: { s: PlaybackSnapshot }) {
             <MenuLabel>{t("Listening mode")}</MenuLabel>
             <div className="px-2.5 pb-2"><AudioMode /></div>
           </>}
-          {s.audioDevices.length > 1 && (
+          {!s.castDevice && s.audioDevices.length > 1 && (
             <>
               <MenuLabel>{t("Output device")}</MenuLabel>
               {s.audioDevices.map((d) => (

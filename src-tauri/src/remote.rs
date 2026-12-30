@@ -284,7 +284,12 @@ impl RemoteService {
         }
         // Older versions have no independent sender. Discover that before
         // transmitting any subtitle contents or temporary links.
-        self.get(&server, "/api/me/cast").await?;
+        if request.get("presentation").is_some() || request.get("preload").is_some() {
+            let support = self.get(&server, "/api/me/cast?capabilities=true").await?;
+            limit_cast_options(&mut request, &support);
+        } else {
+            self.get(&server, "/api/me/cast").await?;
+        }
         let response = self.post(&server, "/api/me/cast", &request).await?;
         response["id"]
             .as_str()
@@ -989,9 +994,33 @@ impl RemoteService {
     }
 }
 
+// A 2.8–3.5 server replies to the capability query with its session array
+// and rejects unknown fields on POST. Never replay a one-use RD+ link.
+fn limit_cast_options(request: &mut Value, support: &Value) {
+    if let Some(fields) = request.as_object_mut() {
+        if support["presentation"] != 1 {
+            fields.remove("presentation");
+        }
+        if support["preload"] != true {
+            fields.remove("preload");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_servers_keep_the_original_cast_contract() {
+        let body = json!({"target":{"audio":0},"presentation":{"appId":"1234abcd"},"preload":true,"queue":[3]});
+        let mut current = body.clone();
+        limit_cast_options(&mut current, &json!({"presentation":1,"preload":true}));
+        assert_eq!(current, body);
+        let mut old = body;
+        limit_cast_options(&mut old, &json!([]));
+        assert_eq!(old, json!({"target":{"audio":0},"queue":[3]}));
+    }
 
     /// The harness starts a temporary server behind the documented TLS proxy.
     #[tokio::test]

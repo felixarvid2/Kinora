@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
 import { backend, on } from "@/services/backend";
 import { measureStartup, trackAttempt } from "@/services/startupTimes";
-import { rememberReceiver, usePlayer } from "@/stores/player";
+import { receiverOptions, rememberReceiver, usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
 import { pictureSubtitle } from "@/lib/subtitles";
 import { t } from "@/i18n";
@@ -72,6 +72,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const [searching, setSearching] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const timing = useRef<ReturnType<typeof measureStartup> | null>(null);
+  const preparing = useRef(false);
   const [phase, setPhase] = useState("connect");
   useEffect(() => {
     if (!open) return;
@@ -80,6 +81,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       timing.current?.(value);
       setPhase(value);
       if (value === "phone") toast.info(t("Server playback unavailable. Trying this device…"));
+      if (value === "default-receiver") toast.info(t("Switching to the standard Chromecast receiver…"));
     });
     return () => { void subscription.then((unsubscribe) => unsubscribe()); };
   }, [open]);
@@ -130,7 +132,12 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
         const { id, url, username, createdAt } = server;
         target.streamServer = { id, url, username, createdAt, kind: streamKind };
       }
-      await backend.castStart(target, s.location, quality);
+      const request = receiverOptions(s);
+      preparing.current = !!request;
+      const options = request ? await request : {};
+      if (request && !preparing.current) return;
+      preparing.current = false;
+      await backend.castStart({ ...target, ...options }, s.location, quality);
       rememberReceiver({ ...target, quality });
       timing.current();
       setOpen(false);
@@ -150,7 +157,8 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   }
 
   function close() {
-    if (connecting) void usePlayer.getState().send({ type: "stop" });
+    if (preparing.current) preparing.current = false;
+    else if (connecting) void usePlayer.getState().send({ type: "stop" });
     setOpen(false);
   }
 
@@ -176,6 +184,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
             <p role="status" className="flex items-center gap-2">
               <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
               {phase === "server" ? t("Starting adaptive video on your Kinora server…")
+                : phase === "default-receiver" ? t("Switching to the standard Chromecast receiver…")
                 : phase === "phone" ? t("Server playback unavailable. Trying this device…")
                 : phase === "subtitles" ? t("Preparing subtitles…")
                 : phase === "fallback" ? t("The TV rejected the format. Retrying at 720p…")
@@ -217,7 +226,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
             </div>}
             {server && track?.external && <p className="mb-3 text-sm text-muted">{t("The selected subtitle text will be sent to this server.")}</p>}
             {picture && pictureProblem !== error && <p className="mb-3 text-sm text-muted">
-              {pictureProblem ?? t("The server will burn this subtitle into the picture. Restart casting to change it.")}
+              {pictureProblem ?? t("The server will burn this subtitle into the picture. Change it in TV remote on server 3.6 or later.")}
             </p>}
             <p className="mb-3 text-xs text-muted">{server
               ? streamKind === "library"

@@ -46,7 +46,7 @@ it("allows a manual address when multicast is blocked and shows load failures", 
   expect(await screen.findByRole("alert")).toHaveTextContent("Cannot convert subtitles");
 });
 
-it("shows the remote controls instead of local track settings while casting", async () => {
+it("offers track changes while keeping local sound settings off the TV remote", async () => {
   const snapshot = await backend.playerState();
   vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom", castServer: "Home" });
   const control = vi.spyOn(backend, "player").mockResolvedValue();
@@ -55,7 +55,10 @@ it("shows the remote controls instead of local track settings while casting", as
   expect(await screen.findByText("Video from Home")).toBeVisible();
   act(() => emit("cast-subtitles-missing", null));
   expect(await screen.findByText(/The TV did not load the subtitles/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Audio track" }));
+  expect(screen.queryByText("Output device")).toBeNull();
+  expect(screen.queryByText("Listening mode")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Audio track" }));
   fireEvent.click(screen.getByRole("button", { name: "Play" }));
   expect(control).toHaveBeenCalledWith({ type: "toggle_pause" });
   fireEvent.click(screen.getByRole("button", { name: "Subtitles" }));

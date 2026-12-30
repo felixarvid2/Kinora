@@ -222,8 +222,18 @@ paused at the TV's position. To switch text tracks or turn subtitles off,
 choose **Subtitles**. Kinora reloads the movie on the TV at the current
 position. For embedded picture subtitles such as PGS, use **Automatic**
 with Kinora Server 3.5 or later. The server burns the selected track into
-the video. Keep its delay within ten seconds and restart casting to change
-a burned-in track. Only the primary subtitle appears on the TV.
+the video. Keep its delay within ten seconds. Only the primary subtitle
+appears on the TV. Select **Audio track** to change languages during
+playback. Kinora keeps the current position and preserves a pause.
+
+The standard Google receiver needs no setup. Under
+**Settings → Playback → Chromecast**, you can enter the **Kinora Web Receiver app ID**
+of a trusted [registered receiver](CAST.md#kinora-web-receiver). It receives
+the title, a temporary video link and, when online lookup is enabled, public
+artwork if available. On a TV that forwards remote keys, use an arrow key
+to open the track controls. Press OK on an intro or credits button to skip.
+If the receiver is unavailable or rejects the format, Kinora tries the
+standard receiver. Clear the field to always use the standard receiver.
 
 When a streamed episode finishes, autoplay can send the next one to the
 same TV. Cancel during the last ten seconds to stop after this episode.
@@ -642,7 +652,10 @@ paired device signed in to the same account and select **TV remote** to
 pause, seek or stop. Closing the controls leaves the TV playing. The server
 saves progress and continues through queued files from its own library.
 Selected text subtitles, including external WebVTT cues, and audio delays
-up to ten seconds are supported. Image subtitles require the phone.
+up to ten seconds are supported. From server 3.6 you can switch audio and
+subtitles, including burned-in picture tracks, in the remote. When preloading
+is enabled, the server reads up to 2 MiB of the next queued library file
+during the final minute.
 
 ### RD+ and public torrents through the home server
 

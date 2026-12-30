@@ -163,6 +163,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
           <TransportButtons s={s} size="lg" />
           <div className="flex items-center gap-3">
             <VolumeControl s={s} />
+            {s.tracks.filter(track => track.kind === "audio" && !track.external).length > 1 && <AudioMenu s={s} />}
             <SubtitleMenu s={s} />
           </div>
           {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}

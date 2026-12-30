@@ -44,7 +44,16 @@ pub async fn cast_start(
     quality: Option<kinora_cast::Quality>,
     autoplay: Option<bool>,
     stream_server: Option<crate::remote::StreamServer>,
+    presentation: Option<kinora_cast::Receiver>,
 ) -> CommandResult<()> {
+    use tauri::Manager;
+    let mut receiver = presentation.unwrap_or_default();
+    {
+        let state = app.state::<AppState>();
+        let settings = state.settings.read().await;
+        receiver.app_id = settings.playback.cast_receiver_id.clone();
+        receiver.swedish = settings.interface.language == kinora_core::settings::UiLanguage::Sv;
+    }
     playback
         .cast(
             app,
@@ -55,6 +64,7 @@ pub async fn cast_start(
                 quality.unwrap_or_default(),
                 autoplay.unwrap_or_default(),
                 stream_server,
+                receiver,
             ),
         )
         .await
@@ -134,6 +144,7 @@ pub async fn player_command(
             C::SetVolume { volume } => Control::Volume(volume),
             C::SetMuted { muted } => Control::Mute(muted),
             C::SetSubtitleTrack { id } => return playback.cast_subtitle(id),
+            C::SetAudioTrack { id: Some(id) } => return playback.cast_audio(id),
             _ => {
                 return Err(crate::CommandError::Playback(
                     "Stop casting before changing this setting".into(),

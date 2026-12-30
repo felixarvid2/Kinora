@@ -48,6 +48,14 @@ impl AppSettings {
         };
         let p = &self.playback;
         check(
+            p.cast_receiver_id.is_empty()
+                || (p.cast_receiver_id.len() == 8
+                    && p.cast_receiver_id.bytes().all(|c| c.is_ascii_hexdigit())),
+            "playback",
+            "cast_receiver_id",
+            "use the eight hexadecimal characters of the registered Cast app ID",
+        );
+        check(
             (0.1..=8.0).contains(&p.default_speed),
             "playback",
             "default_speed",
@@ -334,6 +342,8 @@ pub enum AudioMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybackSettings {
+    /// Empty uses Google's Default Media Receiver, as on previous releases.
+    pub cast_receiver_id: String,
     pub audio_mode: AudioMode,
     pub hardware_decoding: HwDecode,
     pub video_surface: VideoSurfaceMode,
@@ -361,6 +371,7 @@ pub struct PlaybackSettings {
 impl Default for PlaybackSettings {
     fn default() -> Self {
         Self {
+            cast_receiver_id: String::new(),
             audio_mode: AudioMode::Original,
             hardware_decoding: HwDecode::AutoSafe,
             video_surface: VideoSurfaceMode::Window,

@@ -55,6 +55,7 @@ export const defaultSettings = (): AppSettings => ({
     default_speed: 1,
     autoplay_stream_episodes: true,
     auto_skip_intro: false,
+    cast_receiver_id: "",
     audio_mode: "original",
     preload_stream_episodes: true,
     resume_threshold_percent: 2,

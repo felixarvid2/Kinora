@@ -233,8 +233,19 @@ vid tv:ns position. Välj **Undertexter** för att byta spår eller stänga
 av texten. Kinora laddar om filmen på tv:n vid samma position. För inbäddade
 bildbaserade spår som PGS väljer du **Automatisk** med Kinora Server 3.5
 eller senare. Servern bränner in texten i videon. Håll fördröjningen inom
-tio sekunder och starta om castingen om du vill ändra inbränd text.
-På tv:n visas bara den första undertexten.
+tio sekunder. På tv:n visas bara den första undertexten. Med **Ljudspår**
+kan du byta ljudspråk under uppspelningen. Kinora behåller positionen
+och låter en pausad film vara pausad under bytet.
+
+Googles standardmottagare fungerar utan extra inställningar. Under
+**Inställningar → Uppspelning → Chromecast** kan du ange **App-id för Kinora Web Receiver**
+för en [registrerad mottagare](CAST.md#kinora-web-receiver) som du litar på.
+Den får titeln, en tillfällig videolänk och, när uppslag är på, en offentlig
+omslagsbild om en sådan finns. På en tv som förmedlar knapptryckningar kan
+du öppna spårmenyn med piltangenterna. Tryck OK när knappen för intro eller
+eftertexter visas för att hoppa. Om mottagaren saknas eller avvisar
+formatet försöker Kinora med standardmottagaren. Rensa fältet för att
+alltid använda den.
 
 Med automatisk uppspelning kan nästa strömmade avsnitt starta på samma tv.
 Du kan avbryta under de sista tio sekunderna. Nästa avsnitt ärver språk
@@ -672,7 +683,10 @@ på en parkopplad enhet med samma konto och tryck på **Tv-fjärrkontroll**
 för att pausa, spola eller stoppa. Uppspelningen fortsätter om du stänger
 fjärrkontrollen. Servern sparar positionen och går vidare i kön för filer
 från det egna biblioteket. Extern text och upp till tio sekunders
-ljudförskjutning stöds. Bildbaserade undertexter kräver telefonen.
+ljudförskjutning stöds. Från serverversion 3.6 kan du byta ljud och
+undertexter, även inbrända bildspår, i fjärrkontrollen. Om du aktiverar
+förladdning läser servern upp till 2 MiB av nästa fil i bibliotekskön
+under den sista minuten.
 
 ### RD+ och publika torrents via hemmaservern
 
@@ -873,7 +887,7 @@ Eftertexter och uppskattade hopp kräver alltid ett knapptryck.
   undertextfil sparar surf. Översättningen sparas som WebVTT för profilen.
   Välj **Avbryt** för att stoppa fler anrop. Ta bort adressen för att stänga
   av översättning.
-- I ljudmenyn kan du välja **Tydligare dialog** eller **Nattläge** på
+- Under **Ljudläge** i ljudmenyn kan du välja **Tydligare dialog** eller **Nattläge** på
   enheter som stöder det. Välj **Originalljud** för att stänga av effekterna.
 
 ### Strömmar

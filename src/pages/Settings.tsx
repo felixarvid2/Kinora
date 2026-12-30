@@ -310,6 +310,20 @@ function PlaybackTab({ s }: { s: AppSettings }) {
           <LazyInput label={t("Preferred audio languages")} className="w-56" value={p.audio_languages.join(", ")} onCommit={(v) => update((d) => void (d.playback.audio_languages = toList(v)))} />
         </Field>
       </Group>
+      <Group title={t("Chromecast")}>
+        <Field label={t("Kinora Web Receiver app ID")} description={t("Optional. Only enter an ID you trust. Its app receives the title, public artwork and a temporary video link. Leave blank for the standard receiver.")}>
+          <LazyInput label={t("Kinora Web Receiver app ID")} className="w-44 font-mono" autoComplete="off" autoCapitalize="characters"
+            value={p.cast_receiver_id} placeholder={t("Standard receiver")} spellCheck={false}
+            onCommit={raw => {
+              const value = raw.trim().toUpperCase();
+              if (value && !/^[0-9A-F]{8}$/.test(value)) {
+                toast.error(t("Enter eight hexadecimal characters or leave the field blank."));
+                return;
+              }
+              void update(d => { d.playback.cast_receiver_id = value === "CC1AD845" ? "" : value; });
+            }} />
+        </Field>
+      </Group>
       <Group title={t("One-tap playback in Streams")}>
         <PlayPreferencesPanel />
       </Group>

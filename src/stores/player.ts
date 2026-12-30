@@ -24,6 +24,12 @@ let offline: { id: number; location: string } | undefined;
 let receiver: CastTarget | undefined;
 export function rememberReceiver(target: CastTarget) { receiver = target; }
 
+export function receiverOptions(snapshot: PlaybackSnapshot) {
+  const settings = useSettings.getState().settings;
+  if (!settings?.playback.cast_receiver_id || settings.playback.cast_receiver_id.toUpperCase() === "CC1AD845") return;
+  return import("@/services/castPresentation").then(m => m.presentation(snapshot, settings)).catch(() => ({}));
+}
+
 interface Upcoming {
   title?: string;
   location?: string;
@@ -118,6 +124,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (episode) prepareNext(episode, queue, snapshot);
       }),
       on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
+      on("cast-track-rejected", () => toast.info(t("The TV could not use this track. Restoring your previous track…"))),
       on("player://audio-effect-unavailable", () => toast.info(t("Audio effects are unavailable on this output."))),
       on<string>("cast-failed", (castError) => { countFailure("castPlayback"); set({ castError }); }),
       on("cast-subtitles-missing", () => {
@@ -344,8 +351,11 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   // it already reaches the end of the episode.
   const casting = !!s.castDevice;
   if (preload && casting !== preload.casting) cancelPreload();
-  const reserve = preload?.episode === episode ? 8 : 15;
-  if (s.cacheSeconds == null || !Number.isFinite(s.cacheSeconds) || s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
+  const reserve = casting ? (preload?.episode === episode ? 10 : 20) : (preload?.episode === episode ? 8 : 15);
+  // The standard receiver does not expose a buffer on direct MP4.
+  // It can still resolve the next title without starting another reader.
+  const metadataOnly = casting && s.cacheSeconds == null;
+  if (!metadataOnly && (s.cacheSeconds == null || !Number.isFinite(s.cacheSeconds) || s.cacheSeconds + 1 < Math.min(reserve, remaining))) {
     cancelPreload();
     return;
   }
@@ -376,7 +386,7 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   void lookup.then((next) => {
     const first = next?.choices[0];
     // Never initiate P2P on behalf of an HTTPS or Real-Debrid viewer.
-    if (signal.aborted || preload?.controller !== controller || s.castDevice || !episode.torrent || episode.viaDebrid || episode.automatic
+    if (signal.aborted || preload?.controller !== controller || metadataOnly || !episode.torrent || episode.viaDebrid || episode.automatic
         || !first?.torrent || first.viaDebrid) return;
     const key = parseStreamLocation(first.location);
     if (!key?.episode) return;
@@ -636,7 +646,9 @@ async function startPrepared(location: string, start: number, signal: AbortSigna
     if (!active()) return;
     if (!selected) throw new Error(t("Could not confirm audio and subtitles before casting."));
     const { quality, ...target } = cast;
-    await backend.castStart(target, location, quality, true);
+    const options = await receiverOptions(selected.snapshot ?? snapshot);
+    if (!active()) return;
+    await backend.castStart({ ...target, ...options }, location, quality, true);
   } else {
     await backend.player({ type: "play" });
   }

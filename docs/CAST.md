@@ -6,7 +6,68 @@ session. For sender delivery we also require a video GET. Only the server
 can observe that GET during direct server delivery. An intentional paused
 load can stay paused. The phone stays paused on failure.
 
-## Paired server delivery
+## Kinora Web Receiver
+
+The [optional receiver](../cast-receiver/) uses the [Cast Application
+Framework](https://developers.google.com/cast/docs/web_receiver/core_features)
+and its [per-load playback settings](https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.PlaybackConfig).
+It requires a public HTTPS origin and a [Custom Receiver registration](https://developers.google.com/cast/docs/registration).
+The normal Google Default Media Receiver remains the default.
+
+1. Run `node website/build.mjs` from the repository root. The Pages build
+   includes `website/dist/cast/`. After that build has been deployed, check
+   `https://felixarvid2.github.io/Kinora/cast/index.html` on the intended
+   host. You can also serve the four files in `cast-receiver/` from an
+   HTTPS origin you control. Keep the relative paths and use Google's
+   hosted SDK. A plain browser cannot act as a Cast device.
+2. In Google Cast SDK Developer Console create a Custom Receiver with
+   that HTTPS URL. Register any development devices while the app is
+   unpublished. Google supplies an eight-digit hexadecimal application ID.
+   Publishing this registration is separate from releasing the Kinora app.
+3. Enter the ID under **Settings → Playback → Chromecast**. Use only a
+   trusted app. It can read the title, public artwork, track languages,
+   time markers and the receiver-specific LAN video and subtitle links.
+   The nonce correlates controls with the current media. It does not
+   authenticate a third party's receiver code. Server-owned delivery
+   requires server 3.6 for this option. Older servers use Google's player.
+4. Start a movie, then select **Automatic**. Check skip, audio, subtitles,
+   pause and reconnect using the sender or the server remote. Receivers
+   that deliver directional keys to the page can also use its menu. Leave
+   the ID empty to revert. The HTTPS page still needs permission and a
+   route to the HTTP LAN relay. Some firmware limits mixed content,
+   keyboard input or network hints. Verify the standard fallback as well.
+
+The sender confirms version 1 on `urn:x-cast:app.kinora.playback.v1`
+before sending media. A missing handshake or a rejected initial format
+gets one stock receiver attempt for the same video, timestamp and text.
+A stop or takeover cancels playback. On a changed transport, the sender
+requires both the active media session and the same relay URL. Track
+changes use a new LOAD at the confirmed playhead. Server changes retain
+the reader but rotate the single-receiver grant and discard old segments.
+A stale remote menu cannot change tracks on a different episode.
+
+The Web Receiver reports its display capability and a downlink estimate
+when available. Automatic quality can limit an encode to 720p on a small
+display or a connection up to 5.5 Mbit/s. A server with multiple HLS
+renditions uses Shaka's bandwidth adaptation. A single rendition cannot
+switch quality seamlessly. The receiver requests 20 seconds of buffered
+media, or 36 on a slower connection, and reports only the contiguous
+buffer ahead. Direct Cast with no buffer reading can look up the next
+episode. Preloading bytes requires a safe reserve and an existing
+peer-to-peer choice. The personal server only warms authorised local
+items in its queue. No provider keys are sent to the receiver.
+
+Run `python3 scripts/test-cast-receiver.py --chromium /usr/bin/chromium`
+for a network-isolated Chromium test with simulated CAF events. Run
+`cargo test -p kinora-cast --lib receiver_tests::custom` on Linux for TLS
+and HTTP tests with a simulated TV. Run
+`python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --web-tracks`
+on an isolated Linux host to decode a different audio tone at the paused
+position, switch captions off and back on, reject stale remote commands,
+advance the queue and revoke the session. These checks do not register or
+publish a Google receiver.
+
+## Phone-controlled server delivery
 
 With Automatic selected, a paired server can deliver library files and
 [eligible Streams sources](USER_GUIDE.md#rd-and-public-torrents-through-the-home-server).

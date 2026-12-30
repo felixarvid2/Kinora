@@ -6,15 +6,22 @@ import { parseStreamLocation } from "./streamResume";
 // The controller and the visible player can start the same lookup on
 // the same tick. Never key by a private playback address.
 const pending = new Map<string, Promise<StreamSegments | null>>();
+let latest: { location: string; markers: StreamSegments; fetched: number } | undefined;
 
-export function requestMarkers(location: string) {
+export function requestMarkers(location: string, reuse = false) {
+  if (reuse && latest?.location === location && Date.now() - latest.fetched < 3600000) {
+    return Promise.resolve(latest.markers);
+  }
   const item = parseStreamLocation(location);
   if (!item || !/^tt\d{7,8}$/.test(item.itemId)) return Promise.resolve(null);
   const existing = pending.get(location);
   if (existing) return existing;
   const ep = item.episode;
   const request = backend.streamSegments(item.itemId, ep && [ep.season, ep.episode])
-    .catch(() => null).finally(() => pending.delete(location));
+    .then(markers => {
+      if (markers) latest = { location, markers, fetched: Date.now() };
+      return markers;
+    }).catch(() => null).finally(() => pending.delete(location));
   pending.set(location, request);
   return request;
 }
