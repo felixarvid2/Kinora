@@ -38,7 +38,7 @@ export function debridError(error: unknown) {
     case "rd_file": return t("No matching video is available. Check the files in Real-Debrid.");
     case "rd_limit": return t("Real-Debrid is busy. Please try again later.");
     case "rd_premium": return t("Check your Real-Debrid subscription and traffic allowance.");
-    case "rd_pending": return t("Real-Debrid is preparing this torrent. Check its progress in Streams → Real-Debrid.");
+    case "rd_pending": return t("Real-Debrid is preparing this torrent. Check its progress in Settings → Streams → Real-Debrid.");
     case "rd_magnet": return t("Real-Debrid needs a supported magnet link.");
     default: return t("Real-Debrid could not complete the request. Please try again.");
   }

@@ -301,6 +301,15 @@ pub struct Request {
     start_paused: bool,
 }
 
+// Validate a direct alternative before changing the queue or adopting a
+// legacy resume position. The caller checks cancellation after this probe.
+#[tauri::command]
+pub async fn check_play_source(source: String) -> CommandResult<()> {
+    kinora_network::stremio::check_play_source(&source)
+        .await
+        .map_err(invalid)
+}
+
 #[tauri::command]
 pub async fn stremio_play(
     app: AppHandle,
@@ -336,7 +345,20 @@ pub async fn stremio_play(
                     refresh = true;
                 }
                 Err(code) => {
-                    return Err(invalid(if source.cached { code } else { "addon_source" }));
+                    // Preserve terminal errors. Turning a rate limit or an
+                    // account problem into a dead link would cause retries.
+                    return Err(invalid(if source.cached {
+                        code
+                    } else {
+                        match code {
+                            "rd_access" | "rd_auth" => "addon_auth",
+                            "rd_limit" => "addon_limit",
+                            "rd_expired" | "rd_range" | "rd_content" | "addon_source" => {
+                                "addon_source"
+                            }
+                            _ => "addon_network",
+                        }
+                    }));
                 }
                 Ok(proxy) => {
                     let replay = StreamReplay::Stremio {

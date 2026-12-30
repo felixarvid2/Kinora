@@ -99,6 +99,8 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 pub struct Database {
     pool: SqlitePool,
     user_id: i64,
+    /// Amortise provider-cache maintenance across scans and user handles.
+    cache_bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Database {
@@ -137,6 +139,7 @@ impl Database {
         Ok(Self {
             pool,
             user_id: LOCAL_USER_ID,
+            cache_bytes: Default::default(),
         })
     }
 
@@ -146,6 +149,7 @@ impl Database {
         Self {
             pool: self.pool.clone(),
             user_id,
+            cache_bytes: self.cache_bytes.clone(),
         }
     }
 

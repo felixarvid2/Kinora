@@ -75,9 +75,12 @@ import { t } from "@/i18n";
 import { pickOnDevice } from "@/stores/devicePicker";
 // Keep the browser demo and its sample libraries out of the native startup path.
 let preview: typeof import("./mock") | undefined;
-async function loadPreview() {
-  preview = await import("./mock");
-  return preview;
+let loadingPreview: Promise<typeof import("./mock")> | undefined;
+function loadPreview() {
+  // Home, the shared player and the settings store start together.
+  return loadingPreview ??= import("./mock")
+    .then(module => preview = module)
+    .finally(() => { loadingPreview = undefined; });
 }
 
 export type UpdateResult =
@@ -157,7 +160,7 @@ let preloadRequest = 0;
 // Keep preparation and playback under one cancellation listener. Only a
 // new magnet needs preparation. A replay already names the exact cloud file.
 async function playDebrid(
-  target: { torrent: StreamTorrentRequest } | { id: string; fileId: number },
+  target: { torrent: StreamTorrentRequest; existingOnly?: boolean } | { id: string; fileId: number },
   location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean,
 ) {
   signal?.throwIfAborted();
@@ -182,6 +185,8 @@ export const backend = {
   restoreDatabase: (path: string) => call<number>("restore_database", { path }),
   cancelRestore: () => call<boolean>("cancel_restore"),
   restartApp: () => call<void>("restart_app"),
+  exportDiagnostics: (destination: string, report: ReturnType<typeof import("./startupTimes").diagnosticSnapshot>) =>
+    call<void>("export_diagnostics", { destination, report }),
   exportHistory: (destination: string) => call<number>("export_history", { destination }),
 
   getSettings: () => call<AppSettings>("get_settings"),
@@ -233,6 +238,7 @@ export const backend = {
   playItems: (ids: number[], start = 0) => call<OpenResult>("play_items", { ids, start }),
   /** Play addresses in order; `titles` (same order) are shown instead of the file names. */
   streamReplay: (location: string) => call<StreamReplay | null>("stream_replay", { location }),
+  checkPlaySource: (source: string) => call<void>("check_play_source", { source }),
   streamSegments: (imdb: string, episode?: [number, number]) =>
     call<StreamSegments | null>("stream_segments", { imdb, episode }),
   playStream: (location: string, source: string, title: string, previous?: string, replay?: StreamReplay, startPaused?: boolean) =>
@@ -366,6 +372,8 @@ export const backend = {
   debridSelect: (id: string, fileId: number) => call<void>("debrid_select", { id, fileId }),
   debridPlayTorrent: (torrent: StreamTorrentRequest, location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean) =>
     playDebrid({ torrent }, location, title, previous, signal, startPaused),
+  debridPlayExisting: (torrent: StreamTorrentRequest, location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean) =>
+    playDebrid({ torrent, existingOnly: true }, location, title, previous, signal, startPaused),
   debridPlay: (id: string, fileId: number, location: string, title: string, previous?: string, signal?: AbortSignal, startPaused?: boolean) =>
     playDebrid({ id, fileId }, location, title, previous, signal, startPaused),
 
@@ -531,6 +539,14 @@ export async function pickBackupFile(): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ multiple: false, filters: [{ name: "Kinora backups", extensions: ["db"] }] });
   return typeof picked === "string" ? picked : null;
+}
+
+export async function pickDiagnosticsDestination(): Promise<string | null> {
+  const name = `kinora-diagnostics-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}.json`;
+  if (isAndroid()) return pickOnDevice({ mode: "save", title: t("Save diagnostics as"), name, extensions: ["json"], newFileOnly: true });
+  if (!inTauri()) return name;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return save({ defaultPath: name, filters: [{ name: "JSON", extensions: ["json"] }] });
 }
 
 /** Ask where to save the exported watch history (.csv or .json). */

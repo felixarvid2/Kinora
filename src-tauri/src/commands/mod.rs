@@ -4,6 +4,7 @@
 mod app;
 mod browse;
 mod debrid;
+mod diagnostics;
 mod library;
 mod lists;
 mod metadata;
@@ -35,6 +36,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         app::cancel_restore,
         app::restart_app,
         app::export_history,
+        diagnostics::export_diagnostics,
         settings::get_settings,
         settings::save_settings,
         library::list_libraries,
@@ -144,6 +146,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         stremio::stremio_remove,
         stremio::stremio_streams,
         stremio::stremio_play,
+        stremio::check_play_source,
         debrid::debrid_token_page,
         debrid::debrid_connected,
         debrid::debrid_provider,

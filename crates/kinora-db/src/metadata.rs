@@ -111,6 +111,18 @@ impl Database {
         response: &str,
         ttl_secs: i64,
     ) -> DbResult<()> {
+        use std::sync::atomic::Ordering;
+        const SWEEP: usize = 4 * 1024 * 1024;
+        // A refresh can return an unusually large document. Use it for
+        // matching, but don't leave the earlier response in the cache.
+        if response.len() > SWEEP {
+            sqlx::query("DELETE FROM metadata_cache WHERE provider = ? AND request_key = ?")
+                .bind(provider)
+                .bind(key)
+                .execute(&self.pool)
+                .await?;
+            return Ok(());
+        }
         let ts = now();
         sqlx::query(
             "INSERT INTO metadata_cache (provider, request_key, response, fetched_at, expires_at) VALUES (?, ?, ?, ?, ?)
@@ -121,7 +133,34 @@ impl Database {
         .bind(key)
         .bind(response)
         .bind(ts)
-        .bind(ts + ttl_secs)
+        .bind(ts.saturating_add(ttl_secs))
+        .execute(&self.pool)
+        .await?;
+        // First write after open, then every 4 MiB or 128 small replies.
+        // Do not scan the cache at startup or on every metadata lookup.
+        let weight = response.len().max(SWEEP / 128);
+        let before = self.cache_bytes.fetch_add(weight, Ordering::Relaxed);
+        if before == 0 || before % SWEEP + weight >= SWEEP {
+            self.trim_metadata_cache(4096, 64 * 1024 * 1024).await?;
+        }
+        Ok(())
+    }
+
+    async fn trim_metadata_cache(&self, entries: i64, bytes: i64) -> DbResult<()> {
+        self.cache_purge_expired().await?;
+        // Measure UTF-8 bytes, not characters. Only this disposable HTTP
+        // cache is affected. Matched library data lives in other tables.
+        sqlx::query(
+            "DELETE FROM metadata_cache WHERE rowid IN (
+                 SELECT id FROM (
+                     SELECT rowid AS id, ROW_NUMBER() OVER recent AS n,
+                            SUM(length(CAST(response AS BLOB))) OVER recent AS used
+                     FROM metadata_cache WINDOW recent AS (ORDER BY fetched_at DESC, rowid DESC)
+                 ) WHERE n > ? OR used > ?
+             )",
+        )
+        .bind(entries)
+        .bind(bytes)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -581,4 +620,49 @@ async fn join_provider_collection(
     .execute(&mut *tx)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cache_keeps_the_newest_valid_responses_within_both_limits() {
+        let db = Database::open_in_memory().await.unwrap();
+        for key in ["1", "2", "3", "4"] {
+            db.cache_put("test", key, "ö", 3600).await.unwrap();
+        }
+        db.cache_put("test", "expired", "old", -1).await.unwrap();
+        db.trim_metadata_cache(3, 100).await.unwrap();
+        assert_eq!(db.cache_purge_expired().await.unwrap(), 0);
+        assert!(db.cache_get("test", "1").await.unwrap().is_none());
+        assert!(db.cache_get("test", "2").await.unwrap().is_some());
+        db.trim_metadata_cache(3, 4).await.unwrap();
+        assert!(db.cache_get("test", "2").await.unwrap().is_none());
+        for key in ["3", "4"] {
+            assert_eq!(
+                db.cache_get("test", key).await.unwrap().as_deref(),
+                Some("ö")
+            );
+        }
+        db.cache_put("test", "4", &"x".repeat(4 * 1024 * 1024 + 1), 3600)
+            .await
+            .unwrap();
+        assert!(db.cache_get("test", "4").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn normal_writes_collect_expired_entries_across_user_handles() {
+        let db = Database::open_in_memory().await.unwrap();
+        db.cache_put("test", "one", "{}", 1000).await.unwrap();
+        db.cache_put("test", "expired", "old", -1).await.unwrap();
+        for _ in 2..128 {
+            db.for_user(2)
+                .cache_put("test", "again", "{}", 1000)
+                .await
+                .unwrap();
+        }
+        assert_eq!(db.cache_purge_expired().await.unwrap(), 0);
+        assert!(db.cache_get("test", "one").await.unwrap().is_some());
+    }
 }

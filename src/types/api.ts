@@ -827,6 +827,8 @@ export interface StremioAddon {
 }
 
 export interface StremioSource {
+  audioLanguages?: string[];
+  subtitleLanguages?: string[];
   key: string;
   name: string;
   title: string;

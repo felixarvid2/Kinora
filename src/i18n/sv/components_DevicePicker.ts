@@ -7,5 +7,7 @@ export default {
   "Storage": "Lagring",
   "Choose this folder": "Välj den här mappen",
   "File name": "Filnamn",
+  "This name is taken. Choose a new file name.": "Namnet används redan. Välj ett nytt filnamn.",
+  "Use a file name ending in {extension}.": "Välj ett filnamn som slutar på {extension}.",
   "Nothing to choose here": "Inget att välja här",
 };

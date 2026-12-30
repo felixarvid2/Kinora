@@ -88,6 +88,56 @@ fn client(media: bool) -> Result<Client> {
     .map_err(|_| "addon_network")
 }
 
+// A direct link normally goes straight to mpv, which accepts the queue
+// entry before an expired link fails. Probe only the selected alternative
+// with the same public HTTPS and redirect policy as the add-on resolver.
+pub async fn check_play_source(source: &str) -> Result<()> {
+    let url = Url::parse(source).map_err(|_| "addon_source")?;
+    if !allowed(&url) {
+        return Err("addon_source");
+    }
+    let response = client(true)?
+        .get(url)
+        .header(reqwest::header::RANGE, "bytes=0-0")
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|_| "addon_network")?;
+    check_media_response(response.status(), response.headers())
+}
+
+fn check_media_response(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+) -> Result<()> {
+    let content_type = headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    match status.as_u16() {
+        401 | 403 => Err("addon_auth"),
+        429 => Err("addon_limit"),
+        404 | 410 | 416 => Err("addon_source"),
+        200 | 206
+            if !matches!(
+                content_type.as_str(),
+                "text/html" | "application/json" | "application/x-bittorrent"
+            ) && headers
+                .get(reqwest::header::CONTENT_LENGTH)
+                .is_none_or(|v| v != "0") =>
+        {
+            Ok(())
+        }
+        200 | 204 | 206 => Err("addon_source"),
+        _ => Err("addon_network"),
+    }
+}
+
 async fn json(url: Url) -> Result<Value> {
     if !allowed(&url) {
         return Err("addon_url");
@@ -287,6 +337,48 @@ impl Addon {
         self.parse(&data, token)
     }
 
+    // Stremio subtitle entries can include signed URLs. Only expose short
+    // language tags, separately from any provider-declared spoken languages.
+    fn languages(&self, fields: &[&Value], token: Option<&str>) -> Vec<String> {
+        let mut result = Vec::new();
+        for field in fields {
+            let values = field
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(*field));
+            for value in values.iter().take(32) {
+                let raw = value
+                    .get("lang")
+                    .or_else(|| value.get("language"))
+                    .or_else(|| value.get("iso_639_1"))
+                    .unwrap_or(value);
+                let Some(label) = self.label(raw, token) else {
+                    continue;
+                };
+                let tag = label.to_ascii_lowercase().replace('_', "-");
+                let mut parts = tag.split('-');
+                let base = parts.next().unwrap_or_default();
+                if !(2..=3).contains(&base.len())
+                    || !base.bytes().all(|b| b.is_ascii_alphabetic())
+                    || matches!(base, "und" | "unk" | "mul" | "zxx")
+                    || tag.len() > 12
+                    || !parts.all(|s| {
+                        (2..=4).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+                {
+                    continue;
+                }
+                if !result.contains(&tag) {
+                    result.push(tag);
+                    if result.len() == 32 {
+                        return result;
+                    }
+                }
+            }
+        }
+        result
+    }
+
     fn parse(&self, data: &Value, token: Option<&str>) -> Result<Vec<Source>> {
         let mut seen = std::collections::HashSet::new();
         let mut found = Vec::new();
@@ -346,6 +438,7 @@ impl Addon {
                 "{identity:?}|{file_idx:?}|{filename}|{size:?}|{name}|{cached}"
             ));
             if seen.insert(key.clone()) {
+                let x = &row["x-kinora"];
                 found.push(Source {
                     key,
                     name,
@@ -355,6 +448,24 @@ impl Addon {
                     hash,
                     file_idx,
                     cached,
+                    audio_languages: self.languages(
+                        &[
+                            &row["audioLanguages"],
+                            &row["audioLanguage"],
+                            &hints["audioLanguages"],
+                            &x["audioLanguages"],
+                        ],
+                        token,
+                    ),
+                    subtitle_languages: self.languages(
+                        &[
+                            &row["subtitles"],
+                            &row["subtitleLanguages"],
+                            &hints["subtitleLanguages"],
+                            &x["subtitleLanguages"],
+                        ],
+                        token,
+                    ),
                     url,
                 });
             }
@@ -375,6 +486,10 @@ pub struct Source {
     pub hash: Option<String>,
     pub file_idx: Option<usize>,
     pub cached: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub audio_languages: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subtitle_languages: Vec<String>,
     #[serde(skip)]
     url: Option<Url>,
 }
@@ -390,6 +505,55 @@ impl Source {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn play_probe_distinguishes_dead_links_from_auth_limits_and_outages() {
+        use reqwest::{StatusCode, header::*};
+        let mut headers = HeaderMap::new();
+        let status = |code| StatusCode::from_u16(code).unwrap();
+        for code in [200, 206] {
+            assert!(check_media_response(status(code), &headers).is_ok());
+        }
+        for (code, error) in [
+            (401, "addon_auth"),
+            (403, "addon_auth"),
+            (404, "addon_source"),
+            (410, "addon_source"),
+            (429, "addon_limit"),
+            (503, "addon_network"),
+        ] {
+            assert_eq!(check_media_response(status(code), &headers), Err(error));
+        }
+        for kind in [
+            "Text/HTML; charset=utf-8",
+            "application/x-bittorrent",
+            "application/json",
+        ] {
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+            assert_eq!(
+                check_media_response(status(200), &headers),
+                Err("addon_source")
+            );
+        }
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
+        assert_eq!(
+            check_media_response(status(200), &headers),
+            Err("addon_source")
+        );
+    }
+
+    #[tokio::test]
+    async fn automatic_selection_rejects_non_public_links_before_connecting() {
+        for url in [
+            "magnet:?xt=test",
+            "http://example.test/x",
+            "https://127.0.0.1/",
+            "https://user@example.test/",
+        ] {
+            assert_eq!(check_play_source(url).await, Err("addon_source"));
+        }
+    }
 
     fn fixture(torrentio: bool) -> Addon {
         Addon {
@@ -474,6 +638,21 @@ mod tests {
         ] {
             assert!(!public(ip.parse().unwrap()));
         }
+    }
+
+    #[test]
+    fn language_hints_are_bounded_and_do_not_leak_subtitle_urls() {
+        let data = json!({"streams":[{
+            "url":"https://provider.example/file",
+            "audioLanguages":["swe", "SV_SE", "und", "privateRDtoken", "sv-SE"],
+            "subtitles":[{"lang":"eng","url":"https://provider.example/privateRDtoken"},
+                         {"language":"de-DE"}, {"lang":"unk"}, {"lang":"https://private.example"}]
+        }]});
+        let found = fixture(false).parse(&data, Some("privateRDtoken")).unwrap();
+        let row = serde_json::to_value(&found[0]).unwrap();
+        assert_eq!(row["audioLanguages"], json!(["swe", "sv-se"]));
+        assert_eq!(row["subtitleLanguages"], json!(["eng", "de-de"]));
+        assert!(!row.to_string().contains("private"));
     }
 
     #[test]

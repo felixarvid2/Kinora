@@ -10,6 +10,8 @@ Versionsstegen är förslag i prioriterad ordning inom varje etapp. Börja med v
 
 ### v3.1 · Stabilitet och prestanda
 
+[Mätningar och reproducerbara prov för v3.1 och v3.2](docs/V3_1_3_2_VALIDATION.sv.md)
+
 - Mät kallstart, minne och upprepad bläddring i stora bibliotek. Begränsa hur länge och hur mycket omslag och metadata sparas lokalt. Undvik att hämta samma innehåll flera gånger.
 - Undersök [fördröjningen vid 42:08](docs/V3_VALIDATION.sv.md#uppföljning-inför-v300) i Cast-provet. Mät video, ljud och undertexter var för sig. Låt tillfälliga avbrott återhämta sig med ett begränsat antal försök och behåll pausläge och position.
 - Gör det enkelt att exportera en anonymiserad felsökningsrapport. Följ upp felrapporter från riktiga enheter när de kommer in.

@@ -1,7 +1,8 @@
 // Renders the app at an address, with its real routes and layout, against the
 // mock backend.
 
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
+import { vi } from "vitest";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { routes } from "@/App";
 import { mockCall } from "@/services/mock";
@@ -23,6 +24,11 @@ export function resetStores() {
 export function renderApp(path: string) {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   return render(<RouterProvider router={router} />);
+}
+
+/** Flush code-split tabs before querying their controls on a cold first visit. */
+export async function settleRoute() {
+  await act(async () => { await vi.dynamicImportSettled(); });
 }
 
 /** A library with the sample items a scan would have added. */

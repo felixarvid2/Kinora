@@ -1,4 +1,5 @@
-import { castRetry, observeCast } from "@/services/startupTimes";
+import { castRetry, countFailure, observeCast } from "@/services/startupTimes";
+import { learnOnProgress } from "@/services/playPreferences";
 import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
 import { mobileBudget } from "@/services/preloadPolicy";
 import { isAndroid } from "@/lib/device";
@@ -8,7 +9,7 @@ import { debridError } from "@/services/debrid";
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
-import { cloudSourceKey, isCloudSourceError, openCatalogueStream, type Selection, UnavailableCloudSource } from "@/services/savedStreams";
+import { cloudSourceKey, isCloudSourceError, openCatalogueStream, type Selection, UnavailableCloudSource, UnavailableSource } from "@/services/savedStreams";
 import { episodeLanguage, resolveNextEpisode, type EpisodeContext } from "@/services/streamEpisodes";
 import { useSettings } from "./settings";
 import { type CloudFailure, parseStreamLocation } from "@/services/streamResume";
@@ -61,6 +62,8 @@ function resumingAt(start: number): string {
   return t("Resuming at {time}", { time: `${Math.floor(start / 60)}:${String(Math.floor(start % 60)).padStart(2, "0")}` });
 }
 
+let learn: ReturnType<typeof learnOnProgress>;
+
 export const usePlayer = create<PlayerStore>((set, get) => ({
   castError: null,
   episode: null,
@@ -88,6 +91,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
       }),
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => {
+        if (learn?.(snapshot)) learn = undefined;
         const prior = get().snapshot;
         observeCast(snapshot, snapshot.location !== prior?.location || snapshot.castDevice !== prior?.castDevice);
         // mpv clears its tracks before EOF. Retain the last actual language,
@@ -106,11 +110,14 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (episode) prepareNext(episode, queue, snapshot);
       }),
       on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
-      on<string>("cast-failed", (castError) => set({ castError })),
+      on<string>("cast-failed", (castError) => { countFailure("castPlayback"); set({ castError }); }),
       on("cast-subtitles-missing", () => {
+        countFailure("castSubtitles");
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
       }),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
+        if (current(get().queue) === e.location) learn = undefined;
+        countFailure("playback");
         // The proxy can lose a signed link after playback has already started.
         // Leave switching to the viewer and keep unrelated queue entries intact.
         const { playingCloudKey, queue } = get();
@@ -344,7 +351,7 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   void lookup.then((next) => {
     const first = next?.choices[0];
     // Never initiate P2P on behalf of an HTTPS or Real-Debrid viewer.
-    if (signal.aborted || preload?.controller !== controller || s.castDevice || !episode.torrent || episode.viaDebrid
+    if (signal.aborted || preload?.controller !== controller || s.castDevice || !episode.torrent || episode.viaDebrid || episode.automatic
         || !first?.torrent || first.viaDebrid) return;
     const key = parseStreamLocation(first.location);
     if (!key?.episode) return;
@@ -466,6 +473,9 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   const accepted = owner ? !owner.signal.aborted : !signal.aborted;
   if (accepted && current(usePlayer.getState().queue) === location) {
     offline = undefined;
+    learn = viaDebrid || stremio?.cached || kind === "direct"
+      ? learnOnProgress(location, { quality, filename, container }, !!(viaDebrid || stremio?.cached), result.start)
+      : undefined;
     const series = parseStreamLocation(location)?.episode;
     if (owner) startManual(owner, location, result.start, carry, cast);
     else if (!startPaused) applySeriesTracks(location, result.start);
@@ -473,7 +483,8 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
       playingCloudKey: viaDebrid || stremio?.cached ? cloudSourceKey(selection) : undefined,
       cloudFailure: undefined,
       episode: series ? withPlayingLanguage({
-        location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId, torrent: selection.torrent,
+        location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId,
+        torrent: selection.torrent, automatic: selection.automatic,
       }, usePlayer.getState().snapshot) : null,
       upcoming: null,
     });
@@ -610,7 +621,7 @@ async function advance(episode: EpisodeContext, cast?: CastTarget, carry?: Track
     // to the viewer's Real-Debrid account.
     let from = episode.location;
     let cloudFailure: CloudFailure | undefined;
-    const attempts = choices.slice(0, episode.viaDebrid ? 1 : 3);
+    const attempts = choices.slice(0, episode.viaDebrid && !episode.automatic ? 1 : 3);
     for (const [index, choice] of attempts.entries()) {
       if (signal.aborted || !canAdvance(usePlayer.getState().queue, from)) return;
       let opened;
@@ -618,6 +629,10 @@ async function advance(episode: EpisodeContext, cast?: CastTarget, carry?: Track
         opened = await playCatalogueStream(choice, signal, undefined, paused);
       } catch (e) {
         if (e instanceof UnavailableCloudSource) cloudFailure = e.failure;
+        if (episode.automatic && !(e instanceof UnavailableSource)) {
+          if (!signal.aborted) toast.error((e as Error).message || t("Could not load the next episode."));
+          break;
+        }
         continue;
       }
       if (!opened || !paused || signal.aborted) return;

@@ -103,10 +103,12 @@ export function SearchBox() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onSearchPage]);
   useEffect(() => {
-    if (!text.trim()) return;
+    // A repeat navigation to the current query would cancel a pending
+    // navigation to a result whose page module is still loading.
+    if (!text.trim() || (onSearchPage && params.get("q") === text.trim())) return;
     const timer = setTimeout(() => navigate(`/search?q=${encodeURIComponent(text.trim())}`, { replace: onSearchPage }), 250);
     return () => clearTimeout(timer);
-  }, [text, navigate, onSearchPage]);
+  }, [text, navigate, onSearchPage, params]);
   return (
     <label className="relative mx-1 block">
       <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />

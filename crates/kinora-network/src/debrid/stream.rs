@@ -67,17 +67,29 @@ impl DebridStream {
             .read_timeout(Duration::from_secs(25))
             .build()
             .map_err(|_| "rd_network")?;
-        Self::from_addon(client, url, "video.bin").await
+        Self::open(client, url, "video.bin", Some(CastBlocks::default())).await
     }
 
     /// Resolve a provider's HTTPS link without exporting it to mpv or the UI.
     /// The actual size comes from the media server, never from a display hint.
     pub(crate) async fn from_addon(client: Client, url: Url, filename: &str) -> Result<Self> {
-        let response = client
-            .get(url.clone())
-            .header(header::RANGE, "bytes=0-")
-            .header(header::ACCEPT_ENCODING, "identity")
-            .send()
+        Self::open(client, url, filename, None).await
+    }
+
+    async fn open(
+        client: Client,
+        url: Url,
+        filename: &str,
+        cast: Option<CastBlocks>,
+    ) -> Result<Self> {
+        // A server-side encoder will usually close the first request
+        // immediately after probing the header to seek to its segment.
+        let probe = if cast.is_some() {
+            format!("bytes=0-{}", CastBlocks::PAGE - 1)
+        } else {
+            "bytes=0-".into()
+        };
+        let response = media_get(&client, &url, Some(probe))
             .await
             .map_err(|_| "addon_network")?;
         let size = match response.status() {
@@ -109,6 +121,7 @@ impl DebridStream {
             size,
             initial: Mutex::default(),
             edges: Mutex::default(),
+            cast: cast.map(|cache| Arc::new(Mutex::new(cache))),
             failure: Arc::default(),
         };
         media.validate(response).await?;
@@ -138,8 +151,8 @@ struct InitialRead {
 }
 
 // The player, then Cast, then every uncached seek read the container
-// header and usually the cue/index table again. Retain at most 512 KiB
-// per open file in memory. Never share bytes between signed links.
+// header and usually the cue/index table again. On the local player
+// retain at most 512 KiB. Never share bytes between signed links.
 const EDGE: u64 = 256 * 1024;
 
 #[derive(Default)]
@@ -204,6 +217,103 @@ impl Edges {
     }
 }
 
+// On the paired server FFmpeg reopens the input for every four seconds
+// of video and for each subtitle window. Keep up to 8 MiB of recent
+// read-ahead per Cast input. Each page contains only one *contiguous*
+// range, so a seek into a hole always goes to the upstream reader.
+#[derive(Default)]
+struct CastBlocks {
+    pages: std::collections::VecDeque<Window>,
+    pending: Option<PendingRead>,
+}
+
+struct PendingRead {
+    next: u64,
+    end: u64,
+    deadline: tokio::time::Instant,
+    body: Response,
+}
+
+impl CastBlocks {
+    const PAGES: usize = 32;
+    const PAGE: u64 = 256 * 1024;
+    const IDLE: Duration = Duration::from_secs(8);
+
+    // FFmpeg deliberately closes the loopback socket at a segment boundary.
+    // Pause polling the CDN body there. Only the exact continuation after
+    // replaying cached bytes may take it, once, within this same session.
+    fn park(cache: &Arc<Mutex<Self>>, next: u64, end: u64, body: Response) {
+        let deadline = tokio::time::Instant::now() + Self::IDLE;
+        cache.lock().unwrap_or_else(|e| e.into_inner()).pending = Some(PendingRead {
+            next,
+            end,
+            deadline,
+            body,
+        });
+        let weak = Arc::downgrade(cache);
+        tokio::spawn(async move {
+            tokio::time::sleep_until(deadline).await;
+            if let Some(cache) = weak.upgrade() {
+                let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+                if cache
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.deadline <= deadline)
+                {
+                    cache.pending = None;
+                }
+            }
+        });
+    }
+
+    fn resume(&mut self, range: (u64, u64)) -> Option<Response> {
+        let read = self.pending.as_ref()?;
+        if (read.next, read.end) != range || tokio::time::Instant::now() >= read.deadline {
+            return None;
+        }
+        self.pending.take().map(|p| p.body)
+    }
+
+    fn take(&mut self, at: u64) -> Option<Window> {
+        let index = self
+            .pages
+            .iter()
+            .position(|w| w.start / Self::PAGE == at / Self::PAGE)?;
+        self.pages.remove(index)
+    }
+
+    fn add(&mut self, mut at: u64, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            let count = bytes.len().min((Self::PAGE - at % Self::PAGE) as usize);
+            let mut page = self.take(at).unwrap_or_else(|| {
+                if self.pages.len() == Self::PAGES {
+                    let mut oldest = self.pages.pop_back().unwrap();
+                    oldest.bytes.clear();
+                    oldest
+                } else {
+                    Window {
+                        start: at,
+                        bytes: Vec::with_capacity(Self::PAGE as usize),
+                    }
+                }
+            });
+            page.add(at, &bytes[..count]);
+            self.pages.push_front(page);
+            bytes = &bytes[count..];
+            at += count as u64;
+        }
+    }
+
+    fn read(&mut self, at: u64, end: u64) -> Vec<u8> {
+        let Some(page) = self.take(at) else {
+            return Vec::new();
+        };
+        let data = page.read(at, end - at + 1);
+        self.pages.push_front(page);
+        data
+    }
+}
+
 // Retained only by the active reader. Never send provider credentials
 // or the original redirect URL to a paired server.
 enum Renewal {
@@ -218,6 +328,7 @@ struct Media {
     refresh: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     initial: Mutex<Option<InitialRead>>,
     edges: Mutex<Edges>,
+    cast: Option<Arc<Mutex<CastBlocks>>>,
     client: Client,
     url: Url,
     path: String,
@@ -232,6 +343,48 @@ fn media_error(status: StatusCode) -> &'static str {
         416 => "rd_range",
         429 => "rd_limit",
         _ => "rd_network",
+    }
+}
+
+// Retry a short CDN interruption before a response body arrives. Only
+// repeat the same media GET. Never replay a provider API operation, change
+// the byte range, or retry a refusal or a server-requested backoff.
+async fn media_get(client: &Client, url: &Url, range: Option<String>) -> Result<Response> {
+    const DELAYS_MS: [u64; 2] = [150, 450];
+    const RETRY_WINDOW: Duration = Duration::from_secs(4);
+    let start = tokio::time::Instant::now();
+    let mut delays = DELAYS_MS.into_iter();
+    loop {
+        let mut get = client
+            .get(url.clone())
+            .header(header::ACCEPT_ENCODING, "identity");
+        if let Some(range) = &range {
+            get = get.header(header::RANGE, range);
+        }
+        let result = if delays.len() == DELAYS_MS.len() {
+            get.send().await
+        } else {
+            // The first GET already has the client's connect/read timeouts.
+            // Bound additional waiting for headers across both retries.
+            let left = RETRY_WINDOW.saturating_sub(start.elapsed());
+            timeout(left, get.send()).await.map_err(|_| "rd_network")?
+        };
+        let transient = match &result {
+            Ok(response) => {
+                matches!(response.status().as_u16(), 408 | 500 | 502..=504)
+                    && !response.headers().contains_key(header::RETRY_AFTER)
+            }
+            Err(error) => (error.is_connect() || error.is_request()) && !error.is_redirect(),
+        };
+        if transient
+            && let Some(ms) = delays.next()
+            && start.elapsed() + Duration::from_millis(ms) < RETRY_WINDOW
+        {
+            drop(result);
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            continue;
+        }
+        return result.map_err(|_| "rd_network");
     }
 }
 
@@ -272,6 +425,7 @@ impl Debrid {
             size: video.bytes,
             initial: Mutex::default(),
             edges: Mutex::default(),
+            cast: None,
             failure: Arc::default(),
         };
         media.check_link(self.unrestrict(link)).await?;
@@ -293,14 +447,8 @@ impl Media {
     }
 
     async fn fetch(&self, url: &Url, range: Option<(u64, u64)>) -> Result<Response> {
-        let mut get = self
-            .client
-            .get(url.clone())
-            .header(header::ACCEPT_ENCODING, "identity");
-        if let Some((start, end)) = range {
-            get = get.header(header::RANGE, format!("bytes={start}-{end}"));
-        }
-        let response = get.send().await.map_err(|_| "rd_network")?;
+        let range_header = range.map(|(start, end)| format!("bytes={start}-{end}"));
+        let response = media_get(&self.client, url, range_header).await?;
         match response.status() {
             StatusCode::OK if range.is_some_and(|(start, _)| start != 0) => return Err("rd_range"),
             StatusCode::OK => {}
@@ -361,8 +509,8 @@ impl Media {
                 return Err("rd_content");
             }
         }
-        let full = match response.status() {
-            StatusCode::OK => true,
+        let length = match response.status() {
+            StatusCode::OK => self.size,
             StatusCode::PARTIAL_CONTENT => {
                 let range = response
                     .headers()
@@ -375,33 +523,33 @@ impl Media {
                     .and_then(|(end, _)| end.parse::<u64>().ok())
                     .filter(|&end| end < self.size)
                     .ok_or("rd_range")?;
-                last == self.size - 1
+                last + 1
             }
             _ => return Err("rd_content"),
         };
-        if full
-            && response
-                .content_length()
-                .is_some_and(|len| len != self.size)
-        {
+        let full = length == self.size;
+        if response.content_length().is_some_and(|len| len != length) {
             return Err("rd_content");
         }
         let mut complete_prefix = true;
         let mut prefix = Vec::new();
-        while prefix.len() < 32 {
+        let retain_probe = !full && self.cast.is_some() && length <= CastBlocks::PAGE;
+        let goal = if retain_probe { length as usize } else { 32 };
+        while prefix.len() < goal {
             let Some(chunk) = response.chunk().await.map_err(|_| "rd_network")? else {
                 break;
             };
             // Bound retained data even if the server sends a giant first frame.
             if prefix.len() + chunk.len() > 256 * 1024 {
                 complete_prefix = false;
-                prefix.extend_from_slice(&chunk[..64]);
+                prefix.extend_from_slice(&chunk[..chunk.len().min(64)]);
                 break;
             }
             prefix.extend_from_slice(&chunk);
         }
         let data = prefix.trim_ascii_start();
         if prefix.is_empty()
+            || (retain_probe && prefix.len() != goal)
             || (full && prefix.len() < self.size.min(32) as usize)
             || data.starts_with(b"#EXTM3U")
             || data.starts_with(b"<")
@@ -417,7 +565,9 @@ impl Media {
         // can redirect the same selection to another file of equal length.
         self.signature = prefix[..prefix.len().min(1024)].to_vec();
         self.url = response.url().clone();
-        if full && complete_prefix {
+        if retain_probe {
+            self.remember(&response, 0, &prefix);
+        } else if full && complete_prefix {
             *self.initial.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(InitialRead {
                 prefix,
                 body: response,
@@ -427,9 +577,20 @@ impl Media {
     }
 
     async fn listen(self) -> Result<DebridStream> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|_| "rd_local")?;
+        let listener = if self.cast.is_some() {
+            // Avoid queuing megabytes of abandoned loopback reads each
+            // time FFmpeg seeks to another index or keyframe.
+            let socket = tokio::net::TcpSocket::new_v4().map_err(|_| "rd_local")?;
+            let _ = socket.set_send_buffer_size(64 * 1024);
+            socket
+                .bind(([127, 0, 0, 1], 0).into())
+                .map_err(|_| "rd_local")?;
+            socket.listen(128).map_err(|_| "rd_local")?
+        } else {
+            TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .map_err(|_| "rd_local")?
+        };
         let local = format!(
             "http://{}{}",
             listener.local_addr().map_err(|_| "rd_local")?,
@@ -545,19 +706,46 @@ impl Media {
     }
 
     async fn request(&self, range: Option<(u64, u64)>) -> Result<Response> {
-        let result = self.read_or_renew(range).await;
+        let held = self.cast.as_ref().zip(range).and_then(|(cache, range)| {
+            cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .resume(range)
+        });
+        let result = match held {
+            Some(body) => Ok(body),
+            None => self.read_or_renew(range).await,
+        };
         *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = result.as_ref().err().copied();
         result
     }
 
     fn remember(&self, response: &Response, start: u64, bytes: &[u8]) {
-        if response.status() == StatusCode::PARTIAL_CONTENT
-            && (start < EDGE || start + bytes.len() as u64 > self.size.saturating_sub(EDGE))
-        {
+        if response.status() != StatusCode::PARTIAL_CONTENT {
+            return;
+        }
+        if let Some(cast) = &self.cast {
+            cast.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .add(start, bytes);
+        } else if start < EDGE || start + bytes.len() as u64 > self.size.saturating_sub(EDGE) {
             self.edges
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .add(self.size, start, bytes);
+        }
+    }
+
+    fn cached(&self, start: u64, end: u64) -> Vec<u8> {
+        if let Some(cast) = &self.cast {
+            cast.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .read(start, end)
+        } else {
+            self.edges
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .read(start, end)
         }
     }
 
@@ -594,11 +782,7 @@ impl Media {
             self.remember(&read.body, 0, &prefix[..n]);
             Some(read.body)
         } else {
-            prefix = self
-                .edges
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .read(start, end);
+            prefix = self.cached(start, end);
             if prefix.is_empty() {
                 match self.request(range).await {
                     Ok(response) => Some(response),
@@ -632,6 +816,19 @@ impl Media {
         let mut response = if let Some(response) = body {
             response
         } else {
+            // Write one cached page at a time without holding the lock
+            // across a socket write. Resume at the first missing byte.
+            while self.cast.is_some() {
+                let more = self.cached(end + 1 - remaining, end);
+                if more.is_empty() {
+                    break;
+                }
+                socket.write_all(&more).await?;
+                remaining -= more.len() as u64;
+                if remaining == 0 {
+                    return Ok(());
+                }
+            }
             // Kinora's loopback demuxers often close an open-ended probe
             // immediately after reading the header to seek to the index.
             // Avoid a redundant provider request in that case.
@@ -666,7 +863,15 @@ impl Media {
             };
             let n = remaining.min(chunk.len() as u64) as usize;
             self.remember(&response, at, &chunk[..n]);
-            socket.write_all(&chunk[..n]).await?;
+            if let Err(error) = socket.write_all(&chunk[..n]).await {
+                if let Some(cache) = &self.cast
+                    && response.status() == StatusCode::PARTIAL_CONTENT
+                    && remaining > n as u64
+                {
+                    CastBlocks::park(cache, at + n as u64, end, response);
+                }
+                return Err(error);
+            }
             remaining -= n as u64;
         }
         Ok(())
@@ -744,6 +949,7 @@ mod tests {
                 size: 10,
                 initial: Mutex::default(),
                 edges: Mutex::default(),
+                cast: None,
                 failure: Arc::default(),
             },
             task,
@@ -766,6 +972,87 @@ mod tests {
         assert_eq!(edges.head.bytes.len(), EDGE as usize);
         assert_eq!(edges.tail.bytes.len(), EDGE as usize);
         assert!(edges.read(EDGE, 2 * EDGE).is_empty());
+    }
+
+    #[test]
+    fn cast_windows_are_bounded_isolated_and_never_fill_holes() {
+        let mut blocks = CastBlocks::default();
+        let p = CastBlocks::PAGE;
+        blocks.add(p - 3, b"abcdef");
+        assert_eq!(blocks.read(p - 2, p + 1), b"bc");
+        assert_eq!(blocks.read(p, p + 1), b"de");
+        assert!(CastBlocks::default().read(p, p + 1).is_empty());
+        blocks.add(p + 8, b"xx");
+        assert!(blocks.read(p + 3, p + 9).is_empty());
+        assert_eq!(blocks.read(p + 8, p + 9), b"xx");
+        for n in 2..CastBlocks::PAGES {
+            blocks.add(n as u64 * p, b"y");
+        }
+        assert_eq!(blocks.read(p - 1, p), b"c");
+        blocks.add(p * CastBlocks::PAGES as u64, b"z");
+        assert_eq!(blocks.pages.len(), CastBlocks::PAGES);
+        assert!(blocks.read(p + 8, p + 9).is_empty());
+        assert_eq!(blocks.read(p - 1, p), b"c");
+        assert!(
+            blocks
+                .pages
+                .iter()
+                .all(|w| w.bytes.capacity() <= p as usize)
+        );
+    }
+
+    #[tokio::test]
+    async fn cast_continuation_is_exact_single_use_and_released_after_a_pause() {
+        let reply = (
+            "range: bytes=3-9",
+            "206 Partial Content\r\nContent-Range: bytes 3-9/10\r\nContent-Length: 7\r\n\r\n3456789",
+        );
+        let (video, server) = media(vec![reply, reply]).await;
+        let cache = Arc::new(Mutex::new(CastBlocks::default()));
+        let fetch = || video.request(Some((3, 9)));
+        CastBlocks::park(&cache, 3, 9, fetch().await.unwrap());
+        assert!(cache.lock().unwrap().resume((2, 9)).is_none());
+        assert!(cache.lock().unwrap().resume((3, 8)).is_none());
+        let body = cache.lock().unwrap().resume((3, 9)).unwrap();
+        assert_eq!(body.text().await.unwrap(), "3456789");
+        assert!(cache.lock().unwrap().resume((3, 9)).is_none());
+        let body = fetch().await.unwrap();
+        server.await.unwrap();
+        tokio::time::pause();
+        CastBlocks::park(&cache, 3, 9, body);
+        tokio::task::yield_now().await;
+        tokio::time::advance(CastBlocks::IDLE + Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert!(cache.lock().unwrap().pending.is_none());
+    }
+
+    #[tokio::test]
+    async fn adjacent_cast_reads_cross_pages_and_only_fetch_the_missing_suffix() {
+        let (mut video, server) = media(vec![(
+            "range: bytes=262147-262151",
+            "206 Partial Content\r\nContent-Range: bytes 262147-262151/1000000\r\nContent-Length: 5\r\n\r\n56789",
+        )]).await;
+        video.size = 1_000_000;
+        let mut blocks = CastBlocks::default();
+        blocks.add(CastBlocks::PAGE - 2, b"01234");
+        video.cast = Some(Arc::new(Mutex::new(blocks)));
+        let client = video.client.clone();
+        let stream = video.listen().await.unwrap();
+        for _ in 0..2 {
+            let response = client
+                .get(stream.url())
+                .header(header::RANGE, "bytes=262142-262151")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                response.headers()[header::CONTENT_RANGE],
+                "bytes 262142-262151/1000000"
+            );
+            assert_eq!(response.text().await.unwrap(), "0123456789");
+        }
+        server.await.unwrap();
+        assert_eq!(stream.failure(), None);
     }
 
     #[tokio::test]
@@ -889,6 +1176,54 @@ mod tests {
         );
         assert_eq!(requests.load(Ordering::Relaxed), 1);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn temporary_cdn_failure_retries_only_the_missing_range() {
+        let (source, server) = media(vec![
+            ("range: bytes=2-8", "206 Partial Content\r\nContent-Range: bytes 2-8/10\r\nContent-Length: 7\r\n\r\n234"),
+            ("range: bytes=5-8", "503 Busy\r\nContent-Length: 0\r\n\r\n"),
+            ("range: bytes=5-8", "502 Gateway\r\nContent-Length: 0\r\n\r\n"),
+            ("range: bytes=5-8", "206 Partial Content\r\nContent-Range: bytes 5-8/10\r\nContent-Length: 4\r\n\r\n5678"),
+        ]).await;
+        let client = source.client.clone();
+        let stream = source.listen().await.unwrap();
+        let response = client
+            .get(stream.url())
+            .header(header::RANGE, "bytes=2-8")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.text().await.unwrap(), "2345678");
+        assert_eq!(stream.failure(), None);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stop_retrying_on_limits_or_after_two_extra_gets() {
+        const BUSY: &str = "503 Busy\r\nContent-Length: 0\r\n\r\n";
+        const OK: &str = "200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
+        for (mut replies, code) in [
+            (vec!["429 Limit\r\nContent-Length: 0\r\n\r\n"], "rd_limit"),
+            (
+                vec!["503 Busy\r\nRetry-After: 6\r\nContent-Length: 0\r\n\r\n"],
+                "rd_network",
+            ),
+            (vec![BUSY; 3], "rd_network"),
+        ] {
+            replies.push(OK);
+            let (mut video, server) = media(
+                replies
+                    .into_iter()
+                    .map(|r| ("range: bytes=0-9", r))
+                    .collect(),
+            )
+            .await;
+            assert_eq!(video.probe().await, Err(code));
+            // A new explicit request can use the next response.
+            assert!(video.probe().await.is_ok());
+            server.await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -1144,7 +1479,7 @@ mod tests {
             .build()
             .unwrap();
         let (mut reader, _) = media(Vec::new()).await;
-        reader.client = client;
+        reader.client = client.clone();
         reader.size = std::fs::metadata(std::env::var("KINORA_CAST_CLOCK").unwrap())
             .unwrap()
             .len();
@@ -1237,6 +1572,60 @@ mod tests {
                 .filter_map(|line| line.strip_prefix("out_time_us=")?.parse::<i64>().ok())
                 .any(|us| us >= 3599900000)
         );
+
+        // A server-side Cast receiver opens a new demuxer at every
+        // segment boundary. Count upstream reads separately in the HTTPS
+        // fixture, including bytes in flight when an FFmpeg probe closes.
+        async fn segment_crc(input: &str, at: i32) -> String {
+            let result = tokio::process::Command::new("ffmpeg")
+                .args([
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-xerror",
+                    "-rw_timeout",
+                    "15000000",
+                    "-ss",
+                    &at.to_string(),
+                    "-i",
+                    input,
+                    "-t",
+                    "4",
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:4",
+                    "-c",
+                    "copy",
+                    "-f",
+                    "framecrc",
+                    "-",
+                ])
+                .kill_on_drop(true)
+                .output()
+                .await
+                .unwrap();
+            assert!(result.status.success(), "segment at {at}s");
+            let packets = String::from_utf8(result.stdout).unwrap();
+            assert!(packets.lines().any(|line| line.starts_with("0,")));
+            assert!(packets.lines().any(|line| line.starts_with("1,")));
+            packets
+        }
+        let local = std::env::var("KINORA_CAST_CLOCK").unwrap();
+        for (path, cache) in [("plain", None), ("segments", Some(CastBlocks::default()))] {
+            let chunks =
+                DebridStream::open(client.clone(), base.join(path).unwrap(), "clock.mkv", cache)
+                    .await
+                    .unwrap();
+            for at in (1740..1788).step_by(4) {
+                let actual = segment_crc(chunks.url(), at).await;
+                let expected = segment_crc(&local, at).await;
+                assert!(
+                    actual == expected,
+                    "different packet timestamps or bytes at {at}s ({path})"
+                );
+            }
+        }
     }
 
     #[tokio::test]

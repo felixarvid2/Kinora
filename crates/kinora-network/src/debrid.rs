@@ -189,27 +189,26 @@ impl Debrid {
         &self,
         hash: &str,
         pick: impl Fn(&Info) -> Option<usize>,
-    ) -> Option<(String, usize, Info)> {
+    ) -> Result<Option<(String, usize, Info)>> {
         if hash.len() != 40 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return None;
+            return Ok(None);
         }
         // Bound both the listing and any duplicate transfers we inspect.
         for torrent in self
             .torrents(1)
-            .await
-            .ok()?
+            .await?
             .into_iter()
             .filter(|t| t.status == "downloaded" && t.hash.eq_ignore_ascii_case(hash))
             .take(3)
         {
-            if let Ok(info) = self.info(&torrent.id).await
-                && let Some(id) = pick(&info)
+            let info = self.info(&torrent.id).await?;
+            if let Some(id) = pick(&info)
                 && info.can_play(id)
             {
-                return Some((torrent.id, id, info));
+                return Ok(Some((torrent.id, id, info)));
             }
         }
-        None
+        Ok(None)
     }
 
     pub async fn add(&self, magnet: &str) -> Result<String> {
@@ -395,6 +394,7 @@ mod tests {
                     .map(|f| f.id)
             })
             .await
+            .unwrap()
             .unwrap();
         let file = info.files.iter().find(|f| f.id == id).unwrap();
         assert_eq!((ready.as_str(), file.id, file.bytes), ("b", 6, 250000));

@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "./App";
+import { settleRoute } from "./test/app";
 import { goBack } from "@/lib/back";
 import { choices, distance, next } from "@/lib/remote";
 import { backend } from "@/services/backend";
@@ -24,6 +25,9 @@ const press = (key: string) => fireEvent.keyDown(document.activeElement ?? docum
 async function start(path = "/") {
   router = createMemoryRouter(routes, { initialEntries: [path] });
   render(<RouterProvider router={router} />);
+  // The main landmark belongs to the layout. Wait for the first tab's
+  // code before driving its controls with the remote.
+  await settleRoute();
   await screen.findByRole("main");
 }
 
@@ -137,6 +141,38 @@ describe("a page", () => {
     await start("/settings");
     const reached = new Set(choices(document.body));
     for (const el of document.querySelectorAll<HTMLElement>("main button:not(:disabled), main a[href], main select, main input")) expect(reached.has(el)).toBe(true);
+  });
+
+  it("waits for the Streams install button without focusing a temporary keyboard field", async () => {
+    const offer = await backend.bundledPlugin();
+    let finish!: () => void;
+    vi.spyOn(backend, "bundledPlugin").mockImplementation(() =>
+      new Promise((resolve) => { finish = () => resolve(offer); }));
+    const unavailable = vi.spyOn(window, "fetch").mockRejectedValue(new TypeError("offline"));
+    await start("/streams");
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(screen.queryByRole("textbox", { name: "Add-on address" })).toBeNull();
+    await act(async () => finish());
+    const install = await screen.findByRole("button", { name: "Install" });
+    await waitFor(() => expect(install).toHaveFocus());
+    unavailable.mockRestore();
+  });
+
+  it("uses the remote for both streaming services in Settings and keeps Back on the same tab", async () => {
+    await start("/settings/streams");
+    const account = await screen.findByRole("button", { name: "Real-Debrid" });
+    const addons = screen.getByRole("button", { name: "Stremio add-ons" });
+    account.focus();
+    press("ArrowDown");
+    expect(addons).toHaveFocus();
+    for (const [button, name] of [[addons, "Stremio add-ons"], [account, "Real-Debrid"]] as const) {
+      button.focus();
+      await userEvent.keyboard("{Enter}", { delay: null });
+      expect(await screen.findByRole("dialog", { name })).toBeVisible();
+      act(() => { expect(goBack()).toBe(true); });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(at()).toBe("/settings/streams");
+    }
   });
 });
 

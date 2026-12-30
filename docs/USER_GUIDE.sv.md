@@ -161,6 +161,48 @@ katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
 kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.
 Du styr det med **Skapa miniatyrbilder** under **Inställningar → Bibliotek**.
 
+### Spela med ett tryck i Strömmar
+
+Öppna en titel och tryck på **Spela** eller **Fortsätt**. För en serie
+föreslår Kinora det senast påbörjade avsnittet, annars det första osedda.
+Välj ett annat avsnitt i listan om du vill. Tiden på knappen visar var
+du slutade. Om videon redan är öppen fortsätter samma spelare med dina
+valda spår. Du kan också starta från ett sparat titelkort i biblioteket.
+Där kontrolleras först om du har en nedladdad kopia.
+
+Under knappen ser du varför Kinora föreslår källan. En fil kan exempelvis
+vara den du använde sist, ha svenska som angivet ljudspråk eller ha ett
+filnamn som tyder på 1080p. Uppgifter från filnamn är uppskattningar.
+**Välj källa** öppnar listan för manuellt val.
+
+På Android TV får spelknappen fokus när ett förslag är klart. Tryck
+**OK** för att spela eller gå åt höger och tryck **OK** för att välja
+källa. Har du redan flyttat fokus låter Kinora det ligga kvar.
+
+Under **Inställningar → Uppspelning → Spela med ett tryck i Strömmar**
+kan du prioritera RD+ eller HTTPS, upplösning, SDR, HDR, Dolby Vision,
+ljud, språk och kompatibilitet. **Endast RD+** utesluter vanliga
+direktlänkar. En storleksgräns utesluter även filer som saknar uppgift om
+storlek. Inställningarna gäller din profil på den här enheten. Vid lika
+alternativ kan de senaste 16 uppspelningsformaten avgöra. Stäng av
+**Lär av lyckade starter** för att radera dessa uppgifter.
+
+Om länken har gått ut före start kan Kinora prova högst två andra källor
+för samma film eller avsnitt. Tydligt avvikande klippningar väljs bort.
+Om källorna saknar märkning kan Kinora inte säkert avgöra klippningen.
+Kontrollera då speltiden. Inloggningsfel, begränsningar från tjänsten och
+nätfel avbryter källbytet. Du kan stänga av **Prova en annan passande källa**.
+
+Automatiskt källval startar ingen lokal fildelning och lägger inte till
+nya överföringar i ditt RD-konto. För en magnetlänk med RD+-träff söker
+Kinora efter en färdig fil bland de 50 senaste överföringarna. Ett
+Stremio-tillägg kan i stället ge en direkt spelbar RD+-länk. Om ingen
+källa passar kan du välja själv. Vill du starta en torrent väljer du den
+manuellt. En redan sparad torrent kan fortfarande öppnas direkt via
+**Fortsätt titta**.
+
+Se även [prov och mätningar för v3.1 och v3.2](V3_1_3_2_VALIDATION.sv.md).
+
 ### Casta till Chromecast (experimentellt)
 
 I **Strömmar** väljer du **Källor → Kvalitet → Chromecast** för att visa
@@ -694,7 +736,7 @@ Förladdningen väntar om bufferten är okänd eller för liten. Med HTTPS,
 Real-Debrid och vid casting förbereds bara källvalet. Stäng av reglaget för att vänta med allt detta
 tills avsnittet är slut.
 
-**Stremio-tillägg**. Öppna **Stremio-tillägg** under **Strömmar**. För att
+Öppna **Inställningar → Strömmar → Stremio-tillägg**. För att
 använda Torrentio ansluter du Real-Debrid och väljer **Aktivera Torrentio med Real-Debrid**.
 Kinora skickar då din personliga API-nyckel för Real-Debrid till
 torrentio.strem.fun i webbadressen. Aktivera bara om du litar på tjänsten.
@@ -723,7 +765,7 @@ att filtrera på cacheträffar och välj vid behov en upplösning. Tillägget
 hämtar länken till filen vid uppspelning. En träff kan vara inaktuell.
 När du väljer en RD+-träff från Torrentio startar Kinora ingen lokal torrent.
 
-**RD+ för Real-Debrid**. Anslut ditt konto under **Strömmar → Real-Debrid**
+Anslut ditt konto under **Inställningar → Strömmar → Real-Debrid**
 och välj **Aktivera RD+**. Fyll i en sponsornyckel för Debrid Media Manager
 om du har en. Då skickas torrenternas hashvärden och DMM-nyckeln till DMM.
 Med tomt fält skickas i stället hashvärden och din personliga API-kod för
@@ -784,6 +826,14 @@ Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och spara
   krysset. Vid automatiskt val provar Kinora språken uppifrån och ner.
 - **Storlek**, **Typsnitt** och **Färger**. De gäller från nästa fil du öppnar.
 
+### Strömmar
+
+Under **Real-Debrid** kan du ansluta eller koppla från ditt konto, bläddra
+bland dina torrenter och hantera RD+. Under **Stremio-tillägg** kan du
+aktivera Torrentio, installera tillägg med en manifestlänk och ta bort dem.
+Gå tillbaka till **Strömmar** i huvudmenyn för att se källorna för en film
+eller ett avsnitt.
+
 ### Sidor du lägger till
 
 Anslut till Open Streams under **Strömmar** och öppna sedan **Inställningar → Sidor du lägger till**.
@@ -827,8 +877,11 @@ mätningen eller avslutar appen.
 Vid casting ser du även hur snart mottagaren rapporterar att tiden går
 framåt, hur ofta videon buffrar, väntetid och återanslutningar. Tv:n kan
 visa första bilden vid en annan tidpunkt. **Kopiera anonyma mätvärden**
-kopierar tider, antal och uppspelningssätt till urklipp. Rapporten innehåller
-inga filnamn, adresser eller nycklar.
+kopierar tider, antal fel och uppspelningssätt till urklipp. Med **Spara
+anonym felsökningsrapport…** skapar du en JSON-fil med samma uppgifter
+samt appversion, operativsystem och processorarkitektur. Välj ett ledigt
+filnamn. Båda rapporterna utelämnar titlar, sökvägar, adresser, nycklar,
+feltexter och enhetsnamn. Inget skickas till Kinora.
 
 Versionen, licensen och varifrån metadata kommer.
 

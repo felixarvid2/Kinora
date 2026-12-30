@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLanguage, t } from "@/i18n";
 import { answerWith, mockCall } from "@/services/mock";
-import { matches, patterns, renderApp, resetStores, seed } from "@/test/app";
+import { matches, patterns, renderApp, resetStores, seed, settleRoute } from "@/test/app";
 
 const DLNA_SERVER = "http://192.168.1.20:8200/rootDesc.xml";
 
@@ -165,6 +165,7 @@ describe("a page with nothing to show", () => {
       await given?.();
       setLanguage(language);
       renderApp(path);
+      await settleRoute();
       const main = await screen.findByRole("main");
       const heading = await within(main).findByRole("heading", { name: t(title) });
       const shown = () => heading.parentElement!.textContent!.replace(/\s+/g, " ");

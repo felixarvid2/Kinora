@@ -111,16 +111,13 @@ fn text_segment(index: u64, delay_ms: i64, output: &[u8]) -> axum::body::Bytes {
 // FFmpeg -t can scan to EOF waiting for the next sparse subtitle even
 // when a second video output has finished. Follow the copied video packet
 // timestamps instead. Let FFmpeg flush any queued text before closing.
-async fn stop_after_video(
-    clock: tokio::process::ChildStderr,
-    mut control: tokio::process::ChildStdin,
+async fn reached_window(
+    clock: &mut (impl tokio::io::AsyncBufRead + Unpin),
     until_ms: i64,
-) -> std::io::Result<()> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let mut clock = BufReader::new(clock);
+) -> std::io::Result<bool> {
+    use tokio::io::AsyncBufReadExt;
     let mut unit = None;
     let mut line = String::new();
-    let mut stopped = false;
     while clock.read_line(&mut line).await? != 0 {
         if let Some((num, den)) = line
             .trim()
@@ -133,8 +130,7 @@ async fn stop_after_video(
                 .zip(den.parse::<f64>().ok())
                 .filter(|(n, d)| *n > 0. && *d > 0.)
                 .map(|(n, d)| 1000. * n / d);
-        } else if !stopped
-            && line.starts_with("0,")
+        } else if line.starts_with("0,")
             && let Some((pts, scale)) = line
                 .split(',')
                 .nth(2)
@@ -142,13 +138,101 @@ async fn stop_after_video(
                 .zip(unit)
             && pts as f64 * scale >= until_ms as f64
         {
-            // The input can end while the final packet is in the pipe.
-            let _ = control.write_all(b"q\n").await;
-            stopped = true;
+            return Ok(true);
         }
         line.clear();
     }
-    Ok(())
+    Ok(false)
+}
+
+fn text_outputs(command: &mut tokio::process::Command, subtitle: u32) {
+    command.args([
+        "-map",
+        &format!("0:{}", subtitle),
+        "-c:s",
+        "webvtt",
+        "-f",
+        "webvtt",
+        "-flush_packets",
+        "1",
+        "pipe:1",
+        "-map",
+        "0:v:0",
+        "-c:v",
+        "copy",
+        "-flush_packets",
+        "1",
+        "-f",
+        "framecrc",
+        "pipe:2",
+    ]);
+}
+
+// A missing or ignored 'q' used to keep the receiver's single encoder
+// slot busy up to EOF (19 s at 42:08 in a 61-minute input at 60x).
+// Only shorten shutdown after the video clock confirms the full subtitle
+// window, including its reorder margin. Keep draining both pipes.
+async fn encode_part(
+    command: &mut tokio::process::Command,
+    stop_ms: Option<i64>,
+) -> std::io::Result<Vec<u8>> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncWriteExt, BufReader};
+    const MAX: u64 = 12 * 1024 * 1024;
+    let control = || {
+        if stop_ms.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        }
+    };
+    let mut child = command
+        .kill_on_drop(true)
+        .stdout(Stdio::piped())
+        .stdin(control())
+        .stderr(control())
+        .spawn()?;
+    let mut stdout = child.stdout.take().unwrap().take(MAX + 1);
+    let read = async {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).await?;
+        if bytes.is_empty() || bytes.len() as u64 > MAX {
+            return Err(std::io::Error::other("Invalid Cast segment size"));
+        }
+        Ok(bytes)
+    };
+    let finish = async {
+        if let Some(end) = stop_ms {
+            let mut clock = BufReader::new(child.stderr.take().unwrap());
+            if reached_window(&mut clock, end).await? {
+                // A short file can finish just as we send the quit command.
+                let _ = child.stdin.take().unwrap().write_all(b"q\n").await;
+                let drain = async {
+                    tokio::io::copy(&mut clock, &mut tokio::io::sink()).await?;
+                    child.wait().await
+                };
+                match tokio::time::timeout(Duration::from_millis(750), drain).await {
+                    Ok(status) => return status.map(Some),
+                    Err(_) => {
+                        child.kill().await?;
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        child.wait().await.map(Some)
+    };
+    let (bytes, status) = tokio::try_join!(read, finish)?;
+    // WebVTT has no trailer. Every cue is flushed as it is written, so
+    // complete output can be used after a forced stop past the window.
+    let valid = match status {
+        Some(status) => status.success(),
+        None => bytes.starts_with(b"WEBVTT\n") && bytes.ends_with(b"\n"),
+    };
+    if !valid {
+        return Err(std::io::Error::other("Cast segment failed"));
+    }
+    Ok(bytes)
 }
 
 #[derive(Default)]
@@ -562,23 +646,8 @@ pub(super) async fn media(
             "60",
             "-i",
             &path,
-            "-map",
-            &format!("0:{}", g.target.subtitle.unwrap()),
-            "-c:s",
-            "webvtt",
-            "-f",
-            "webvtt",
-            "pipe:1",
-            "-map",
-            "0:v:0",
-            "-c:v",
-            "copy",
-            "-flush_packets",
-            "1",
-            "-f",
-            "framecrc",
-            "pipe:2",
         ]);
+        text_outputs(&mut command, g.target.subtitle.unwrap());
     } else if captions {
         command.args([
             "-copyts",
@@ -693,48 +762,10 @@ pub(super) async fn media(
         .transcoder
         .reserve_cast(user.id)
         .ok_or_else(|| ApiError::Busy("Encoder busy".into()))?;
-    let output = tokio::time::timeout(Duration::from_secs(20), async {
-        use std::process::Stdio;
-        let mut child = command
-            .kill_on_drop(true)
-            .stdout(Stdio::piped())
-            .stdin(if stop_ms.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stderr(if stop_ms.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .spawn()
-            .map_err(|_| missing())?;
-        let mut bytes = Vec::new();
-        const MAX: u64 = 12 * 1024 * 1024;
-        let mut stdout = child.stdout.take().unwrap().take(MAX + 1);
-        let clock = async {
-            if let Some(end) = stop_ms {
-                stop_after_video(
-                    child.stderr.take().unwrap(),
-                    child.stdin.take().unwrap(),
-                    end,
-                )
-                .await?;
-            }
-            Ok::<_, std::io::Error>(())
-        };
-        tokio::try_join!(stdout.read_to_end(&mut bytes), clock).map_err(|_| missing())?;
-        if bytes.is_empty()
-            || bytes.len() as u64 > MAX
-            || !child.wait().await.is_ok_and(|s| s.success())
-        {
-            return Err(missing());
-        }
-        Ok(bytes)
-    })
-    .await
-    .map_err(|_| ApiError::Busy("Encoder timeout".into()))??;
+    let output = tokio::time::timeout(Duration::from_secs(20), encode_part(&mut command, stop_ms))
+        .await
+        .map_err(|_| ApiError::Busy("Encoder timeout".into()))?
+        .map_err(|_| missing())?;
     if !state.casts.lock().contains_key(&hash) || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
@@ -756,6 +787,57 @@ pub(super) async fn media(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn clock_requires_a_real_packet_past_the_window() {
+        let mut log = &b"#tb 0: 1/90000\n0, 0, 89999, 1, 0\n0, 90000, N/A, 1, 0\n"[..];
+        assert!(!reached_window(&mut log, 1000).await.unwrap());
+        let mut log = &b"#tb 0: 1/90000\n0, 0, 90000, 1, 0\n"[..];
+        assert!(reached_window(&mut log, 1000).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn unresponsive_quit_does_not_read_to_the_last_sparse_cue() {
+        // -nostdin deterministically models a lost quit. Without a stop
+        // after the window the second cue would take 10 seconds to arrive.
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("gap.srt");
+        std::fs::write(&text,"1\n00:00:00,100 --> 00:00:01,000\nOpening\n\n2\n00:03:20,000 --> 00:03:21,000\nLate\n\n").unwrap();
+        let path = dir.path().join("gap.mkv");
+        let Ok(ok) = std::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=size=32x32:rate=5:duration=210",
+                "-i",
+            ])
+            .arg(text)
+            .args(["-c:v", "mpeg4", "-c:s", "srt"])
+            .arg(&path)
+            .status()
+        else {
+            eprintln!("FFmpeg missing");
+            return;
+        };
+        assert!(ok.success());
+        let mut command = tokio::process::Command::new("ffmpeg");
+        command
+            .args(["-nostdin", "-v", "quiet", "-readrate", "20", "-i"])
+            .arg(path);
+        text_outputs(&mut command, 1);
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            encode_part(&mut command, Some(3000)),
+        )
+        .await
+        .expect("waited for the end of the movie");
+        let cue = String::from_utf8(result.unwrap()).unwrap();
+        assert!(cue.contains("Opening") && !cue.contains("Late"), "{cue}");
+    }
+
     #[tokio::test]
     async fn seekable_reader_cast_keeps_clock_audio_and_overlapping_text() {
         let dir = tempfile::tempdir().unwrap();
@@ -1022,6 +1104,9 @@ mod tests {
         let mut stalls = 0.0_f64;
         let mut switches = 0;
         let mut last = "";
+        let mut slowest_av = (Duration::ZERO, 0);
+        let mut slowest_text = (Duration::ZERO, 0);
+        let mut checkpoint = None;
         for i in 0..900 {
             let capacity = if (60..90).contains(&(i % 150)) {
                 2_000_000
@@ -1041,8 +1126,17 @@ mod tests {
             let file = format!("{quality}-{i}.ts");
             let before = Instant::now();
             let video = get(&file).await;
+            let av_time = before.elapsed();
+            slowest_av = slowest_av.max((av_time, i));
             assert!(video.len() > 188 && video.chunks(188).all(|p| p[0] == 0x47));
+            let text_started = Instant::now();
             let cue = String::from_utf8(get(&format!("text-{i}.vtt")).await.to_vec()).unwrap();
+            let text_time = text_started.elapsed();
+            slowest_text = slowest_text.max((text_time, i));
+            if i == 632 {
+                eprintln!("42:08 · AV {av_time:?}, text {text_time:?}");
+                checkpoint = Some(video.clone());
+            }
             assert!(cue.starts_with("WEBVTT") && !cue.contains("English"));
             if [0, 180, 225, 435, 480].contains(&i) {
                 assert!(
@@ -1066,9 +1160,40 @@ mod tests {
                 eprintln!("part {i}, buffer {reserve:.1}, simulated stalls {stalls:.2}s");
             }
         }
+        eprintln!(
+            "Slowest muxed video/audio: {slowest_av:?}, subtitles: {slowest_text:?} (time, part)"
+        );
         eprintln!("900 parts, {switches} switches, simulated stalls {stalls:.2}s");
         eprintln!("total input: {} bytes", bytes.load(Ordering::Relaxed));
         assert_eq!(switches, 12);
         assert!(stalls < 10.);
+        // The server produces one MPEG-TS containing both streams. Time
+        // each decoder independently on that exact part after the run,
+        // so neither measurement can cost the simulated viewer buffer.
+        let sample = dir.path().join("checkpoint.ts");
+        std::fs::write(&sample, checkpoint.unwrap()).unwrap();
+        for track in ["0:v:0", "0:a:0"] {
+            let start = Instant::now();
+            let frames = tokio::process::Command::new(state.transcoder.ffmpeg())
+                .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+                .arg(&sample)
+                .args(["-map", track, "-f", "framecrc", "-"])
+                .output()
+                .await
+                .unwrap();
+            let elapsed = start.elapsed();
+            assert!(
+                frames.status.success(),
+                "{}",
+                String::from_utf8_lossy(&frames.stderr)
+            );
+            let count = frames
+                .stdout
+                .split(|b| *b == b'\n')
+                .filter(|line| line.starts_with(b"0,"))
+                .count();
+            assert!(count > 0, "missing decoded {track}");
+            eprintln!("42:08 · decode {track} in {elapsed:?} ({count} frames)");
+        }
     }
 }

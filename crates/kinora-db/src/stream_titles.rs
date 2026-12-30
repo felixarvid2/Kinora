@@ -96,14 +96,14 @@ impl Database {
             "SELECT location, MAX(watched) AS watched, MAX(position_ms) AS position_ms,
                     MAX(duration_ms) AS duration_ms
              FROM (
-                SELECT DISTINCT location, 1 AS watched, 0 AS position_ms, NULL AS duration_ms
+                SELECT DISTINCT location, 1 AS watched, 0 AS position_ms, NULL AS duration_ms, 0 AS stamp
                 FROM watch_history WHERE user_id = ?1 AND completed = 1
                   AND location >= ?2 AND location < ?4 AND (location = ?2 OR location >= ?3)
                 UNION ALL
-                SELECT location, 0, position_ms, duration_ms FROM playback_positions
+                SELECT location, 0, position_ms, duration_ms, updated_at FROM playback_positions
                 WHERE user_id = ?1 AND position_ms > 0
                   AND location >= ?2 AND location < ?4 AND (location = ?2 OR location >= ?3)
-             ) GROUP BY location",
+             ) GROUP BY location ORDER BY MAX(stamp) DESC, location",
         )
         .bind(self.user_id)
         .bind(location)
@@ -259,6 +259,33 @@ impl Database {
 mod tests {
     use super::*;
     use crate::PositionUpdate;
+
+    #[tokio::test]
+    async fn suggest_the_most_recent_unfinished_episode_first() {
+        let db = Database::open_in_memory().await.unwrap();
+        let series = "kinora-stream://v1/demo/series/42";
+        for (number, stamp) in [(1, 100), (3, 150), (2, 200)] {
+            let location = format!("{series}/1/{number}");
+            db.save_position(&PositionUpdate {
+                location: &location,
+                position_ms: 1740000,
+                duration_ms: Some(3600000),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            sqlx::query("UPDATE playback_positions SET updated_at=? WHERE location=?")
+                .bind(stamp)
+                .bind(&location)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        let progress = db.stream_progress(series).await.unwrap();
+        assert_eq!(progress[0].location, format!("{series}/1/2"));
+        assert_eq!(progress[1].location, format!("{series}/1/3"));
+        assert_eq!(progress[2].location, format!("{series}/1/1"));
+    }
 
     #[tokio::test]
     async fn edits_one_episode_or_a_season_only_for_the_current_profile() {

@@ -156,6 +156,43 @@ If artwork is missing or online metadata is off, Kinora can take a frame from
 a local video or a cached torrent file. You can turn this off with
 **Generate thumbnails** under **Settings → Libraries**.
 
+### One-tap playback in Streams
+
+Open a title and select **Play now** or **Resume**. For a series, Kinora
+suggests the most recent unfinished episode, then the first unwatched one.
+You can select another episode from the list. The time on the button is
+your saved position. If the video is already loaded, the player keeps the
+current session and tracks. You can also play from a saved title card in
+your library. The card checks for a downloaded copy first.
+
+The line below the button explains the choice. You might see the last
+source, a language listed by the provider or an estimated resolution.
+Filename hints are estimates. **Choose source** opens the manual list.
+
+On Android TV, the play button gets focus when a suggestion is ready.
+Press **OK** to play or move right and press **OK** to choose a source.
+If you have already moved the focus, Kinora leaves it in place.
+
+Under **Settings → Playback → One-tap playback in Streams**, choose a
+preference for RD+ or HTTPS, resolution, SDR, HDR, Dolby Vision, sound,
+languages and compatibility. **RD+ only** excludes ordinary direct links.
+A size limit also excludes files with unknown sizes. Preferences apply
+to this profile on this device. The last 16 successful playback formats
+can break ties. Turn off **Learn from successful starts** to erase them.
+
+If a link expires before playback starts, Kinora can try up to two other
+sources for the same film or episode. It excludes conflicting cut labels.
+When files have no such labels, check the runtime as the cut may vary.
+Account, rate limit and network errors stop automatic retries. You can
+turn off **Try another matching source**.
+
+Automatic selection never starts local file sharing or adds a transfer to
+your RD account. For a reported RD+ magnet, Kinora looks for a ready file
+among your 50 most recent transfers. Stremio add-ons can supply a playable
+RD+ link directly. When no source qualifies, choose one yourself. Select
+a torrent manually to start it. **Continue watching** can still reopen a
+torrent you played previously.
+
 ### Cast to Chromecast (experimental)
 
 In **Streams**, select **Sources → Quality → Chromecast** to see likely
@@ -667,7 +704,7 @@ For HTTPS and Real-Debrid, Kinora prepares only the source choice.
 During casting Kinora prepares only the source choice. Turn the setting off to wait until
 the episode ends.
 
-**Stremio add-ons**. In **Streams**, open **Stremio add-ons**. To use
+Open **Settings → Streams → Stremio add-ons**. To use
 Torrentio, connect Real-Debrid and choose **Enable Torrentio with Real-Debrid**.
 This sends your personal Real-Debrid API token to torrentio.strem.fun in
 the request URL. Only enable it if you trust the service. No separate DMM
@@ -695,7 +732,7 @@ to filter by cache reports and optionally select a resolution. The provider
 resolves the selected file on playback. Its report may be stale. Kinora
 will not start a local torrent when you play a Torrentio RD+ result.
 
-**RD+ for Real-Debrid**. Connect your account in **Streams → Real-Debrid**
+Connect your account in **Settings → Streams → Real-Debrid**
 and choose **Enable RD+**. Enter a Debrid Media Manager sponsor API key to
 send torrent hashes and that key to DMM. Leaving the field empty sends the
 hashes and your personal Real-Debrid token to **stremthru.13377001.xyz**.
@@ -755,6 +792,13 @@ Choose which rows to show under **Home sections**. Hiding a row keeps your histo
   Automatic selection tries the languages in order.
 - **Size**, **Font** and **Colours**. They apply from the next file you open.
 
+### Streams
+
+Open **Real-Debrid** to connect or disconnect your account, browse your
+torrents and configure RD+. Open **Stremio add-ons** to enable Torrentio,
+install an add-on from a manifest link or remove one. Return to **Streams**
+in the main navigation to see sources for a film or episode.
+
 ### Pages you add
 
 Connect to Open Streams under **Streams**, then open **Settings → Pages you add**.
@@ -797,8 +841,11 @@ option off or closing the app clears them.
 Cast measurements include time to the first reported playback progress,
 buffering count and duration, and reconnect attempts. The TV can display
 its first frame at a different time. **Copy anonymous timings** copies
-timings, counts and delivery methods to the clipboard. The report excludes
-filenames, addresses and keys.
+timings, failure counts and delivery methods to the clipboard. **Save
+anonymous diagnostics…** writes a new JSON file with these measurements,
+the app version, operating system and CPU architecture. Choose an unused
+filename. Neither report includes titles, file paths, URLs, keys, raw
+errors or device names. Nothing is sent to Kinora.
 
 The version, the licence and where the metadata comes from.
 

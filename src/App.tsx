@@ -1,13 +1,20 @@
+import { lazy, Suspense, type ReactElement } from "react";
 import { createHashRouter, RouterProvider } from "react-router";
 import { AppLayout } from "@/layouts/AppLayout";
 import { HomePage } from "@/pages/Home";
-import { PlayerPage } from "@/pages/Player";
-import { LibraryPage } from "@/pages/Library";
 import { SearchPage } from "@/pages/Search";
-import { StreamsPage } from "@/pages/Streams";
 import { MorePage } from "@/pages/More";
 import { useSettings } from "@/stores/settings";
 import { setLanguage } from "@/i18n";
+
+// Keep tab changes and the phone's Back stack synchronous. Only the
+// contents of a tab suspend while its code loads on the first visit.
+const LibraryPage = lazy(async () => ({ default: (await import("@/pages/Library")).LibraryPage }));
+const StreamsPage = lazy(async () => ({ default: (await import("@/pages/Streams")).StreamsPage }));
+const PlayerPage = lazy(async () => ({ default: (await import("@/pages/Player")).PlayerPage }));
+function tab(page: ReactElement) {
+  return <Suspense fallback={<div className="h-1 w-full animate-pulse bg-accent" role="progressbar" />}>{page}</Suspense>;
+}
 
 export const routes = [
   {
@@ -16,10 +23,10 @@ export const routes = [
     hydrateFallbackElement: <div className="h-1 w-full animate-pulse bg-accent" role="progressbar" />,
     children: [
       { index: true, element: <HomePage /> },
-      { path: "player", element: <PlayerPage /> },
-      { path: "movies", element: <LibraryPage section="movies" /> },
-      { path: "tv", element: <LibraryPage section="tv" /> },
-      { path: "music", element: <LibraryPage section="music" /> },
+      { path: "player", element: tab(<PlayerPage />) },
+      { path: "movies", element: tab(<LibraryPage section="movies" />) },
+      { path: "tv", element: tab(<LibraryPage section="tv" />) },
+      { path: "music", element: tab(<LibraryPage section="music" />) },
       { path: "item/:id", lazy: async () => ({ Component: (await import("@/pages/ItemDetail")).ItemDetailPage }) },
       { path: "search", element: <SearchPage /> },
       { path: "person/:id", lazy: async () => ({ Component: (await import("@/pages/Person")).PersonPage }) },
@@ -32,7 +39,7 @@ export const routes = [
       { path: "network/:id", lazy: async () => ({ Component: (await import("@/pages/Network")).NetworkBrowserPage }) },
       { path: "remote/:id", lazy: async () => ({ Component: (await import("@/pages/RemoteServer")).RemoteServerPage }) },
       { path: "downloads", lazy: async () => ({ Component: (await import("@/pages/Downloads")).DownloadsPage }) },
-      { path: "streams", element: <StreamsPage /> },
+      { path: "streams", element: tab(<StreamsPage />) },
       { path: "plugins", lazy: async () => ({ Component: (await import("@/pages/Plugins")).PluginsPage }) },
       { path: "more", element: <MorePage /> },
       { path: "settings", lazy: async () => ({ Component: (await import("@/pages/Settings")).SettingsPage }) },

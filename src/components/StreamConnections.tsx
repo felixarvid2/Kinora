@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { ArrowLeft, ChevronRight, Cloud, ExternalLink, Film, LoaderCircle, Play, RefreshCw } from "lucide-react";
+import { ArrowLeft, ChevronRight, Cloud, ExternalLink, Film, LoaderCircle, Play, Puzzle, RefreshCw, type LucideIcon } from "lucide-react";
+import { useDebridConnection } from "@/hooks/useDebridConnection";
 import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
 import { formatBytes } from "@/lib/items";
@@ -8,40 +9,34 @@ import { backend, inTauri } from "@/services/backend";
 import { debridError, debridStatus, playCloudFile } from "@/services/debrid";
 import { usePlayer } from "@/stores/player";
 import { StremioAddons } from "./StremioAddons";
-import type { StremioAddon } from "@/types/api";
 import { RDPlusSettings } from "./RDPlus";
-import type { DebridProvider, DebridTorrent } from "@/types/api";
+import type { DebridTorrent } from "@/types/api";
 import { Dialog } from "./Dialog";
 import { Button, IconButton, TextInput } from "./ui";
 
-export type DebridConnection = { provider: DebridProvider } | null;
+function ServiceRow({ icon: Icon, title, description, onClick }: {
+  icon: LucideIcon; title: string; description: string; onClick: () => void;
+}) {
+  return (
+    <button type="button" aria-label={title} aria-haspopup="dialog" onClick={onClick}
+      className="flex w-full items-center gap-3 rounded-lg px-1 py-4 text-left hover:bg-surface-2">
+      <Icon className="shrink-0 text-accent" size={20} aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="mt-1 block text-xs leading-relaxed text-muted">{description}</span>
+      </span>
+      <ChevronRight className="shrink-0 text-faint" size={18} aria-hidden />
+    </button>
+  );
+}
 
-export function RealDebrid({ onConnection, onAddons }: { onAddons?: (addons: StremioAddon[]) => void; onConnection: (connection: DebridConnection) => void }) {
+export function StreamConnections() {
   const route = useLocation();
   const [open, setOpen] = useState(route.state?.debrid === true);
   const [addonsOpen, setAddonsOpen] = useState(false);
   const fromAddons = useRef(false);
-  const [connection, setConnection] = useState<DebridConnection>();
+  const { connection, setConnection, error, setError } = useDebridConnection();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    backend.debridConnected().then(async (stored) => {
-      if (!active) return;
-      if (stored) {
-        let provider: DebridProvider = "off";
-        try { provider = await backend.debridProvider(); }
-        catch (e) { if (active) setError(debridError(e)); }
-        if (!active) return;
-        setConnection({ provider });
-      } else setConnection(null);
-    }).catch((e) => {
-      if (active) { setConnection(null); setError(debridError(e)); }
-    });
-    return () => { active = false; };
-  }, []);
-  useEffect(() => { onConnection(connection ?? null); }, [connection, onConnection]);
 
   const change = async (form?: HTMLFormElement) => {
     const field = form?.elements.namedItem("token");
@@ -66,9 +61,15 @@ export function RealDebrid({ onConnection, onAddons }: { onAddons?: (addons: Str
 
   return (
     <>
-      <Button icon={Cloud} className={connection ? "text-accent!" : ""} onClick={() => setOpen(true)}>Real-Debrid</Button>
-      {onAddons && <StremioAddons open={addonsOpen} setOpen={setAddonsOpen} connected={!!connection} onChange={onAddons}
-        connect={() => { fromAddons.current = true; setOpen(true); }} />}
+      <ServiceRow icon={Cloud} title="Real-Debrid" onClick={() => setOpen(true)}
+        description={connection === undefined ? t("Loading…") : connection
+          ? t("Connected · My torrents and RD+ settings") : t("Connect your account to browse your torrents.")} />
+      <ServiceRow icon={Puzzle} title={t("Stremio add-ons")} onClick={() => setAddonsOpen(true)}
+        description={t("Manage Torrentio and other stream add-ons.")} />
+      <Dialog open={addonsOpen} title={t("Stremio add-ons")} onClose={() => setAddonsOpen(false)}>
+        <StremioAddons connected={connection === undefined ? undefined : !!connection}
+          connect={() => { fromAddons.current = true; setAddonsOpen(false); setOpen(true); }} />
+      </Dialog>
       <Dialog open={open} title="Real-Debrid" onClose={() => { fromAddons.current = false; setOpen(false); }}>
         {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
         {connection === undefined ? <p>{t("Loading…")}</p> : connection ? (

@@ -2,7 +2,7 @@ import { profileKey } from "@/lib/profile";
 import { useEffect, useRef, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
 import { backend, on } from "@/services/backend";
-import { measureStartup } from "@/services/startupTimes";
+import { measureStartup, trackAttempt } from "@/services/startupTimes";
 import { rememberReceiver, usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
 import { t } from "@/i18n";
@@ -110,6 +110,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       setError(t("Choose Automatic to keep your audio track and timing."));
       return;
     }
+    const failed = trackAttempt();
     setPhase("connect");
     setConnecting(true);
     setError("");
@@ -128,6 +129,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       const message = (e as Error).message;
       setOpen(false);
       if (message !== "Casting cancelled") {
+        failed("castStart");
         usePlayer.setState({ castError: message.startsWith("No media request reached Kinora.")
           ? t("The TV could not reach Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.")
           : message });

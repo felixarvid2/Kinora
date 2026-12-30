@@ -1,3 +1,4 @@
+import { MetadataCache } from "./metadataCache";
 import { profileKey } from "@/lib/profile";
 // Loads an installed stream-provider plugin and exposes it as an in-process
 // add-on, so the Streams page works without an HTTP server.
@@ -93,7 +94,7 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
   // Episode sources also ask for the show's title again on every selection.
   // Share only public metadata within this plugin instance, never stream URLs.
   const pending = new Map<string, Promise<HostResponse>>();
-  let lastTitle: { url: string; expires: number; response: HostResponse } | undefined;
+  const titles = new MetadataCache<HostResponse>(12, 1024 * 1024, 60_000);
   const host = {
     fetch: async (url: string, init?: { headers?: Record<string, string> }): Promise<HostResponse> => {
       const headers = init?.headers ?? {};
@@ -103,16 +104,17 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
       const archive = /^https:\/\/archive\.org\/metadata\/[a-zA-Z0-9._-]+$/.test(url)
         && Object.keys(headers).every((h) => ["accept", "user-agent"].includes(h.toLowerCase()));
       if (!title && !catalog && !archive) return backend.streamPluginFetch(info.id, { url, headers });
-      if (title && lastTitle?.url === url && lastTitle.expires > Date.now()) return { ...lastTitle.response };
+      const saved = title && titles.get(url);
+      if (saved) return { ...saved };
       const key = archive ? JSON.stringify([url, headers]) : url;
       const running = pending.get(key);
       if (running) return running;
       const request = backend.streamPluginFetch(info.id, { url, headers }).then((response) => {
-        if (title && response.status === 200 && response.body.length <= 512 * 1024) {
+        if (title && response.status === 200 && response.url === url && response.body.length <= 512 * 1024) {
           try {
             const meta = JSON.parse(response.body)?.meta;
             if (meta?.id === title[2] && meta.type === title[1] && typeof meta.name === "string" && meta.name.trim()) {
-              lastTitle = { url, expires: Date.now() + 60_000, response: { ...response } };
+              titles.put(url, { ...response }, response.body.length);
             }
           } catch { /* Let the plugin handle the bad response. A retry must fetch again. */ }
         }

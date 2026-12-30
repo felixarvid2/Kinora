@@ -118,7 +118,10 @@ const send = (method, params = {}) =>
   new Promise((ok, no) => {
     if (ws.readyState !== WebSocket.OPEN) throw new Error("the page is gone");
     const id = ++next;
-    const timer = setTimeout(() => no(new Error(`${method} got no answer`)), 40_000);
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      no(new Error(`${method} got no answer`));
+    }, 40_000);
     waiting.set(id, (m) => {
       clearTimeout(timer);
       if (m.error) no(new Error(`${method}: ${m.error.message}`));
@@ -297,13 +300,26 @@ if (process.env.PREVIOUS_APK) {
   for (const mode of ["seed", "upgrade", "restored"]) {
     if (mode === "seed") adb("install", "-g", process.env.PREVIOUS_APK);
     if (mode === "upgrade") adb("install", "-r", "-g", apk);
-    shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
-    launch();
-    await until("upgrade webview", 60, async () => {
-      if (ws?.readyState !== WebSocket.OPEN) await connect();
-      return evaluate('document.querySelector("h1")?.textContent');
-    });
-    await upgradeStep(mode, invoke, until, file);
+    for (let attempt = 0; ; attempt++) {
+      shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
+      launch();
+      await until("upgrade webview", 60, async () => {
+        if (ws?.readyState !== WebSocket.OPEN) await connect();
+        return evaluate('document.querySelector("h1")?.textContent');
+      });
+      try {
+        await upgradeStep(mode, invoke, until, file);
+        break;
+      } catch (error) {
+        // A cold emulator sometimes loses the old WebView mid-invoke.
+        // Restart only this disposable fixture, never a migration or an
+        // assertion. Don't replay a write into a partially seeded library.
+        if (mode !== "seed" || attempt || error.message !== "Runtime.evaluate got no answer") throw error;
+        console.warn("The baseline WebView stopped responding. Seeding it again from scratch.");
+        ws.close();
+        shell(`pm clear ${APP}`);
+      }
+    }
     ws.close();
     shell(`am force-stop ${APP}`);
   }
@@ -638,12 +654,22 @@ if (TV) {
     launch();
     await connect();
     await until("the interface is drawn", 60, () => evaluate(`document.querySelector("h1")?.textContent`));
-    for (const path of ["/tv", "/collections", "/playlists", "/streams", "/network", "/downloads", "/plugins", "/settings", "/settings/playback", "/settings/about"]) {
+    for (const path of ["/tv", "/collections", "/playlists", "/streams", "/network", "/downloads", "/plugins", "/settings", "/settings/playback", "/settings/streams", "/settings/about"]) {
       await go(path);
       await sleep(1500);
       const at = await until(`${path} has something in focus`, 8, async () => (await evaluate(`!document.querySelector("dialog[open]") && !!document.activeElement.closest("main")`)) && focused());
       check(!!at, `it is ${at}`);
       screen(`tv${path.replaceAll("/", "-")}`);
+      if (path === "/settings/streams") {
+        for (const service of ["Real-Debrid", "Stremio add-ons"]) {
+          await walkTo(service, named(service));
+          await press("DPAD_CENTER");
+          await until(`${service} opens`, 10, () =>
+            evaluate(`document.querySelector("dialog[open]")?.getAttribute("aria-label") === ${JSON.stringify(service)}`));
+          await press("BACK");
+          await until(`Back returns to ${service}`, 10, async () => (await focused()) === service);
+        }
+      }
     }
   });
   await part("It ran without crashing", async () => {
@@ -873,7 +899,14 @@ await part("Open with Kinora", async () => {
     if (s?.location?.startsWith("content://") && s.position > 0.5) return true;
     throw new Error(`${s?.location} at ${s?.position}`);
   });
-  await until("it is shown with its name", 15, async () => (await evaluate("location.hash")) === "#/player" && /Gr.ns \(2018\)/.test(await evaluate("document.body.textContent")));
+  // The title lives in the controls, which can auto-hide while the
+  // debugger reconnects. Reveal them just as a viewer would.
+  await until("it is shown with its name", 15, async () => {
+    if (await evaluate(`!!document.querySelector('[aria-label="Show the controls"]')`)) {
+      await tap("the video", named("Show the controls"));
+    }
+    return evaluate(`location.hash === "#/player" && /Gr.ns \\(2018\\)/.test(document.querySelector("[data-watching] h1")?.textContent ?? "")`);
+  });
   await invoke("player_command", { command: { type: "stop" } });
   shell(`appops set --uid ${APP} MANAGE_EXTERNAL_STORAGE allow`);
   await sleep(1000);
@@ -916,6 +949,17 @@ await part("The internet and the network", async () => {
   check(secrets === "", "the password is nowhere in clear text", secrets);
 });
 
+await part("Streaming services in Settings", async () => {
+  await go("/settings/streams");
+  for (const [service, field] of [["Real-Debrid", "token"], ["Stremio add-ons", "manifest"]]) {
+    await tap(service, named(service));
+    await until(`${service} opens with an empty private field`, 15, () =>
+      evaluate(`document.querySelector('dialog[open] input[type=password][name=${field}]')?.value === ""`));
+    await tap("Close", named("Close"));
+    await until("the service closes", 10, () => evaluate(`!document.querySelector("dialog[open]")`));
+  }
+});
+
 await part("Open Streams, inside the app", async () => {
   await go("/streams");
   await until("it is offered, and no terminal", 30, async () => {
@@ -923,6 +967,8 @@ await part("Open Streams, inside the app", async () => {
     return page.includes("Install Open Streams") && !page.includes("npm start");
   });
   screen("streams-install");
+  check(await evaluate(`!document.querySelector('main button[aria-label="Real-Debrid"], main button[aria-label="Stremio add-ons"]')`),
+    "Streams has no account or add-on buttons");
   await tap("Install", named("Install"));
   await until("it runs in the app", 30, async () => (await text()).includes("Running inside Kinora"));
   check((await invoke("list_plugins")).some((p) => p.id === "org.kinora.open-streams" && p.status === "running" && p.granted.length === 1), "with what it asked for");
@@ -1038,7 +1084,7 @@ await part("Swedish, and every page", async () => {
   await sleep(1500);
   await connect();
   await until("the interface is in Swedish", 30, async () => (await text()).includes("Hem"));
-  for (const page of ["/", "/movies", "/music", "/more", "/streams", "/network", "/downloads", "/plugins", "/settings/libraries", "/settings/playback", "/settings/data", "/settings/about"]) {
+  for (const page of ["/", "/movies", "/music", "/more", "/streams", "/network", "/downloads", "/plugins", "/settings/libraries", "/settings/playback", "/settings/streams", "/settings/data", "/settings/about"]) {
     await go(page);
     await sleep(700);
     await until(`${page} is loaded`, 20, () => evaluate(`!document.querySelector("main .animate-pulse, main [aria-busy=true]")`));

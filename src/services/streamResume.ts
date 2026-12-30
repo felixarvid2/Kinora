@@ -11,6 +11,8 @@ export interface CloudFailure {
 
 export interface StreamResume {
   cloudFailure?: CloudFailure;
+  /** Exclude the last replay without copying a private URL to route state. */
+  failedReplay?: boolean;
   provider?: string;
   itemId?: string;
   title: string;

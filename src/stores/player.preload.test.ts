@@ -29,14 +29,17 @@ afterEach(() => {
 });
 
 async function setup(context: Partial<episodes.EpisodeContext> = {}) {
-  await backend.playStream(first, "https://example.test/first.mp4", "First");
+  // Only tick() drives the simulated first episode. Otherwise the preview
+  // player's 250 ms timer can overwrite a selected track and seek back to
+  // the start between our final state change and EOF on a busy runner.
+  await backend.playStream(first, "https://example.test/first.mp4", "First", undefined, undefined, true);
   await useSettings.getState().load();
   off = await usePlayer.getState().connect();
-  usePlayer.setState({ episode: { ...choice, location: first, ...context } });
+  const state = { ...usePlayer.getState().snapshot!, paused: false };
+  usePlayer.setState({ snapshot: state, episode: { ...choice, location: first, ...context } });
   const lookup = vi.spyOn(episodes, "resolveNextEpisode").mockResolvedValue(result);
   const warm = vi.spyOn(backend, "preloadStreamTorrent");
   const open = vi.spyOn(backend, "streamPluginTorrent");
-  const state = usePlayer.getState().snapshot!;
   const tick = (patch: Partial<PlaybackSnapshot> = {}) =>
     emit(PLAYER_STATE_EVENT, { ...state, duration: 1800, position: 1740, cacheSeconds: 30, ...patch });
   const end = (reason = "eof") => emit(PLAYER_ENDED_EVENT, { location: first, reason });
@@ -101,6 +104,23 @@ it.each(["rd_expired", "rd_access", "rd_pending", "rd_limit", "rd_network"])(
     expect(open).not.toHaveBeenCalled();
     expect(usePlayer.getState().cloudFailure).toEqual(code === "rd_expired"
       ? { location: second, key: "a".repeat(40) } : undefined);
+  },
+);
+
+it.each(["rd_expired", "rd_access", "rd_limit", "rd_network"])(
+  "keeps one-tap autoplay read-only and retries only unavailable files (%s)", async (code) => {
+    const { tick, lookup, end, warm, open } = await setup({ viaDebrid: true, automatic: true });
+    const cloud = { ...choice, viaDebrid: true, automatic: true };
+    lookup.mockResolvedValue({ ...result, choices: [cloud, { ...cloud, source: cloud.source.replace(/a{40}/, "b".repeat(40)) }] });
+    const existing = vi.spyOn(backend, "debridPlayExisting").mockRejectedValue(new Error(code));
+    const add = vi.spyOn(backend, "debridPlayTorrent");
+    tick();
+    end();
+    await vi.waitFor(() => expect(usePlayer.getState().upcoming?.failed).toBe(true));
+    expect(existing).toHaveBeenCalledTimes(code === "rd_expired" ? 2 : 1);
+    expect(add).not.toHaveBeenCalled();
+    expect(warm).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
   },
 );
 

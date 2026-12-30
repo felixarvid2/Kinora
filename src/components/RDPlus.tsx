@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Cloud, LoaderCircle } from "lucide-react";
-import type { DebridConnection } from "./RealDebrid";
+import type { DebridConnection } from "@/hooks/useDebridConnection";
 import { t } from "@/i18n";
 import { backend } from "@/services/backend";
 import type { AddonStream } from "@/services/openStreams";
@@ -78,6 +78,7 @@ export function useRDPlus(streams: AddonStream[] | null, connection: DebridConne
     return () => { active = false; };
   }, [enabled, hashes, provider, attempt, connection]);
   const current = enabled && result?.hashes === hashes && result.connection === connection && result.attempt === attempt ? result : null;
-  const cached = (stream: AddonStream) => current?.hits?.has(torrentHash(stream) ?? "") ?? false;
+  const cached = useCallback((stream: AddonStream) =>
+    current?.hits?.has(torrentHash(stream) ?? "") ?? false, [current]);
   return { enabled, cached, loading: enabled && !current, error: current?.error, retry: () => retry((n) => n + 1) };
 }

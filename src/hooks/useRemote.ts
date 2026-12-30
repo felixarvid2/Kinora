@@ -46,7 +46,9 @@ export function useRemote() {
         if (same) focusOn(same);
         else if (over || (!before && !main.querySelector(LOADING))) begin(main, !pathname.startsWith("/item/"));
       }
-      if (over || !isLost()) clearInterval(timer);
+      // When the page has only a progress indicator, there may still
+      // be nothing to focus after four seconds on a slow connection.
+      if (!isLost() || (over && !main?.querySelector(LOADING))) clearInterval(timer);
     }, 150);
     return () => clearInterval(timer);
   }, [pathname]);

@@ -1,4 +1,5 @@
 export default {
+  "Save diagnostics as": "Spara felsökningsrapport som",
   "Choose a playlist": "Välj en spellista",
   "Choose an image": "Välj en bild",
   "Save playlist as": "Spara spellistan som",
