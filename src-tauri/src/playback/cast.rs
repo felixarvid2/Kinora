@@ -29,6 +29,7 @@ struct Origin {
     stream: StreamSource,
     choice: Option<StreamServer>,
     audio_language: Option<String>,
+    burn_in: bool,
     following: Vec<String>,
 }
 
@@ -70,12 +71,17 @@ impl Origin {
         } else {
             None
         };
-        let target = serde_json::json!({
+        let mut target = serde_json::json!({
             "receiver": address, "durationMs": (media.duration.unwrap_or_default()*1000.).round() as u64,
             "audio": media.audio_index, "subtitle": sub.and_then(|s|s.index),
             "delayMs": sub.map_or(0, |s| (s.delay*1000.).round() as i64),
             "audioDelayMs": (media.audio_delay*1000.).round() as i64,
         });
+        // Older servers reject unknown fields. Preserve their wire format
+        // for every movie that does not need the new renderer.
+        if self.burn_in {
+            target["burnIn"] = true.into();
+        }
         let title = (!movie.title.contains(['/', '\\', '?', '=', '@', '#'])
             && movie.title.len() <= 300)
             .then_some(&movie.title);
@@ -154,6 +160,14 @@ fn cast_audio_index(
             "Choose Automatic and the paired library server to cast this reduced-quality stream.",
         )),
     }
+}
+
+fn picture_track(s: &PlaybackSnapshot) -> bool {
+    s.tracks.iter().any(|t| {
+        t.kind == TrackKind::Subtitle
+            && Some(t.id) == s.subtitle_track
+            && t.codec.as_deref().is_some_and(kinora_cast::bitmap_subtitle)
+    })
 }
 
 fn selected_subtitles(s: &PlaybackSnapshot, source: &str) -> CommandResult<Option<Subtitles>> {
@@ -288,6 +302,11 @@ impl PlaybackService {
         }
         let mut next = cast.snapshot.clone();
         next.subtitle_track = id;
+        if picture_track(&next) {
+            return Err(invalid(
+                "Choose this picture subtitle before casting from Kinora Server.",
+            ));
+        }
         selected_subtitles(&next, "")?;
         cast.tx
             .try_send(Control::Subtitle(id))
@@ -396,6 +415,17 @@ impl PlaybackService {
                 ));
             }
             let audio_language = audio.and_then(|t| t.language.clone());
+            let burn_in = picture_track(&snapshot);
+            if burn_in
+                && (choice.is_none()
+                    || selected(TrackKind::Subtitle, snapshot.subtitle_track)
+                        .is_some_and(|t| t.external)
+                    || snapshot.subtitle_delay.abs() > 10.)
+            {
+                return Err(invalid(
+                    "Picture subtitles require an embedded track, Kinora Server and a delay of at most 10 seconds.",
+                ));
+            }
             let movie = Movie {
                 subtitles: selected_subtitles(&snapshot, &source)?,
                 source,
@@ -426,6 +456,7 @@ impl PlaybackService {
                     stream,
                     choice,
                     audio_language,
+                    burn_in,
                     following: inner
                         .queue
                         .current_index()

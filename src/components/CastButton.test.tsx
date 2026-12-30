@@ -187,3 +187,26 @@ it.each(["rd", "torrent"] as const)("only hands %s to the explicitly selected lo
   expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind } }, location, "auto");
   await waitForCastDialogToClose();
 });
+
+it.each(["hdmv_pgs_subtitle", "dvd_subtitle", "dvbsub"])("only renders %s with an explicitly chosen server", async codec => {
+  const tv = { name: "Den", address: "192.168.10.2" };
+  const identity = { id: 8, username: "Ada", url: "https://nas:8686", createdAt: 123 };
+  const snapshot = (await backend.playerState())!;
+  const tracks = snapshot.tracks.map(track => track.kind === "subtitle" ? { ...track, codec, external: false } : track);
+  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot, tracks });
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  vi.spyOn(backend, "castStreamKind").mockResolvedValue("torrent");
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([{ ...identity, name: "Home", streamMaxHeight: null }]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  const select = await screen.findByLabelText("Play from");
+  fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
+  expect(screen.getByRole("alert")).toHaveTextContent(/picture subtitles/);
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.change(select, { target: { value: "8" } });
+  expect(screen.getByText(/burn this subtitle into the picture/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Den/ }));
+  expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind: "torrent" } }, location, "auto");
+  await waitForCastDialogToClose();
+});

@@ -1,4 +1,8 @@
 export default {
+  "Choose an embedded picture track or a text subtitle to cast.": "Välj en inbäddad bildbaserad undertext eller en textbaserad undertext för att casta.",
+  "Set the picture subtitle delay to 10 seconds or less.": "Justera den bildbaserade undertexten med högst 10 sekunder.",
+  "To cast picture subtitles, choose Automatic and play from Kinora Server 3.5 or later.": "För att casta bildbaserade undertexter väljer du Automatisk och spelar från Kinora Server 3.5 eller senare.",
+  "The server will burn this subtitle into the picture. Restart casting to change it.": "Servern bränner in undertexten i bilden. Börja casta på nytt för att byta spår.",
   "Audio on TV · {track}": "Ljud på tv:n · {track}",
   "Choose Automatic to keep your audio track and timing.": "Välj Automatisk för att behålla ljudspår och tidsförskjutning.",
   "Reconnecting to Chromecast from your last position…": "Återansluter till Chromecast från din senaste position…",

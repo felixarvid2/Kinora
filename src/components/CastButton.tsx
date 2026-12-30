@@ -5,6 +5,7 @@ import { backend, on } from "@/services/backend";
 import { measureStartup, trackAttempt } from "@/services/startupTimes";
 import { rememberReceiver, usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
+import { pictureSubtitle } from "@/lib/subtitles";
 import { t } from "@/i18n";
 import { toast } from "@/stores/toasts";
 import type { PlaybackSnapshot, RemoteServer } from "@/types/api";
@@ -87,10 +88,14 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const needsAudioMix = audio && (s.audioDelay !== 0 || s.tracks.find((v) => v.kind === "audio") !== audio);
   const track = s.tracks.find((v) => v.kind === "subtitle" && v.id === s.subtitleTrack);
 
-  const requiresPhone = !!audio?.external || Math.abs(s.audioDelay) > 10
-    || !!track && /pgs|dvd_subtitle|dvb_subtitle|vobsub|xsub/i.test(track.codec ?? "");
+  const picture = pictureSubtitle(track?.codec);
+  const requiresPhone = !!audio?.external || Math.abs(s.audioDelay) > 10;
   const canOffload = quality === "auto" && !requiresPhone && !!streamKind && servers.length > 0;
   const server = canOffload ? servers.find(v => String(v.id) === selected) : undefined;
+  const pictureProblem = !picture ? null : track?.external
+    ? t("Choose an embedded picture track or a text subtitle to cast.")
+    : Math.abs(s.subtitleDelay) > 10 ? t("Set the picture subtitle delay to 10 seconds or less.")
+    : !server ? t("To cast picture subtitles, choose Automatic and play from Kinora Server 3.5 or later.") : null;
 
   async function search() {
     setSearching(true);
@@ -106,6 +111,10 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
 
   async function start(device: Device) {
     if (!s.location || connecting) return;
+    if (pictureProblem) {
+      setError(pictureProblem);
+      return;
+    }
     if (quality === "original" && needsAudioMix) {
       setError(t("Choose Automatic to keep your audio track and timing."));
       return;
@@ -198,12 +207,15 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
             )}
             {canOffload && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("Play from")}</span>
-              <Select<string> label={t("Play from")} value={selected} onChange={setSelected}
+              <Select<string> label={t("Play from")} value={selected} onChange={value => { setError(""); setSelected(value); }}
                 options={[{ value: "", label: t("This device") },
                   ...servers.map(v => ({ value: String(v.id), label: v.name + " · " + v.username }))]} />
               {server && <p className="w-full break-words text-xs text-muted">{server.url}</p>}
             </div>}
             {server && track?.external && <p className="mb-3 text-sm text-muted">{t("The selected subtitle text will be sent to this server.")}</p>}
+            {picture && pictureProblem !== error && <p className="mb-3 text-sm text-muted">
+              {pictureProblem ?? t("The server will burn this subtitle into the picture. Restart casting to change it.")}
+            </p>}
             <p className="mb-3 text-xs text-muted">{server
               ? streamKind === "library"
                 ? t("The server plays this file and the next items from its library.")

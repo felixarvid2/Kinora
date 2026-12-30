@@ -21,6 +21,26 @@ use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
 pub use protocol::{Command as Control, LoadRejected, Session, SessionEnd, Status};
 
+/// libmpv, FFmpeg and Matroska may report different names for the same
+/// picture stream. These cannot be converted to WebVTT without OCR.
+pub fn bitmap_subtitle(codec: &str) -> bool {
+    matches!(
+        codec.to_ascii_lowercase().as_str(),
+        "hdmv_pgs_subtitle"
+            | "pgssub"
+            | "pgs"
+            | "s_hdmv/pgs"
+            | "dvd_subtitle"
+            | "dvdsub"
+            | "vobsub"
+            | "s_vobsub"
+            | "dvb_subtitle"
+            | "dvbsub"
+            | "s_dvbsub"
+            | "xsub"
+    )
+}
+
 #[derive(serde::Serialize)]
 pub struct Device {
     pub name: String,

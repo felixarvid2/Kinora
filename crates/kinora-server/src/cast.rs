@@ -1,6 +1,8 @@
 //! Receiver-only HLS. The paired client chooses an item, never a path.
 //! Encode only requested intervals, so seeking to 29:00 costs one segment.
 pub(super) mod owned;
+#[cfg(test)]
+mod picture_tests;
 use super::*;
 use kinora_network::debrid::DebridStream;
 use std::net::Ipv4Addr;
@@ -51,6 +53,8 @@ pub(super) struct Target {
     duration_ms: u64,
     audio: Option<u32>,
     subtitle: Option<u32>,
+    #[serde(default)]
+    burn_in: bool,
     #[serde(default)]
     delay_ms: i64,
     #[serde(default)]
@@ -299,6 +303,16 @@ async fn open_library(
             return Err(ApiError::Invalid("track unavailable".into()));
         }
     }
+    // The library has authoritative codec metadata. Also handle a new
+    // episode where the same language changes from text to pictures.
+    if let Some(codec) = target.subtitle.and_then(|index| {
+        info.streams
+            .iter()
+            .find(|st| st.kind == "subtitle" && st.stream_index as u32 == index)
+            .and_then(|st| st.codec.as_deref())
+    }) {
+        target.burn_in = kinora_cast::bitmap_subtitle(codec);
+    }
     let height = state.max_transcode_height.unwrap_or(1080).min(1080).min(
         info.file
             .height
@@ -320,6 +334,10 @@ async fn open_library(
 fn validate(target: &Target) -> ApiResult<()> {
     let ip = target.receiver;
     if !(ip.is_private() || ip.is_link_local() || ip.is_loopback())
+        || target.burn_in
+            && (target.subtitle.is_none()
+                || target.external.is_some()
+                || target.delay_ms.unsigned_abs() > 10000)
         || target.delay_ms.unsigned_abs() > 600000
         || target.audio_delay_ms.unsigned_abs() > 10000
         || target
@@ -439,6 +457,8 @@ fn register(
     language: Option<String>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    validate(&target)?;
+    let language = language.filter(|_| !target.burn_in);
     let ip = target.receiver;
     let key = auth::new_token();
     let mut grants = state.casts.lock();
@@ -603,7 +623,10 @@ pub(super) async fn media(
     } else {
         None
     };
-    let captions = name == "captions.vtt" && g.target.subtitle.is_some() && g.language.is_none();
+    let captions = name == "captions.vtt"
+        && !g.target.burn_in
+        && g.target.subtitle.is_some()
+        && g.language.is_none();
     let mut command = tokio::process::Command::new(state.transcoder.ffmpeg());
     command.args([
         if text_part.is_some() {
@@ -687,7 +710,15 @@ pub(super) async fn media(
         // every segment. Include the tail of the previous segment so
         // positive delays don't insert a new gap every four seconds.
         let delay = g.target.audio_delay_ms;
-        let before = (index * PART).min(delay.max(0) as u64);
+        // A bitmap can start in a previous part and remain visible after a
+        // seek. Decode a bounded overlap, then trim both tracks together.
+        let picture = g
+            .target
+            .subtitle
+            .filter(|_| g.target.burn_in)
+            .map(|i| (i, g.target.delay_ms));
+        let overlap = picture.map_or(0, |(_, ms)| 8000 + ms.max(0) as u64);
+        let before = (index * PART).min(overlap.max(delay.max(0) as u64));
         command.args([
             "-ss",
             &format!("{:.3}", (index * PART - before) as f64 / 1000.),
@@ -712,7 +743,11 @@ pub(super) async fn media(
             "-t",
             "4",
             "-map",
-            "0:v:0",
+            if picture.is_some() {
+                "[picture]"
+            } else {
+                "0:v:0"
+            },
             "-map",
             &g.target
                 .audio
@@ -720,7 +755,7 @@ pub(super) async fn media(
             "-sn",
             "-dn",
         ]);
-        command.args(encoder.video_args(Some(height.min(g.height)), Some(rate)));
+        command.args(encoder.video_with_subtitles(Some(height.min(g.height)), Some(rate), picture));
         command.args([
             "-c:a",
             "aac",
@@ -909,6 +944,7 @@ mod tests {
             duration_ms: 30000,
             audio: Some(1),
             subtitle: Some(2),
+            burn_in: false,
             delay_ms: 500,
             audio_delay_ms: 0,
             external: None,
@@ -1062,6 +1098,7 @@ mod tests {
             duration_ms: 3600000,
             audio: Some(4),
             subtitle: Some(2),
+            burn_in: false,
             delay_ms: 0,
             audio_delay_ms: 0,
             external: None,

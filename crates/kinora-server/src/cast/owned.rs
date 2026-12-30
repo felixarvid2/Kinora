@@ -370,6 +370,7 @@ impl Handoff {
                         return None;
                     }
                     if kind == "subtitle"
+                        && !t.codec.as_deref().is_some_and(kinora_cast::bitmap_subtitle)
                         && !matches!(
                             t.codec.as_deref(),
                             Some("subrip" | "srt" | "ass" | "ssa" | "webvtt" | "mov_text" | "text")
@@ -384,6 +385,7 @@ impl Handoff {
         };
         self.target.audio = choose("audio", self.audio_language.as_deref());
         self.target.subtitle = choose("subtitle", self.language.as_deref());
+        self.target.burn_in = false; // open_library resolves the new track's codec.
         self.target.external = None;
         self.item = Some(item);
         self.position_ms = 0;
@@ -467,6 +469,9 @@ async fn copied(
     req: &Handoff,
     title: String,
 ) -> Option<Copied> {
+    if target.burn_in {
+        return None;
+    }
     let probe = streams(&source).await?;
     let video = probe.video()?;
     if !copyable(video, req.height.unwrap_or(2160)) {
