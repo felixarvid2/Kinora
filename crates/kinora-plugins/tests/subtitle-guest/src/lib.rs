@@ -24,7 +24,13 @@ fn subtitle(id: String, language: &str, name: &str, format: &str) -> Subtitle {
 
 impl Guest for Plugin {
     fn search(query: SubtitleQuery) -> Result<Vec<Subtitle>, String> {
-        let base = query.title;
+        // The real app never shares URLs as titles. Its fixture server
+        // has a fixed loopback address. Host tests use a dynamic port.
+        let base = if query.title.starts_with("http://127.0.0.1:") {
+            query.title
+        } else {
+            "http://127.0.0.1:18691".into()
+        };
         let wanted = query.languages.first().cloned().unwrap_or_else(|| "en".into());
         let episode = match (query.season, query.episode) {
             (Some(s), Some(e)) => format!(" S{s:02}E{e:02}"),

@@ -128,8 +128,11 @@ try {
   await shot("movie");
   // Play from the detail page, via the real Play button.
   await exec(`const b=[...document.querySelectorAll("button")].find(b=>b.innerText.trim()==="Play"); b.click(); arguments[0](!!b)`);
-  await sleep(3000);
-  results.player = (await invoke("player_state", {})).ok;
+  for (let i = 0; i < 80; i++) {
+    await sleep(200);
+    results.player = (await invoke("player_state", {})).ok;
+    if (results.player?.position > 0.3 && results.player.height && !results.player.idle) break;
+  }
   results.playedVersion = results.player?.height;
   await shot("playing");
   await invoke("player_command", { command: { type: "stop" } });
@@ -141,9 +144,17 @@ try {
   results.queueStart = (await invoke("play_item", { id: eps[0].id, resume: false })).ok;
   await sleep(1000);
   results.queueAtStart = (await invoke("queue_state", {})).ok;
-  await sleep(7000);
-  results.afterEof = (await invoke("player_state", {})).ok?.location;
-  results.queueAfterEof = (await invoke("queue_state", {})).ok;
+  // Observe autoplay, then pause the second short clip while testing
+  // its menu. A fixed delay could let both clips finish on a busy runner.
+  for (let i=0; i<80; i++) {
+    await sleep(200);
+    results.afterEof = (await invoke("player_state", {})).ok?.location;
+    results.queueAfterEof = (await invoke("queue_state", {})).ok;
+    if (results.queueAfterEof?.current === 1 && results.afterEof?.includes("S01E02")) {
+      await invoke("player_command", { command: { type: "pause" } });
+      break;
+    }
+  }
   await go("#/player");
   await exec(`document.querySelector('button[aria-label="Queue"]').click(); arguments[0]()`);
   await sleep(500);
@@ -424,15 +435,32 @@ try {
       await go("#/network");
       const click = (sel, txt) => exec(`const b=[...document.querySelectorAll(arguments[0])].find(b=>b.innerText.trim()===arguments[1]); if (b) b.click(); arguments[2](!!b)`, [sel, txt]);
       const fill = (label, value) => exec(`const i=document.querySelector('dialog[open] input[aria-label="'+arguments[0]+'"]'); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set; set.call(i, arguments[1]); i.dispatchEvent(new Event("input",{bubbles:true})); arguments[2]()`, [label, value]);
-      await click("main button", "Add server");
-      await sleep(400);
+      // Wait for the lazy route, then for the modal to acquire focus.
+      // A slow render must not drop the initial click.
+      for (let i = 0; i < 50; i++) {
+        if (await click("main button", "Add server")) break;
+        await sleep(200);
+      }
+      for (let i = 0; i < 50; i++) {
+        if (await exec(`arguments[0](!!document.querySelector('dialog[open] input[aria-label="Server address"]'))`)) break;
+        await sleep(200);
+        if (i === 49) {
+          await shot("server-dialog-missing");
+          throw new Error("The Add server dialog did not open");
+        }
+      }
       await fill("Server address", "127.0.0.1:18686");
       await fill("Server name", "E2E server");
       await fill("User name", "e2e");
       await fill("Password", "wrong password");
       await click("dialog[open] button", "Sign in");
-      await sleep(1500);
-      results.serverWrong = await exec(`const a=document.querySelector('dialog[open] [role="alert"]'); arguments[0](a ? a.innerText : "")`);
+      // Hashing the wrong password can take longer on a busy runner. The
+      // Sign in button is disabled until that reply arrives.
+      for (let i = 0; i < 80; i++) {
+        await sleep(200);
+        results.serverWrong = await exec(`const a=document.querySelector('dialog[open] [role="alert"]'); arguments[0](a ? a.innerText : "")`);
+        if (results.serverWrong) break;
+      }
       await fill("Password", pass);
       await click("dialog[open] button", "Sign in");
       for (let i = 0; i < 20; i++) {
@@ -496,6 +524,9 @@ try {
         if (st?.position > 0 && st?.height && st.position > (results.hlsFirst?.position ?? 0) + 0.5) break;
         await sleep(250);
       }
+      // Only a second of this eight-second fixture may remain. Keep
+      // the session alive while the driver takes the screenshot.
+      await invoke("player_command", { command: { type: "pause" } });
       await shot("server-hls");
       // Seeking back before the point the stream started at restarts it
       // there; the play stays one history entry.
@@ -543,7 +574,7 @@ try {
       await invoke("player_command", { command: { type: "stop" } });
       await sleep(1000);
       await go("#/downloads");
-      await exec(`window.confirm = () => true; const b=document.querySelector('main button[aria-label^="Remove "]'); if (b) b.click(); arguments[0]()`);
+      await exec(`window.confirm = () => true; const b=document.querySelector('main li button[aria-label^="Remove Harbour Lights"]'); if (b) b.click(); arguments[0]()`);
       await sleep(1000);
       results.downloadsAfterRemove = (await invoke("downloads", {})).ok?.length;
       results.downloadFileLeft = fs0.existsSync(film);
@@ -635,23 +666,22 @@ try {
   await sleep(800);
   results.pluginsText = await text();
   await shot("plugins");
-  const paperItem = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok?.[0];
-  const found = (await invoke("search_metadata", { itemId: paperItem?.id, query: "Harbour Lights Redux", year: 2016 })).ok ?? [];
-  results.pluginCandidate = found.find((c) => c.provider === "plugin:org.kinora.e2e");
-  results.pluginApplied = (await invoke("apply_match", { itemId: paperItem?.id, provider: "plugin:org.kinora.e2e", providerId: results.pluginCandidate?.id ?? "?" })).ok;
-  // A refresh asks the plugin again and keeps the user's choice.
-  results.pluginRefreshed = await invoke("refresh_item_metadata", { itemId: paperItem?.id });
-  results.pluginAfterRefresh = (await invoke("item_detail", { id: paperItem?.id })).ok;
+  const harbourItem = (await invoke("list_items", { query: { kinds: ["movie"], search: "harbour" } })).ok?.[0];
   // Without a TMDB key films have no built-in provider: matching asks the
   // plugin, and its candidate scores well enough to be applied.
-  const unmatched = ((await invoke("list_items", { query: { kinds: ["movie"] } })).ok ?? []).find((i) => i.id !== paperItem?.id && /Harbour Lights/.test(i.title));
-  results.pluginAutoMatch = unmatched && (await invoke("refresh_item_metadata", { itemId: unmatched.id }));
-  results.pluginAutoDetail = unmatched && (await invoke("item_detail", { id: unmatched.id })).ok;
+  results.pluginAutoMatch = harbourItem && (await invoke("refresh_item_metadata", { itemId: harbourItem.id }));
+  results.pluginAutoDetail = harbourItem && (await invoke("item_detail", { id: harbourItem.id })).ok;
+  const found = (await invoke("search_metadata", { itemId: harbourItem?.id, query: "Harbour Lights Redux", year: 2016 })).ok ?? [];
+  results.pluginCandidate = found.find((c) => c.provider === "plugin:org.kinora.e2e");
+  results.pluginApplied = (await invoke("apply_match", { itemId: harbourItem?.id, provider: "plugin:org.kinora.e2e", providerId: results.pluginCandidate?.id ?? "?" })).ok;
+  // A refresh asks the plugin again and keeps the user's choice.
+  results.pluginRefreshed = await invoke("refresh_item_metadata", { itemId: harbourItem?.id });
+  results.pluginAfterRefresh = (await invoke("item_detail", { id: harbourItem?.id })).ok;
   // Turned off, it is not asked; removed, its folder is gone.
   await exec(`const b=document.querySelector('li[aria-label="Echo films"] [role="switch"]'); if (b) b.click(); arguments[0](!!b)`);
   await sleep(800);
   results.pluginAfterOff = ((await invoke("list_plugins", {})).ok ?? [])[0];
-  results.pluginSearchOff = ((await invoke("search_metadata", { itemId: paperItem?.id, query: "Harbour Lights Redux", year: 2016 })).ok ?? []).filter((c) => c.provider.startsWith("plugin:")).length;
+  results.pluginSearchOff = ((await invoke("search_metadata", { itemId: harbourItem?.id, query: "Harbour Lights Redux", year: 2016 })).ok ?? []).filter((c) => c.provider.startsWith("plugin:")).length;
   results.pluginRemoved = await invoke("remove_plugin", { id: "org.kinora.e2e" });
   results.pluginFolderLeft = fs0.existsSync(`${E}/data/plugins/org.kinora.e2e`);
   // Watch history exported as CSV and JSON; a backup staged for restore
@@ -748,8 +778,11 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
   results.pagedCards = [await cards()];
   const scrollToEnd = () => exec(`const b=[...document.querySelectorAll('main button')].find((b)=>b.innerText.trim()==="Load more"); if (b) b.scrollIntoView(); arguments[0](!!b)`);
   await scrollToEnd();
-  await sleep(1500);
-  results.pagedSecond = await showing();
+  for (let i=0; i<50; i++) {
+    await sleep(200);
+    results.pagedSecond = await showing();
+    if (results.pagedSecond !== results.pagedFirst) break;
+  }
   results.pagedCards.push(await cards());
   for (let i = 0; i < 3; i++) { await scrollToEnd(); await sleep(1500); results.pagedCards.push(await cards()); }
   results.pagedMoreLeft = await exec(`arguments[0]([...document.querySelectorAll('main button')].some((b)=>b.innerText.trim()==="Load more"))`);
@@ -840,12 +873,8 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
       await exec(`[...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="menuitem"]')].find((b) => b.innerText.trim() === "Find subtitles…").click(); arguments[0]()`);
       await sleep(1500);
       results.subDialogFirst = await exec(`arguments[0](document.querySelector("dialog[open]")?.innerText ?? "")`);
-      // The test plugin takes its server's address as the title.
-      await exec(`const i = document.querySelector('dialog[open] input[aria-label="Title"]');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "http://127.0.0.1:18691");
-        i.dispatchEvent(new Event("input", { bubbles: true }));
-        setTimeout(() => { i.form.requestSubmit(); arguments[0](); }, 100);`);
-      await sleep(2000);
+      // Real file names and language labels reach the subtitle picker.
+      // No server URL or API key should ever be sent as a title.
       results.subRows = await exec(`arguments[0]([...document.querySelectorAll('dialog[open] ul[aria-label="Subtitles found"] > li')].map((li) => li.innerText.replace(/\\s+/g, " ").trim()))`);
       await exec(`[...document.querySelectorAll('dialog[open] button')].find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Load Good")).click(); arguments[0]()`);
       await sleep(2500);
@@ -854,10 +883,12 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
       results.subTracks = (state?.tracks ?? []).filter((t) => t.kind === "subtitle");
       results.subFiles = fs0.existsSync(`${E}/data/cache/subtitles`) ? fs0.readdirSync(`${E}/data/cache/subtitles`) : [];
       // A file that is not a subtitle is refused, whatever the plugin says.
-      const found = (await invoke("search_plugin_subtitles", { query: { ...results.subQuery, title: "http://127.0.0.1:18691" } })).ok ?? [];
+      const plugin = "org.kinora.e2e-subs";
+      const target = { location: state.location, secondary: false };
+      const found = (await invoke("search_plugin_subtitles", { plugin, query: results.subQuery })).ok ?? [];
       const page = found.find((x) => x.name === "Not a subtitle");
-      results.subPageRefused = (await invoke("load_plugin_subtitle", { plugin: "org.kinora.e2e-subs", id: page?.id ?? "?" })).err?.message;
-      results.subNotOffered = (await invoke("load_plugin_subtitle", { plugin: "org.kinora.e2e-subs", id: "http://127.0.0.1:18691/other.srt" })).err?.message;
+      results.subPageRefused = (await invoke("load_plugin_subtitle", { plugin, target, id: page?.id ?? "?" })).err?.message;
+      results.subNotOffered = (await invoke("load_plugin_subtitle", { plugin, target, id: "http://127.0.0.1:18691/other.srt" })).err?.message;
       await invoke("player_command", { command: { type: "stop" } });
       // Played again, the downloaded subtitle is there without a search.
       await sleep(500);
@@ -921,7 +952,17 @@ db.commit()`, `${E}/data/library.db`, String(movieLibs[0])]);
   // Search shows the best 24 per kind, and says how many match in all.
   await go("#/search?q=capped");
   await sleep(800);
-  results.searchCapped = await exec(`arguments[0]({ header: document.querySelector("main h1")?.parentElement?.innerText ?? "", note: document.querySelector('main [role="note"]')?.innerText ?? "", cards: new Set([...document.querySelectorAll('main a[href^="#/item/"]')].map((a) => a.getAttribute("href"))).size })`);
+  const searchCards = () => exec(`arguments[0](new Set([...document.querySelectorAll('main a[href^="#/item/"]')].map(a=>a.href)).size)`);
+  results.searchCapped = {
+    header: await exec(`arguments[0](document.querySelector("main h1")?.parentElement?.innerText ?? "")`),
+    cards: await searchCards(),
+  };
+  await exec(`const b=[...document.querySelectorAll("main button")].find(b=>b.innerText.trim()==="Show more"); b?.click(); arguments[0]()`);
+  for (let i=0; i<30; i++) {
+    await sleep(200);
+    results.searchCapped.more = await searchCards();
+    if (results.searchCapped.more === 48) break;
+  }
 } catch (e) {
   results.error = String(e);
 } finally {
@@ -1048,7 +1089,7 @@ if (process.env.KINORA_TEST_DLNA) {
   if (!(results.dlnaResume?.start > 0)) fail("reopening a DLNA file did not resume");
   if (!results.dlnaMissing) fail("an unreachable media server did not report an error");
 }
-if (!(results.historyCsvCount > 3) || results.historyCsv[0] !== "started,ended,title,location,position_seconds,duration_seconds,completed" || results.historyCsv.filter((l) => l).length !== results.historyCsvCount + 1 || !results.historyCsv.some((l) => /"Harbour Lights/.test(l))) fail(`the history CSV is wrong: ${results.historyCsvCount} ${results.historyCsv.slice(0, 3)}`);
+if (!(results.historyCsvCount > 3) || results.historyCsv[0] !== "started,ended,title,location,position_seconds,duration_seconds,completed" || results.historyCsv.filter((l) => l).length !== results.historyCsvCount + 1 || !results.historyCsv.some((l) => /"Harbour Lights/.test(l))) fail(`the history CSV is wrong: ${results.historyCsvCount} ${results.historyCsv?.slice(0, 3)}`);
 if (results.historyJsonCount !== results.historyCsvCount || results.historyJson?.length !== results.historyJsonCount) fail(`the history JSON is wrong: ${results.historyJsonCount}`);
 if (!results.restoreJunk || !(results.restoreStaged > 0) || results.restorePending?.pending !== true) fail(`staging a restore failed: ${results.restoreJunk} ${results.restoreStaged} ${JSON.stringify(results.restorePending)}`);
 if (!/Restore from a backup[\s\S]*replaces your library when Kinora restarts[\s\S]*Cancel restore[\s\S]*Restart now[\s\S]*Export watch history/.test(results.dataText ?? "")) fail(`the data settings are wrong: ${results.dataText}`);
@@ -1060,7 +1101,7 @@ if (!(results.cappedTotal > 1000) || results.cappedSummary !== results.cappedTot
 if (results.subPlugin?.status !== "running" || results.subPlugin?.kind !== "subtitle-provider") fail(`the subtitle plugin was not installed: ${JSON.stringify(results.subPlugin)}`);
 if (!results.subFilm?.title || results.subQuery?.title !== results.subFilm.title || results.subQuery?.year !== results.subFilm.year || !/^Harbour Lights \(2019\)/.test(results.subQuery?.fileName ?? "")) fail(`the subtitle search did not describe what plays: ${JSON.stringify(results.subQuery)}`);
 if (!/Find subtitles/.test(results.subDialogFirst ?? "")) fail(`the Find subtitles dialog did not open: ${JSON.stringify(results.subDialogFirst)}`);
-if (results.subRows?.length !== 6 || !/^EN Good for Harbour Lights/i.test(results.subRows[0] ?? "") || !/Test subtitles · SRT/.test(results.subRows[0] ?? "")) fail(`the dialog did not list the plugin's subtitles: ${JSON.stringify(results.subRows)}`);
+if (results.subRows?.length !== 6 || !/^English Good for Harbour Lights/i.test(results.subRows[0] ?? "") || !/Test subtitles · SRT/.test(results.subRows[0] ?? "")) fail(`the dialog did not list the plugin's subtitles: ${JSON.stringify(results.subRows)}`);
 if (!results.subDialogClosed || !results.subTracks?.some((t) => t.external && t.selected) || !results.subFiles?.some((f) => /^org\.kinora\.e2e-subs-[0-9a-f]{16}\.[a-z-]+\.srt$/.test(f))) fail(`the chosen subtitle was not loaded: closed ${results.subDialogClosed}, tracks ${JSON.stringify(results.subTracks)}, files ${JSON.stringify(results.subFiles)}`);
 if (results.subReplayTracks?.filter((t) => t.external).length !== 1) fail(`the downloaded subtitle was not loaded again: ${JSON.stringify(results.subReplayTracks)}`);
 if (results.actPlugin?.status !== "running" || results.actPlugin?.kind !== "item-actions") fail(`the action plugin was not installed: ${JSON.stringify(results.actPlugin)}`);
@@ -1071,7 +1112,7 @@ if (!/Open this link\?/.test(results.actAsk ?? "") || !results.actAsk?.includes(
 if (results.actOpened?.length !== 1 || results.actOpened[0] !== results.actAddress || !results.actAddress.startsWith(wiki)) fail(`the agreed link was not opened: ${JSON.stringify(results.actOpened)} vs ${results.actAddress}`);
 if (!/did not come from a plugin action/.test(results.actReopen ?? "") || !/did not come from a plugin action/.test(results.actOther ?? "") || !/not a web page/.test(results.actBadLink ?? "") || !/not offered/.test(results.actNotOffered ?? "") || !results.actGone) fail(`a plugin link or action was not refused: ${results.actReopen} / ${results.actOther} / ${results.actBadLink} / ${results.actNotOffered} / gone ${results.actGone}`);
 if (!/not a srt subtitle/.test(results.subPageRefused ?? "") || !/not offered/.test(results.subNotOffered ?? "")) fail(`a bad subtitle was loaded: ${results.subPageRefused} / ${results.subNotOffered}`);
-if (!/\b500 matches\b/.test(results.searchCapped?.header ?? "") || results.searchCapped?.cards !== 24 || !results.searchCapped?.note.includes("The best 24 of 500")) fail(`search did not give the full count: ${JSON.stringify(results.searchCapped)}`);
+if (!/\b500 matches\b/.test(results.searchCapped?.header ?? "") || results.searchCapped?.cards !== 24 || results.searchCapped?.more !== 48) fail(`search did not give the full count: ${JSON.stringify(results.searchCapped)}`);
 if (results.cappedPlaylistRows !== 1000 || !results.cappedPlaylistNote.includes(`first 1000 of ${results.cappedTotal} entries`)) fail(`the capped smart playlist did not say so: ${results.cappedPlaylistRows} rows, note ${JSON.stringify(results.cappedPlaylistNote)}`);
 if (!(results.pagedTotal >= 550) || !new RegExp(`\\b${results.pagedTotal} items\\b`).test(results.pagedHeader ?? "") || results.pagedFirst !== `Showing 200 of ${results.pagedTotal}` || results.pagedSecond !== `Showing 400 of ${results.pagedTotal}` || results.pagedMoreLeft) fail(`the movie grid did not page: total ${results.pagedTotal}, header ${JSON.stringify(results.pagedHeader?.slice(0, 80))}, ${results.pagedFirst} → ${results.pagedSecond}, more left ${results.pagedMoreLeft}`);
 if (!results.pagedCards?.every((n) => n > 0 && n < 150) || !results.pagedAtEnd?.includes(results.pagedLastTitle) || results.pagedAtEnd?.includes(results.pagedFirstTitle) || !results.pagedAtTop?.includes(results.pagedFirstTitle)) fail(`the movie grid is not windowed: cards ${JSON.stringify(results.pagedCards)}, last ${results.pagedLastTitle} at the end ${JSON.stringify(results.pagedAtEnd?.slice(-3))}, first ${results.pagedFirstTitle} at the top ${JSON.stringify(results.pagedAtTop?.slice(0, 3))}`);
