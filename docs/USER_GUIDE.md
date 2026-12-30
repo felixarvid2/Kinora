@@ -667,7 +667,7 @@ For HTTPS and Real-Debrid, Kinora prepares only the source choice.
 During casting Kinora prepares only the source choice. Turn the setting off to wait until
 the episode ends.
 
-**Stremio add-ons**. In **Streams**, open **Stremio add-ons**. To use
+Open **Settings → Streams → Stremio add-ons**. To use
 Torrentio, connect Real-Debrid and choose **Enable Torrentio with Real-Debrid**.
 This sends your personal Real-Debrid API token to torrentio.strem.fun in
 the request URL. Only enable it if you trust the service. No separate DMM
@@ -695,7 +695,7 @@ to filter by cache reports and optionally select a resolution. The provider
 resolves the selected file on playback. Its report may be stale. Kinora
 will not start a local torrent when you play a Torrentio RD+ result.
 
-**RD+ for Real-Debrid**. Connect your account in **Streams → Real-Debrid**
+Connect your account in **Settings → Streams → Real-Debrid**
 and choose **Enable RD+**. Enter a Debrid Media Manager sponsor API key to
 send torrent hashes and that key to DMM. Leaving the field empty sends the
 hashes and your personal Real-Debrid token to **stremthru.13377001.xyz**.
@@ -754,6 +754,13 @@ Choose which rows to show under **Home sections**. Hiding a row keeps your histo
   languages. Use the arrow to move a language up or the cross to remove it.
   Automatic selection tries the languages in order.
 - **Size**, **Font** and **Colours**. They apply from the next file you open.
+
+### Streams
+
+Open **Real-Debrid** to connect or disconnect your account, browse your
+torrents and configure RD+. Open **Stremio add-ons** to enable Torrentio,
+install an add-on from a manifest link or remove one. Return to **Streams**
+in the main navigation to see sources for a film or episode.
 
 ### Pages you add
 

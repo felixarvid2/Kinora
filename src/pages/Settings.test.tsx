@@ -22,6 +22,27 @@ async function settings(tab: string) {
   </MemoryRouter>);
 }
 
+it("keeps Real-Debrid and Stremio together in Settings without opening a service on entry", async () => {
+  const files = vi.spyOn(backend, "debridTorrents").mockResolvedValue([]);
+  const installed = vi.spyOn(backend, "stremioList").mockResolvedValue([]);
+  vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
+  vi.spyOn(backend, "debridProvider").mockResolvedValue("off");
+  await settings("interface");
+  const tab = screen.getByRole("link", { name: "Streams" });
+  fireEvent.click(tab);
+  expect(tab).toHaveAttribute("aria-current", "page");
+  expect(await screen.findByText("Connected · My torrents and RD+ settings")).toBeVisible();
+  expect(files).not.toHaveBeenCalled();
+  expect(installed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Real-Debrid" }));
+  await screen.findByRole("button", { name: "Enable RD+" });
+  expect(files).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stremio add-ons" }));
+  await screen.findByRole("button", { name: "Enable Torrentio with Real-Debrid" });
+  expect(installed).toHaveBeenCalledTimes(1);
+});
+
 it("exports an opt-in report with counters only and clears it when measurement stops", async () => {
   const save = vi.spyOn(backend, "exportDiagnostics").mockResolvedValue();
   await settings("about");

@@ -694,7 +694,7 @@ Förladdningen väntar om bufferten är okänd eller för liten. Med HTTPS,
 Real-Debrid och vid casting förbereds bara källvalet. Stäng av reglaget för att vänta med allt detta
 tills avsnittet är slut.
 
-**Stremio-tillägg**. Öppna **Stremio-tillägg** under **Strömmar**. För att
+Öppna **Inställningar → Strömmar → Stremio-tillägg**. För att
 använda Torrentio ansluter du Real-Debrid och väljer **Aktivera Torrentio med Real-Debrid**.
 Kinora skickar då din personliga API-nyckel för Real-Debrid till
 torrentio.strem.fun i webbadressen. Aktivera bara om du litar på tjänsten.
@@ -723,7 +723,7 @@ att filtrera på cacheträffar och välj vid behov en upplösning. Tillägget
 hämtar länken till filen vid uppspelning. En träff kan vara inaktuell.
 När du väljer en RD+-träff från Torrentio startar Kinora ingen lokal torrent.
 
-**RD+ för Real-Debrid**. Anslut ditt konto under **Strömmar → Real-Debrid**
+Anslut ditt konto under **Inställningar → Strömmar → Real-Debrid**
 och välj **Aktivera RD+**. Fyll i en sponsornyckel för Debrid Media Manager
 om du har en. Då skickas torrenternas hashvärden och DMM-nyckeln till DMM.
 Med tomt fält skickas i stället hashvärden och din personliga API-kod för
@@ -783,6 +783,14 @@ Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och spara
   eller flera språk. Flytta upp ett språk med pilen eller ta bort det med
   krysset. Vid automatiskt val provar Kinora språken uppifrån och ner.
 - **Storlek**, **Typsnitt** och **Färger**. De gäller från nästa fil du öppnar.
+
+### Strömmar
+
+Under **Real-Debrid** kan du ansluta eller koppla från ditt konto, bläddra
+bland dina torrenter och hantera RD+. Under **Stremio-tillägg** kan du
+aktivera Torrentio, installera tillägg med en manifestlänk och ta bort dem.
+Gå tillbaka till **Strömmar** i huvudmenyn för att se källorna för en film
+eller ett avsnitt.
 
 ### Sidor du lägger till
 

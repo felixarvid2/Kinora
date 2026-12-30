@@ -49,7 +49,7 @@ const ASPECTS = [
 function ChangeStreamSource({ location, title }: { location: string; title: string }) {
   const navigate = useNavigate();
   if (cloudFile(location)) {
-    return <Button onClick={() => navigate("/streams", { state: { debrid: true } })}>Real-Debrid</Button>;
+    return <Button onClick={() => navigate("/settings/streams", { state: { debrid: true } })}>Real-Debrid</Button>;
   }
   const choose = async () => {
     const { snapshot, send, cloudFailure } = usePlayer.getState();

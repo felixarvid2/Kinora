@@ -1,4 +1,8 @@
 export default {
+  "Streaming services": "Strömningstjänster",
+  "Connected · My torrents and RD+ settings": "Ansluten · Mina torrenter och inställningar för RD+",
+  "Connect your account to browse your torrents.": "Anslut ditt konto för att se dina torrenter.",
+  "Manage Torrentio and other stream add-ons.": "Hantera Torrentio och andra tillägg för strömmar.",
   "One-tap playback in Streams": "Spela med ett tryck i Strömmar",
   "Save anonymous diagnostics…": "Spara anonym felsökningsrapport…",
   "The report contains timings and error counts. The JSON file also includes the app version and platform. Nothing is sent.": "Rapporten innehåller tider och antal fel. JSON-filen innehåller också appversion och plattform. Inget skickas.",

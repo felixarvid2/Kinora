@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Cloud, LoaderCircle } from "lucide-react";
-import type { DebridConnection } from "./RealDebrid";
+import type { DebridConnection } from "@/hooks/useDebridConnection";
 import { t } from "@/i18n";
 import { backend } from "@/services/backend";
 import type { AddonStream } from "@/services/openStreams";

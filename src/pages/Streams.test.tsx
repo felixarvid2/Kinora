@@ -197,6 +197,13 @@ function renderPage(resume?: Awaited<ReturnType<typeof streamResume>>) {
   );
 }
 
+async function renderStreamSettings() {
+  await useSettings.getState().load();
+  return render(<MemoryRouter initialEntries={["/settings/streams"]}>
+    <Routes><Route path="/settings/:tab" element={<SettingsPage />} /></Routes>
+  </MemoryRouter>);
+}
+
 beforeEach(() => {
   localStorage.clear();
   useSettings.setState({ settings: null });
@@ -346,6 +353,8 @@ describe("streams page", () => {
     mockAddon();
     renderPage();
     expect(await screen.findByRole("heading", { level: 1, name: "Streams" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Real-Debrid" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stremio add-ons" })).toBeNull();
     expect(await screen.findByText("A Sample Film")).toBeInTheDocument();
     expect(screen.getByText("Add-on connected at http://127.0.0.1:8787")).toBeInTheDocument();
     expect(screen.getByText("Open Streams")).toBeInTheDocument();
@@ -1944,13 +1953,14 @@ describe("Stremio stream providers", () => {
 
   it("installs Torrentio with explicit consent and plays an RD+ episode with no local torrent or DMM", async () => {
     catalogue();
+    const installed = vi.spyOn(backend, "stremioList").mockResolvedValue([]);
     const install = vi.spyOn(backend, "stremioInstall").mockResolvedValue([torrentio]);
     const streams = vi.spyOn(backend, "stremioStreams").mockResolvedValue([hit]);
     const cloud = vi.spyOn(backend, "stremioPlay");
     const local = vi.spyOn(backend, "streamPluginTorrent");
     const availability = vi.spyOn(backend, "debridCached");
     const user = userEvent.setup();
-    renderPage();
+    const settings = await renderStreamSettings();
     await user.click(await screen.findByRole("button", { name: "Stremio add-ons" }));
     expect(await screen.findByText(/shares your Real-Debrid API token/)).toBeInTheDocument();
     expect(install).not.toHaveBeenCalled();
@@ -1958,6 +1968,9 @@ describe("Stremio stream providers", () => {
     expect(install).toHaveBeenCalledWith(null);
     await screen.findByText("Torrentio is enabled");
     await user.click(screen.getByRole("button", { name: "Close" }));
+    settings.unmount();
+    installed.mockResolvedValue([torrentio]);
+    renderPage();
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
     await user.click(await screen.findByRole("button", { name: /Stopover/ }));
@@ -2203,7 +2216,7 @@ describe("Stremio stream providers", () => {
     const install = vi.spyOn(backend, "stremioInstall").mockResolvedValue([custom]);
     const remove = vi.spyOn(backend, "stremioRemove").mockResolvedValue([]);
     const user = userEvent.setup();
-    renderPage();
+    await renderStreamSettings();
     await user.click(await screen.findByRole("button", { name: "Stremio add-ons" }));
     const field = screen.getByLabelText("Stremio manifest link");
     const url = "stremio://provider.example/secret/manifest.json";

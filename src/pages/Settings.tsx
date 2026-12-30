@@ -1,5 +1,6 @@
 import { mobileBudget, setMobileBudget, type MobileBudget } from "@/services/preloadPolicy";
 import { CustomPages } from "@/components/CustomPages";
+import { StreamConnections } from "@/components/StreamConnections";
 import { Profiles } from "@/components/Profiles";
 import { PlayPreferencesPanel } from "@/components/PlayPreferences";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -28,6 +29,7 @@ export const SETTINGS_TABS = [
   { id: "interface", label: msg("Interface") },
   { id: "playback", label: msg("Playback") },
   { id: "subtitles", label: msg("Subtitles") },
+  { id: "streams", label: msg("Streams") },
   { id: "pages", label: msg("Pages you add") },
   { id: "libraries", label: msg("Libraries") },
   { id: "metadata", label: msg("Metadata") },
@@ -103,6 +105,10 @@ export function SettingsPage() {
             <PlaybackTab s={settings} />
           ) : tab === "subtitles" ? (
             <SubtitlesTab s={settings} />
+          ) : tab === "streams" ? (
+            <Group title={t("Streaming services")}>
+              <StreamConnections />
+            </Group>
           ) : tab === "pages" ? (
             <CustomPages />
           ) : tab === "libraries" ? (

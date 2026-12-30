@@ -23,7 +23,7 @@ import { useStremioSources } from "@/hooks/useStremioSources";
 import type { StremioAddon } from "@/types/api";
 import { useRDPlus } from "@/components/RDPlus";
 import { providerName } from "@/services/rdPlus";
-import { RealDebrid, type DebridConnection } from "@/components/RealDebrid";
+import { useDebridConnection, type DebridConnection } from "@/hooks/useDebridConnection";
 import { useBack } from "@/lib/back";
 import { formatTime } from "@/lib/format";
 import { parseStreamTitle, streamLocation, type CloudFailure, type StreamResume } from "@/services/streamResume";
@@ -452,8 +452,11 @@ export function StreamsPage() {
   const [resume, setResume] = useState<StreamResume | null>(() => route.state?.resume ?? null);
   const initialSearch = resume?.previous ? resume.title : "";
   const origin = useRef<{ main: HTMLElement; top: number; button: HTMLButtonElement } | null>(null);
-  const [addons, setAddons] = useState<StremioAddon[]>();
-  const [debrid, setDebrid] = useState<DebridConnection>(null);
+  const { connection: debrid } = useDebridConnection();
+  // Read the local installation list in parallel with RD. Returning from
+  // Settings always picks up newly installed or removed providers.
+  const installed = useLoad(() => backend.stremioList(), []);
+  const addons = installed.data ?? (installed.error ? NO_ADDONS : undefined);
   const [baseUrl, setBaseUrl] = useState(storedAddonUrl);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [plugin, setPlugin] = useState<LoadedStreamPlugin | null>(null);
@@ -771,7 +774,6 @@ export function StreamsPage() {
     <>
       <PageHeader
         title={t("Streams")}
-        actions={<RealDebrid onConnection={setDebrid} onAddons={setAddons} />}
         subtitle={t("Public-domain and openly licensed films and series from the Internet Archive, streamed over BitTorrent or HTTPS.")}
       />
 
@@ -1041,7 +1043,7 @@ function StreamDetail({
   item: CatalogMeta;
   pluginId?: string | null;
   provider: string;
-  debrid: DebridConnection;
+  debrid: DebridConnection | undefined;
   addons?: StremioAddon[];
   fromLibrary?: LibraryStream;
   resume: StreamResume | null;
@@ -1219,7 +1221,7 @@ function StreamDetail({
   // Scope reports to this retry rather than reusing the failed lookup's cache.
   const rdConnection = useMemo(() => recovery && debrid ? { ...debrid } : debrid,
     [debrid, recovery, retry]);
-  const rd = useRDPlus(streams, rdConnection);
+  const rd = useRDPlus(streams, rdConnection ?? null);
   const [order, setOrder] = useState<SourceOrder>(savedOrder);
   const [onlyCached, setOnlyCached] = useState(false);
   const hasAddonHits = !!extra?.some((s) => s.stremio?.cached);
@@ -1338,7 +1340,7 @@ function StreamDetail({
   }, prefs).slice(0, maxAttempts) : [], [prior, filteredStreams, selectedVideo, imdbVideo, cachedSource,
     verifiedKey, ranking.language, lastAudio, textLanguage, bookmark, prefs, maxAttempts, failedReplay]);
   const suggestion = choices[0];
-  const pending = primaryLoading || !addons || !!remote.data?.pending
+  const pending = primaryLoading || !addons || debrid === undefined || !!remote.data?.pending
     || (remote.supported && (metaLoading || (!!imdbVideo && !remote.data)))
     || rd.loading || (!prior && !saved.error);
   const point = progress.get(location)?.positionMs || (resuming ? resume.positionMs : 0);
@@ -1817,7 +1819,7 @@ function StreamDetail({
           </div>
         )}
         {!sourcesBusy && !hasAddonHits && debrid?.provider === "off" && streams?.some((s) => s.kind === "torrent" && s.url.startsWith("magnet:?")) && (
-          <p className="mb-4 text-xs text-muted">{t("Enable RD+ in Real-Debrid to see reported cache hits.")}</p>
+          <p className="mb-4 text-xs text-muted">{t("Enable RD+ in Settings → Streams → Real-Debrid to see reported cache hits.")}</p>
         )}
 
         {castFilter && !sourcesBusy && !!streams?.length && (

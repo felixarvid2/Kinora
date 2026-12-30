@@ -52,7 +52,7 @@ export function useOpenHistory({ chooseSource = false } = {}) {
       } catch (e) {
         if (signal.aborted) return;
         toast.error(debridError(e));
-        navigate("/streams", { state: { debrid: true } });
+        navigate("/settings/streams", { state: { debrid: true } });
       }
       return;
     }
