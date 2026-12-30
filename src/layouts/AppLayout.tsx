@@ -94,7 +94,7 @@ export function AppLayout() {
         </div>
         {hasAppUpdates() && <UpdateNotice />}
         <ServerRemote />
-        {active && <Suspense fallback={null}><NowPlayingBar /></Suspense>}
+        {active && pathname !== "/player" && <Suspense fallback={null}><NowPlayingBar /></Suspense>}
         {phone && !watching && <BottomNav />}
       </div>
       {isAndroid() && <AndroidVideo page={page} fullscreen={pathname === "/player"} />}

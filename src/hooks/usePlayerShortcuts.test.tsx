@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { keyLabel, keyOf } from "@/lib/shortcuts";
 import { mockCall } from "@/services/mock";
 import { isActive, usePlayer } from "@/stores/player";
-import { renderApp, resetStores } from "@/test/app";
+import { renderApp, resetStores, settleRoute } from "@/test/app";
 
 const NAMED = [
   "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", "Insert", "Delete", "Backspace", "Escape", "Enter", "Tab",
@@ -24,6 +24,7 @@ function press(key: string, init: KeyboardEventInit = {}, target: Element = docu
 async function playing(path: string) {
   await mockCall("player_open", { location: "/media/films/Harbour Lights (2019).mkv", resume: false });
   const view = renderApp(path);
+  await settleRoute();
   await waitFor(() => expect(isActive(usePlayer.getState().snapshot)).toBe(true));
   return view;
 }
@@ -61,9 +62,12 @@ describe("keyboard shortcuts", () => {
 
   it("seeks once with the arrow keys on the seek bar", async () => {
     await playing("/player");
+    // The native snapshot can become active before the controls finish
+    // mounting. Type on the visible seek bar, never on a bare document.
+    const [seek] = await screen.findAllByRole("slider", { name: "Seek" });
     await act(() => mockCall("player_command", { command: { type: "pause" } }));
     await act(() => mockCall("player_command", { command: { type: "seek_to", seconds: 100 } }));
-    press("ArrowRight", {}, screen.getAllByRole("slider", { name: "Seek" })[0]);
+    press("ArrowRight", {}, seek);
     await waitFor(() => expect(usePlayer.getState().snapshot?.position).toBe(110));
   });
 

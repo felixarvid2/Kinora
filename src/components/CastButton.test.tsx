@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setMeasuring, startupTimes } from "@/services/startupTimes";
 import { backend } from "@/services/backend";
 import { emit, mockCall } from "@/services/mock";
-import { renderApp, resetStores } from "@/test/app";
+import { renderApp, resetStores, settleRoute } from "@/test/app";
 
 const location = "http://127.0.0.1:39100/t/secret/1/0/Archive.mp4";
 
@@ -21,6 +21,7 @@ it("shows the selected track and sends the current movie and receiver to Kinora"
   const discover = vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
   const start = vi.spyOn(backend, "castStart").mockResolvedValue();
   renderApp("/player");
+  await settleRoute();
   const button = await screen.findByRole("button", { name: "Cast to Chromecast" });
   expect(discover).not.toHaveBeenCalled();
   fireEvent.click(button);
