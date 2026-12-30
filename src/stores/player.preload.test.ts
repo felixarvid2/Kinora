@@ -29,14 +29,17 @@ afterEach(() => {
 });
 
 async function setup(context: Partial<episodes.EpisodeContext> = {}) {
-  await backend.playStream(first, "https://example.test/first.mp4", "First");
+  // Only tick() drives the simulated first episode. Otherwise the preview
+  // player's 250 ms timer can overwrite a selected track and seek back to
+  // the start between our final state change and EOF on a busy runner.
+  await backend.playStream(first, "https://example.test/first.mp4", "First", undefined, undefined, true);
   await useSettings.getState().load();
   off = await usePlayer.getState().connect();
-  usePlayer.setState({ episode: { ...choice, location: first, ...context } });
+  const state = { ...usePlayer.getState().snapshot!, paused: false };
+  usePlayer.setState({ snapshot: state, episode: { ...choice, location: first, ...context } });
   const lookup = vi.spyOn(episodes, "resolveNextEpisode").mockResolvedValue(result);
   const warm = vi.spyOn(backend, "preloadStreamTorrent");
   const open = vi.spyOn(backend, "streamPluginTorrent");
-  const state = usePlayer.getState().snapshot!;
   const tick = (patch: Partial<PlaybackSnapshot> = {}) =>
     emit(PLAYER_STATE_EVENT, { ...state, duration: 1800, position: 1740, cacheSeconds: 30, ...patch });
   const end = (reason = "eof") => emit(PLAYER_ENDED_EVENT, { location: first, reason });
