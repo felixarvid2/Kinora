@@ -55,6 +55,12 @@ server and forward to loopback. Keep the LAN listener above so the TV can
 still fetch its short-lived HLS segments directly. Restrict both listeners
 to your home network. The phone and server need the same public IP.
 
+Development builds keep up to 8 MiB of recent RD media bytes in memory
+for each server Cast input. Adjacent segments can reuse a pending HTTPS
+response for eight seconds when the next byte and end offset both match.
+The cache belongs to one input and disappears with the session. It does
+not persist media, credentials or signed links on disk.
+
 For example, adapt this nginx server block to the server's LAN address,
 a hostname you control with local DNS, and the paths of its certificate and
 key. Use a valid certificate for that hostname. Keep verification enabled.
