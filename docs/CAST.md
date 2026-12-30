@@ -156,7 +156,7 @@ pass the pixel checks.
 
 On Linux, use FFmpeg with libx264 and drawtext, OpenSSL and the Rust
 toolchain. Run the measurements separately on an idle machine. Allow
-roughly 200 MB for the clock file plus space for the build and relay.
+roughly 400 MB for the clock file plus space for the build and relay.
 Use a new absolute file path for the clock.
 
 ```sh
@@ -184,6 +184,24 @@ the last fragment and continues through the Swedish cue at 60 minutes.
 The regular receiver tests interrupt the TLS channel separately, including
 a failed first reconnect. See the [local results and remaining release
 checks](V2_VALIDATION.sv.md) before interpreting these numbers.
+
+## Server segments and repeated reads in 3.1 development builds
+
+Use the same clock file and keep `KINORA_CAST_CLOCK` set. The first test
+requests one hour of four-second segments with Swedish subtitles. It
+simulates bandwidth changes, measures the slowest requests and decodes
+the video and audio at 42:08 separately. The second test serves the file
+over local HTTPS. It checks a link renewal at 29:00, then compares the
+packet timing and checksums from two readers with the local file across
+twelve consecutive segments. The HTTPS server counts bytes sent even
+when the client discards read-ahead on a seek.
+
+```sh
+cargo test --locked -p kinora-server --lib server_episode -- --ignored --nocapture
+python3 scripts/check-stream-clock.py
+```
+
+See the [measurements and limitations in Swedish](V3_1_3_2_VALIDATION.sv.md).
 
 ## Optional tests on physical receivers
 

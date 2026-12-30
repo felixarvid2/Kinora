@@ -12,6 +12,8 @@ source, ad-free and usable locally without an account or a home server.
 Online services and sync remain optional. All milestones can be tested
 with software, emulators and simulated receivers.
 
+[3.1 and 3.2 development measurements and test cases (Swedish)](docs/V3_1_3_2_VALIDATION.sv.md)
+
 | Proposed version | What to build and verify |
 | --- | --- |
 | 3.1 | Measure startup and memory, bound artwork and metadata caches and avoid duplicate work. Investigate the [delay at 42:08](docs/V3_VALIDATION.sv.md#uppföljning-inför-v300), repeat the hour-long Cast test, recover from transient errors within a retry budget and export anonymous diagnostics. Follow up on device reports. |

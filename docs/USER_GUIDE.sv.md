@@ -161,6 +161,48 @@ katalogen. Om bilden saknas eller du har stängt av metadatauppslag på nätet
 kan Kinora ta en bildruta ur en lokal video eller en cachad torrentfil.
 Du styr det med **Skapa miniatyrbilder** under **Inställningar → Bibliotek**.
 
+### Spela med ett tryck i Strömmar (utvecklingsversion)
+
+Öppna en titel och tryck på **Spela** eller **Fortsätt**. För en serie
+föreslår Kinora det senast påbörjade avsnittet, annars det första osedda.
+Välj ett annat avsnitt i listan om du vill. Tiden på knappen visar var
+du slutade. Om videon redan är öppen fortsätter samma spelare med dina
+valda spår. Du kan också starta från ett sparat titelkort i biblioteket.
+Där kontrolleras först om du har en nedladdad kopia.
+
+Under knappen ser du varför Kinora föreslår källan. En fil kan exempelvis
+vara den du använde sist, ha svenska som angivet ljudspråk eller ha ett
+filnamn som tyder på 1080p. Uppgifter från filnamn är uppskattningar.
+**Välj källa** öppnar listan för manuellt val.
+
+På Android TV får spelknappen fokus när ett förslag är klart. Tryck
+**OK** för att spela eller gå åt höger och tryck **OK** för att välja
+källa. Har du redan flyttat fokus låter Kinora det ligga kvar.
+
+Under **Inställningar → Uppspelning → Spela med ett tryck i Strömmar**
+kan du prioritera RD+ eller HTTPS, upplösning, SDR, HDR, Dolby Vision,
+ljud, språk och kompatibilitet. **Endast RD+** utesluter vanliga
+direktlänkar. En storleksgräns utesluter även filer som saknar uppgift om
+storlek. Inställningarna gäller din profil på den här enheten. Vid lika
+alternativ kan de senaste 16 uppspelningsformaten avgöra. Stäng av
+**Lär av lyckade starter** för att radera dessa uppgifter.
+
+Om länken har gått ut före start kan Kinora prova högst två andra källor
+för samma film eller avsnitt. Tydligt avvikande klippningar väljs bort.
+Om källorna saknar märkning kan Kinora inte säkert avgöra klippningen.
+Kontrollera då speltiden. Inloggningsfel, begränsningar från tjänsten och
+nätfel avbryter källbytet. Du kan stänga av **Prova en annan passande källa**.
+
+Automatiskt källval startar ingen lokal fildelning och lägger inte till
+nya överföringar i ditt RD-konto. För en magnetlänk med RD+-träff söker
+Kinora efter en färdig fil bland de 50 senaste överföringarna. Ett
+Stremio-tillägg kan i stället ge en direkt spelbar RD+-länk. Om ingen
+källa passar kan du välja själv. Vill du starta en torrent väljer du den
+manuellt. En redan sparad torrent kan fortfarande öppnas direkt via
+**Fortsätt titta**.
+
+Se även [prov och mätningar för v3.1 och v3.2](V3_1_3_2_VALIDATION.sv.md).
+
 ### Casta till Chromecast (experimentellt)
 
 I **Strömmar** väljer du **Källor → Kvalitet → Chromecast** för att visa
