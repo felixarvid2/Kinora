@@ -109,6 +109,17 @@ docker compose ps
 curl -f http://127.0.0.1:8686/api/health
 ```
 
+If your network uses an HTTPS proxy with a private certificate authority,
+use the following build command in place of `docker compose build server`.
+Supply a PEM bundle of trusted public CA certificates. BuildKit mounts
+the bundle for Cargo during compilation only. The runtime keeps its
+standard CA store. On other networks the normal build needs no secret.
+
+```sh
+docker build --secret id=cargo_ca,src=/etc/ssl/certs/ca-certificates.crt \
+  -f packaging/server/Dockerfile -t kinora-server:local .
+```
+
 Keep the media directory mounted read-only. The named volumes `library`
 and `snapshots` persist across container replacement. The image scans at
 startup and hourly, and takes daily backups. Set `KINORA_LISTEN` to the
