@@ -104,6 +104,23 @@ it.each(["rd_expired", "rd_access", "rd_pending", "rd_limit", "rd_network"])(
   },
 );
 
+it.each(["rd_expired", "rd_access", "rd_limit", "rd_network"])(
+  "keeps one-tap autoplay read-only and retries only unavailable files (%s)", async (code) => {
+    const { tick, lookup, end, warm, open } = await setup({ viaDebrid: true, automatic: true });
+    const cloud = { ...choice, viaDebrid: true, automatic: true };
+    lookup.mockResolvedValue({ ...result, choices: [cloud, { ...cloud, source: cloud.source.replace(/a{40}/, "b".repeat(40)) }] });
+    const existing = vi.spyOn(backend, "debridPlayExisting").mockRejectedValue(new Error(code));
+    const add = vi.spyOn(backend, "debridPlayTorrent");
+    tick();
+    end();
+    await vi.waitFor(() => expect(usePlayer.getState().upcoming?.failed).toBe(true));
+    expect(existing).toHaveBeenCalledTimes(code === "rd_expired" ? 2 : 1);
+    expect(add).not.toHaveBeenCalled();
+    expect(warm).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  },
+);
+
 it("retries a failed speculative lookup only when the current episode finishes", async () => {
   const { tick, end, lookup, open } = await setup();
   lookup.mockRejectedValueOnce(new Error("offline"));

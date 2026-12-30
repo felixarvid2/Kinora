@@ -40,6 +40,7 @@ export function sameSource(saved: SavedStream, stream: AddonStream) {
 }
 
 export interface Selection {
+  automatic?: boolean;
   spokenLanguage?: string;
   stremio?: import("@/types/api").StremioReplay;
   addonId?: string;
@@ -72,7 +73,9 @@ export function cloudSourceKey(stream: Pick<AddonStream, "stremio" | "kind" | "u
   return index && /^\d+$/.test(index) ? hash + "/" + index : hash;
 }
 
-export class UnavailableCloudSource extends Error {
+export class UnavailableSource extends Error {}
+
+export class UnavailableCloudSource extends UnavailableSource {
   readonly failure: CloudFailure;
   constructor(selection: Selection) {
     super(t("This Real-Debrid source is no longer available. Choose another source."));
@@ -92,6 +95,7 @@ function cloudError(selection: Selection, error: unknown) {
     && isCloudSourceError(code)) {
     return new UnavailableCloudSource(selection);
   }
+  if (selection.automatic && code === "addon_source") return new UnavailableSource(addonError(error));
   return new Error(selection.stremio ? addonError(error) : debridError(error));
 }
 
@@ -102,7 +106,7 @@ export async function openCatalogueStream(selection: Selection, signal: AbortSig
   try {
     return await startStream(selection, signal, previous, startPaused);
   } catch (error) {
-    if (!signal.aborted) failed(error instanceof UnavailableCloudSource ? "sourceUnavailable" : "streamStart");
+    if (!signal.aborted) failed(error instanceof UnavailableSource ? "sourceUnavailable" : "streamStart");
     throw error;
   }
 }
@@ -116,6 +120,11 @@ async function startStream(selection: Selection, signal: AbortSignal, previous: 
   const file = selection.debridFile;
   let result: OpenResult;
   if (signal.aborted) return;
+  // Enforce this independently of ranking. Never turn a failed cloud open
+  // into a peer connection or a transfer on the viewer's account.
+  if (selection.automatic && (selection.torrent || selection.kind === "torrent") && !selection.viaDebrid) {
+    throw new Error(t("Choose a torrent to start peer-to-peer playback."));
+  }
   const record = measureStartup(selection.viaDebrid || file || selection.stremio?.cached
     ? "Real-Debrid" : selection.stremio ? "Stremio" : torrent ? "BitTorrent" : "HTTPS");
   if (selection.stremio) {
@@ -130,9 +139,10 @@ async function startStream(selection: Selection, signal: AbortSignal, previous: 
       .catch((e) => { throw cloudError(selection, e); });
   } else if (selection.viaDebrid || file) {
     try {
+      const openMagnet = selection.automatic ? backend.debridPlayExisting : backend.debridPlayTorrent;
       const opened = file
         ? await backend.debridPlay(file.id, file.fileId, location, title, previous, signal, startPaused)
-        : await backend.debridPlayTorrent({ source, filename, ...key.episode }, location, title, previous, signal, startPaused);
+        : await openMagnet({ source, filename, ...key.episode }, location, title, previous, signal, startPaused);
       result = opened;
       filename = opened.filename || filename;
       size = opened.size;
@@ -141,6 +151,16 @@ async function startStream(selection: Selection, signal: AbortSignal, previous: 
     }
   } else {
     let replay: StreamReplay | undefined;
+    if (selection.automatic) {
+      await backend.checkPlaySource(source).catch((e) => {
+        const code = (e as Error).message;
+        if (code === "addon_source") throw new UnavailableSource(addonError(e));
+        if (code === "addon_auth") throw new Error(t("This source requires permission to play."));
+        if (code === "addon_limit") throw new Error(t("Too many requests. Try again later."));
+        throw new Error(t("Could not check the video. Check your connection or choose a source."));
+      });
+      if (signal.aborted) return;
+    }
     if (torrent) {
       const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode }, location);
       if (signal.aborted) {
