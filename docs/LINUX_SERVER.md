@@ -94,9 +94,10 @@ permissions. Start the server and sign in again.
 
 ## Docker and Compose on Linux
 
-The [Compose project](../compose.yaml) builds from this checkout. Make sure
-Docker Compose v2 can read your source and that container user 10001 can
-read the folder containing the films. Run these commands at the project root.
+The [Compose project](../compose.yaml) builds from this checkout with Docker
+Compose v2 and BuildKit. The build reuses downloaded Cargo packages. Make
+sure container user 10001 can read the folder containing the films. Run
+these commands at the project root.
 
 ```sh
 export KINORA_MEDIA=/mnt/media/Films

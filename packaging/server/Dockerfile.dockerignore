@@ -8,9 +8,6 @@ crates/**/target
 crates/**/target/**
 crates/**/.env*
 crates/**/tests
-!src-tauri/
 !src-tauri/Cargo.toml
-!src-tauri/src/
 !src-tauri/src/lib.rs
-!cast-receiver/
 !cast-receiver/kinora.svg
