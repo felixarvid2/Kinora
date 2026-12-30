@@ -1,5 +1,6 @@
 import { dashboard } from "./admin.js";
 import { permissions } from "./access.js";
+import { library } from "./library.js";
 
 const sv = navigator.language.toLowerCase().startsWith("sv");
 export const tr = (en, swedish) => sv ? swedish : en;
@@ -50,17 +51,20 @@ export function confirmAction(question, hint, action) {
 
 let session;
 let closePage;
-export async function api(path, method = "GET", data, signal) {
+export async function api(path, method = "GET", data, signal, binary = false) {
   const owner = session;
-  const headers = { Accept: "application/json" };
+  if (!owner && path !== "auth/login") throw new DOMException("Signed out", "AbortError");
+  const headers = { Accept: binary ? "image/*" : "application/json" };
   if (owner) headers.Authorization = "Bearer " + owner.token;
   if (data) headers["Content-Type"] = "application/json";
+  const player = path.endsWith("/web") || path.startsWith("web/");
   const res = await fetch("/api/" + path, { method, headers, body: JSON.stringify(data),
-    cache:"no-store", credentials:"omit", redirect:"error", signal });
-  const result = await res.json().catch(() => null);
+    cache:"no-store", credentials:player ? "same-origin" : "omit", redirect:"error", signal,
+    keepalive: path.endsWith("/progress") || method === "DELETE" || data?.action === "leave" });
+  const result = binary && res.ok ? await res.blob() : await res.json().catch(() => null);
   if (owner !== session) throw new DOMException("Signed out", "AbortError");
   if (res.status === 401 && owner) signedOut();
-  if (!res.ok) throw new Error(result?.error ?? (tr("Request failed", "Begäran misslyckades") + " (" + res.status + ")"));
+  if (!res.ok) throw Object.assign(new Error(result?.error ?? (tr("Request failed", "Begäran misslyckades") + " (" + res.status + ")")), {status:res.status});
   return result;
 }
 
@@ -93,6 +97,7 @@ function signedIn(data) {
   $("account").hidden = $("page").hidden = false;
   const pages = [];
   if (data.user.isAdmin) pages.push(["Server", dashboard]);
+  pages.push([tr("Library","Bibliotek"), library]);
   pages.push([tr("RD+ permissions","RD+-behörigheter"), permissions]);
   const nav = $("nav");
   nav.hidden = false;
@@ -107,7 +112,12 @@ function signedIn(data) {
 
 $("leave").onclick = async () => {
   $("leave").disabled = true;
-  try { await api("auth/logout","POST",undefined,AbortSignal.timeout(6000)); }
+  try {
+    const closing = closePage?.();
+    closePage = undefined;
+    await closing;
+    await api("auth/logout","POST",undefined,AbortSignal.timeout(6000));
+  }
   catch { notice(tr("Sign-out could not be confirmed on the server.", "Servern kunde inte bekräfta utloggningen.")); }
   finally { signedOut(); $("leave").disabled = false; }
 };

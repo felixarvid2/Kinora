@@ -1197,3 +1197,183 @@ async fn admin_console_gates_operations_and_ends_old_sign_ins() {
     }
     panic!("the backup did not finish");
 }
+
+#[tokio::test]
+async fn web_player_scopes_range_access_to_the_file_and_login() {
+    use reqwest::Method;
+    let f = start().await;
+    let owner = f.token("Ada", "ada password").await;
+    let other = f.token("Bea", "bea password").await;
+    let path = format!("/api/items/{}/web", f.item);
+    let response = f
+        .send(Method::POST, &owner, &path, json!({"audio":792}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let issue = || {
+        f.send(Method::POST, &owner, &path, json!({}))
+            .header("origin", "https://kinora.lan")
+    };
+    let r = issue().send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let set_cookie = r.headers()["set-cookie"].to_str().unwrap().to_owned();
+    for flag in ["HttpOnly", "SameSite=Strict", "Secure"] {
+        assert!(set_cookie.contains(flag))
+    }
+    let cookie = set_cookie.split(';').next().unwrap();
+    let result = r.json::<Value>().await.unwrap();
+    let id = result["play"].as_str().unwrap();
+    let url = format!("{}/web-play/{id}/original", f.base);
+    assert!(
+        !result
+            .to_string()
+            .contains(cookie.split_once('=').unwrap().1)
+    );
+    assert!(!result.to_string().contains(&owner));
+    assert!(set_cookie.contains(&format!("Path=/web-play/{id}/")));
+    assert_eq!(
+        f.http.get(&url).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let request = || {
+        f.http
+            .get(&url)
+            .header("cookie", cookie)
+            .header("range", "bytes=25-44")
+    };
+    assert_eq!(
+        request()
+            .header("sec-fetch-site", "cross-site")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let r = request().send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(!r.headers().contains_key("access-control-allow-origin"));
+    assert_eq!(r.headers()["cross-origin-resource-policy"], "same-origin");
+    assert_eq!(r.bytes().await.unwrap(), &f.movie[25..45]);
+    let close = format!("/api/web/{id}");
+    let stop = |token: &str| f.send(Method::DELETE, token, &close, json!({}));
+    assert_eq!(
+        stop(&other).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::PARTIAL_CONTENT
+    );
+    assert_eq!(
+        stop(&owner).send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let r = issue().send().await.unwrap();
+    let header = r.headers()["set-cookie"].to_str().unwrap().to_owned();
+    let body = r.json::<Value>().await.unwrap();
+    let url = format!(
+        "{}/web-play/{}/original",
+        f.base,
+        body["play"].as_str().unwrap()
+    );
+    f.send(Method::POST, &owner, "/api/auth/logout", json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        f.http
+            .get(url)
+            .header("cookie", header.split(';').next().unwrap())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn room_clock_only_accepts_current_host_and_in_order_updates() {
+    use reqwest::Method;
+    let f = start().await;
+    let host = f.token("Ada", "ada password").await;
+    let guest = f.token("Bea", "bea password").await;
+    let room = |who: &str, data: Value| f.send(Method::POST, who, "/api/me/room", data);
+    let init = json!({"action":"open","item":f.item,"positionMs":1740000,"playing":false,"rate":1});
+    let leader = room(&host, init)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let code = leader["code"].as_str().unwrap();
+    let tag = leader["tag"].as_str().unwrap();
+    let view = json!({"action":"observe","tag":tag});
+    assert_eq!(
+        room(&guest, view.clone()).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let join = json!({"action":"join","code":code.to_lowercase()});
+    let follower = room(&guest, join.clone())
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(follower["viewers"], 2);
+    assert_eq!(follower["positionMs"], 1740000);
+    assert!(follower["code"].is_null());
+    let publish = |sequence, position| json!({"action":"tick","tag":tag,"sequence":sequence,"positionMs":position,"playing":false,"rate":1});
+    assert_eq!(
+        room(&guest, publish(1, 99)).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    for cmd in [publish(2, 4444), publish(1, 2222)] {
+        let reply = room(&host, cmd)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(reply["positionMs"], 4444);
+    }
+    let leave = json!({"action":"leave","tag":tag});
+    assert!(
+        room(&guest, leave)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        room(&guest, view.clone()).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        room(&guest, join.clone())
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    f.db.delete_session(&kinora_server::auth::token_hash(&host))
+        .await
+        .unwrap();
+    for command in [view, join] {
+        assert_eq!(
+            room(&guest, command).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+}

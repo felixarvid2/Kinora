@@ -26,6 +26,40 @@ startup and hourly. You can also run `kinora-server --help` or run the CLI as
 your own user without systemd. In that case the default database is the one
 used by your desktop app.
 
+## Watch in a browser or invite another viewer (v3.9)
+
+Open the server address in a current browser, sign in and choose **Library**.
+You can search, browse movies and series, resume an item or play the next
+episode. This player uses the scanned server library. A web session has no
+access to the native app's local library, stream add-ons or saved credentials.
+
+**Automatic** tries a supported original file. For incompatible videos choose
+**Server · adaptive** or **Server · 480p**. Conversion needs FFmpeg and a
+scanned duration. The server encodes the requested four-second intervals,
+including on a seek. Selecting a particular audio stream or picture subtitle
+also uses conversion. Embedded text and adjacent SRT, WebVTT, ASS and SSA
+files can be shown as text. Native HLS or a local copy of
+[HLS.js](../crates/kinora-server/web/vendor/README.md) handles converted video.
+Allow first-party cookies for playback. Network connections should use HTTPS.
+Reverse proxies must preserve `Set-Cookie`, `Cookie`, byte ranges and the
+`/web-play/` path as well as `/api/`, `/web/` and `/`.
+
+1. Start a video and choose **Watch together**. Share the ten-character code
+   privately with viewers who have accounts on this server.
+2. Each viewer chooses **Library → Join a room** and enters the code. Each
+   browser loads the same file with its own sign-in. If the browser blocks
+   autoplay, press **Start playback**.
+3. Use the host player to play, pause, seek or change speed. Guests follow
+   the host and can choose their own languages, volume and quality. Progress
+   belongs to each account. Choose separate accounts for separate histories.
+4. **Leave room** returns a guest to independent playback. **End room**
+   disconnects all guests. Losing the host pauses the shared clock after
+   six seconds and closes the room after 90 seconds of inactivity.
+
+A room accommodates eight viewers including the host and lasts at most
+eight hours. Each converted stream uses server encoding capacity. Use a
+browser-compatible original when a low-power server is busy.
+
 ## Open the dashboard and protect your library
 
 Visit [the local server](http://127.0.0.1:8686/) and sign in with the

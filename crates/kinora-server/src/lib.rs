@@ -10,6 +10,7 @@
 //!   session token (`Authorization: Bearer …`). Tokens are not accepted in
 //!   URLs. Cast media requests instead use a short-lived, receiver-bound
 //!   capability limited to one file. The login token stays on the sender.
+//!   The web player exchanges a login for a file-scoped HttpOnly cookie.
 //! - Accounts: see [`auth`]. Per-user state (watched, resume points,
 //!   favourites, history) is kept per account through
 //!   [`kinora_db::Database::for_user`].
@@ -23,6 +24,7 @@ mod devices;
 pub mod hwenc;
 pub mod libraries;
 mod range;
+mod rooms;
 pub mod transcode;
 
 use std::collections::HashMap;
@@ -77,6 +79,8 @@ pub struct AppState {
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
     invitations: devices::Invitations,
     casts: cast::Grants,
+    browsers: cast::web::Browsers,
+    rooms: rooms::Rooms,
     tv: cast::owned::Sessions,
     delegations: cast::owned::rd::access::Grants,
     listening: std::sync::OnceLock<SocketAddr>,
@@ -135,6 +139,8 @@ impl AppState {
             playing: std::sync::Mutex::new(HashMap::new()),
             invitations: Default::default(),
             casts: Default::default(),
+            browsers: Default::default(),
+            rooms: Default::default(),
             tv: Default::default(),
             delegations: Default::default(),
             listening: Default::default(),
@@ -485,6 +491,8 @@ fn refused(r: auth::Refused) -> ApiError {
 async fn logout(State(state): State<Shared>, s: Session) -> ApiResult<StatusCode> {
     state.db.delete_session(&s.token_hash).await?;
     state.delegations.sign_out(&s.token_hash);
+    state.browsers.sign_out(&s.token_hash);
+    state.rooms.sign_out(&s.token_hash);
     state.lock_playing().remove(&s.token_hash);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -854,9 +862,13 @@ async fn stream_item(
     State(state): State<Shared>,
     s: Session,
     UrlPath(id): UrlPath<i64>,
-    mut req: Request,
+    req: Request,
 ) -> ApiResult<Response> {
     let (_, path) = s.db.playable_file(id).await?;
+    serve_movie(&state, path, req).await
+}
+
+async fn serve_movie(state: &Shared, path: String, mut req: Request) -> ApiResult<Response> {
     // A local file and one on a share are read by different code; the same
     // plain range for both makes them answer the same way.
     let range = req
@@ -864,7 +876,7 @@ async fn stream_item(
         .remove(header::RANGE)
         .and_then(|r| range::ByteRange::parse(r.to_str().ok()?));
     if kinora_core::remote::is_remote(&path) {
-        return stream_from_share(&state, &path, range.map(|r| r.header())).await;
+        return stream_from_share(state, &path, range.map(|r| r.header())).await;
     }
     // A file that is gone is answered with 404 below, not with 416.
     if let Some(range) = range
@@ -1139,6 +1151,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/items/{id}/progress", post(report_progress))
         .route("/api/items/{id}/image/{kind}", get(item_image))
         .route("/api/items/{id}/stream", get(stream_item))
+        .route("/api/items/{id}/web", post(cast::web::open))
+        .route("/api/web/{play}", delete(cast::web::close))
+        .route("/web-play/{play}/{file}", get(cast::web::media))
+        .route("/api/me/room", post(rooms::request))
         .route("/api/items/{id}/transcode", post(start_transcode))
         .route("/api/transcode/{session}", delete(stop_transcode))
         .route("/api/transcode/{session}/{file}", get(transcode_file))
@@ -1350,6 +1366,8 @@ pub async fn serve_with(
                 tick.tick().await;
                 state.transcoder.reap(transcode::IDLE).await;
                 state.delegations.reap();
+                state.browsers.reap();
+                state.rooms.reap();
             }
         })
     };

@@ -1,8 +1,9 @@
-//! Receiver-only HLS. The paired client chooses an item, never a path.
+//! On-demand HLS for Cast and the server web player. Clients choose items, never paths.
 //! Encode only requested intervals, so seeking to 29:00 costs one segment.
 pub(super) mod owned;
 #[cfg(test)]
 mod picture_tests;
+pub(crate) mod web;
 use super::*;
 use kinora_network::debrid::DebridStream;
 use std::net::Ipv4Addr;
@@ -596,8 +597,24 @@ pub(super) async fn media(
         Input::Rd(stream) => (stream.url().to_owned(), "http,tcp"),
         Input::Torrent(stream) => (stream.url().to_owned(), "http,tcp"),
     };
-    let data =
-        |mime, bytes: Vec<u8>| (cors(), [(header::CONTENT_TYPE, mime)], bytes).into_response();
+    let response = render(&state, &g, user.id, (&path, protocols), name, || {
+        state.casts.lock().contains_key(&hash)
+    })
+    .await?;
+    Ok((cors(), response).into_response())
+}
+
+// Authorization stays at the two front doors. Only the Cast receiver gets
+// cross-origin access. Recheck the grant and the login around expensive work.
+async fn render(
+    state: &Shared,
+    g: &Grant,
+    user_id: i64,
+    (path, protocols): (&str, &str),
+    name: String,
+    active: impl Fn() -> bool,
+) -> ApiResult<Response> {
+    let data = |mime, bytes: Vec<u8>| ([(header::CONTENT_TYPE, mime)], bytes).into_response();
     let ms = g.target.duration_ms;
     match name.as_str() {
         "master.m3u8" => {
@@ -660,7 +677,7 @@ pub(super) async fn media(
     if let Some(index) = text_part {
         if let Some(cues) = &g.target.external {
             let bytes = text_segment(index, g.target.delay_ms, cues);
-            return Ok((cors(), [(header::CONTENT_TYPE, "text/vtt")], bytes).into_response());
+            return Ok(([(header::CONTENT_TYPE, "text/vtt")], bytes).into_response());
         }
         // Include eight seconds of overlap and two seconds of video
         // past the window to flush reordered packets. Limit read-ahead
@@ -679,7 +696,7 @@ pub(super) async fn media(
             "-readrate",
             "60",
             "-i",
-            &path,
+            path,
         ]);
         text_outputs(&mut command, g.target.subtitle.unwrap());
     } else if captions {
@@ -688,7 +705,7 @@ pub(super) async fn media(
             "-itsoffset",
             &format!("{:.3}", g.target.delay_ms as f64 / 1000.),
             "-i",
-            &path,
+            path,
             "-ss",
             "0",
             "-map",
@@ -734,7 +751,7 @@ pub(super) async fn media(
             "-ss",
             &format!("{:.3}", (index * PART - before) as f64 / 1000.),
             "-i",
-            &path,
+            path,
         ]);
         if before > 0 {
             command.args(["-ss", &format!("{:.3}", before as f64 / 1000.)]);
@@ -767,9 +784,20 @@ pub(super) async fn media(
             "-dn",
         ]);
         command.args(encoder.video_with_subtitles(Some(height.min(g.height)), Some(rate), picture));
+        // Each TS part has its own encoder. B-frame reordering used to put
+        // part 1's first DTS *before* part 0's final DTS. AAC likewise adds
+        // one priming packet per new encoder. Drop only that packet (the
+        // FFmpeg bitstream filter's drop expression leaves all bytes intact)
+        // so native HLS and Media Source players see one monotonic clock.
         command.args([
+            "-bf",
+            "0",
             "-c:a",
             "aac",
+            "-ar",
+            "48000",
+            "-bsf:a",
+            "noise=drop='eq(n,0)'",
             "-ac",
             "2",
             "-b:a",
@@ -786,7 +814,7 @@ pub(super) async fn media(
         ]);
     }
     let mut recent = g.slot.lock().await;
-    if !state.casts.lock().contains_key(&hash) || state.db.session_user(&g.owner).await?.is_none() {
+    if !active() || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
     let mime = if text_part.is_some() || captions {
@@ -795,24 +823,24 @@ pub(super) async fn media(
         "video/mp2t"
     };
     if let Some((_, bytes)) = recent.parts.iter().find(|(file, _)| file == &name) {
-        return Ok((cors(), [(header::CONTENT_TYPE, mime)], bytes.clone()).into_response());
+        return Ok(([(header::CONTENT_TYPE, mime)], bytes.clone()).into_response());
     }
     if let Some(index) = text_part
         && let Some((first, output)) = &recent.text
         && (*first..*first + TEXT_PARTS).contains(&index)
     {
         let bytes = text_segment(index, g.target.delay_ms, output);
-        return Ok((cors(), [(header::CONTENT_TYPE, mime)], bytes).into_response());
+        return Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response());
     }
     let _slot = state
         .transcoder
-        .reserve_cast(user.id)
+        .reserve_cast(user_id)
         .ok_or_else(|| ApiError::Busy("Encoder busy".into()))?;
     let output = tokio::time::timeout(Duration::from_secs(20), encode_part(&mut command, stop_ms))
         .await
         .map_err(|_| ApiError::Busy("Encoder timeout".into()))?
         .map_err(|_| missing())?;
-    if !state.casts.lock().contains_key(&hash) || state.db.session_user(&g.owner).await?.is_none() {
+    if !active() || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
     let bytes = if let Some(index) = text_part {
@@ -827,7 +855,7 @@ pub(super) async fn media(
     if !captions {
         recent.remember(name, bytes.clone());
     }
-    Ok((cors(), [(header::CONTENT_TYPE, mime)], bytes).into_response())
+    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
 }
 
 #[cfg(test)]

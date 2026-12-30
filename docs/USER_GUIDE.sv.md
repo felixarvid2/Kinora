@@ -750,6 +750,28 @@ Välj samma klippning om du byter källa. För att få med språkvalen för
 Strömmar aktiverar du även **Synkronisera kö, språk och undertextval**
 på båda enheterna. Den nya filen måste innehålla motsvarande spår.
 
+### Titta i webbläsaren och tillsammans
+
+Öppna [Kinora Server](LINUX_SERVER.md) i en webbläsare via HTTPS. Logga in
+och välj **Bibliotek**. Tillåt kakor från servern så att spelaren kan hämta
+videon. Du kan söka, fortsätta titta och välja ljud och undertexter.
+**Original** kräver att webbläsaren kan spela filen. **Server · automatisk**
+låter servern anpassa videon. Ett ljudbyte eller en bildbaserad undertext
+kan också starta konvertering.
+
+1. Starta en film eller ett avsnitt och välj **Titta tillsammans**. Dela
+   rumskoden privat med de som ska vara med.
+2. De andra loggar in på samma server, väljer **Bibliotek → Gå med i ett
+   rum** och anger koden. Välj **Starta uppspelning** om webbläsaren frågar.
+3. Värden styr uppspelning, paus, hastighet och position. Var och en kan
+   ändra ljud, text och kvalitet. Använd olika konton för egen historik.
+4. Välj **Lämna rummet** för att titta vidare på egen hand. När värden
+   väljer **Avsluta rummet** pausas uppspelningen för gästerna.
+
+Ett rum har plats för åtta personer inklusive värden. Om värden tappar
+kontakten väntar gruppen efter sex sekunder och rummet stängs efter
+90 sekunder. Ett rum kan vara öppet i upp till åtta timmar.
+
 ### Profilens kö och val av version
 
 Öppna en film eller ett avsnitt i Strömmar och välj **Lägg till i profilens kö**.

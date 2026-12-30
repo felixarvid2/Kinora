@@ -174,6 +174,7 @@ async fn pgs_is_visible_at_the_saved_time_across_segments_without_a_webvtt_track
                 .unwrap();
             let ts = dir.path().join(&name);
             std::fs::write(&ts, bytes).unwrap();
+            assert_continuous_clock(&ts, index);
             let decoded = Command::new("ffmpeg")
                 .args(["-v", "error", "-nostdin", "-i"])
                 .arg(&ts)
@@ -199,5 +200,48 @@ async fn pgs_is_visible_at_the_saved_time_across_segments_without_a_webvtt_track
                 );
             }
         }
+    }
+}
+
+// Each part, even after an out-of-order seek or a quality switch, must
+// fit its own four-second interval. Traditional native HLS rejects overlap
+// even if a more forgiving player remuxes the same bytes successfully.
+fn assert_continuous_clock(ts: &Path, index: i64) {
+    let packets = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-of",
+            "json",
+            "-show_packets",
+            "-show_entries",
+            "packet=stream_index,dts",
+        ])
+        .arg(ts)
+        .output()
+        .unwrap();
+    assert!(packets.status.success());
+    let data: serde_json::Value = serde_json::from_slice(&packets.stdout).unwrap();
+    let start = index * 4 * 90000;
+    for stream in [0, 1] {
+        let times: Vec<i64> = data["packets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["stream_index"] == stream)
+            .map(|p| p["dts"].as_i64().unwrap())
+            .collect();
+        assert!(times.len() > 20);
+        assert!(times.windows(2).all(|p| p[0] < p[1]));
+        assert!(
+            (start..start + 9000).contains(&times[0]),
+            "{ts:?} stream {stream} starts at {}",
+            times[0]
+        );
+        assert!(
+            times.last().unwrap() < &(start + 4 * 90000),
+            "{ts:?} stream {stream} ends at {:?}",
+            times.last()
+        );
     }
 }

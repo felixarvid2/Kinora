@@ -18,6 +18,26 @@ pub(super) async fn file(UrlPath(name): UrlPath<String>) -> ApiResult<Response> 
             include_str!("../../../cast-receiver/kinora.svg"),
         ),
         "app.css" => ("text/css; charset=utf-8", include_str!("../web/app.css")),
+        "library.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../web/library.js"),
+        ),
+        "player.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../web/player.js"),
+        ),
+        "rooms.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../web/rooms.js"),
+        ),
+        "hls.light.min.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../web/vendor/hls.light.min.js"),
+        ),
+        "hls.LICENSE.txt" => (
+            "text/plain; charset=utf-8",
+            include_str!("../web/vendor/hls.LICENSE.txt"),
+        ),
         "app.js" => (
             "text/javascript; charset=utf-8",
             include_str!("../web/app.js"),

@@ -715,6 +715,28 @@ account. Choose the same cut when switching sources. For Streams, enable
 queue and language sync on both devices to carry your track preferences
 across. The replacement file needs to include matching tracks.
 
+### Watch in a browser and invite others
+
+Open [Kinora Server](LINUX_SERVER.md) over HTTPS. Sign in, allow first-party
+cookies and select **Library**. Search, resume and choose your tracks.
+**Original** requires a file your browser supports. Choose **Server · adaptive**
+to convert video as you watch. Selecting a specific audio track or a picture
+subtitle also uses conversion.
+
+1. Start a movie or episode and choose **Watch together**. Share the code
+   privately with your guests.
+2. Guests sign in on the same server and choose **Library → Join a room**.
+   Enter the code, then choose **Start playback** if prompted.
+3. The host can play, pause, seek and adjust speed. Each viewer chooses
+   their own audio, subtitles and quality. Use separate accounts to keep
+   separate viewing histories.
+4. Choose **Leave room** to continue on your own. **End room** pauses the
+   guests when the host closes the room.
+
+Up to eight people including the host can watch for up to eight hours.
+If the host disconnects, guests wait after six seconds and the room closes
+after 90 seconds of inactivity.
+
 ### Queue and version choices
 
 Use **Add to profile queue** on a movie or selected episode in Streams.

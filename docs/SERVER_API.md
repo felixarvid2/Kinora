@@ -52,8 +52,9 @@ header naming the methods it does serve.
 ## Signing in
 
 All routes except the static pages `GET /` and `GET /web/{file}`,
-`GET /api/health`, `POST /api/auth/login`, `POST /api/auth/pair`
-and receiver media under `/api/cast/{key}/{file}` require this header.
+`GET /api/health`, `POST /api/auth/login`, `POST /api/auth/pair`,
+receiver media under `/api/cast/{key}/{file}` and browser media under
+`/web-play/{play}/{file}` require this header.
 
 ```
 Authorization: Bearer <token>
@@ -162,6 +163,10 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `POST` | `/api/items/{id}/progress` | account |
 | `GET` | `/api/items/{id}/image/{kind}` | account |
 | `GET` | `/api/items/{id}/stream` | account |
+| `POST` | `/api/items/{id}/web` | account |
+| `DELETE` | `/api/web/{play}` | account |
+| `GET` | `/web-play/{play}/{file}` | file cookie |
+| `POST` | `/api/me/room` | account |
 | `POST` | `/api/items/{id}/transcode` | account |
 | `DELETE` | `/api/transcode/{session}` | account |
 | `GET` | `/api/transcode/{session}/{file}` | account |
@@ -551,6 +556,46 @@ local stream proxy; its status and `Content-Type`, `Content-Length`,
 `Content-Range`, `Accept-Ranges` and `Last-Modified` are passed back.
 `502 Bad Gateway` when the location, its saved password or the file cannot be
 read; the answer does not name the location or its address.
+
+### Browser playback
+
+`POST /api/items/{id}/web` requires a bearer. An empty object selects the
+default audio and no subtitles. Optional `audio` and `subtitle` are integer
+indices from the previous response for this item. The server checks them
+against the selected library file. The reply contains `item`, `durationMs`,
+`positionMs`, `type`, `video`, `audio`, `subtitles`, `burn`, `convert` and
+`play`. Use same-origin credentials so the browser stores the response's
+HttpOnly, SameSite=Strict cookie. The cookie has a unique path and an
+eight-hour upper bound. An HTTPS origin receives a Secure cookie.
+
+`GET /web-play/{play}/{file}` needs that cookie and a live sign-in. The
+selector alone conveys no authority. The endpoint checks the same file is
+still selected and does not grant cross-origin access. `original` supports
+byte ranges. When `convert` is true, `master.m3u8`, `low.m3u8` and
+`high.m3u8` use the same four-second, on-demand segments and limits as
+server Cast. `captions.vtt` supplies selected embedded text or a supported
+file alongside the video. Picture subtitles require conversion. Close via
+`DELETE /api/web/{play}` with the original bearer. The browser keeps no
+login in local storage and sends progress on its own account.
+
+### Watch together
+
+`POST /api/me/room` accepts a bearer and one action per call. The owner
+publishes a clock. Membership grants no media or sign-in permissions.
+
+* `{"action":"open","item":42,"positionMs":3000,"playing":true,"rate":1}`
+  creates a room and returns its state including an invitation code.
+* `{"action":"join","code":"ABCDE FGHJK"}` joins from another signed-in
+  session that can play the same file. Up to eight viewers participate.
+* `{"action":"observe","tag":"…"}` reads the clock for a participant. The
+  reply includes `tag`, `item`, `host`, `viewers`, `positionMs`, `playing`,
+  `rate`, `waiting` and `sequence`. Only the host receives the code.
+* `{"action":"tick","tag":"…","sequence":1,"positionMs":4000,"playing":false,"rate":1}`
+  is host-only. A later sequence wins. The clock stops advancing after
+  six seconds without an update. Rooms close after 90 seconds of host
+  inactivity, eight hours total, host sign-out or a server restart.
+* `{"action":"leave","tag":"…"}` removes the caller. The host ends the room
+  for all participants. This action returns `true`.
 
 ### `POST /api/items/{id}/transcode`
 
