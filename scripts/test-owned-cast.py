@@ -63,8 +63,11 @@ def receive(sock):
     return fields[4], json.loads(fields[6])
 
 
+KINORA = "urn:x-cast:app.kinora.playback.v1"
+
+
 def send(sock, namespace, data):
-    source = "test-tv" if namespace.endswith(".media") else "receiver-0"
+    source = "test-tv" if namespace.endswith(".media") or namespace == KINORA else "receiver-0"
     packet = (b"\x08\0" + field(2, source) + field(3, "sender-0") +
               field(4, namespace) + b"\x28\0" + field(6, json.dumps(data)))
     sock.sendall(struct.pack(">I", len(packet)) + packet)
@@ -75,7 +78,7 @@ def ffmpeg(*args, data=None):
                           input=data, stdout=subprocess.PIPE, check=True, timeout=600).stdout
 
 
-def make_film(folder, seconds, codec, second=False):
+def make_film(folder, seconds, codec, second=False, alternate=False):
     rate = 6 if seconds >= 600 else 12
     args = ["-f", "lavfi", "-i", f"testsrc2=s=160x96:r={rate}:d={seconds}",
             "-f", "lavfi", "-i", f"sine=f=400:d={seconds}"]
@@ -85,6 +88,9 @@ def make_film(folder, seconds, codec, second=False):
                  "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
                  "-metadata:s:a:0", "language=fra", "-metadata:s:a:1", "language=eng",
                  "-metadata:s:s:0", "language=swe", "-c:s", "srt"]
+    elif alternate:
+        args += ["-f", "lavfi", "-i", f"sine=f=800:d={seconds}", "-map", "0:v", "-map", "1:a", "-map", "2:a",
+                 "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=eng"]
     else:
         args += ["-metadata:s:a:0", "language=eng"]
     # The default deliberately requires server encoding. Copy tests
@@ -171,9 +177,12 @@ def test(root, args, host):
 
     def receiver():
         try:
-            for attempt in range(1 + int(args.queue) + int(args.fallback)):
+            changes = 3 if args.web_tracks else 0
+            for attempt in range(1 + int(args.queue) + int(args.fallback) + changes):
                 retry = args.fallback and attempt == 1
-                turn = int(attempt > int(args.fallback))
+                turn = int(attempt > int(args.fallback) + changes)
+                changing = 0 < attempt <= changes
+                challenge = None
                 init = None
                 with tls.wrap_socket(listener.accept()[0], server_side=True) as sock:
                     sock.settimeout(30)
@@ -188,6 +197,8 @@ def test(root, args, host):
                         try:
                             ns, d = receive(sock)
                         except (EOFError, ConnectionResetError, BrokenPipeError):
+                            if attempt < changes and state == "PAUSED":
+                                break
                             if args.stall and not attempt and state == "BUFFERING":
                                 break  # Sender closed the stalled copy before reloading.
                             raise
@@ -198,14 +209,28 @@ def test(root, args, host):
                             send(sock, ns, {"type": "PONG"})
                             continue
                         if ns.endswith(".receiver"):
-                            app = {"appId": "CC1AD845", "transportId": "test-tv"}
+                            app = {"appId": "A1B2C3D4" if args.web_tracks else "CC1AD845", "transportId": "test-tv"}
                             send(sock, ns, {"type": "RECEIVER_STATUS", "status": {"applications": [app]}})
+                            continue
+                        if ns == KINORA:
+                            assert args.web_tracks and kind == "HELLO" and d["version"] == 1
+                            challenge = d["nonce"]
+                            send(sock, ns, {"type": "READY", "nonce": challenge, "version": 1, "height": 1080, "kbps": 8000})
                             continue
                         assert ns.endswith(".media")
                         if kind == "LOAD":
                             assert url is None
                             url = d["media"]["contentId"]
                             loads.append(url)
+                            if args.web_tracks:
+                                info = d["media"]["customData"]["kinora"]
+                                assert challenge and info["nonce"] == challenge
+                                assert info["swedish"] and bool(info["jumps"]) == (not turn)
+                                assert any(t["audio"] and t["language"] == "en" for t in info["tracks"])
+                                assert not any(key in json.dumps(info) for key in ["Hej världen", "http", "mkv"])
+                                if changing:
+                                    assert not d["autoplay"] and abs(d["currentTime"] - confirmed) < .1
+                                    expired(loads[-2])
                             master = part(url, "master.m3u8")
                             if args.copy and not retry:
                                 assert urlparse(url).netloc != host
@@ -225,6 +250,8 @@ def test(root, args, host):
                                 else:
                                     assert b"index_vtt.m3u8" in master
                                     assert "Nästa film".encode() in part(url, "part000000.vtt")
+                            elif changing and attempt == 2:
+                                assert b"text.m3u8" not in master
                             else:
                                 assert urlparse(url).netloc == host and b"text.m3u8" in master
                                 assert b"low-0.ts" in part(url, "low.m3u8")
@@ -244,6 +271,14 @@ def test(root, args, host):
                                 print(f"PASS: switched to encoded HLS at {confirmed:.2f}s", flush=True)
                             position = d.get("currentTime", 0)
                             state = "PLAYING" if d["autoplay"] else "PAUSED"
+                            if changing:
+                                # Decode the rendition at the actual resume point.
+                                # The switch must not reuse the original 400 Hz audio.
+                                last = int(position // 4)
+                                samples = array.array("h", decode(url, last, None))
+                                tone = samples[8000:16001]
+                                cycles = sum(a < 0 <= b for a, b in zip(tone, tone[1:]))
+                                assert abs(cycles - 800) <= 15, cycles
                         elif kind == "STOP":
                             return
                         elif kind in ("PAUSE", "PLAY"):
@@ -335,6 +370,11 @@ def test(root, args, host):
                         "delayMs": 500, "audioDelayMs": 500},
              "language": "sv", "audioLanguage": "en", "positionMs": 0,
              "externalVtt": "WEBVTT\n\n00:00:04.500 --> 00:00:06.500\nHej världen\n"}
+    if args.web_tracks:
+        assert api("me/cast?capabilities=true", token=owner)["presentation"] == 1
+        start["presentation"] = {"appId": "A1B2C3D4", "swedish": True,
+            "jumps": [{"kind": "intro", "start": 2, "end": 7}]}
+        start["preload"] = True
     rd = {**start, "item": None, "queue": [], "source": {"kind": "rd", "link": "https://invalid.example"}}
     api("me/cast", rd, owner, 403)
     api("me/cast", {**rd, "apiKey": "reject"}, owner, 422, raw=True)
@@ -374,6 +414,28 @@ def test(root, args, host):
     item = "items/" + str(library[0]["id"])
     until(lambda: (api(item, token=remote)["positionMs"] or 0) >= (args.seconds - 3) * 1000)
     assert not api(item, token=other)["positionMs"]
+    if args.web_tracks:
+        def reloaded():
+            if errors:
+                raise errors[0]
+            row = api("me/cast", token=remote)[0]
+            return row if row["phase"] == "playing" and row["paused"] and row["revision"] > version else None
+        until(lambda: api("me/cast",token=remote)[0]["paused"])
+        view = api("me/cast", token=remote)[0]
+        position = view["positionMs"]
+        version = view["revision"]
+        api(control, {"action":"track","audio":True,"id":888,"revision":version}, remote, 400)
+        sidecar = next(t["id"] for t in view["tracks"] if not t["audio"])
+        for audio, track in [(True,3),(False,None),(False,sidecar)]:
+            command = {"action":"track","audio":audio,"id":track,"revision":version}
+            api(control, command, remote)
+            view = until(reloaded, 25)
+            assert abs(view["positionMs"] - position) < 100 and view["id"] == opened["id"]
+            selected = [t["id"] for t in view["tracks"] if t["audio"] == audio and t["selected"]]
+            assert selected == ([] if track is None else [track])
+            api(control, command, remote, 400)  # stale menu
+            version = view["revision"]
+        print("PASS: swapped decoded audio and toggled transferred captions at the same paused scene")
     if args.queue:
         finish.set()
         api(control, {"action": "play"}, remote)
@@ -433,9 +495,12 @@ def main():
     failures.add_argument("--fallback", action="store_true", help="reject the copied stream after five seconds")
     failures.add_argument("--stall", action="store_true", help="keep buffering after five seconds")
     parser.add_argument("--queue", action="store_true")
+    parser.add_argument("--web-tracks", action="store_true", help="exercise the Web Receiver and change audio and subtitles")
     parser.add_argument("--seconds", type=int, default=12)
     args = parser.parse_args()
     args.fallback = args.fallback or args.stall or args.reject
+    if args.web_tracks and (args.copy or args.fallback):
+        parser.error("--web-tracks requires server encoding")
     if args.speed > 1 and (not args.copy or not args.queue or args.fallback):
         parser.error("--speed needs --copy and --queue without --fallback")
     if args.fallback and (not args.copy or args.seconds < 10):
@@ -446,7 +511,8 @@ def main():
         root = Path(work)
         films = root / "films"
         films.mkdir()
-        make_film(films, args.seconds + (1 if args.copy and not args.fallback else 25), args.copy)
+        make_film(films, args.seconds + (1 if args.copy and not args.fallback else 25), args.copy,
+                  alternate=args.web_tracks)
         if args.queue:
             make_film(films, 24, args.copy, True)
         subprocess.run(["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",

@@ -13,6 +13,7 @@ use tokio_native_tls::{TlsConnector, TlsStream, native_tls};
 
 use crate::{
     Media, Movie,
+    receiver::{Capabilities, Link, NAMESPACE},
     relay::Relay,
     transcode::{self, HLS, Job, Plan, Preparation},
 };
@@ -52,7 +53,7 @@ impl std::fmt::Display for LoadRejected {
 impl std::error::Error for LoadRejected {}
 
 const RECEIVER: &str = "receiver-0";
-const APP: &str = "CC1AD845"; // Google Default Media Receiver
+pub(crate) const APP: &str = "CC1AD845"; // Google Default Media Receiver
 const CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
 const HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
 const CONTROL: &str = "urn:x-cast:com.google.cast.receiver";
@@ -87,7 +88,7 @@ impl Channel {
         progress: &impl Fn(&'static str),
     ) -> Result<(Self, std::net::IpAddr, String)> {
         let (mut channel, local) = Self::connect(address, progress).await?;
-        let transport = timeout(Duration::from_secs(10), channel.launch(false))
+        let transport = timeout(Duration::from_secs(10), channel.launch(APP, false))
             .await
             .context("Chromecast did not open the media receiver")??
             .context("Missing Cast transport")?;
@@ -211,7 +212,7 @@ impl Channel {
         Ok(data)
     }
 
-    async fn launch(&mut self, rejoin: bool) -> Result<Option<String>> {
+    async fn launch(&mut self, app_id: &str, rejoin: bool) -> Result<Option<String>> {
         self.send(RECEIVER, CONNECTION, json!({"type":"CONNECT"}))
             .await?;
         self.send(RECEIVER, CONTROL, json!({"type":"GET_STATUS"}))
@@ -228,7 +229,7 @@ impl Channel {
             }
             if let Some(id) = data["status"]["applications"]
                 .as_array()
-                .and_then(|apps| apps.iter().find(|app| app["appId"] == APP))
+                .and_then(|apps| apps.iter().find(|app| app["appId"] == app_id))
                 .and_then(|app| app["transportId"].as_str())
             {
                 self.send(id, CONNECTION, json!({"type":"CONNECT"})).await?;
@@ -238,11 +239,46 @@ impl Channel {
                 return Ok(None);
             }
             if !launched {
-                self.send(RECEIVER, CONTROL, json!({"type":"LAUNCH","appId":APP}))
+                self.send(RECEIVER, CONTROL, json!({"type":"LAUNCH","appId":app_id}))
                     .await?;
                 launched = true;
             }
         }
+    }
+
+    /// Require a versioned acknowledgement before revealing the relay URL.
+    /// A registered ID can point to an older or unrelated Web Receiver.
+    async fn hello(&mut self, transport: &str, link: &mut Link) -> Result<()> {
+        self.send(
+            transport,
+            NAMESPACE,
+            json!({"type":"HELLO","version":1,"nonce":link.nonce}),
+        )
+        .await?;
+        loop {
+            let frame = self.read().await?;
+            let matched = frame.source == transport && frame.namespace == NAMESPACE;
+            let msg = self.receive(frame).await?;
+            if matched && msg["type"] == "READY" && msg["nonce"] == link.nonce {
+                ensure!(msg["version"] == 1, "Unsupported Kinora Cast receiver");
+                link.caps = Capabilities::parse(&msg);
+                return Ok(());
+            }
+        }
+    }
+
+    async fn open_custom(
+        address: SocketAddrV4,
+        progress: &impl Fn(&'static str),
+        link: &mut Link,
+    ) -> Result<(Self, std::net::IpAddr, String)> {
+        let (mut channel, local) = Self::connect(address, progress).await?;
+        let transport = channel
+            .launch(&link.receiver.app_id, false)
+            .await?
+            .context("Missing Cast transport")?;
+        timeout(Duration::from_secs(4), channel.hello(&transport, link)).await??;
+        Ok((channel, local, transport))
     }
 }
 
@@ -283,6 +319,7 @@ pub enum Command {
     Volume(f64),
     Mute(bool),
     Subtitle(Option<i64>),
+    Audio(i64),
     Stop,
 }
 
@@ -291,6 +328,7 @@ pub enum SessionEnd {
     Stopped,
     Finished,
     Subtitle(Option<i64>),
+    Audio(i64),
 }
 
 fn at_start(time: f64, expected: f64, paused: bool) -> bool {
@@ -418,18 +456,52 @@ pub(crate) struct Conversion {
 }
 
 impl Conversion {
+    fn adapt(&mut self, caps: Capabilities) -> Result<()> {
+        if self.media.quality != crate::Quality::Auto {
+            return Ok(());
+        }
+        self.media.extra_reserve = caps.slow();
+        if caps.lower() && self.media.height > 720 || self.media.height > i64::from(caps.height) {
+            // The server can switch to its adaptive ladder without trying
+            // the original first. The on-device relay has its own encoder.
+            if self.media.copy_only {
+                return Err(LoadRejected(None).into());
+            }
+            self.plan.height = Some(if caps.lower() { 720 } else { 1080 });
+            self.plan.encode_audio = true;
+        }
+        Ok(())
+    }
+
     async fn prepare(&self, offset: f64) -> Result<Job> {
         timeout(Duration::from_secs(24), async {
             let mut plan = self.plan;
             let mut planar = false;
+            // Adapting a compatible original to a slow screen must not
+            // introduce a hard dependency on a working hardware encoder.
+            let mut original = (plan.height.is_some()
+                && self.media.quality == crate::Quality::Auto)
+                .then(|| self.media.plan(None))
+                .flatten()
+                .filter(|p| p.height.is_none());
+            let mut tried_original = false;
             loop {
-                let mut job = Job::start(&self.movie, &self.media, plan, offset, planar).await?;
+                let mut job = match Job::start(&self.movie, &self.media, plan, offset, planar).await
+                {
+                    Ok(job) => job,
+                    Err(_) if original.is_some() => {
+                        plan = original.take().unwrap();
+                        tried_original = true;
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
                 match job.ready().await {
                     Ok(Preparation::Ready) => return Ok(job),
                     Ok(Preparation::UnevenKeyframes) => plan.fmp4 = true,
                     // If stream copy fails before the first segment, retry
                     // with a full encode and the same playback position.
-                    Err(_) if plan.height.is_none() && !self.media.copy_only => {
+                    Err(_) if plan.height.is_none() && !self.media.copy_only && !tried_original => {
                         plan = Plan {
                             height: Some(if self.media.height <= 720 { 720 } else { 1080 }),
                             encode_audio: true,
@@ -438,6 +510,10 @@ impl Conversion {
                     }
                     // MediaCodec encoders differ in accepted YUV layouts.
                     Err(_) if cfg!(target_os = "android") && !planar => planar = true,
+                    Err(_) if original.is_some() => {
+                        plan = original.take().unwrap();
+                        tried_original = true;
+                    }
                     Err(error) => return Err(error),
                 }
                 job.stop().await;
@@ -484,6 +560,10 @@ enum Delivery {
 }
 
 pub struct Session {
+    link: Option<Link>,
+    // Absolute end on the same timeline as Status.position. A seek or a
+    // stale sample must never grant the next episode permission to prefetch.
+    buffered: Option<(Instant, f64)>,
     address: SocketAddrV4,
     duration: Option<f64>,
     delivery: Delivery,
@@ -512,7 +592,7 @@ impl Session {
         movie: &Movie,
         mime: &'static str,
         vtt: Option<Vec<u8>>,
-        conversion: Option<Conversion>,
+        mut conversion: Option<Conversion>,
         duration: Option<f64>,
         progress: impl Fn(&'static str),
     ) -> Result<Self> {
@@ -521,8 +601,35 @@ impl Session {
         } else {
             0.
         };
-        // Launch a cold receiver and fetch the first input ranges concurrently.
-        let open = Channel::open(address, &progress);
+        // Stock receivers still start concurrently with FFmpeg. For an
+        // opted-in receiver, first choose the automatic profile from its
+        // display and network capabilities. Never override an explicit size.
+        let receiver = movie.receiver.validated(duration);
+        let mut link = None;
+        let mut connected = None;
+        if receiver.enabled() {
+            let mut custom = Link::new(receiver)?;
+            if let Ok(Ok(connection)) = timeout(
+                Duration::from_secs(14),
+                Channel::open_custom(address, &progress, &mut custom),
+            )
+            .await
+            {
+                if let Some(c) = &mut conversion {
+                    c.adapt(custom.caps)?;
+                }
+                connected = Some(connection);
+                link = Some(custom);
+            } else {
+                progress("default-receiver");
+            }
+        }
+        let open = async {
+            match connected {
+                Some(connection) => Ok(connection),
+                None => Channel::open(address, &progress).await,
+            }
+        };
         let prepare = async {
             match &conversion {
                 Some(c) => c.prepare(offset).await.map(Some),
@@ -556,12 +663,18 @@ impl Session {
         };
         progress("load");
         let request = load(movie, &relay, mime);
-        channel.send(&transport, MEDIA, request.clone()).await?;
+        let mut outgoing = request.clone();
+        if let Some(custom) = &link {
+            custom.decorate(&mut outgoing, relay.job.as_ref().map_or(0., |j| j.offset));
+        }
+        channel.send(&transport, MEDIA, outgoing).await?;
         let delivery = match conversion {
             Some(c) => Delivery::Segmented(Box::new(c)),
-            None => Delivery::Direct(request),
+            None => Delivery::Direct(request.clone()),
         };
         let mut session = Self {
+            link,
+            buffered: None,
             address,
             duration,
             offset: relay.job.as_ref().map_or(0., |j| j.offset),
@@ -579,6 +692,24 @@ impl Session {
                 ..Default::default()
             },
         };
+        if session.link.is_some() {
+            session.text_track = session.relay.captions.as_ref().map(|_| 1);
+            // A custom player can launch successfully but fail to play the
+            // format. Reuse the same relay, grant and requested scene once.
+            match timeout(Duration::from_secs(18), session.confirm_load()).await {
+                Ok(Ok(())) => return Ok(session),
+                Ok(Err(e)) if !e.is::<LoadRejected>() => return Err(e),
+                _ => {}
+            }
+            progress("default-receiver");
+            let (mut channel, _, transport) = Channel::open(address, &progress).await?;
+            channel.send(&transport, MEDIA, request).await?;
+            session.channel = channel;
+            session.transport = transport;
+            session.link = None;
+            session.status.position = movie.position;
+            session.status.paused = movie.paused;
+        }
         session.wait_for_load().await?;
         Ok(session)
     }
@@ -776,6 +907,8 @@ impl Session {
     }
 
     async fn seek_video(&mut self, target: f64) -> Result<()> {
+        self.buffered = None;
+        self.status.ready_seconds = None;
         let native = match &self.relay.job {
             Some(job) => job.cached(self.status.position, target).await,
             None => true,
@@ -832,6 +965,7 @@ impl Session {
     }
 
     async fn reload_at(&mut self, position: f64, reduce_quality: bool) -> Result<()> {
+        self.buffered = None;
         let target = self.target(position);
         let mut msg = match &mut self.delivery {
             Delivery::Direct(request) => {
@@ -861,6 +995,9 @@ impl Session {
         self.status.position = target;
         let start = msg["currentTime"].as_f64().unwrap_or_default();
         msg["autoplay"] = json!(autoplay(self.status.paused, start));
+        if let Some(link) = &self.link {
+            link.decorate(&mut msg, self.offset);
+        }
         self.channel.send(&self.transport, MEDIA, msg).await?;
         self.wait_for_load().await
     }
@@ -893,11 +1030,17 @@ impl Session {
         if !s.buffering {
             s.paused = state["playerState"] == "PAUSED";
         }
-        s.ready_seconds = self
+        let produced = self
             .relay
             .job
             .as_ref()
             .map(|job| (job.ready_until - (s.position - self.offset)).max(0.));
+        s.ready_seconds = self
+            .buffered
+            .filter(|(at, _)| at.elapsed() < Duration::from_secs(6))
+            .map(|(_, end)| (end - s.position).max(0.))
+            .map(|ready| ready.min(produced.unwrap_or(ready)))
+            .or(produced);
         if let Some(v) = state["volume"]["level"].as_f64() {
             s.volume = v * 100.;
         }
@@ -907,6 +1050,45 @@ impl Session {
     async fn media(&mut self, mut data: Value) -> Result<()> {
         data["mediaSessionId"] = json!(self.id);
         self.channel.send(&self.transport, MEDIA, data).await
+    }
+
+    // Keep the last frame on screen while the owner opens another track.
+    // Acknowledge the final position, preserving the user's play intent.
+    async fn pause_for_switch(&mut self) -> Result<()> {
+        self.media(json!({"type":"PAUSE"})).await?;
+        let intent = self.status.paused;
+        let _ = timeout(Duration::from_millis(750), async {
+            while let Ok(frame) = self.channel.read().await {
+                let media = frame.namespace == MEDIA && frame.source == self.transport;
+                let Ok(data) = self.channel.receive(frame).await else {
+                    break;
+                };
+                if media
+                    && data["type"] == "MEDIA_STATUS"
+                    && data["requestId"] == self.channel.request
+                    && let Some(s) = data["status"].as_array().and_then(|list| {
+                        list.iter().find(|s| {
+                            s["mediaSessionId"] == self.id
+                                && s["playerState"] == "PAUSED"
+                                && s["media"]["contentId"]
+                                    .as_str()
+                                    .is_none_or(|url| url == self.relay.movie)
+                        })
+                    })
+                {
+                    if s["currentTime"]
+                        .as_f64()
+                        .is_some_and(|t| (self.offset + t - self.status.position).abs() <= 3.)
+                    {
+                        self.update(s);
+                        self.status.paused = intent;
+                    }
+                    break;
+                }
+            }
+        })
+        .await;
+        Ok(())
     }
 
     // Closing a TCP socket with unread status messages can send a reset
@@ -990,22 +1172,29 @@ impl Session {
 
     async fn rejoin_once(&mut self) -> Result<Option<SessionEnd>> {
         let (mut channel, _) = Channel::connect(self.address, &|_| {}).await?;
-        if channel.launch(true).await?.as_ref() != Some(&self.transport) {
+        let app_id = self.link.as_ref().map_or(APP, |link| &link.receiver.app_id);
+        let Some(transport) = channel.launch(app_id, true).await? else {
             return Ok(Some(SessionEnd::Stopped));
-        }
+        };
+        let moved = transport != self.transport;
         channel.request = self.channel.request;
         channel
-            .send(&self.transport, MEDIA, json!({"type":"GET_STATUS"}))
+            .send(&transport, MEDIA, json!({"type":"GET_STATUS"}))
             .await?;
         loop {
             let frame = channel.read().await?;
-            let media_frame = frame.namespace == MEDIA && frame.source == self.transport;
+            let media_frame = frame.namespace == MEDIA && frame.source == transport;
             let data = channel.receive(frame).await?;
             if !media_frame || data["type"] != "MEDIA_STATUS" {
                 continue;
             }
             let Some((id, state)) = data["status"].as_array().and_then(|list| {
                 list.iter().find_map(|state| {
+                    // A renewed Cast transport can keep the existing media.
+                    // A recycled mediaSessionId on its own is insufficient.
+                    if moved && state["media"]["contentId"] != self.relay.movie {
+                        return None;
+                    }
                     rejoin_id(state, self.id, &self.relay.movie).map(|id| (id, state))
                 })
             }) else {
@@ -1017,8 +1206,13 @@ impl Session {
             if state["playerState"] == "IDLE" {
                 return idle_end(state, self.status.position, self.duration).map(Some);
             }
+            if let Some(link) = &mut self.link {
+                channel.hello(&transport, link).await?;
+            }
+            self.transport = transport;
             self.channel = channel;
             self.id = id;
+            self.buffered = None;
             self.update(state);
             return Ok(None);
         }
@@ -1040,7 +1234,11 @@ impl Session {
         enum Event {
             Command(Option<Command>),
             Tick,
-            Message { media: bool, data: Value },
+            Message {
+                media: bool,
+                custom: bool,
+                data: Value,
+            },
         }
         loop {
             let limit = if self.status.paused { 20 } else { 8 };
@@ -1066,7 +1264,8 @@ impl Session {
                 frame = self.channel.read() => match frame {
                     Ok(frame) => {
                         let media = frame.namespace == MEDIA && frame.source == self.transport;
-                        self.channel.receive(frame).await.map(|data| Event::Message { media, data })
+                        let custom = self.link.is_some() && frame.namespace == NAMESPACE && frame.source == self.transport;
+                        self.channel.receive(frame).await.map(|data| Event::Message { media, custom, data })
                     }
                     Err(error) => Err(error),
                 },
@@ -1102,6 +1301,37 @@ impl Session {
                 }
                 Err(error) => return Err(error),
             };
+            let event = match event {
+                Event::Message {
+                    custom: true, data, ..
+                } => {
+                    let Some(link) = &mut self.link else {
+                        continue;
+                    };
+                    if data["type"] == "BUFFER" && data["nonce"] == link.nonce {
+                        if let Some(seconds) = data["seconds"]
+                            .as_f64()
+                            .filter(|n| (0.0..=180.).contains(n))
+                        {
+                            self.buffered = Some((Instant::now(), self.status.position + seconds));
+                            self.status.ready_seconds =
+                                Some(self.relay.job.as_ref().map_or(seconds, |job| {
+                                    seconds.min(
+                                        (job.ready_until - (self.status.position - self.offset))
+                                            .max(0.),
+                                    )
+                                }));
+                            report(self.status);
+                        }
+                        continue;
+                    }
+                    let Some(action) = link.action(&data, self.status.position) else {
+                        continue;
+                    };
+                    Event::Command(Some(action))
+                }
+                other => other,
+            };
             let target = match event {
                 Event::Command(command) => {
                     match command {
@@ -1123,8 +1353,14 @@ impl Session {
                             continue;
                         }
                         Some(Command::Subtitle(track)) => {
-                            self.media(json!({"type":"STOP"})).await?;
+                            self.pause_for_switch().await?;
+                            report(self.status);
                             return Ok(SessionEnd::Subtitle(track));
+                        }
+                        Some(Command::Audio(track)) => {
+                            self.pause_for_switch().await?;
+                            report(self.status);
+                            return Ok(SessionEnd::Audio(track));
                         }
                         Some(Command::Stop) | None => {
                             self.stop_receiver().await?;
@@ -1210,7 +1446,7 @@ impl Session {
                     count += 1;
                     continue;
                 }
-                Event::Message { media, data } => {
+                Event::Message { media, data, .. } => {
                     if !media {
                         continue;
                     }
@@ -1230,6 +1466,12 @@ impl Session {
                         }
                         continue;
                     };
+                    if state["media"]["contentId"]
+                        .as_str()
+                        .is_some_and(|url| url != self.relay.movie)
+                    {
+                        return Ok(SessionEnd::Stopped);
+                    }
                     if state["playerState"] == "IDLE" {
                         return idle_end(state, self.status.position, self.duration);
                     }
@@ -1276,6 +1518,50 @@ mod tests {
     use crate::Subtitles;
     use reqwest::{Client, Method, StatusCode};
     use std::{fs, net::Ipv4Addr};
+
+    #[test]
+    fn receiver_can_reduce_automatic_quality_without_overriding_explicit_choices() {
+        let media = Media {
+            height: 1080,
+            width: 1920,
+            video: "h264".into(),
+            ..Default::default()
+        };
+        let mut conversion = Conversion {
+            movie: Movie {
+                receiver: Default::default(),
+                source: "local.mp4".into(),
+                title: "test".into(),
+                position: 720.,
+                paused: false,
+                subtitles: None,
+            },
+            plan: media.plan(None).unwrap(),
+            media,
+            vtt: None,
+            _bridge: None,
+        };
+        let wifi = Capabilities {
+            height: 1080,
+            kbps: 9000,
+        };
+        let slow = Capabilities {
+            height: 1080,
+            kbps: 2900,
+        };
+        conversion.adapt(wifi).unwrap();
+        assert_eq!(conversion.plan.height, None);
+        conversion.media.copy_only = true;
+        assert!(conversion.adapt(slow).unwrap_err().is::<LoadRejected>());
+        conversion.media.copy_only = false;
+        conversion.adapt(slow).unwrap();
+        assert_eq!(conversion.plan.height, Some(720));
+        assert!(conversion.media.extra_reserve);
+        conversion.media.quality = crate::Quality::Hd;
+        conversion.plan = conversion.media.plan(None).unwrap();
+        conversion.adapt(slow).unwrap();
+        assert_eq!(conversion.plan.height, Some(1080));
+    }
 
     #[test]
     fn a_paused_first_picture_must_be_at_the_requested_scene() {
@@ -1466,6 +1752,7 @@ mod tests {
             plan: media.plan(None).unwrap(),
             media,
             movie: Movie {
+                receiver: Default::default(),
                 source: source.movie.clone(),
                 title: "Episode".into(),
                 position,
@@ -1609,6 +1896,7 @@ mod tests {
             plan: media.plan(None).unwrap(),
             media,
             movie: Movie {
+                receiver: Default::default(),
                 source: source.movie.clone(),
                 title: "Stream".into(),
                 position: 4.,
@@ -1772,6 +2060,7 @@ mod tests {
                 plan: media.plan(None).unwrap(),
                 media,
                 movie: Movie {
+                    receiver: Default::default(),
                     source: source.movie.clone(),
                     title: "Test".into(),
                     position: 2.,
@@ -1886,6 +2175,7 @@ mod tests {
             .await
             .unwrap();
         let mut movie = Movie {
+            receiver: Default::default(),
             source: source.movie.clone(),
             title: "Film".into(),
             position: 15.5,

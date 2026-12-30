@@ -1,5 +1,6 @@
 //! Exercise the real Cast V2 control channel, TLS and LAN HTTP relay
 //! on an ephemeral loopback port.
+mod custom;
 mod startup;
 use super::*;
 use std::net::Ipv4Addr;
@@ -33,7 +34,7 @@ impl Receiver {
     }
 
     async fn send(&mut self, namespace: &str, data: Value) -> Result<()> {
-        let source = if namespace == MEDIA {
+        let source = if matches!(namespace, MEDIA | NAMESPACE) {
             TRANSPORT
         } else {
             RECEIVER
@@ -198,6 +199,7 @@ async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
     let file = dir.path().join("movie.mp4");
     std::fs::write(&file, b"movie")?;
     let movie = Movie {
+        receiver: Default::default(),
         source: file.display().to_string(),
         title: "Test".into(),
         paused: false,
@@ -250,6 +252,7 @@ async fn repeated_outages_survive_a_failed_reconnect() -> Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
     let movie = Movie {
+        receiver: Default::default(),
         source: file.display().to_string(),
         title: "Test".into(),
         paused: false,
@@ -349,6 +352,7 @@ async fn paired_server_load_keeps_absolute_time_and_text_without_a_phone_relay()
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
     let movie = Movie {
+        receiver: Default::default(),
         source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
         title: "Example".into(),
         position: 1740.,
@@ -398,6 +402,7 @@ async fn stream_server_uses_receiver_text_id_after_resume() -> Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
     let movie = Movie {
+        receiver: Default::default(),
         source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
         title: "Example".into(),
         position: 1740.,

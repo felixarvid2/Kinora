@@ -2,6 +2,8 @@
 //! bytes over LAN while Kinora continues to handle torrent pieces locally.
 
 mod protocol;
+mod receiver;
+pub use receiver::{Jump, Receiver, TrackChoice};
 mod relay;
 mod transcode;
 mod vod;
@@ -107,6 +109,7 @@ pub fn discover() -> Result<Vec<Device>> {
 
 #[derive(Clone)]
 pub struct Movie {
+    pub receiver: Receiver,
     pub source: String,
     pub title: String,
     pub position: f64,
@@ -202,7 +205,13 @@ impl Movie {
             && media.video == "h264"
             && self.position >= 1.
             && vod::Vod::new(media.duration, self.position).is_some();
-        media.plan(if alongside || resume { None } else { mime })
+        let adaptive =
+            self.receiver.enabled() && media.quality == Quality::Auto && media.height > 720;
+        media.plan(if alongside || resume || adaptive {
+            None
+        } else {
+            mime
+        })
     }
 
     pub async fn cast(&self, address: Ipv4Addr) -> Result<Session> {
@@ -234,7 +243,7 @@ impl Movie {
             movie.subtitles = None;
         }
         timeout(
-            Duration::from_secs(32),
+            Duration::from_secs(if self.receiver.enabled() { 68 } else { 32 }),
             Session::start(
                 std::net::SocketAddrV4::new(address, 8009),
                 &movie,
@@ -366,7 +375,7 @@ impl Movie {
             _bridge: bridge,
         });
         timeout(
-            Duration::from_secs(72),
+            Duration::from_secs(if self.receiver.enabled() { 106 } else { 72 }),
             Session::start(
                 std::net::SocketAddrV4::new(address, 8009),
                 &movie,
