@@ -18,7 +18,7 @@ pub(crate) mod stremio;
 mod subtitles;
 pub(crate) mod tv;
 
-pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         app::app_info,
         tv::tv_voice_search,
@@ -29,6 +29,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         tv::phone::tv_confirm_phone,
         tv::phone::tv_disconnect_phone,
         crate::profiles::local_profiles,
+        crate::profiles::pin::unlock_profile,
+        crate::profiles::pin::change_profile_pin,
         crate::profiles::switch_profile,
         remote::paired_login,
         remote::device_action,
@@ -209,4 +211,21 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         playback::set_video_area,
         playback::video_area_available,
     ]
+}
+
+pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    use tauri::Manager;
+    let dispatch = dispatch();
+    move |invoke: tauri::ipc::Invoke| {
+        let allowed = invoke
+            .message
+            .webview_ref()
+            .try_state::<crate::profiles::Profiles>()
+            .is_some_and(|profiles| profiles.permits(invoke.message.command()));
+        if !allowed {
+            invoke.resolver.reject("pin_locked");
+            return true;
+        }
+        dispatch(invoke)
+    }
 }

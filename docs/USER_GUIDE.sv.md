@@ -661,7 +661,20 @@ grafikhårdvaran där det fungerar, annars med processorn.
 Under **Inställningar → Gränssnitt → Lokal profil** kan du skapa en profil
 eller välja en befintlig. Kinora startar om vid bytet. Huvudprofilen behåller
 ditt bibliotek. Varje profil har egna inställningar, hämtningar och historik.
-Alla som använder appen kan byta profil.
+Välj vilka rader som ska visas på din hemskärm och i vilken ordning.
+
+Välj **PIN-kod för profilen → Skapa PIN-kod** om du delar enheten.
+Använd 4–8 siffror och upprepa dem. Välj **Lås och starta om** när
+du lämnar över enheten. Vid nästa start kan en annan tittare välja
+sin befintliga profil. I tv-appen går det att ange koden med fjärrkontrollen.
+Det krävs rätt kod för att byta eller ta bort den. Efter fem felaktiga
+försök tar det 30 sekunder innan det går att försöka igen. Efter åtta
+felaktiga försök är väntetiden fem minuter.
+
+Låset gäller lokalt i appen. Filer på enheten är fortfarande läsbara
+för den som har åtkomst till dem. Tänk på att **Titta härnäst** på
+Android TV kan visa titlar utanför appen om du uttryckligen aktiverat det.
+Koden följer inte med vid synkronisering eller säkerhetskopiering av biblioteket.
 
 1. Öppna **Nätverk** på en redan inloggad enhet. Välj nyckeln vid din
    Kinora-server och sedan **Parkoppla en enhet**. Håll dialogrutan öppen.

@@ -636,8 +636,17 @@ where it works (it falls back to the processor otherwise). [RASPBERRY_PI.md](RAS
 
 Use **Settings → Interface → Local profile** to create or switch profiles.
 Kinora restarts on a switch. Your existing library stays in the main profile.
-Each profile keeps its own settings, downloads and history. Anyone using the
-app can switch profiles.
+Each profile keeps its own home rows and order, settings, downloads and history.
+
+Use **Profile PIN → Set PIN** to require 4–8 digits at startup. Choose
+**Lock and restart** before passing the device to someone else. The viewer
+can select another existing profile or use a TV remote to enter the PIN.
+Changing or removing it requires the current PIN. Five failed attempts
+trigger a 30-second delay. Eight trigger a five-minute delay.
+
+This is a local screen lock. Anyone with filesystem access can read local
+files. Watch Next on Android TV can expose titles outside Kinora if you
+enable it. Library backups and profile sync omit the PIN.
 
 1. On a signed-in device, open **Network**, select the key beside your Kinora
    server and choose **Pair a device**. Leave the dialog open.

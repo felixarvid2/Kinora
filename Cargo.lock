@@ -3298,6 +3298,7 @@ dependencies = [
 name = "kinora"
 version = "3.2.0"
 dependencies = [
+ "argon2",
  "gtk",
  "jni 0.21.1",
  "kinora-cast",

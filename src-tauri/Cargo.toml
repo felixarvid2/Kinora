@@ -14,6 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+argon2 = { version = "0.5", features = ["std"] }
 kinora-core.workspace = true
 kinora-cast.workspace = true
 kinora-db.workspace = true
