@@ -198,6 +198,14 @@ function renderPage(resume?: Awaited<ReturnType<typeof streamResume>>) {
   );
 }
 
+// Wait for the mock plugin check and catalogue to finish mounting before
+// typing. These tests exercise searches against an already open catalogue.
+async function openFilmCatalog() {
+  renderPage();
+  await settleRoute();
+  await screen.findByText("A Sample Film");
+}
+
 async function renderStreamSettings() {
   await useSettings.getState().load();
   return render(<MemoryRouter initialEntries={["/settings/streams"]}>
@@ -437,6 +445,7 @@ describe("streams page", () => {
     });
     const user = userEvent.setup();
     renderApp("/search?q=early");
+    await settleRoute();
     expect(await screen.findByRole("button", { name: "Open Fast early" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open Archive early" })).toBeNull();
     expect(fetch.mock.calls.filter(([, r]) => r.url.includes("cinemeta"))).toHaveLength(1);
@@ -455,8 +464,7 @@ describe("streams page", () => {
     try {
       mockAddon();
       const user = userEvent.setup();
-      renderPage();
-      await screen.findByText("A Sample Film");
+      await openFilmCatalog();
       const combined = "Search movies and TV shows";
       const tab = screen.getByRole("tab", { name: "Movies" });
       const search = (name: string) => screen.getByRole("button", { name });
@@ -503,8 +511,7 @@ describe("streams page", () => {
   it("searches both catalogues above the tabs and returns to the same result from a series", async () => {
     const fetch = mockAddon();
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     const both = screen.getByRole("searchbox", { name: "Search movies and TV shows" });
     const tabs = screen.getByRole("tablist", { name: "Browse" });
     expect(both.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -532,8 +539,7 @@ describe("streams page", () => {
   it("keeps the tab search separate and restores it when the combined search is cleared", async () => {
     const fetch = mockAddon();
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     await user.type(screen.getByRole("searchbox", { name: "Search films" }), "chaplin");
     await screen.findByRole("button", { name: "Open Search Hit" });
     expect(fetch.mock.calls.some(([url]) => String(url).includes("/catalog/series/"))).toBe(false);
@@ -556,8 +562,7 @@ describe("streams page", () => {
   it("searches the catalog after a pause in typing", async () => {
     const fetchMock = mockAddon();
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     await user.type(screen.getByRole("searchbox", { name: "Search films" }), "chaplin");
     expect(await screen.findByRole("button", { name: "Open Search Hit" })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/movie/movies-popular/search=chaplin.json"))).toBe(true);
@@ -637,8 +642,7 @@ describe("streams page", () => {
       return standard(input);
     });
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     expect(screen.queryByRole("tab", { name: "Kids" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Spoken language" })).toBeNull();
     await user.selectOptions(screen.getByRole("combobox", { name: "Genre" }), "Family");
@@ -715,8 +719,7 @@ describe("streams page", () => {
   it("switches between Movies and TV Shows and between Popular and Newest", async () => {
     const fetchMock = mockAddon();
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
 
     const moviesTab = screen.getByRole("tab", { name: "Movies" });
     const showsTab = screen.getByRole("tab", { name: "TV Shows" });
@@ -1012,7 +1015,9 @@ describe("streams page", () => {
       title: SERIES_META.meta.name, year: 2010, poster: null,
     }, true);
     renderApp("/tv");
+    await settleRoute();
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await settleRoute();
     await user.click(await screen.findByRole("button", { name: /S01E02 Stopover/ }));
     await user.click(await screen.findByRole("button", { name: "Play series-s01e02-480p.mp4" }));
     await screen.findByRole("slider", { name: "Seek" });
@@ -1934,8 +1939,7 @@ describe("streams page", () => {
 
     settings.unmount();
     fetchMock.mockClear();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     expect(screen.queryByText("Pages you add")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add page" })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/sources"))).toBe(false);
