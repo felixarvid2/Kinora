@@ -75,9 +75,12 @@ import { t } from "@/i18n";
 import { pickOnDevice } from "@/stores/devicePicker";
 // Keep the browser demo and its sample libraries out of the native startup path.
 let preview: typeof import("./mock") | undefined;
-async function loadPreview() {
-  preview = await import("./mock");
-  return preview;
+let loadingPreview: Promise<typeof import("./mock")> | undefined;
+function loadPreview() {
+  // Home, the shared player and the settings store start together.
+  return loadingPreview ??= import("./mock")
+    .then(module => preview = module)
+    .finally(() => { loadingPreview = undefined; });
 }
 
 export type UpdateResult =

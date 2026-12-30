@@ -2,7 +2,6 @@ import { lazy, Suspense, type ReactElement } from "react";
 import { createHashRouter, RouterProvider } from "react-router";
 import { AppLayout } from "@/layouts/AppLayout";
 import { HomePage } from "@/pages/Home";
-import { PlayerPage } from "@/pages/Player";
 import { SearchPage } from "@/pages/Search";
 import { MorePage } from "@/pages/More";
 import { useSettings } from "@/stores/settings";
@@ -12,6 +11,7 @@ import { setLanguage } from "@/i18n";
 // contents of a tab suspend while its code loads on the first visit.
 const LibraryPage = lazy(async () => ({ default: (await import("@/pages/Library")).LibraryPage }));
 const StreamsPage = lazy(async () => ({ default: (await import("@/pages/Streams")).StreamsPage }));
+const PlayerPage = lazy(async () => ({ default: (await import("@/pages/Player")).PlayerPage }));
 function tab(page: ReactElement) {
   return <Suspense fallback={<div className="h-1 w-full animate-pulse bg-accent" role="progressbar" />}>{page}</Suspense>;
 }
@@ -23,7 +23,7 @@ export const routes = [
     hydrateFallbackElement: <div className="h-1 w-full animate-pulse bg-accent" role="progressbar" />,
     children: [
       { index: true, element: <HomePage /> },
-      { path: "player", element: <PlayerPage /> },
+      { path: "player", element: tab(<PlayerPage />) },
       { path: "movies", element: tab(<LibraryPage section="movies" />) },
       { path: "tv", element: tab(<LibraryPage section="tv" />) },
       { path: "music", element: tab(<LibraryPage section="music" />) },

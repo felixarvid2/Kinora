@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { combineLibrary } from "./streamLibrary";
 
-// KINORA_MEASURE_LIBRARY=1 npm test -- --maxWorkers=1 src/services/streamLibrary.perf.test.ts
+// KINORA_MEASURE_LIBRARY=1 npm test -- --reporter=default --maxWorkers=1 src/services/streamLibrary.perf.test.ts
 // Keep time out of assertions. The same fixture runs on slow CI and local hardware.
 const measure = process.env.KINORA_MEASURE_LIBRARY === "1";
 const count = measure ? 50_000 : 1_000;
