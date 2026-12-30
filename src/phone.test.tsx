@@ -266,6 +266,8 @@ describe("the file picker", () => {
     fireEvent.change(name, { target: { value: "test.txt" } });
     expect(save).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent(".json");
+    fireEvent.change(name, { target: { value: "json" } });
+    expect(save).toBeDisabled();
     fireEvent.change(name, { target: { value: "new.json" } });
     fireEvent.click(save);
     await expect(picked!).resolves.toBe("/storage/emulated/0/Movies/new.json");

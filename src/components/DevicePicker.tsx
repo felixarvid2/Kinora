@@ -89,7 +89,8 @@ function Picker({ request, onPick }: { request: PickRequest; onPick: (path: stri
   const shown = folder?.entries.filter((e) => e.isDir || (request.mode !== "folder" && fits(e.name))) ?? [];
   const exists = shown.some((e) => !e.isDir && e.name.toLowerCase() === name.trim().toLowerCase());
   const conflict = request.newFileOnly && folder?.entries.some((e) => e.name.toLowerCase() === name.trim().toLowerCase());
-  const invalidType = request.newFileOnly && !!name.trim() && !fits(name.trim());
+  const invalidType = request.newFileOnly && !!request.extensions?.length && !!name.trim()
+    && !request.extensions.some(ext => name.trim().toLowerCase().endsWith("." + ext));
   const save = () => {
     if (exists && !window.confirm(t("Replace {name}?", { name: name.trim() }))) return;
     onPick(`${folder!.path}/${name.trim()}`);
