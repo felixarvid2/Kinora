@@ -405,12 +405,17 @@ impl Player {
 
     pub fn set_subtitle_style(&self, style: &crate::SubtitleStyle) -> PlaybackResult<()> {
         for (name, value) in style.options() {
-            // Older versions use sub-back-color without a border style.
-            if let Err(e) = self.set(name, value.as_str())
-                && name != "sub-border-style"
+            // mpv 0.37 places the second track itself and uses sub-back-color
+            // without a border style. Keep applying the remaining settings.
+            if matches!(name, "secondary-sub-pos" | "sub-border-style")
+                && matches!(
+                    self.mpv.get_property::<String>(name),
+                    Err(libmpv2::Error::Raw(libmpv2::mpv_error::PropertyNotFound))
+                )
             {
-                return Err(e);
+                continue;
             }
+            self.set(name, value.as_str())?;
         }
         Ok(())
     }

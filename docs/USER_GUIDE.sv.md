@@ -994,7 +994,8 @@ Eftertexter och uppskattade hopp kräver alltid ett knapptryck.
   krysset. Vid automatiskt val provar Kinora språken uppifrån och ner.
 - Du kan ändra typsnitt, storlek, färger, bakgrund och placering medan du tittar.
   Vissa spår styr själva hur texten visas. Välj **Andra undertexten** i
-  spelaren för att visa ytterligare ett språk på motsatt kant. Kinora
+  spelaren för att visa ytterligare ett språk. Kinora lägger det vid motsatt
+  kant när det går. Äldre versioner av mpv väljer själva placeringen. Kinora
   minns språkvalen per serie och profil. Ett påbörjat avsnitt kan behålla
   sitt tidigare förstaval.
 - Under **Undertexter på nätet** väljer du vilka aktiva tillägg som ska få

@@ -952,7 +952,8 @@ off by default. Credits and estimated jumps always require a press.
   Automatic selection tries the languages in order.
 - Change font, scale, colours, background opacity and position while watching.
   Some styled tracks define their own appearance. Use **Second subtitle** in
-  the player to show a different language on the opposite edge. A series
+  the player to show another language. Kinora places it on the opposite edge
+  when supported. Older mpv versions choose the position themselves. A series
   remembers your language choices within the current profile. A saved
   episode can retain its original primary choice.
 - Under **Online subtitles**, select which enabled plugins to search. On
