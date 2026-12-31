@@ -1064,6 +1064,13 @@ async fn stream_cast_requires_login_and_rejects_non_rd_links_and_disabled_swarms
 #[tokio::test]
 async fn admin_console_gates_operations_and_ends_old_sign_ins() {
     use reqwest::Method;
+    // Include errors from the background snapshot task in a failed test.
+    let _logs = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_test_writer()
+            .finish(),
+    );
     let f = start().await;
     let ui = f.http.get(format!("{}/", f.base)).send().await.unwrap();
     assert!(
@@ -1190,7 +1197,9 @@ async fn admin_console_gates_operations_and_ends_old_sign_ins() {
     );
     for _ in 0..50 {
         let result = status().await;
-        if result["backups"]["count"] == 1 {
+        let backups = &result["backups"];
+        assert_eq!(backups["failed"], false, "snapshot failed: {backups}");
+        if backups["count"] == 1 && backups["running"] == false {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

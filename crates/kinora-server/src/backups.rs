@@ -111,7 +111,22 @@ impl Backups {
         let name = format!("kinora-server-{}-{suffix}.sqlite", millis());
         anyhow::ensure!(timestamp(&name).is_some(), "check the system clock");
         let target = self.directory.join(name);
-        fs::rename(&file, &target).await?;
+        // A Windows reader can briefly hold the file without FILE_SHARE_DELETE
+        // after verification. Retry only the atomic rename, never rotate the
+        // previous copy on a failed publish.
+        let mut retries = [25, 50, 100, 200, 400].into_iter();
+        loop {
+            match fs::rename(&file, &target).await {
+                Ok(()) => break,
+                Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                    let Some(ms) = retries.next() else {
+                        return Err(e.into());
+                    };
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
         #[cfg(unix)]
         fs::File::open(&self.directory).await?.sync_all().await?;
         // Never rotate a good copy before the replacement is visible and
