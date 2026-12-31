@@ -243,5 +243,14 @@ fn assert_continuous_clock(ts: &Path, index: i64) {
             "{ts:?} stream {stream} ends at {:?}",
             times.last()
         );
+        if stream == 1 {
+            // The AAC cutoff is relative to each part, including after a
+            // seek. Keep audio through the last two 1024-sample frames.
+            assert!(
+                times.last().unwrap() >= &(start + 4 * 90000 - 2 * 1920),
+                "{ts:?} audio truncated at {:?}",
+                times.last()
+            );
+        }
     }
 }

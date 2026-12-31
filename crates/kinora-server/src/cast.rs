@@ -767,9 +767,10 @@ async fn render(
                 ),
             ]);
         }
+        let part_seconds = PART as f64 / 1000.;
         command.args([
             "-t",
-            "4",
+            &part_seconds.to_string(),
             "-map",
             if picture.is_some() {
                 "[picture]"
@@ -786,9 +787,10 @@ async fn render(
         command.args(encoder.video_with_subtitles(Some(height.min(g.height)), Some(rate), picture));
         // Each TS part has its own encoder. B-frame reordering used to put
         // part 1's first DTS *before* part 0's final DTS. AAC likewise adds
-        // one priming packet per new encoder. Drop only that packet (the
-        // FFmpeg bitstream filter's drop expression leaves all bytes intact)
-        // so native HLS and Media Source players see one monotonic clock.
+        // one priming packet per new encoder. FFmpeg 6 can also flush an
+        // extra AAC packet beyond -t when resampling 44.1 kHz to 48 kHz.
+        // Filter on the local packet clock before the muxer adds the
+        // segment offset. Keep the last packet starting inside this part.
         command.args([
             "-bf",
             "0",
@@ -797,7 +799,7 @@ async fn render(
             "-ar",
             "48000",
             "-bsf:a",
-            "noise=drop='eq(n,0)'",
+            &format!("noise=drop='eq(n,0)+gte(pts*tb,{part_seconds})'"),
             "-ac",
             "2",
             "-b:a",
