@@ -563,21 +563,25 @@ if (TV) {
     check((await focused())?.startsWith("Subtitles"), "and its button has the focus again", await focused());
     await press("BACK");
     await until("back leaves the film", 10, async () => (await evaluate("location.hash")).includes("/item/"));
-    await until("the film no longer covers the page", 15, () =>
-      // Where the menu is: the film's own poster can be in the middle.
-      filmShare(screen("tv-back"), "iw/5:ih/2:0:ih/4") < 0.1,
-    );
+    await until("the film no longer covers the page", 15, () => {
+      // Check both edges. The collapsed TV rail now leaves room for
+      // the poster (a frame from the test film) in the left fifth.
+      const shot = screen("tv-back");
+      return filmShare(shot, "iw/16:ih/2:0:ih/4") < 0.1 &&
+        filmShare(shot, "iw/5:ih/2:iw*4/5:ih/4") < 0.1;
+    });
     await invoke("player_command", { command: { type: "stop" } });
     await press("BACK");
     await until("back goes to the list, on the film", 10, async () => (await focused())?.includes("Dune Part Two"));
   });
   await part("A television's search", async () => {
     await go("/");
-    await walkTo("the search box", `(n, e) => e.type === "search"`);
+    await walkTo("the search box", `(n, e) => e.id === "search-all-libraries"`);
     screen("tv-search-focus");
-    await press("DPAD_CENTER");
     // Which of them says it differs between versions of Android.
     const keyboard = () => /mInputShown=true|mIsInputViewShown=true/.test(shell("dumpsys input_method"));
+    check(!keyboard(), "arrows leave the keyboard closed");
+    await press("DPAD_CENTER");
     await until("OK opens Android's keyboard", 10, keyboard);
     screen("tv-keyboard");
     shell("input text dune");
@@ -591,7 +595,7 @@ if (TV) {
     await walkTo("the album", `(n) => n.includes("Test Album")`);
     await press("DPAD_CENTER");
     await sleep(1500);
-    await walkTo("Play", `(n, e) => /^Play/.test(n) && !!e.closest("main")`);
+    await walkTo("Play Song 1", `(n, e) => n === "Play Song 1" && !!e.closest("main tr")`);
     await press("DPAD_CENTER");
     await until("it plays", 30, async () => {
       const s = await state();

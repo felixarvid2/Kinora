@@ -35,7 +35,7 @@ export function languageRank(stream: Pick<AddonStream, "filename" | "codecs"> & 
 }
 
 // Leave unlabelled files and season packs to the native file selector.
-export function episodeRank(source: AddonStream, episode?: Episode | null) {
+export function episodeRank(source: Pick<AddonStream, "filename" | "stremio">, episode?: Episode | null) {
   if (!episode) return 0;
   if (source.stremio) {
     const [, season, number] = source.stremio.video.split(":");

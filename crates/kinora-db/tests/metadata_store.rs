@@ -31,6 +31,40 @@ fn episode(show: &str, season: i32, episode: i32) -> ItemPlacement {
 }
 
 #[tokio::test]
+async fn episode_dates_match_in_list_and_detail_without_an_extra_level() {
+    let db = Database::open_in_memory().await.unwrap();
+    let lib = db.create_library("TV", LibraryKind::Tv).await.unwrap().id;
+    let folder = db.add_library_folder(lib, "/tv").await.unwrap().id;
+    let f = file(&db, lib, folder, "/tv/north.s01e02.mkv").await;
+    let id = db
+        .place_file(lib, f, &episode("North", 1, 2))
+        .await
+        .unwrap();
+    assert!(db.item_summary(id).await.unwrap().release_date.is_none());
+    db.apply_metadata(
+        id,
+        &ItemMetadata {
+            release_date: Some("2026-03-29".into()),
+            ..Default::default()
+        },
+        true,
+    )
+    .await
+    .unwrap();
+    let episodes = db
+        .list_items(&ItemQuery {
+            kinds: vec!["episode".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let list = serde_json::to_value(&episodes[0]).unwrap();
+    let detail = serde_json::to_value(db.item_detail(id).await.unwrap()).unwrap();
+    assert_eq!(list["releaseDate"], "2026-03-29");
+    assert_eq!(detail["releaseDate"], list["releaseDate"]);
+}
+
+#[tokio::test]
 async fn renamed_show_keeps_collecting_episodes() {
     let db = Database::open_in_memory().await.unwrap();
     let lib = db.create_library("TV", LibraryKind::Tv).await.unwrap().id;

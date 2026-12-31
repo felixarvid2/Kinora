@@ -144,15 +144,17 @@ mod watched {
     }
 }
 
+/// Tests that simulate a stuck fork hold the shared launcher for up to
+/// six seconds. Keep those simulations out of timed preview checks.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) static LAUNCH_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     use super::*;
-
-    /// They share the flag that opens the process, and the start of programs.
-    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     /// `echo`, whose first `stuck` copies wait for ever before they become it.
     fn echo(stuck: u32) -> Command {
@@ -189,7 +191,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_program_that_gets_stuck_is_started_again() {
-        let _one = ONE_AT_A_TIME.lock().await;
+        let _one = LAUNCH_TEST.lock().await;
         // Closed to others in /proc, as an app is on Android.
         {
             // Other tests start programs too.
@@ -210,7 +212,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn others_that_start_meanwhile_are_left_alone() {
-        let _one = ONE_AT_A_TIME.lock().await;
+        let _one = LAUNCH_TEST.lock().await;
         let mut stuck = echo(1);
         // Runs on while the stuck one is ended.
         let mut long = Command::new("sleep");
@@ -224,7 +226,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_program_that_does_not_exist_is_an_error_at_once() {
-        let _one = ONE_AT_A_TIME.lock().await;
+        let _one = LAUNCH_TEST.lock().await;
         let began = Instant::now();
         let e = output(&mut Command::new("no-such-program-here"))
             .await

@@ -5,6 +5,7 @@
 //! forwarding player state to the frontend as Tauri events.
 
 mod cast;
+pub(crate) mod subtitles;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -74,6 +75,8 @@ impl StreamSource {
 /// What is being played, for history and resume points.
 #[derive(Debug)]
 struct Session {
+    /// Invalidate outstanding subtitle work even on reopening the same URL.
+    identity: Arc<()>,
     handed_off: bool,
     replay: Option<StreamReplay>,
     location: String,
@@ -257,6 +260,7 @@ pub struct QueueView {
     pub entries: Vec<QueueEntry>,
     pub current: Option<usize>,
     pub repeat: RepeatMode,
+    pub stop_after_current: bool,
     pub has_next: bool,
     pub has_previous: bool,
 }
@@ -267,6 +271,7 @@ impl From<&Queue> for QueueView {
             entries: q.entries().to_vec(),
             current: q.current_index(),
             repeat: q.repeat(),
+            stop_after_current: q.stops_after_current(),
             has_next: q.has_next(),
             has_previous: q.has_previous(),
         }
@@ -332,6 +337,41 @@ impl PlaybackService {
             .as_ref()
             .map(|c| c.snapshot.clone())
             .or_else(|| inner.player.as_ref().map(Player::snapshot))
+    }
+
+    /// Settings are also accessible above a running video. Only touch the
+    /// relevant filters so changing a colour cannot interrupt audio.
+    pub fn apply_presentation(
+        &self,
+        before: &AppSettings,
+        after: &AppSettings,
+    ) -> CommandResult<()> {
+        let audio = before.playback.audio_mode != after.playback.audio_mode;
+        #[cfg(target_os = "android")]
+        if audio {
+            crate::android::audio_mode(after.playback.audio_mode)?;
+        }
+        let style = kinora_playback::SubtitleStyle::from(&after.subtitles);
+        let restyle = style != kinora_playback::SubtitleStyle::from(&before.subtitles);
+        let inner = self.lock();
+        if let Some(player) = inner
+            .player
+            .as_ref()
+            .filter(|p| p.is_alive() && !p.snapshot().idle)
+        {
+            if restyle {
+                player
+                    .set_subtitle_style(&style)
+                    .map_err(|e| CommandError::Playback(e.to_string()))?;
+            }
+            #[cfg(not(target_os = "android"))]
+            if audio {
+                player
+                    .set_audio_mode(after.playback.audio_mode)
+                    .map_err(|e| CommandError::Playback(e.to_string()))?;
+            }
+        }
+        Ok(())
     }
 
     /// Drop an idle player so the next file picks up new settings.
@@ -740,12 +780,20 @@ impl PlaybackService {
             }),
         };
         let config = PlayerConfig::from_settings(settings, surface, shots.to_path_buf());
+        #[cfg(target_os = "android")]
+        let config = crate::android::output::configure(config, &settings.playback);
         let event_app = app.clone();
         let inner = Arc::clone(&self.inner);
         let player = Player::new(config, move |event| handle_event(&event_app, &inner, event))
             .map_err(|e| CommandError::Playback(e.to_string()))?;
         #[cfg(target_os = "android")]
-        crate::android::give_surface(&player);
+        {
+            crate::android::give_surface(&player);
+            if crate::android::audio_mode(settings.playback.audio_mode).is_err() {
+                tracing::warn!("Audio effects unavailable on the current output");
+                let _ = app.emit("player://audio-effect-unavailable", ());
+            }
+        }
         #[cfg(target_os = "linux")]
         app.state::<crate::video_area::VideoArea>()
             .connect_player(&player);
@@ -878,6 +926,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     return;
                 }
                 guard.session = Some(Session {
+                    identity: Arc::new(()),
                     handed_off: false,
                     replay,
                     location: location.clone(),
@@ -907,7 +956,7 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             duration,
             error,
         } => {
-            let (session, turn, snapshot, cast_target) = {
+            let (session, turn, snapshot, cast_target, item_id) = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(r) = guard.restarting.as_ref().filter(|r| r.location == location) {
                     if !(r.loaded && reason == EndReason::Error) {
@@ -936,7 +985,15 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                     .or_else(|| guard.player.as_ref().map(Player::snapshot));
                 let session = guard.session.take_if(|s| s.location == location);
                 let turn = guard.checkpoints.enqueue(&location);
-                (session, turn, snapshot, cast_target)
+                let item_id = guard
+                    .queue
+                    .entries()
+                    .iter()
+                    .find(|entry| {
+                        entry.location == location && entry.kind.as_deref() == Some("episode")
+                    })
+                    .and_then(|entry| entry.item_id);
+                (session, turn, snapshot, cast_target, item_id)
             };
             let reason = if cast_target.is_some() {
                 EndReason::Eof
@@ -983,6 +1040,15 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                 .await;
                 if location.starts_with("kinora-stream://v1/") {
                     let _ = app.emit("player://stream-progress", &location);
+                } else if item_id.is_some()
+                    || (location.starts_with("http")
+                        && location.contains("/api/items/")
+                        && location.ends_with("/stream"))
+                {
+                    // This must follow finish_history and the server progress
+                    // report. The earlier ended event can race those writes.
+                    let _ = app.emit("player://library-progress",
+                        serde_json::json!({ "itemId": item_id, "remote": item_id.is_none().then_some(&location) }));
                 }
                 // Only a file that played to its end moves the queue on; a
                 // stop, an error or a replaced file does not.
@@ -1099,6 +1165,8 @@ async fn finish(
             tracing::warn!(error = %e, "could not finish history entry");
         }
     }
+    #[cfg(target_os = "android")]
+    crate::commands::tv::update(app);
 }
 
 async fn save_position(
@@ -1116,6 +1184,10 @@ async fn save_position(
         let _ = app.emit("player://paused-checkpoint", location);
     }
     drop(done);
+    #[cfg(target_os = "android")]
+    if snapshot.paused {
+        crate::commands::tv::update(app);
+    }
     let sent = app
         .state::<crate::remote::RemoteService>()
         .report(
@@ -1277,6 +1349,7 @@ mod tests {
         let db = Database::open_in_memory().await.unwrap();
         let key = "kinora-stream://v1/test/series/title/1/1";
         let mut session = Session {
+            identity: Arc::new(()),
             handed_off: false,
             location: key.into(),
             replay: Some(StreamReplay::Torrent {

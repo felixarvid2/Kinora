@@ -48,6 +48,14 @@ impl AppSettings {
         };
         let p = &self.playback;
         check(
+            p.cast_receiver_id.is_empty()
+                || (p.cast_receiver_id.len() == 8
+                    && p.cast_receiver_id.bytes().all(|c| c.is_ascii_hexdigit())),
+            "playback",
+            "cast_receiver_id",
+            "use the eight hexadecimal characters of the registered Cast app ID",
+        );
+        check(
             (0.1..=8.0).contains(&p.default_speed),
             "playback",
             "default_speed",
@@ -110,6 +118,32 @@ impl AppSettings {
             "font_scale",
             "subtitle scale must be more than 0 and at most 10",
         );
+        check(
+            self.subtitles.position <= 100,
+            "subtitles",
+            "position",
+            "subtitle position must be between 0 and 100",
+        );
+        check(
+            self.subtitles.background_opacity <= 100,
+            "subtitles",
+            "background_opacity",
+            "background opacity must be between 0 and 100",
+        );
+        for (field, value) in [
+            ("color", &self.subtitles.color),
+            ("border_color", &self.subtitles.border_color),
+            ("background_color", &self.subtitles.background_color),
+        ] {
+            check(
+                value.len() == 7
+                    && value.starts_with('#')
+                    && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit),
+                "subtitles",
+                field,
+                "choose a colour in #RRGGBB format",
+            );
+        }
         found
     }
 
@@ -209,13 +243,21 @@ pub enum Theme {
 #[serde(default)]
 pub struct InterfaceSettings {
     pub theme: Theme,
-    /// Home screen rows, in display order. Unknown ids are ignored by the UI.
+    /// Enabled home screen rows. Unknown ids are ignored by the UI.
     pub home_sections: Vec<String>,
+    /// All rows, including hidden ones. Empty for a pre-3.3 layout.
+    pub home_order: Vec<String>,
     /// Poster size in the library grids.
     pub poster_size: PosterSize,
     pub reduce_motion: bool,
     /// Keep separate movie, series and anime tabs when browsing Streams.
     pub separate_stream_tabs: bool,
+    /// Conceal pictures and summaries for unwatched episodes.
+    pub hide_spoilers: bool,
+    /// Delay until focus settles and never open a network video for a preview.
+    pub tv_previews: bool,
+    /// Publish this profile's eligible programmes to the Android TV launcher.
+    pub tv_watch_next: bool,
     /// The language of the interface.
     pub language: UiLanguage,
 }
@@ -224,6 +266,7 @@ impl Default for InterfaceSettings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            home_order: Vec::new(),
             home_sections: [
                 "continue_watching",
                 "recently_added_movies",
@@ -237,6 +280,9 @@ impl Default for InterfaceSettings {
             poster_size: PosterSize::Medium,
             reduce_motion: false,
             separate_stream_tabs: true,
+            hide_spoilers: false,
+            tv_previews: false,
+            tv_watch_next: false,
             language: UiLanguage::En,
         }
     }
@@ -290,9 +336,26 @@ pub enum VideoSurfaceMode {
     Embedded,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioMode {
+    #[default]
+    Original,
+    Dialogue,
+    Night,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybackSettings {
+    /// Empty uses Google's Default Media Receiver, as on previous releases.
+    pub cast_receiver_id: String,
+    pub audio_mode: AudioMode,
+    /// Local Android TV playback only. Each feature also requires support
+    /// from the currently attached output.
+    pub tv_match_frame_rate: bool,
+    pub tv_match_hdr: bool,
+    pub tv_surround: bool,
     pub hardware_decoding: HwDecode,
     pub video_surface: VideoSurfaceMode,
     /// 0-150, as mpv accepts.
@@ -300,6 +363,8 @@ pub struct PlaybackSettings {
     pub default_speed: f64,
     /// Continue a streamed series after a natural end of playback.
     pub autoplay_stream_episodes: bool,
+    /// Skip only intros with a known end time. Never use an estimated jump.
+    pub auto_skip_intro: bool,
     /// Prepare one matching episode near the end of playback.
     pub preload_stream_episodes: bool,
     /// Resume from the stored position when it is past this share of the file.
@@ -317,11 +382,17 @@ pub struct PlaybackSettings {
 impl Default for PlaybackSettings {
     fn default() -> Self {
         Self {
+            cast_receiver_id: String::new(),
+            audio_mode: AudioMode::Original,
+            tv_match_frame_rate: true,
+            tv_match_hdr: true,
+            tv_surround: true,
             hardware_decoding: HwDecode::AutoSafe,
             video_surface: VideoSurfaceMode::Window,
             default_volume: 100,
             default_speed: 1.0,
             autoplay_stream_episodes: true,
+            auto_skip_intro: false,
             preload_stream_episodes: true,
             resume_threshold_percent: 2.0,
             watched_threshold_percent: 90.0,
@@ -383,6 +454,10 @@ impl Default for MetadataSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubtitleSettings {
+    /// None searches all running providers. Some([]) keeps search local.
+    pub providers: Option<Vec<String>>,
+    /// Optional user-configured LibreTranslate endpoint. Never includes a key.
+    pub translation_endpoint: String,
     /// Preferred subtitle languages (ISO 639 codes), most preferred first.
     pub languages: Vec<String>,
     /// Pick a subtitle track automatically when the audio is not in a preferred language.
@@ -391,17 +466,27 @@ pub struct SubtitleSettings {
     pub font: String,
     pub color: String,
     pub border_color: String,
+    pub background_color: String,
+    /// Opacity and primary baseline are percentages. The second language
+    /// uses the opposite edge so the two rows do not overlap.
+    pub background_opacity: u8,
+    pub position: u8,
 }
 
 impl Default for SubtitleSettings {
     fn default() -> Self {
         Self {
+            providers: None,
+            translation_endpoint: String::new(),
             languages: vec![],
             auto_select: true,
             font_scale: 1.0,
             font: "sans-serif".into(),
             color: "#FFFFFF".into(),
             border_color: "#000000".into(),
+            background_color: "#000000".into(),
+            background_opacity: 0,
+            position: 100,
         }
     }
 }
@@ -419,6 +504,12 @@ mod tests {
     fn sections_round_trip() {
         let mut s = AppSettings::default();
         s.interface.separate_stream_tabs = false;
+        s.interface.home_order = vec!["next_up".into(), "featured".into()];
+        s.interface.hide_spoilers = true;
+        s.interface.tv_previews = true;
+        s.interface.tv_watch_next = true;
+        s.playback.auto_skip_intro = true;
+        s.interface.home_sections = vec!["next_up".into()];
         s.playback.default_volume = 80;
         let mut copy = AppSettings::default();
         for section in AppSettings::SECTIONS {
@@ -434,9 +525,14 @@ mod tests {
         s.apply_section("interface", serde_json::json!({ "theme": "light" }))
             .unwrap();
         assert!(s.interface.separate_stream_tabs);
+        assert!(s.interface.home_order.is_empty());
+        assert!(!s.interface.hide_spoilers);
+        assert!(!s.interface.tv_previews);
+        assert!(!s.interface.tv_watch_next);
         s.apply_section("playback", serde_json::json!({ "default_volume": 50 }))
             .unwrap();
         assert_eq!(s.playback.default_volume, 50);
+        assert!(!s.playback.auto_skip_intro);
         assert_eq!(s.playback.hardware_decoding, HwDecode::AutoSafe);
     }
 
@@ -482,6 +578,7 @@ mod tests {
             ("playback", "hardware_decoding", json!("magic")),
             ("playback", "watched_threshold_percent", json!(140)),
             ("playback", "audio_languages", json!("sv")),
+            ("playback", "audio_mode", json!("arbitrary-filter")),
             ("interface", "language", json!("")),
             ("interface", "language", json!("xx")),
             ("interface", "theme", json!(3)),
@@ -490,6 +587,9 @@ mod tests {
             ("metadata", "language", json!("")),
             ("metadata", "language", json!("  ")),
             ("subtitles", "font_scale", json!(0)),
+            ("subtitles", "position", json!(101)),
+            ("subtitles", "background_opacity", json!(255)),
+            ("subtitles", "background_color", json!("#12q456")),
         ] {
             // Every other field, in every section, has a value of its own.
             let mut mine = AppSettings::default();

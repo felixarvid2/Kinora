@@ -1,8 +1,10 @@
+import { BrowseSearch } from "@/components/BrowseSearch";
 import { MorePages } from "@/components/MorePages";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clapperboard, Eye, FolderPlus, Heart, LoaderCircle, Monitor, Music, RefreshCw, Search, Tv } from "lucide-react";
 import { Button, Chip, EmptyState, ErrorState, IconButton, PageHeader, Segmented, Select } from "@/components/ui";
+import { CalendarButton } from "@/components/FollowShow";
 import { StreamTitles } from "@/components/StreamTitles";
 import { SavedStreams } from "@/components/SavedStreams";
 import { useLoad } from "@/hooks/useLoad";
@@ -246,10 +248,11 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
     </>
   );
 
+  const calendar = section === "tv" && <CalendarButton compact />;
   if (!loaded && librariesError) {
     return (
       <>
-        <PageHeader title={t(meta.title)} />
+        <PageHeader title={t(meta.title)} actions={calendar} />
         <ErrorState error={librariesError} onRetry={() => useLibraries.getState().refresh()} />
       </>
     );
@@ -258,7 +261,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
   if (loaded && libraries.length === 0) {
     return (
       <>
-        <PageHeader title={t(meta.title)} />
+        <PageHeader title={t(meta.title)} actions={calendar} />
         {saved.error || titles.error || hasStreams ? savedSection : saved.data === null || titles.data === null ? <SkeletonGrid /> : (
           <EmptyState
             icon={meta.icon}
@@ -282,6 +285,7 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         subtitle={items ? tn(total + visibleCount, "{n} item", "{n} items") + (scanning ? ` · ${t("scanning…")}` : "") : undefined}
         actions={
           <>
+            {calendar}
             {libraries.length > 1 && (
               <Select
                 label={t("Library")}
@@ -307,14 +311,8 @@ export function LibraryPage({ section }: { section: LibrarySection }) {
         {/* A phone has the search at the top of the page. */}
         <label className="relative phone:hidden">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
-          <input
-            type="search"
-            aria-label={t(meta.searchLabel)}
-            placeholder={t("Search")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-9 w-56 rounded-lg border border-line bg-surface-2 pr-3 pl-9 text-sm outline-none placeholder:text-faint focus:border-accent"
-          />
+          <BrowseSearch label={t(meta.searchLabel)} placeholder={t("Search")} value={search}
+            onChange={setSearch} className="h-9 w-56 pr-3 pl-9!" />
         </label>
         <div className="flex items-center gap-1">
           <Select

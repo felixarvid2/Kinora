@@ -44,7 +44,16 @@ pub async fn cast_start(
     quality: Option<kinora_cast::Quality>,
     autoplay: Option<bool>,
     stream_server: Option<crate::remote::StreamServer>,
+    presentation: Option<kinora_cast::Receiver>,
 ) -> CommandResult<()> {
+    use tauri::Manager;
+    let mut receiver = presentation.unwrap_or_default();
+    {
+        let state = app.state::<AppState>();
+        let settings = state.settings.read().await;
+        receiver.app_id = settings.playback.cast_receiver_id.clone();
+        receiver.swedish = settings.interface.language == kinora_core::settings::UiLanguage::Sv;
+    }
     playback
         .cast(
             app,
@@ -55,6 +64,7 @@ pub async fn cast_start(
                 quality.unwrap_or_default(),
                 autoplay.unwrap_or_default(),
                 stream_server,
+                receiver,
             ),
         )
         .await
@@ -99,6 +109,7 @@ pub enum PlayerCommand {
     SetSpeed { speed: f64 },
     SetAudioTrack { id: Option<i64> },
     SetSubtitleTrack { id: Option<i64> },
+    SetSecondarySubtitleTrack { id: Option<i64> },
     AddSubtitle { path: String },
     SetSubtitleDelay { seconds: f64 },
     SetAudioDelay { seconds: f64 },
@@ -133,6 +144,7 @@ pub async fn player_command(
             C::SetVolume { volume } => Control::Volume(volume),
             C::SetMuted { muted } => Control::Mute(muted),
             C::SetSubtitleTrack { id } => return playback.cast_subtitle(id),
+            C::SetAudioTrack { id: Some(id) } => return playback.cast_audio(id),
             _ => {
                 return Err(crate::CommandError::Playback(
                     "Stop casting before changing this setting".into(),
@@ -177,6 +189,7 @@ pub async fn player_command(
         C::SetSpeed { speed } => p.set_speed(*speed),
         C::SetAudioTrack { id } => p.set_audio_track(*id),
         C::SetSubtitleTrack { id } => p.set_subtitle_track(*id),
+        C::SetSecondarySubtitleTrack { id } => p.set_secondary_subtitle_track(*id),
         C::AddSubtitle { .. } => unreachable!("handled above"),
         C::SetSubtitleDelay { seconds } => p.set_subtitle_delay(*seconds),
         C::SetAudioDelay { seconds } => p.set_audio_delay(*seconds),
@@ -280,6 +293,39 @@ pub async fn resume_thumbnail(
         return Ok(None);
     };
     Ok(kinora_media::thumbnail::resume_frame(&state.paths, &video, point.position_ms).await)
+}
+
+/// Only already indexed local media from the active profile. Avoid competing
+/// with playback, revealing unwatched episode frames, or receiving file paths
+/// from cards (particularly remote catalogue cards).
+#[tauri::command]
+pub async fn preview_frames(
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    item_id: i64,
+) -> CommandResult<tauri::ipc::Response> {
+    let allow_episodes = {
+        let s = state.settings.read().await;
+        if !s.interface.tv_previews
+            || s.interface.reduce_motion
+            || !s.library.generate_thumbnails
+            || playback.session_location().is_some()
+        {
+            return Ok(tauri::ipc::Response::new(Vec::new()));
+        }
+        !s.interface.hide_spoilers
+    };
+    let item = state.db.item_summary(item_id).await?;
+    if (item.kind == "movie" || (item.kind == "episode" && (item.watched || allow_episodes)))
+        && let Some(duration) = item.runtime_ms.filter(|ms| *ms >= 4000)
+    {
+        let (_, path) = state.db.playable_file(item_id).await?;
+        let from = (duration as f64 / 10000.0).min(60.0);
+        let bytes =
+            kinora_media::thumbnail::preview_frames(std::path::Path::new(&path), from).await;
+        return Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()));
+    }
+    Ok(tauri::ipc::Response::new(Vec::new()))
 }
 
 /// Extensions for the "Open file" dialog filter.

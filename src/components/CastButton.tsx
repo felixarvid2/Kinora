@@ -1,15 +1,17 @@
 import { profileKey } from "@/lib/profile";
 import { useEffect, useRef, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
+import { parseStreamLocation } from "@/services/streamResume";
 import { backend, on } from "@/services/backend";
 import { measureStartup, trackAttempt } from "@/services/startupTimes";
-import { rememberReceiver, usePlayer } from "@/stores/player";
+import { receiverOptions, rememberReceiver, usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
+import { pictureSubtitle } from "@/lib/subtitles";
 import { t } from "@/i18n";
 import { toast } from "@/stores/toasts";
 import type { PlaybackSnapshot, RemoteServer } from "@/types/api";
 import { Dialog } from "./Dialog";
-import { Button, IconButton, Select, TextInput } from "./ui";
+import { Button, IconButton, Select, TextInput, Toggle } from "./ui";
 
 type Quality = Parameters<typeof backend.castStart>[2];
 const preference = profileKey("kinora.cast.quality");
@@ -43,6 +45,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const [servers, setServers] = useState<RemoteServer[]>([]);
   const [streamKind, setStreamKind] = useState<"rd" | "torrent" | "library" | null>(null);
   const [selected, setSelected] = useState("");
+  const [renew, setRenew] = useState(false);
+  const [autoNext, setAutoNext] = useState(false);
+  useEffect(() => { setRenew(false); setAutoNext(false); }, [open, selected, s.location, quality]);
   useEffect(() => {
     if (!open || !s.location) return;
     let active = true;
@@ -71,6 +76,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const [searching, setSearching] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const timing = useRef<ReturnType<typeof measureStartup> | null>(null);
+  const preparing = useRef(false);
   const [phase, setPhase] = useState("connect");
   useEffect(() => {
     if (!open) return;
@@ -79,6 +85,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       timing.current?.(value);
       setPhase(value);
       if (value === "phone") toast.info(t("Server playback unavailable. Trying this device…"));
+      if (value === "default-receiver") toast.info(t("Switching to the standard Chromecast receiver…"));
     });
     return () => { void subscription.then((unsubscribe) => unsubscribe()); };
   }, [open]);
@@ -87,10 +94,15 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   const needsAudioMix = audio && (s.audioDelay !== 0 || s.tracks.find((v) => v.kind === "audio") !== audio);
   const track = s.tracks.find((v) => v.kind === "subtitle" && v.id === s.subtitleTrack);
 
-  const requiresPhone = !!audio?.external || Math.abs(s.audioDelay) > 10
-    || !!track && /pgs|dvd_subtitle|dvb_subtitle|vobsub|xsub/i.test(track.codec ?? "");
+  const picture = pictureSubtitle(track?.codec);
+  const requiresPhone = !!audio?.external || Math.abs(s.audioDelay) > 10;
   const canOffload = quality === "auto" && !requiresPhone && !!streamKind && servers.length > 0;
+  const rdEpisode = streamKind === "rd" && !!s.location && !!parseStreamLocation(s.location)?.episode;
   const server = canOffload ? servers.find(v => String(v.id) === selected) : undefined;
+  const pictureProblem = !picture ? null : track?.external
+    ? t("Choose an embedded picture track or a text subtitle to cast.")
+    : Math.abs(s.subtitleDelay) > 10 ? t("Set the picture subtitle delay to 10 seconds or less.")
+    : !server ? t("To cast picture subtitles, choose Automatic and play from Kinora Server 3.5 or later.") : null;
 
   async function search() {
     setSearching(true);
@@ -106,6 +118,10 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
 
   async function start(device: Device) {
     if (!s.location || connecting) return;
+    if (pictureProblem) {
+      setError(pictureProblem);
+      return;
+    }
     if (quality === "original" && needsAudioMix) {
       setError(t("Choose Automatic to keep your audio track and timing."));
       return;
@@ -120,9 +136,21 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       if (server && streamKind) {
         const { id, url, username, createdAt } = server;
         target.streamServer = { id, url, username, createdAt, kind: streamKind };
+        if (streamKind === "rd" && renew) target.streamServer.renew = true;
+        if ((streamKind === "library" || rdEpisode) && autoNext) target.streamServer.autoNext = true;
       }
-      await backend.castStart(target, s.location, quality);
-      rememberReceiver({ ...target, quality });
+      const request = receiverOptions(s);
+      preparing.current = !!request;
+      const options = request ? await request : {};
+      if (request && !preparing.current) return;
+      preparing.current = false;
+      await backend.castStart({ ...target, ...options }, s.location, quality);
+      // Delegated actions belong to this session only. A later handoff
+      // starts with its own affirmative choice.
+      if (target.streamServer) {
+        const {id,url,username,createdAt,kind} = target.streamServer;
+        rememberReceiver({ ...device, quality, streamServer: {id,url,username,createdAt,kind} });
+      } else rememberReceiver({ ...target, quality });
       timing.current();
       setOpen(false);
     } catch (e) {
@@ -130,7 +158,9 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       setOpen(false);
       if (message !== "Casting cancelled") {
         failed("castStart");
-        usePlayer.setState({ castError: message.startsWith("No media request reached Kinora.")
+        usePlayer.setState({ castError: message.includes("Enable these RD+ permissions")
+          ? t("Enable these RD+ permissions in the Kinora Server web app first.")
+          : message.startsWith("No media request reached Kinora.")
           ? t("The TV could not reach Kinora. Allow local network access in your VPN and check Wi-Fi client isolation.")
           : message });
       }
@@ -141,7 +171,8 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
   }
 
   function close() {
-    if (connecting) void usePlayer.getState().send({ type: "stop" });
+    if (preparing.current) preparing.current = false;
+    else if (connecting) void usePlayer.getState().send({ type: "stop" });
     setOpen(false);
   }
 
@@ -159,11 +190,15 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
           {!!s.audioDelay && " · " + Math.round(s.audioDelay * 1000) + " ms"}</p>}
         <p className="mb-4 text-sm">{track ? t("Subtitles on TV · {track}", { track: trackLabel(track) })
           : t("No subtitles selected. Choose a track in the player before casting.")}</p>
+        {s.secondarySubtitleTrack != null && <p className="mb-3 text-xs text-muted">
+          {t("The TV shows the primary subtitle only. Both languages return on this device.")}
+        </p>}
         {connecting ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p role="status" className="flex items-center gap-2">
               <LoaderCircle className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
               {phase === "server" ? t("Starting adaptive video on your Kinora server…")
+                : phase === "default-receiver" ? t("Switching to the standard Chromecast receiver…")
                 : phase === "phone" ? t("Server playback unavailable. Trying this device…")
                 : phase === "subtitles" ? t("Preparing subtitles…")
                 : phase === "fallback" ? t("The TV rejected the format. Retrying at 720p…")
@@ -198,15 +233,24 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
             )}
             {canOffload && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{t("Play from")}</span>
-              <Select<string> label={t("Play from")} value={selected} onChange={setSelected}
+              <Select<string> label={t("Play from")} value={selected} onChange={value => { setError(""); setSelected(value); }}
                 options={[{ value: "", label: t("This device") },
                   ...servers.map(v => ({ value: String(v.id), label: v.name + " · " + v.username }))]} />
               {server && <p className="w-full break-words text-xs text-muted">{server.url}</p>}
             </div>}
+            {server && streamKind === "rd" && <div className="mb-3 rounded-xl border border-line p-3">
+              <p className="text-xs text-muted">{t("Optional. Enable RD+ permissions in the Kinora Server web app first. These choices apply to this Cast session only.")}</p>
+              <Toggle label={t("Renew expired RD+ links")} checked={renew} onChange={setRenew} />
+              {rdEpisode && <Toggle label={t("Play matching episodes from my RD+ cloud")} checked={autoNext} onChange={setAutoNext} />}
+            </div>}
+            {server && streamKind === "library" && <Toggle label={t("Play queued items on the server")} checked={autoNext} onChange={setAutoNext} />}
             {server && track?.external && <p className="mb-3 text-sm text-muted">{t("The selected subtitle text will be sent to this server.")}</p>}
+            {picture && pictureProblem !== error && <p className="mb-3 text-sm text-muted">
+              {pictureProblem ?? t("The server will burn this subtitle into the picture. Change it in TV remote on server 3.6 or later.")}
+            </p>}
             <p className="mb-3 text-xs text-muted">{server
               ? streamKind === "library"
-                ? t("The server plays this file and the next items from its library.")
+                ? autoNext ? t("The server plays this file and the next items from its library.") : t("The server plays this file only.")
                 : streamKind === "torrent"
                 ? t("This server joins the public torrent. Peers can see its IP address. Start the server with --allow-torrent-cast.")
                 : t("The server receives a temporary RD+ video link. Use a trusted network and the same public IP for both devices.")

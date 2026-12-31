@@ -1,5 +1,6 @@
 import { Tv } from "lucide-react";
 import { t } from "@/i18n";
+import { previewOnFocus } from "@/lib/tvPreview";
 import type { CatalogMeta } from "@/services/openStreams";
 import { StreamPoster } from "./StreamPoster";
 
@@ -10,14 +11,16 @@ export function StreamGrid({ metas, label, onOpen }: {
 }) {
   return (
     <ul
-      aria-label={label}
+      aria-label={label} data-tv-grid="posters"
       className="grid gap-x-5 gap-y-7"
-      style={{ gridTemplateColumns: "repeat(auto-fill, minmax(158px, 1fr))" }}
+      style={{ gridTemplateColumns: "repeat(auto-fill, minmax(var(--tv-stream-min, 158px), 1fr))" }}
     >
       {metas.map((m) => (
         <li key={m.type + "/" + m.id} className="min-w-0">
           <button
-            type="button"
+            type="button" data-tv-card=""
+            onFocus={event => previewOnFocus(event, { title: m.name, detail: m.releaseInfo,
+              description: m.description, artwork: m.background || m.poster })}
             onClick={(event) => onOpen(m, event.currentTarget)}
             aria-label={t("Open {title}", { title: m.name })}
             className="group block w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"

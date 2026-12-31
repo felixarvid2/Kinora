@@ -3,6 +3,7 @@
 // development and tests) without code changes elsewhere.
 
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+import type { WatchRequest, WatchReplies } from "./watchHistory";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   BundledPlugin,
@@ -52,6 +53,7 @@ import type {
   RemoteLibrary,
   RemoteListing,
   SubtitleQuery,
+  SubtitleSelection,
   PluginSubtitle,
   PluginAction,
   ActionOutcome,
@@ -156,6 +158,7 @@ export const OPENED_EVENT = "device://opened";
 
 let debridRequest = 0;
 let preloadRequest = 0;
+let subtitleRequest = 0;
 
 // Keep preparation and playback under one cancellation listener. Only a
 // new magnet needs preparation. A replay already names the exact cloud file.
@@ -177,6 +180,8 @@ async function playDebrid(
 }
 
 export const backend = {
+  watchAccounts: <T extends WatchRequest>(command: T) =>
+    call<WatchReplies[T["action"]]>("watch_accounts", { command }),
   appUpdate: (action: "auto" | "check" | "install", version?: string) =>
     call<UpdateResult>("app_update", { action, version: version ?? null }),
   appInfo: () => call<AppInfo>("app_info"),
@@ -220,8 +225,24 @@ export const backend = {
   removeSavedStream: (location: string) => call<void>("remove_saved_stream", { location }),
   listItems: (query: ItemQuery) => call<ItemSummary[]>("list_items", { query }),
   subtitleQuery: () => call<SubtitleQuery>("subtitle_query"),
-  searchPluginSubtitles: (query: SubtitleQuery) => call<PluginSubtitle[]>("search_plugin_subtitles", { query }),
-  loadPluginSubtitle: (plugin: string, id: string) => call<string>("load_plugin_subtitle", { plugin, id }),
+  subtitleTool: async (target: SubtitleSelection, primary: number,
+    action: { type: "sync"; audio: number } | { type: "translate"; address: string },
+    signal: AbortSignal, progress: (percent: number) => void) => {
+    signal.throwIfAborted();
+    const requestId = ++subtitleRequest;
+    const cancel = () => { if (inTauri()) void emit("subtitle-cancel-" + requestId).catch(() => {}); };
+    const unsubscribe = await on<number>("subtitle-progress-" + requestId, progress);
+    try {
+      signal.throwIfAborted();
+      signal.addEventListener("abort", cancel, { once: true });
+      return await call<number | null>("subtitle_tool", { requestId, target, primary, action });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      unsubscribe();
+    }
+  },
+  searchPluginSubtitles: (plugin: string, query: SubtitleQuery) => call<PluginSubtitle[]>("search_plugin_subtitles", { plugin, query }),
+  loadPluginSubtitle: (plugin: string, id: string, target: SubtitleSelection) => call<string>("load_plugin_subtitle", { plugin, id, target }),
   pluginItemActions: (itemId: number) => call<PluginAction[]>("plugin_item_actions", { itemId }),
   runPluginItemAction: (plugin: string, id: string, itemId: number) => call<ActionOutcome>("run_plugin_item_action", { plugin, id, itemId }),
   openPluginLink: (url: string) => call<void>("open_plugin_link", { url }),
@@ -309,7 +330,9 @@ export const backend = {
   browseMediaServer: (location: string, id = "0") => call<MediaServerListing>("browse_media_server", { location, id }),
   /** Kinora servers this app is signed in to. */
   wifiDownloads: (enabled?:boolean) => call<boolean>("wifi_downloads",{enabled}),
-  profiles: () => call<{id:string;name:string}[]>("local_profiles"),
+  profiles: () => call<{id:string;name:string;hasPin?:boolean}[]>("local_profiles"),
+  unlockProfile: (pin:string) => call<void>("unlock_profile",{pin}),
+  changeProfilePin: (current:string,newPin:string|null) => call<void>("change_profile_pin",{current,newPin}),
   switchProfile: (id:string|null,name:string) => call<void>("switch_profile",{id,name}),
   pairServer: (address:string,name:string,code:string) => call<RemoteServer>("paired_login",{address,name,code}),
   serverDevices: (id:number) => call<[number,string,number][]>("device_action",{id,action:"list"}),
@@ -400,8 +423,8 @@ export const backend = {
   },
   retireStreamTorrent: (url: string) => call<void>("retire_stream_torrent", { url }),
   streamPluginTorrent: (request: StreamTorrentRequest, location: string) => call<StreamTorrentStream>("stream_plugin_torrent", { request, location }),
-  loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string }) =>
-    call<string>("load_stream_subtitle", request),
+  loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string; target: SubtitleSelection }) =>
+    call<string>("load_stream_subtitle", { request }),
   setRemoteStreamQuality: (id: number, maxHeight: number | null) =>
     call<RemoteServer>("set_remote_stream_quality", { id, maxHeight }),
   remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),
@@ -422,11 +445,13 @@ export const backend = {
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
   castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),
   tvSessions: (id: number) => call<import("@/types/api").TvSession[]>("tv_remote", { id }),
-  tvControl: (id: number, session: string, command: {action: "play" | "pause" | "stop"} |
+  tvControl: (id: number, session: string, command: {action: "play" | "pause" | "stop" | "stopAfterCurrent" | "revokeDebrid"} |
+    {action: "track"; audio: boolean; id: number | null; revision: number} |
     {action: "seek"; positionMs: number} | {action: "volume"; volume: number} | {action: "mute"; muted: boolean}) =>
     call<boolean>("tv_remote", { id, session, command }),
   castStreamKind: (location: string) => call<"rd" | "torrent" | "library" | null>("cast_stream_kind", { location }),
-  castStart: (device: { name: string; address: string; streamServer?: Pick<RemoteServer,"id"|"url"|"username"|"createdAt"> & { kind: "rd" | "torrent" | "library" } }, location: string, quality: "auto" | "original" | "1080p" | "720p", autoplay?: boolean) =>
+  castStart: (device: { name: string; address: string; presentation?: import("./castPresentation").CastPresentation;
+    streamServer?: Pick<RemoteServer,"id"|"url"|"username"|"createdAt"> & { kind: "rd" | "torrent" | "library"; renew?: true; autoNext?: true } }, location: string, quality: "auto" | "original" | "1080p" | "720p", autoplay?: boolean) =>
     call<void>("cast_start", { ...device, location, quality, autoplay }),
   sendServerPosition: (location: string) => call<boolean>("send_server_position", { location }),
   playerState: () => call<PlaybackSnapshot | null>("player_state"),
@@ -434,6 +459,22 @@ export const backend = {
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
   resumeThumbnail: (location: string, cachedFilename?: string) => call<string | null>("resume_thumbnail", { location, cachedFilename }),
+  previewFrames: (itemId: number) => call<ArrayBuffer | null>("preview_frames", { itemId }),
+  tvInvitePhone: () => call<{ id: string; url: string }>("tv_invite_phone"),
+  tvPhoneStatus: (id: string) => call<
+    | { state: "scanning"; seconds: number }
+    | { state: "pending"; code: number }
+    | { state: "connected" | "closed" }
+  >("tv_phone_status", { id }),
+  tvConfirmPhone: (id: string, code: number) => call<boolean>("tv_confirm_phone", { id, code }),
+  tvDisconnectPhone: (id: string | null) => call<void>("tv_disconnect_phone", { id }),
+  tvVoiceSearch: () => call<boolean>("tv_voice_search"),
+  tvWatchNext: () => call<boolean>("tv_watch_next"),
+  tvPendingWatch: () => call<
+    | { source: "library"; id: number; file: number | null }
+    | { source: "stream"; location: string; title: string; position: number }
+    | { source: "unavailable" } | null
+  >("tv_pending_watch"),
   playbackPosition: (location: string) => call<PlaybackPosition | null>("playback_position", { location }),
   continueWatching: (limit?: number) => call<PlaybackPosition[]>("continue_watching", { limit }),
   playableExtensions: () => call<string[]>("playable_extensions"),

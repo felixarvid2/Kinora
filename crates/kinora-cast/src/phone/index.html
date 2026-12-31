@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c11">
+  <title>Kinora · Remote</title>
+  <link rel="stylesheet" href="/remote.css">
+  <script defer src="/remote.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <svg class="logo" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14"/><path d="M14 11 23 17 14 23Z"/></svg>
+      Kinora
+      <button id="leave" hidden data-sv="Koppla från">Disconnect</button>
+    </header>
+    <section id="pairing" aria-live="polite">
+      <svg class="tv" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M12 18v3"/></svg>
+      <h1 id="headline" data-sv="Ansluter till tv:n…">Connecting to the TV…</h1>
+      <strong id="code" hidden></strong>
+      <p id="message"></p>
+    </section>
+    <section id="remote" hidden>
+      <p id="status" role="status" data-sv="Ansluten till tv:n">Connected to TV</p>
+      <div class="pad">
+        <button data-key="up" aria-label="Up" data-label="Upp"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button>
+        <button data-key="left" aria-label="Left" data-label="Vänster"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button data-key="ok">OK</button>
+        <button data-key="right" aria-label="Right" data-label="Höger"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+        <button data-key="down" aria-label="Down" data-label="Ned"><svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg></button>
+      </div>
+      <div class="media">
+        <button data-key="rewind" aria-label="Back 10 seconds" data-label="Bakåt 10 sekunder"><svg viewBox="0 0 24 24"><path d="M4 3v6h6M4 9a9 9 0 1 1 0 7"/><text x="12.5" y="16">10</text></svg></button>
+        <button data-key="toggle" aria-label="Play or pause" data-label="Spela eller pausa"><svg viewBox="0 0 24 24"><path d="M3 5v14l10-7ZM17 5v14m4-14v14"/></svg></button>
+        <button data-key="forward" aria-label="Forward 10 seconds" data-label="Framåt 10 sekunder"><svg viewBox="0 0 24 24"><path d="M20 3v6h-6m6 0a9 9 0 1 0 0 7"/><text x="11.5" y="16">10</text></svg></button>
+        <button data-key="back"><svg viewBox="0 0 24 24"><path d="m9 4-6 6 6 6M3 10h12q6 0 6 5t-6 5"/></svg><span data-sv="Tillbaka">Back</span></button>
+        <button data-key="stop"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg><span data-sv="Stopp">Stop</span></button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

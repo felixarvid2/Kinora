@@ -226,7 +226,9 @@ describe("the file picker", () => {
   it("goes up a folder with back, and closes at the top", async () => {
     await start();
     let picked: Promise<string | null>;
-    act(() => void (picked = pickFolder()));
+    // Let the mock access check and first folder read finish before
+    // inspecting the picker. The selection stays pending until Back.
+    await act(async () => { picked = pickFolder(); });
     await openMovies();
     fireEvent.click(await screen.findByRole("button", { name: "Series" }));
     await screen.findByRole("heading", { name: "Series" });

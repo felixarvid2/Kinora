@@ -1,6 +1,9 @@
-//! Receiver-only HLS. The paired client chooses an item, never a path.
+//! On-demand HLS for Cast and the server web player. Clients choose items, never paths.
 //! Encode only requested intervals, so seeking to 29:00 costs one segment.
 pub(super) mod owned;
+#[cfg(test)]
+mod picture_tests;
+pub(crate) mod web;
 use super::*;
 use kinora_network::debrid::DebridStream;
 use std::net::Ipv4Addr;
@@ -24,7 +27,13 @@ enum Input {
 enum StreamSource {
     Rd {
         link: String,
+        #[serde(skip)]
+        identity: Option<kinora_network::debrid::CastIdentity>,
+        #[serde(skip)]
+        renew: Option<kinora_network::debrid::CastRenewal>,
     },
+    #[serde(skip)]
+    PreparedRd(DebridStream),
     Torrent {
         torrent: kinora_torrent::CastTorrent,
     },
@@ -51,6 +60,8 @@ pub(super) struct Target {
     duration_ms: u64,
     audio: Option<u32>,
     subtitle: Option<u32>,
+    #[serde(default)]
+    burn_in: bool,
     #[serde(default)]
     delay_ms: i64,
     #[serde(default)]
@@ -299,6 +310,16 @@ async fn open_library(
             return Err(ApiError::Invalid("track unavailable".into()));
         }
     }
+    // The library has authoritative codec metadata. Also handle a new
+    // episode where the same language changes from text to pictures.
+    if let Some(codec) = target.subtitle.and_then(|index| {
+        info.streams
+            .iter()
+            .find(|st| st.kind == "subtitle" && st.stream_index as u32 == index)
+            .and_then(|st| st.codec.as_deref())
+    }) {
+        target.burn_in = kinora_cast::bitmap_subtitle(codec);
+    }
     let height = state.max_transcode_height.unwrap_or(1080).min(1080).min(
         info.file
             .height
@@ -320,6 +341,10 @@ async fn open_library(
 fn validate(target: &Target) -> ApiResult<()> {
     let ip = target.receiver;
     if !(ip.is_private() || ip.is_link_local() || ip.is_loopback())
+        || target.burn_in
+            && (target.subtitle.is_none()
+                || target.external.is_some()
+                || target.delay_ms.unsigned_abs() > 10000)
         || target.delay_ms.unsigned_abs() > 600000
         || target.audio_delay_ms.unsigned_abs() > 10000
         || target
@@ -391,7 +416,12 @@ async fn prepare_stream(
     let cache = scratch(state).join("torrent");
     let input = tokio::time::timeout(Duration::from_secs(12), async {
         match req.source {
-            StreamSource::Rd { link } => DebridStream::from_cast_link(&link)
+            StreamSource::PreparedRd(stream) => Ok(Input::Rd(stream)),
+            StreamSource::Rd {
+                link,
+                identity,
+                renew,
+            } => DebridStream::cast(&link, identity.as_ref(), renew)
                 .await
                 .map(Input::Rd)
                 .map_err(|_| missing()),
@@ -439,6 +469,8 @@ fn register(
     language: Option<String>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    validate(&target)?;
+    let language = language.filter(|_| !target.burn_in);
     let ip = target.receiver;
     let key = auth::new_token();
     let mut grants = state.casts.lock();
@@ -565,8 +597,24 @@ pub(super) async fn media(
         Input::Rd(stream) => (stream.url().to_owned(), "http,tcp"),
         Input::Torrent(stream) => (stream.url().to_owned(), "http,tcp"),
     };
-    let data =
-        |mime, bytes: Vec<u8>| (cors(), [(header::CONTENT_TYPE, mime)], bytes).into_response();
+    let response = render(&state, &g, user.id, (&path, protocols), name, || {
+        state.casts.lock().contains_key(&hash)
+    })
+    .await?;
+    Ok((cors(), response).into_response())
+}
+
+// Authorization stays at the two front doors. Only the Cast receiver gets
+// cross-origin access. Recheck the grant and the login around expensive work.
+async fn render(
+    state: &Shared,
+    g: &Grant,
+    user_id: i64,
+    (path, protocols): (&str, &str),
+    name: String,
+    active: impl Fn() -> bool,
+) -> ApiResult<Response> {
+    let data = |mime, bytes: Vec<u8>| ([(header::CONTENT_TYPE, mime)], bytes).into_response();
     let ms = g.target.duration_ms;
     match name.as_str() {
         "master.m3u8" => {
@@ -603,35 +651,38 @@ pub(super) async fn media(
     } else {
         None
     };
-    let captions = name == "captions.vtt" && g.target.subtitle.is_some() && g.language.is_none();
+    let captions = name == "captions.vtt"
+        && !g.target.burn_in
+        && g.target.subtitle.is_some()
+        && g.language.is_none();
+    let browser_text = web::window_start(&g.target, &name);
+    let window = text_part.map(|index| index * PART).or(browser_text);
     let mut command = tokio::process::Command::new(state.transcoder.ffmpeg());
     command.args([
-        if text_part.is_some() {
+        if window.is_some() {
             "-stdin"
         } else {
             "-nostdin"
         },
         "-v",
-        if text_part.is_some() {
-            "quiet"
-        } else {
-            "error"
-        },
+        if window.is_some() { "quiet" } else { "error" },
         "-protocol_whitelist",
         protocols,
         "-format_whitelist",
         "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,asf",
     ]);
     let mut stop_ms = None;
-    if let Some(index) = text_part {
-        if let Some(cues) = &g.target.external {
+    if let Some(window_ms) = window {
+        if let Some(index) = text_part
+            && let Some(cues) = &g.target.external
+        {
             let bytes = text_segment(index, g.target.delay_ms, cues);
-            return Ok((cors(), [(header::CONTENT_TYPE, "text/vtt")], bytes).into_response());
+            return Ok(([(header::CONTENT_TYPE, "text/vtt")], bytes).into_response());
         }
         // Include eight seconds of overlap and two seconds of video
         // past the window to flush reordered packets. Limit read-ahead
         // between clock checks, including on very fast local connections.
-        let first = (index * PART) as i64 - g.target.delay_ms;
+        let first = window_ms as i64 - g.target.delay_ms;
         let end = first + (TEXT_PARTS * PART) as i64;
         if end <= 0 || first >= ms as i64 {
             return Ok(data("text/vtt", b"WEBVTT\n\n".to_vec()));
@@ -645,7 +696,7 @@ pub(super) async fn media(
             "-readrate",
             "60",
             "-i",
-            &path,
+            path,
         ]);
         text_outputs(&mut command, g.target.subtitle.unwrap());
     } else if captions {
@@ -654,7 +705,7 @@ pub(super) async fn media(
             "-itsoffset",
             &format!("{:.3}", g.target.delay_ms as f64 / 1000.),
             "-i",
-            &path,
+            path,
             "-ss",
             "0",
             "-map",
@@ -687,12 +738,20 @@ pub(super) async fn media(
         // every segment. Include the tail of the previous segment so
         // positive delays don't insert a new gap every four seconds.
         let delay = g.target.audio_delay_ms;
-        let before = (index * PART).min(delay.max(0) as u64);
+        // A bitmap can start in a previous part and remain visible after a
+        // seek. Decode a bounded overlap, then trim both tracks together.
+        let picture = g
+            .target
+            .subtitle
+            .filter(|_| g.target.burn_in)
+            .map(|i| (i, g.target.delay_ms));
+        let overlap = picture.map_or(0, |(_, ms)| 8000 + ms.max(0) as u64);
+        let before = (index * PART).min(overlap.max(delay.max(0) as u64));
         command.args([
             "-ss",
             &format!("{:.3}", (index * PART - before) as f64 / 1000.),
             "-i",
-            &path,
+            path,
         ]);
         if before > 0 {
             command.args(["-ss", &format!("{:.3}", before as f64 / 1000.)]);
@@ -708,11 +767,16 @@ pub(super) async fn media(
                 ),
             ]);
         }
+        let part_seconds = PART as f64 / 1000.;
         command.args([
             "-t",
-            "4",
+            &part_seconds.to_string(),
             "-map",
-            "0:v:0",
+            if picture.is_some() {
+                "[picture]"
+            } else {
+                "0:v:0"
+            },
             "-map",
             &g.target
                 .audio
@@ -720,10 +784,22 @@ pub(super) async fn media(
             "-sn",
             "-dn",
         ]);
-        command.args(encoder.video_args(Some(height.min(g.height)), Some(rate)));
+        command.args(encoder.video_with_subtitles(Some(height.min(g.height)), Some(rate), picture));
+        // Each TS part has its own encoder. B-frame reordering used to put
+        // part 1's first DTS *before* part 0's final DTS. AAC likewise adds
+        // one priming packet per new encoder. FFmpeg 6 can also flush an
+        // extra AAC packet beyond -t when resampling 44.1 kHz to 48 kHz.
+        // Filter on the local packet clock before the muxer adds the
+        // segment offset. Keep the last packet starting inside this part.
         command.args([
+            "-bf",
+            "0",
             "-c:a",
             "aac",
+            "-ar",
+            "48000",
+            "-bsf:a",
+            &format!("noise=drop='eq(n,0)+gte(pts*tb,{part_seconds})'"),
             "-ac",
             "2",
             "-b:a",
@@ -740,36 +816,38 @@ pub(super) async fn media(
         ]);
     }
     let mut recent = g.slot.lock().await;
-    if !state.casts.lock().contains_key(&hash) || state.db.session_user(&g.owner).await?.is_none() {
+    if !active() || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
-    let mime = if text_part.is_some() || captions {
+    let mime = if window.is_some() || captions {
         "text/vtt"
     } else {
         "video/mp2t"
     };
     if let Some((_, bytes)) = recent.parts.iter().find(|(file, _)| file == &name) {
-        return Ok((cors(), [(header::CONTENT_TYPE, mime)], bytes.clone()).into_response());
+        return Ok(([(header::CONTENT_TYPE, mime)], bytes.clone()).into_response());
     }
     if let Some(index) = text_part
         && let Some((first, output)) = &recent.text
         && (*first..*first + TEXT_PARTS).contains(&index)
     {
         let bytes = text_segment(index, g.target.delay_ms, output);
-        return Ok((cors(), [(header::CONTENT_TYPE, mime)], bytes).into_response());
+        return Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response());
     }
     let _slot = state
         .transcoder
-        .reserve_cast(user.id)
+        .reserve_cast(user_id)
         .ok_or_else(|| ApiError::Busy("Encoder busy".into()))?;
     let output = tokio::time::timeout(Duration::from_secs(20), encode_part(&mut command, stop_ms))
         .await
         .map_err(|_| ApiError::Busy("Encoder timeout".into()))?
         .map_err(|_| missing())?;
-    if !state.casts.lock().contains_key(&hash) || state.db.session_user(&g.owner).await?.is_none() {
+    if !active() || state.db.session_user(&g.owner).await?.is_none() {
         return Err(missing());
     }
-    let bytes = if let Some(index) = text_part {
+    let bytes = if let Some(start_ms) = browser_text {
+        web::captions(start_ms, &output)
+    } else if let Some(index) = text_part {
         let bytes = text_segment(index, g.target.delay_ms, &output);
         if output.len() <= 256 * 1024 {
             recent.text = Some((index, output));
@@ -781,7 +859,7 @@ pub(super) async fn media(
     if !captions {
         recent.remember(name, bytes.clone());
     }
-    Ok((cors(), [(header::CONTENT_TYPE, mime)], bytes).into_response())
+    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
 }
 
 #[cfg(test)]
@@ -909,6 +987,7 @@ mod tests {
             duration_ms: 30000,
             audio: Some(1),
             subtitle: Some(2),
+            burn_in: false,
             delay_ms: 500,
             audio_delay_ms: 0,
             external: None,
@@ -1001,7 +1080,12 @@ mod tests {
     }
 
     use std::sync::atomic::{AtomicU64, Ordering};
-    struct Metered(axum::body::Body, Arc<AtomicU64>);
+    struct Metered {
+        body: axum::body::Body,
+        bytes: Arc<AtomicU64>,
+        slow: bool,
+        delay: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+    }
 
     impl hyper::body::Body for Metered {
         type Data = axum::body::Bytes;
@@ -1010,21 +1094,31 @@ mod tests {
             mut self: std::pin::Pin<&mut Self>,
             cx: &mut std::task::Context<'_>,
         ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
-            let frame = std::pin::Pin::new(&mut self.0).poll_frame(cx);
+            if let Some(wait) = &mut self.delay {
+                std::task::ready!(wait.as_mut().poll(cx));
+                self.delay = None;
+            }
+            let frame = std::pin::Pin::new(&mut self.body).poll_frame(cx);
             if let std::task::Poll::Ready(Some(Ok(part))) = &frame
                 && let Some(data) = part.data_ref()
             {
-                self.1.fetch_add(data.len() as u64, Ordering::Relaxed);
+                self.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+                if self.slow {
+                    // Bound the share to about 4 MiB/s. A full pass over the
+                    // hour-long fixture cannot finish within the encoder limit.
+                    let delay = Duration::from_secs_f64(data.len() as f64 / 4194304.);
+                    self.delay = Some(Box::pin(tokio::time::sleep(delay)));
+                }
             }
             frame
         }
     }
 
-    #[tokio::test]
-    #[ignore = "900 FFmpeg segments with the generated 720p clock"]
-    async fn server_episode() {
+    async fn metered_movie(
+        dir: &tempfile::TempDir,
+        slow: bool,
+    ) -> (Shared, Session, Target, String, Arc<AtomicU64>) {
         let path = std::env::var("KINORA_CAST_CLOCK").unwrap();
-        let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::at(dir.path().join("data"));
         paths.ensure().unwrap();
         let db = Database::open_in_memory().await.unwrap();
@@ -1045,7 +1139,16 @@ mod tests {
         let counter = bytes.clone();
         let meter = axum::middleware::map_response(move |response: axum::response::Response| {
             let counter = counter.clone();
-            async move { response.map(|body| axum::body::Body::new(Metered(body, counter))) }
+            async move {
+                response.map(|body| {
+                    axum::body::Body::new(Metered {
+                        body,
+                        bytes: counter,
+                        slow,
+                        delay: None,
+                    })
+                })
+            }
         });
         tokio::spawn(async move {
             axum::serve(
@@ -1062,10 +1165,62 @@ mod tests {
             duration_ms: 3600000,
             audio: Some(4),
             subtitle: Some(2),
+            burn_in: false,
             delay_ms: 0,
             audio_delay_ms: 0,
             external: None,
         };
+        (state, session, target, url, bytes)
+    }
+
+    #[tokio::test]
+    #[ignore = "generated 720p clock over a throttled local share"]
+    async fn browser_captions_at_29_minutes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, session, mut target, url, bytes) = metered_movie(&dir, true).await;
+        target.receiver = Ipv4Addr::UNSPECIFIED;
+        let grant = Grant {
+            target,
+            owner: session.token_hash,
+            input: Arc::new(Input::TestReader(url.clone())),
+            language: None,
+            _permit: None,
+            height: 720,
+            last: Instant::now(),
+            slot: Default::default(),
+        };
+        let before = Instant::now();
+        let response = render(
+            &state,
+            &grant,
+            session.user.id,
+            (&url, "http,tcp"),
+            "captions-108.vtt".to_owned(),
+            || true,
+        )
+        .await
+        .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(
+            text.contains("Svenska 29:00") && !text.contains("Svenska 00:00"),
+            "{text}"
+        );
+        let read = bytes.load(Ordering::Relaxed);
+        eprintln!(
+            "29:00 web subtitle input: {read} bytes in {:?}",
+            before.elapsed()
+        );
+        assert!(read < 32 * 1024 * 1024);
+    }
+
+    #[tokio::test]
+    #[ignore = "900 FFmpeg segments with the generated 720p clock"]
+    async fn server_episode() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, session, target, url, bytes) = metered_movie(&dir, false).await;
         let grant = register(
             &state,
             session,

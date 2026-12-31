@@ -26,11 +26,13 @@ import {
 import type { PlaybackSnapshot } from "@/types/api";
 import { trackLabel } from "@/lib/format";
 import { locale, t } from "@/i18n";
-import { usePlayer } from "@/stores/player";
+import { rememberExternal, usePlayer } from "@/stores/player";
 import { pickSubtitleFile } from "@/services/backend";
 import { toggleFullscreen } from "@/hooks/usePlayerShortcuts";
 import { FindSubtitlesDialog } from "./FindSubtitles";
-import { IconButton } from "./ui";
+import { SubtitleTools } from "./SubtitleTools";
+import { IconButton, Select } from "./ui";
+import { AudioMode } from "./AudioMode";
 import { MenuItem, MenuLabel, Popover } from "./Popover";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3];
@@ -88,9 +90,9 @@ export function VolumeControl({ s }: { s: PlaybackSnapshot }) {
 
 export function AudioMenu({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
-  const tracks = s.tracks.filter((track) => track.kind === "audio");
+  const tracks = s.tracks.filter((track) => track.kind === "audio" && (!s.castDevice || !track.external));
   return (
-    <Popover trigger={(open, toggle) => <IconButton icon={AudioLines} label={t("Audio track")} active={open} onClick={toggle} disabled={!tracks.length} />}>
+    <Popover trigger={(open, toggle) => <IconButton icon={AudioLines} label={t("Audio track")} active={open} onClick={toggle} disabled={!tracks.length || (!!s.castDevice && s.buffering)} />}>
       {(close) => (
         <>
           <MenuLabel>{t("Audio")}</MenuLabel>
@@ -99,7 +101,11 @@ export function AudioMenu({ s }: { s: PlaybackSnapshot }) {
               {trackLabel(track)}
             </MenuItem>
           ))}
-          {s.audioDevices.length > 1 && (
+          {!s.castDevice && <>
+            <MenuLabel>{t("Listening mode")}</MenuLabel>
+            <div className="px-2.5 pb-2"><AudioMode /></div>
+          </>}
+          {!s.castDevice && s.audioDevices.length > 1 && (
             <>
               <MenuLabel>{t("Output device")}</MenuLabel>
               {s.audioDevices.map((d) => (
@@ -119,9 +125,11 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
   const send = usePlayer((p) => p.send);
   const tracks = s.tracks.filter((track) => track.kind === "subtitle");
   const [finding, setFinding] = useState(false);
+  const [tools, setTools] = useState(false);
   return (
     <>
     <FindSubtitlesDialog open={finding} onClose={() => setFinding(false)} />
+    {tools && !s.castDevice && <SubtitleTools s={s} onClose={() => setTools(false)} />}
     <Popover trigger={(open, toggle) => <IconButton icon={Captions} label={t("Subtitles")} active={open || s.subtitleTrack !== null} onClick={toggle} disabled={!s.hasVideo || (!!s.castDevice && s.buffering)} />}>
       {(close) => (
         <>
@@ -138,11 +146,26 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
           ))}
           {!s.castDevice && <>
           <div className="my-1 border-t border-line" />
+          {s.subtitleTrack != null && <MenuItem onClick={() => { close(); setTools(true); }}>
+            {t("Subtitle timing and translation")}
+          </MenuItem>}
+          {s.subtitleTrack != null && tracks.length > 1 && <>
+            <MenuLabel>{t("Second subtitle")}</MenuLabel>
+            <div className="max-w-80 px-2.5 pb-2 [&>select]:max-w-full">
+              <Select label={t("Second subtitle")} value={String(s.secondarySubtitleTrack ?? "")}
+                onChange={v => { void send({ type: "set_secondary_subtitle_track", id: v ? Number(v) : null }); close(); }}
+                options={[{ value: "", label: t("Off") }, ...tracks.filter(track => track.id !== s.subtitleTrack)
+                  .map(track => ({ value: String(track.id), label: trackLabel(track) }))]} />
+            </div>
+          </>}
           <MenuItem
             onClick={async () => {
               close();
               const path = await pickSubtitleFile();
-              if (path) await send({ type: "add_subtitle", path });
+              if (path && usePlayer.getState().snapshot?.location === s.location) {
+                await send({ type: "add_subtitle", path });
+                void rememberExternal(s, false);
+              }
             }}
           >
             {t("Load subtitle file…")}

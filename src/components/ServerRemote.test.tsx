@@ -50,3 +50,24 @@ it("offers a new RD+ source at the preserved position", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("29:00");
   expect(screen.getByRole("button", {name: "Choose another source"})).toBeEnabled();
 });
+
+it("switches real tracks on a rejoined session and preserves the exact skip target", async () => {
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
+  const common = { hearingImpaired: false, forced: false, selected: true };
+  vi.spyOn(backend, "tvSessions").mockResolvedValue([{ ...session, revision: 3, tracks: [
+    { ...common, audio: true, id: 2, language: "en" },
+    { ...common, audio: true, id: 3, language: "sv", selected: false },
+    { ...common, audio: false, id: 4, language: "sv", hearingImpaired: true },
+  ], jumps: [{kind:"intro",start:1720,end:1775.125}] }]);
+  const post = vi.spyOn(backend, "tvControl").mockResolvedValue(true);
+  render(<MemoryRouter><ServerRemote /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: /TV remote/ }));
+  fireEvent.change(await screen.findByLabelText("Audio track"), { target: { value: "3" } });
+  expect(post).toHaveBeenCalledWith(5, session.id, {action:"track",audio:true,id:3,revision:3});
+  expect(screen.getByLabelText("Subtitles")).toHaveTextContent("Swedish · #1 · SDH");
+  fireEvent.change(screen.getByLabelText("Subtitles"), { target: { value: "" } });
+  expect(post).toHaveBeenCalledWith(5, session.id, {action:"track",audio:false,id:null,revision:3});
+  fireEvent.click(screen.getByRole("button", { name: "Skip intro" }));
+  expect(post).toHaveBeenCalledWith(5, session.id, {action:"seek",positionMs:1775125});
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+});

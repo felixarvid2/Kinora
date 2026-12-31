@@ -1,4 +1,5 @@
 <resources>
+    <string name="voice_search">Search Kinora for a movie or show</string>
     <string name="app_name">Kinora</string>
     <string name="main_activity_title">Kinora</string>
     <string name="playback_channel">Playback</string>

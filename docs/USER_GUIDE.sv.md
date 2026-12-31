@@ -230,9 +230,22 @@ HTTP. Gästnät som isolerar enheter fungerar inte.
 
 Pausa, spola och ändra volymen i Kinora. **Sluta casta** lämnar filmen pausad
 vid tv:ns position. Välj **Undertexter** för att byta spår eller stänga
-av texten. Kinora laddar om filmen på tv:n vid samma position. Bildbaserade
-undertexter stöds inte. För att byta ljudspår behöver du avbryta castingen,
-välja spår och casta igen.
+av texten. Kinora laddar om filmen på tv:n vid samma position. För inbäddade
+bildbaserade spår som PGS väljer du **Automatisk** med Kinora Server 3.5
+eller senare. Servern bränner in texten i videon. Håll fördröjningen inom
+tio sekunder. På tv:n visas bara den första undertexten. Med **Ljudspår**
+kan du byta ljudspråk under uppspelningen. Kinora behåller positionen
+och låter en pausad film vara pausad under bytet.
+
+Googles standardmottagare fungerar utan extra inställningar. Under
+**Inställningar → Uppspelning → Chromecast** kan du ange **App-id för Kinora Web Receiver**
+för en [registrerad mottagare](CAST.md#kinora-web-receiver) som du litar på.
+Den får titeln, en tillfällig videolänk och, när uppslag är på, en offentlig
+omslagsbild om en sådan finns. På en tv som förmedlar knapptryckningar kan
+du öppna spårmenyn med piltangenterna. Tryck OK när knappen för intro eller
+eftertexter visas för att hoppa. Om mottagaren saknas eller avvisar
+formatet försöker Kinora med standardmottagaren. Rensa fältet för att
+alltid använda den.
 
 Med automatisk uppspelning kan nästa strömmade avsnitt starta på samma tv.
 Du kan avbryta under de sista tio sekunderna. Nästa avsnitt ärver språk
@@ -366,6 +379,64 @@ På Android TV och Google TV använder du samma app med fjärrkontrollen.
 - **Dina filer:** när Kinora ber om åtkomst till alla filer kan Android visa en
   lista med appar: slå på reglaget för Kinora och tryck sedan Tillbaka.
 
+#### Fjärrkontroll och startskärm i utvecklingsversionen
+
+Från en affisch går du åt vänster till sidomenyn. Höger eller Tillbaka
+stänger menyn och återgår till ditt senaste val. Välj **Röstsökning** i
+menyn eller använd sökknappen på fjärrkontrollen om Android skickar den
+till Kinora. Tv:ns rösttjänst hanterar mikrofonen och kan använda nätet.
+Kinora får söktexten. Det går också att passera sökfälten med pilarna
+och trycka OK när du vill skriva.
+
+Under **Inställningar → Gränssnitt** kan du välja affischstorlek och
+slå på två funktioner som är avstängda från början.
+
+- **Förhandsvisa vid fokus** visar information när du stannar på en
+  affisch. Lokala filmer och avsnitt kan visa tre sekunders ljudlös
+  förhandsvisning när miniatyrbilder är aktiverade. Strömmar kan visa
+  omslag utan att starta en videoström.
+- **Fortsätt titta på tv:ns startskärm** låter Android visa titlar och
+  tittpositioner från den aktiva profilen för alla som använder tv:n.
+  Kinora skickar upp till tolv påbörjade filmer och avsnitt eller nästa
+  avsnitt i en serie. Öppna ett kort för att fortsätta i rätt profil.
+  När du stänger av funktionen tar Kinora bort sina kort. Tv:ns startapp
+  avgör vilka kort som syns. Google TV kan kräva godkännande av Google.
+
+#### Använd mobilen som fjärrkontroll
+
+1. Anslut tv:n och mobilen till samma betrodda hemnät. Tv:n kan ha
+   nätverkskabel. Gästnät som isolerar enheterna fungerar inte.
+2. Välj **Inställningar → Gränssnitt → Parkoppla mobil** på tv:n.
+   Skanna QR-koden med mobilkameran inom två minuter. Öppna sidan i
+   webbläsaren och behåll fliken öppen. Du behöver inget serverkonto.
+3. Jämför de sex siffrorna i mobilen och på tv:n. Välj **Koderna stämmer**
+   med tv:ns fjärrkontroll inom en minut om de är lika. Välj annars Avbryt.
+4. Använd pilarna, OK och Tillbaka på mobilen. Knapparna för uppspelning,
+   paus, stopp och spolning styr Kinora. Tryck **Koppla från** på mobilen
+   eller **Koppla från mobilen** i tv:ns sidomeny eller inställningar.
+
+QR-koden gäller en gång för en mobil. Styrningen går via lokal HTTP utan
+kryptering. Använd den bara på nät där du litar på övriga deltagare. Den
+som styr mobilen kan navigera i Kinora på tv:n. Parkopplingen upphör vid
+nätverksbyte, profilbyte, när tv-appen går i bakgrunden, efter 20 minuter
+utan knapptryckningar eller senast efter fyra timmar. Skanna en ny kod
+om du läser om webbsidan.
+
+#### Anpassa bild och ljud
+
+Under **Inställningar → Uppspelning → Bild och ljud på tv** kan du stänga
+av automatiken separat. Inställningarna gäller uppspelning på tv:n i
+Kinora. En Cast-mottagare styr sin egen bild och sitt eget ljud.
+
+- Från Android 11 kan Kinora be om filmens bildfrekvens utan avbrott.
+  Android väljer om tv:n ska växla. Vid paus släpps önskemålet.
+- HDR10 och HLG används när filmen, skärmen och videoytan stöder samma
+  HDR-läge med tio bitar. Annars anpassar spelaren färgerna till SDR.
+  Starta om Kinora om du slår på HDR under pågående uppspelning.
+- Surroundljud skickas som avkodat PCM, upp till 7.1, när ljudutgången
+  anger stöd. Vid osäkerhet används stereo. Stäng av surround om ljudet
+  är fel med en viss tv eller förstärkare.
+
 ## Bygg ett bibliotek
 
 1. **Inställningar → Bibliotek → Lägg till ett bibliotek.** Välj en typ:
@@ -465,6 +536,21 @@ version, och du väljer vilken som spelas.
 ![En films sida: uppgifter, åtgärder, medverkande och filen med sina spår](images/film.webp)
 
 ### Serier och nedladdningar i utvecklingsversionen
+
+Välj **Följ serien** i **Tv-serier**, **Strömmar** eller ett serverbibliotek.
+Öppna **Avsnittskalender** från Hem eller Tv-serier. Tryck på klockan för
+att få aviseringar i Kinora när nya avsnitt kommer. De sparas för profilen
+på den här enheten. Kalendern visar annonserade datum. Det kan dröja innan
+ett avsnitt har en spelbar källa.
+
+När du använder appen uppdateras lokala serier efter skanning och annars
+varje timme. Med nätuppslag aktiverade uppdateras serverbibliotek varje
+timme och strömmade serier var sjätte timme. Appen kontrollerar även
+förfallna uppdateringar när du återvänder. Välj **Uppdatera serier**
+för en extra kontroll. Sparade datum finns kvar offline.
+
+Under de sista tio sekunderna kan du avbryta nästa avsnitt genom att
+välja nedräkningen. Resten av kön finns kvar.
 
 Välj **Spela upp nästa avsnitt** på seriekortet. En påbörjad ström har
 förtur. Om nästa avsnitt finns i **Nedladdningar** öppnar Kinora kopian
@@ -570,12 +656,60 @@ TMDB-nyckel) och körs som en tjänst. Med `--hw-encoder auto` kodar servern med
 grafikhårdvaran där det fungerar, annars med processorn.
 [RASPBERRY_PI.md](RASPBERRY_PI.md) går igenom det steg för steg.
 
+### Jämför visningshistorik med Trakt eller AniList (v3.9)
+
+Öppna **Inställningar → Strömmar → Visningshistorik** i appen. Båda
+kopplingarna är frivilliga. Du behöver ett eget konto och ett klient-id.
+Ange aldrig en klienthemlighet.
+
+- **Trakt**. Registrera en app hos [Trakt](https://app.trakt.tv/settings/apps)
+  med omdirigeringsadressen `urn:ietf:wg:oauth:2.0:oob`. Ange klient-id
+  och begär en kod. Ange koden på [Trakt](https://auth.trakt.tv/activate)
+  och håll dialogen öppen tills kontonamnet visas.
+- **AniList**. [Registrera en klient](https://anilist.co/settings/developer)
+  med adressen `https://anilist.co/api/v2/oauth/pin`. Ange klient-id,
+  välj **Hämta åtkomstkod till AniList**, godkänn och klistra in koden i appen.
+
+Välj en film eller säsong från biblioteket eller Strömmar. Trakt använder
+IMDb-id för uppslag. Ange en länk eller ett id till exakt rätt säsong
+på AniList. Kontrollera särskilt att avsnitt 1 motsvarar samma avsnitt.
+Välj **Jämför historik**. Granska namnen och avsnitten. Välj sedan vilket
+håll du vill uppdatera åt. Jämförelsen gäller i tre minuter och kan användas
+en gång. Vid avbrott kan du jämföra på nytt.
+
+Påbörjade avsnitt behåller sin position. Kinora lägger till markeringar
+för sedda titlar. Trakt får även visningsdatum vid export. AniList får
+antalet sedda avsnitt i följd och status. Luckor, specialavsnitt och
+filer med flera avsnitt förs aldrig över som en sammanhängande säsong.
+Ingen automatisk rapportering sker under uppspelning. Åtkomsten sparas
+per profil i enhetens nyckelring. **Koppla från** tar bort den lokalt.
+Återkalla även behörigheten hos tjänsten för att avsluta åtkomsten där.
+
 ### Profiler, parkoppling och tittarhistorik i utvecklingsversionen
 
 Under **Inställningar → Gränssnitt → Lokal profil** kan du skapa en profil
 eller välja en befintlig. Kinora startar om vid bytet. Huvudprofilen behåller
 ditt bibliotek. Varje profil har egna inställningar, hämtningar och historik.
-Alla som använder appen kan byta profil.
+Välj vilka rader som ska visas på din hemskärm och i vilken ordning.
+
+**Rekommenderat för dig** använder historik och favoriter i den aktuella
+profilen. Kinora jämför bland annat genre, medverkande, år och titlar.
+För Strömmar kan appen återanvända offentliga uppgifter från Open Streams
+som redan visats. Ingen tittarlista skickas till katalogen. Högst 320
+titlar sparas i upp till 30 dagar. Dölj raden för att rensa den cachen.
+
+Välj **PIN-kod för profilen → Skapa PIN-kod** om du delar enheten.
+Använd 4–8 siffror och upprepa dem. Välj **Lås och starta om** när
+du lämnar över enheten. Vid nästa start kan en annan tittare välja
+sin befintliga profil. I tv-appen går det att ange koden med fjärrkontrollen.
+Det krävs rätt kod för att byta eller ta bort den. Efter fem felaktiga
+försök tar det 30 sekunder innan det går att försöka igen. Efter åtta
+felaktiga försök är väntetiden fem minuter.
+
+Låset gäller lokalt i appen. Filer på enheten är fortfarande läsbara
+för den som har åtkomst till dem. Tänk på att **Titta härnäst** på
+Android TV kan visa titlar utanför appen om du uttryckligen aktiverat det.
+Koden följer inte med vid synkronisering eller säkerhetskopiering av biblioteket.
 
 1. Öppna **Nätverk** på en redan inloggad enhet. Välj nyckeln vid din
    Kinora-server och sedan **Parkoppla en enhet**. Håll dialogrutan öppen.
@@ -616,6 +750,28 @@ Välj samma klippning om du byter källa. För att få med språkvalen för
 Strömmar aktiverar du även **Synkronisera kö, språk och undertextval**
 på båda enheterna. Den nya filen måste innehålla motsvarande spår.
 
+### Titta i webbläsaren och tillsammans
+
+Öppna [Kinora Server](LINUX_SERVER.md) i en webbläsare via HTTPS. Logga in
+och välj **Bibliotek**. Tillåt kakor från servern så att spelaren kan hämta
+videon. Du kan söka, fortsätta titta och välja ljud och undertexter.
+**Original** kräver att webbläsaren kan spela filen. **Server · automatisk**
+låter servern anpassa videon. Ett ljudbyte eller en bildbaserad undertext
+kan också starta konvertering.
+
+1. Starta en film eller ett avsnitt och välj **Titta tillsammans**. Dela
+   rumskoden privat med de som ska vara med.
+2. De andra loggar in på samma server, väljer **Bibliotek → Gå med i ett
+   rum** och anger koden. Välj **Starta uppspelning** om webbläsaren frågar.
+3. Värden styr uppspelning, paus, hastighet och position. Var och en kan
+   ändra ljud, text och kvalitet. Använd olika konton för egen historik.
+4. Välj **Lämna rummet** för att titta vidare på egen hand. När värden
+   väljer **Avsluta rummet** pausas uppspelningen för gästerna.
+
+Ett rum har plats för åtta personer inklusive värden. Om värden tappar
+kontakten väntar gruppen efter sex sekunder och rummet stängs efter
+90 sekunder. Ett rum kan vara öppet i upp till åtta timmar.
+
 ### Profilens kö och val av version
 
 Öppna en film eller ett avsnitt i Strömmar och välj **Lägg till i profilens kö**.
@@ -655,7 +811,10 @@ på en parkopplad enhet med samma konto och tryck på **Tv-fjärrkontroll**
 för att pausa, spola eller stoppa. Uppspelningen fortsätter om du stänger
 fjärrkontrollen. Servern sparar positionen och går vidare i kön för filer
 från det egna biblioteket. Extern text och upp till tio sekunders
-ljudförskjutning stöds. Bildbaserade undertexter kräver telefonen.
+ljudförskjutning stöds. Från serverversion 3.6 kan du byta ljud och
+undertexter, även inbrända bildspår, i fjärrkontrollen. Om du aktiverar
+förladdning läser servern upp till 2 MiB av nästa fil i bibliotekskön
+under den sista minuten.
 
 ### RD+ och publika torrents via hemmaservern
 
@@ -800,7 +959,12 @@ Du kan stänga av eller ta bort ett tillägg på samma sida.
 
 ### Gränssnitt
 
-Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och sparade titlar finns kvar när du döljer en rad.
+Välj och ordna rader under **Avsnitt på startsidan**. **Utvalt** hämtar en
+spelbar titel från synliga rader. Lokala titlar och redan hämtade avsnitt
+går att spela offline. **Nytt från serier du följer** visar det första
+osedda avsnittet även när en ny säsong släppts. Historik och sparade titlar
+finns kvar när du döljer en rad. Slå på **Dölj avslöjanden** för att
+dölja bilder och beskrivningar för avsnitt du inte har sett klart.
 
 - **Språk:** engelska eller svenska. Hela gränssnittet byter på en gång, men
   titlar och beskrivningar av dina medier ändras inte.
@@ -810,6 +974,10 @@ Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och spara
   inställning för minskad rörelse.
 
 ### Uppspelning
+
+Med **Hoppa över intron automatiskt** hoppar spelaren över markerade
+intron en gång per uppspelning. Funktionen är av från början.
+Eftertexter och uppskattade hopp kräver alltid ett knapptryck.
 
 - **Hårdvaruavkodning:** normalt automatisk. Stäng av den om en film får fel
   färger eller hackar.
@@ -824,7 +992,32 @@ Välj vilka rader som visas under **Avsnitt på startsidan**. Historik och spara
 - Under **Föredragna språk** väljer du **Lägg till språk…** och väljer ett
   eller flera språk. Flytta upp ett språk med pilen eller ta bort det med
   krysset. Vid automatiskt val provar Kinora språken uppifrån och ner.
-- **Storlek**, **Typsnitt** och **Färger**. De gäller från nästa fil du öppnar.
+- Du kan ändra typsnitt, storlek, färger, bakgrund och placering medan du tittar.
+  Vissa spår styr själva hur texten visas. Välj **Andra undertexten** i
+  spelaren för att visa ytterligare ett språk. Kinora lägger det vid motsatt
+  kant när det går. Äldre versioner av mpv väljer själva placeringen. Kinora
+  minns språkvalen per serie och profil. Ett påbörjat avsnitt kan behålla
+  sitt tidigare förstaval.
+- Under **Undertexter på nätet** väljer du vilka aktiva tillägg som ska få
+  söka. När du öppnar **Hitta undertexter…** kan tilläggen få titel,
+  avsnitt, filnamn och föredragna språk. Träffarna visas efter hand.
+  En bock visar att filnamnet matchar. Välj **Ladda som andra undertext**
+  för att behålla det första spåret synligt.
+- Öppna **Synkronisering och översättning** i spelarens undertextmeny och
+  välj **Synka mot ljudet** under en scen med dialog. Granska förslaget och
+  välj **Använd fördröjningen**. Jämförelsen görs på enheten och använder
+  upp till 100 sekunder. Manuell justering fungerar även för bildbaserad
+  text. En fast fördröjning kan inte rätta till skillnader i klippningen.
+- Maskinöversättning är frivillig. Ange adressen till en LibreTranslate-tjänst
+  du litar på som tar emot flera textrader åt gången utan API-nyckel.
+  Använd HTTPS eller HTTP på localhost. Välj **Skicka text och översätt**
+  för att skicka undertextens repliker för översättning till svenska.
+  För inbäddade spår kan Kinora behöva hämta hela videon. En separat
+  undertextfil sparar surf. Översättningen sparas som WebVTT för profilen.
+  Välj **Avbryt** för att stoppa fler anrop. Ta bort adressen för att stänga
+  av översättning.
+- Under **Ljudläge** i ljudmenyn kan du välja **Tydligare dialog** eller **Nattläge** på
+  enheter som stöder det. Välj **Originalljud** för att stänga av effekterna.
 
 ### Strömmar
 

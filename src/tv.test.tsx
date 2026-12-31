@@ -10,7 +10,8 @@ import { settleRoute } from "./test/app";
 import { goBack } from "@/lib/back";
 import { choices, distance, next } from "@/lib/remote";
 import { backend } from "@/services/backend";
-import { mockCall, resetMock } from "@/services/mock";
+import { emit, mockCall, resetMock } from "@/services/mock";
+import { useSettings } from "@/stores/settings";
 import { resetDevice } from "@/services/mockDevice";
 import { usePlayer } from "@/stores/player";
 import { useDevicePicker } from "@/stores/devicePicker";
@@ -127,6 +128,129 @@ describe("a page", () => {
     expect(document.activeElement).toHaveAttribute("href", "/movies");
     press("ArrowRight");
     expect(screen.getByRole("main")).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("uses Back to close the rail and only mounts the global search editor on OK", async () => {
+    await start("/movies");
+    const film = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("main [data-tv-card]");
+      expect(el).toHaveFocus();
+      return el!;
+    });
+    press("ArrowLeft");
+    expect(document.activeElement).toHaveAttribute("href", "/movies");
+    act(() => { expect(goBack()).toBe(true); });
+    expect(film).toHaveFocus();
+    press("ArrowLeft");
+    const search = screen.getByRole("button", { name: "Search all libraries" });
+    act(() => search.focus());
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    press("Enter");
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+    act(() => { window.dispatchEvent(new Event("kinora:keyboard-hidden")); });
+    expect(screen.getByRole("button", { name: "Search all libraries" })).toHaveFocus();
+    press("ArrowRight");
+    expect(film).toHaveFocus();
+  });
+
+  it("reads just the two neighbouring poster boxes when holding Right", async () => {
+    await start("/movies");
+    const cards = [...document.querySelectorAll<HTMLElement>("main [data-tv-card]")];
+    expect(cards.length).toBeGreaterThan(1);
+    cards[0]!.focus();
+    const layout = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return box(cards.indexOf(this as HTMLElement) * 215, 0, 205, 320) as DOMRect;
+    });
+    layout.mockClear();
+    press("ArrowRight");
+    expect(cards[1]).toHaveFocus();
+    expect(layout.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("uses the system voice result for the full search, never as a navigation URL", async () => {
+    const voice = vi.spyOn(backend, "tvVoiceSearch").mockResolvedValue(true);
+    const ready = vi.spyOn(backend, "tvPendingWatch");
+    await start("/movies");
+    await waitFor(() => expect(ready).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Voice search" }));
+    expect(voice).toHaveBeenCalledOnce();
+    act(() => emit("device://voice-search", "  Heat & Ice #2  "));
+    await waitFor(() => expect(at()).toBe("/search"));
+    expect(new URLSearchParams(router.state.location.search).get("q")).toBe("Heat & Ice #2");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Search all libraries" })).toHaveTextContent("Heat & Ice #2"));
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("checks launcher links on a cold and warm start and resumes the exact local version only after opt-in", async () => {
+    const take = vi.spyOn(backend, "tvPendingWatch").mockResolvedValue(null);
+    const save = vi.spyOn(backend, "tvWatchNext");
+    const play = vi.spyOn(backend, "playVersion").mockResolvedValue({ location: FILM, start: 1740 });
+    await start("/movies");
+    await waitFor(() => expect(take).toHaveBeenCalled());
+    take.mockResolvedValueOnce({ source: "library", id: 11, file: 27 });
+    await act(async () => emit("device://watch-next", null));
+    expect(play).not.toHaveBeenCalled();
+    await act(async () => { await useSettings.getState().update(d => { d.interface.tv_watch_next = true; }); });
+    expect(save).toHaveBeenCalled();
+    take.mockResolvedValueOnce({ source: "library", id: 11, file: 27 });
+    await act(async () => emit("device://watch-next", null));
+    await waitFor(() => expect(play).toHaveBeenCalledWith(11, 27, true));
+    expect(at()).toBe("/player");
+  });
+
+  it("pairs with a matching phone code only after local consent, and supports disconnect", async () => {
+    const startPair = vi.spyOn(backend, "tvInvitePhone").mockResolvedValue({ id: "phone-1", url: "http://192.168.1.2:4500/#secret" });
+    const check = vi.spyOn(backend, "tvPhoneStatus").mockResolvedValue({ state: "pending", code: 453921 });
+    const confirm = vi.spyOn(backend, "tvConfirmPhone").mockResolvedValue(true);
+    const stop = vi.spyOn(backend, "tvDisconnectPhone");
+    await start("/settings/interface");
+    const button = await screen.findByRole("button", { name: "Pair phone" });
+    expect(startPair).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(await screen.findByText("453921")).toBeInTheDocument();
+    expect(check).toHaveBeenCalledWith("phone-1");
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Codes match" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("phone-1", 453921));
+    const rail = screen.getByRole("navigation", { name: "Main" });
+    const disconnect = await waitFor(() => {
+      const button = screen.getAllByRole("button", { name: "Disconnect phone" }).find(el => rail.contains(el));
+      expect(button).toBeDefined();
+      return button!;
+    });
+    expect(stop).not.toHaveBeenCalledWith("phone-1");
+    fireEvent.click(disconnect);
+    await waitFor(() => expect(stop).toHaveBeenCalledWith("phone-1"));
+    expect(await screen.findByRole("button", { name: "Pair phone" })).toBeVisible();
+  });
+
+  it("discards a QR invitation on cancel and never displays the pairing secret as text", async () => {
+    vi.spyOn(backend, "tvInvitePhone").mockResolvedValue({ id: "phone-2", url: "http://192.168.1.2:4500/#secret" });
+    vi.spyOn(backend, "tvPhoneStatus").mockResolvedValue({ state: "scanning", seconds: 61 });
+    const stop = vi.spyOn(backend, "tvDisconnectPhone");
+    await start("/settings/interface");
+    fireEvent.click(await screen.findByRole("button", { name: "Pair phone" }));
+    expect(await screen.findByText("Code expires in 61 s")).toBeInTheDocument();
+    expect(screen.queryByText(/#secret/)).toBeNull();
+    expect(document.querySelector("dialog svg[viewBox]")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Codes match" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(stop).toHaveBeenCalledWith("phone-2");
+  });
+
+  it("can turn off each automatic TV output capability independently", async () => {
+    await start("/settings/playback");
+    for (const [name, field] of [
+      ["Match frame rate", "tv_match_frame_rate"],
+      ["Match HDR", "tv_match_hdr"],
+      ["Surround sound", "tv_surround"],
+    ] as const) {
+      const control = await screen.findByRole("switch", { name });
+      expect(control).toBeChecked();
+      fireEvent.click(control);
+      await waitFor(() => expect(useSettings.getState().settings?.playback[field]).toBe(false));
+      expect((await backend.getSettings()).playback[field]).toBe(false);
+    }
   });
 
   it("does not turn the volume or seek with the arrows", async () => {

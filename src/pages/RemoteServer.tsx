@@ -11,6 +11,9 @@ import { Button, Chip, EmptyState, ErrorState, IconButton, PageHeader, Section, 
 import { Dialog } from "@/components/Dialog";
 import { MenuItem, MenuLabel, Popover } from "@/components/Popover";
 import { Artwork, MediaRow, VirtualMediaGrid } from "@/components/Media";
+import { FollowShow } from "@/components/FollowShow";
+import { libraryShow } from "@/services/seriesCalendar";
+import { useSettings } from "@/stores/settings";
 import { backend } from "@/services/backend";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
@@ -398,6 +401,7 @@ export function RemoteServerPage() {
   const [total, setTotal] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [detail, setDetail] = useState<ItemSummary | null>(null);
+  const hideSpoilers = useSettings(s => s.settings?.interface.hide_spoilers);
   const [error, setError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -637,13 +641,17 @@ export function RemoteServerPage() {
             </nav>
           )}
 
+          {parent?.kind === "show" && parentEntry && library && <div className="mb-4">
+            <FollowShow info={libraryShow({ id: parent.id, libraryId: library.id, title: parentEntry[1], year: null, poster: null }, id)} />
+          </div>}
           {detail && (
             <div className="mb-8 flex gap-5 rounded-2xl border border-line bg-surface p-5" aria-label={t("Selected item")}>
               <Artwork item={detail} className="w-32 shrink-0" />
               <div className="min-w-0 flex-1">
                 <h2 className="font-display text-xl font-semibold">{detail.title}</h2>
                 <p className="mt-1 text-sm text-muted">{[subtitleOf(detail), formatRuntime(detail.runtimeMs, detail.kind)].filter(Boolean).join(" · ")}</p>
-                {detail.overview && <p className="mt-3 line-clamp-4 text-sm leading-relaxed">{detail.overview}</p>}
+                {(!hideSpoilers || detail.kind !== "episode" || detail.watched) && detail.overview &&
+                  <p className="mt-3 line-clamp-4 text-sm leading-relaxed">{detail.overview}</p>}
                 <div className="mt-4 flex gap-2">
                   <Button variant="primary" icon={Play} onClick={() => void play(detail)}>
                     {detail.positionMs ? t("Resume") : t("Play")}

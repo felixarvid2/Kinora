@@ -7,12 +7,18 @@ deb=$1
 version=$(dpkg-deb -f "$deb" Version)
 sudo apt-get install -y "$deb"
 systemd-analyze verify kinora-server.service
+systemd-analyze verify kinora-server-update.service kinora-server-update.timer
+if systemctl is-active --quiet kinora-server-update.timer || systemctl is-enabled --quiet kinora-server-update.timer; then
+    echo 'Automatic updates started or enabled without consent' >&2
+    exit 1
+fi
 if systemctl is-active --quiet kinora-server || systemctl is-enabled --quiet kinora-server; then
     echo 'Service started or enabled without consent' >&2
     exit 1
 fi
 as_server=(sudo -u kinora-server /usr/bin/kinora-server --data-dir /var/lib/kinora-server)
 openssl rand -hex 18 | "${as_server[@]}" add-user TestAdmin --admin --password-stdin
+"${as_server[@]}" backup
 sudo systemctl start kinora-server
 curl -fsS --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/api/health |
     python3 -c 'import json,sys; assert json.load(sys.stdin) == {"name": "Kinora", "version": sys.argv[1]}' "${version/\~rc./-rc.}"

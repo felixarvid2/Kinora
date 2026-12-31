@@ -1060,3 +1060,329 @@ async fn stream_cast_requires_login_and_rejects_non_rd_links_and_disabled_swarms
         StatusCode::UNPROCESSABLE_ENTITY
     );
 }
+
+#[tokio::test]
+async fn admin_console_gates_operations_and_ends_old_sign_ins() {
+    use reqwest::Method;
+    // Include errors from the background snapshot task in a failed test.
+    let _logs = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_test_writer()
+            .finish(),
+    );
+    let f = start().await;
+    let ui = f.http.get(format!("{}/", f.base)).send().await.unwrap();
+    assert!(
+        ui.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'none'")
+    );
+    assert!(ui.text().await.unwrap().contains("/web/app.js"));
+    let admin = f.token("Ada", "ada password").await;
+    let viewer = f.token("Bea", "bea password").await;
+    for (method, path) in [
+        (reqwest::Method::GET, "/api/admin/status"),
+        (Method::PUT, "/api/admin/users/1/role"),
+        (Method::DELETE, "/api/admin/sessions/1"),
+        (Method::POST, "/api/admin/backups"),
+        (Method::POST, "/api/admin/encoder"),
+        (Method::DELETE, "/api/admin/cast/unknown"),
+    ] {
+        let r = f
+            .send(method, &viewer, path, json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let status = || async {
+        f.get(&admin, "/api/admin/status")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let report = status().await;
+    assert!(report["metrics"]["sentBytes"].as_u64().unwrap() > 0);
+    assert!(!report.to_string().contains(&admin) && !report.to_string().contains(&viewer));
+    let devices = report["devices"].as_array().unwrap();
+    assert_eq!(devices.len(), 2);
+    let own = devices.iter().find(|d| d["current"] == true).unwrap();
+    let other = devices.iter().find(|d| d["name"] == "Bea").unwrap();
+    let role = |d: &Value| format!("/api/admin/users/{}/role", d["userId"]);
+    let revoke = |d: &Value| {
+        format!(
+            "/api/admin/sessions/{}?userId={}&createdAt={}",
+            d["id"], d["userId"], d["createdAt"]
+        )
+    };
+    assert_eq!(
+        f.send(Method::PUT, &admin, &role(own), json!({"isAdmin":false}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        f.send(Method::DELETE, &admin, &revoke(own), json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        f.send(Method::PUT, &admin, &role(other), json!({"isAdmin":true}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.get(&viewer, "/api/me").send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let new_token = f.token("Bea", "bea password").await;
+    let latest = status().await;
+    let bea = latest["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == "Bea")
+        .unwrap();
+    assert_eq!(
+        f.send(Method::DELETE, &admin, &revoke(bea), json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        f.get(&new_token, "/api/admin/status")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        f.send(
+            Method::POST,
+            &admin,
+            "/api/admin/encoder",
+            json!({"encoder":"vaapi:/tmp/arbitrary","apply":true})
+        )
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        f.send(Method::POST, &admin, "/api/admin/backups", json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::ACCEPTED
+    );
+    for _ in 0..50 {
+        let result = status().await;
+        let backups = &result["backups"];
+        assert_eq!(backups["failed"], false, "snapshot failed: {backups}");
+        if backups["count"] == 1 && backups["running"] == false {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the backup did not finish");
+}
+
+#[tokio::test]
+async fn web_player_scopes_range_access_to_the_file_and_login() {
+    use reqwest::Method;
+    let f = start().await;
+    let owner = f.token("Ada", "ada password").await;
+    let other = f.token("Bea", "bea password").await;
+    let path = format!("/api/items/{}/web", f.item);
+    let response = f
+        .send(Method::POST, &owner, &path, json!({"audio":792}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let issue = || {
+        f.send(Method::POST, &owner, &path, json!({}))
+            .header("origin", "https://kinora.lan")
+    };
+    let r = issue().send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let set_cookie = r.headers()["set-cookie"].to_str().unwrap().to_owned();
+    for flag in ["HttpOnly", "SameSite=Strict", "Secure"] {
+        assert!(set_cookie.contains(flag))
+    }
+    let cookie = set_cookie.split(';').next().unwrap();
+    let result = r.json::<Value>().await.unwrap();
+    let id = result["play"].as_str().unwrap();
+    let url = format!("{}/web-play/{id}/original", f.base);
+    assert!(
+        !result
+            .to_string()
+            .contains(cookie.split_once('=').unwrap().1)
+    );
+    assert!(!result.to_string().contains(&owner));
+    assert!(set_cookie.contains(&format!("Path=/web-play/{id}/")));
+    assert_eq!(
+        f.http.get(&url).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let request = || {
+        f.http
+            .get(&url)
+            .header("cookie", cookie)
+            .header("range", "bytes=25-44")
+    };
+    assert_eq!(
+        request()
+            .header("sec-fetch-site", "cross-site")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let r = request().send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(!r.headers().contains_key("access-control-allow-origin"));
+    assert_eq!(r.headers()["cross-origin-resource-policy"], "same-origin");
+    assert_eq!(r.bytes().await.unwrap(), &f.movie[25..45]);
+    let close = format!("/api/web/{id}");
+    let stop = |token: &str| f.send(Method::DELETE, token, &close, json!({}));
+    assert_eq!(
+        stop(&other).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::PARTIAL_CONTENT
+    );
+    assert_eq!(
+        stop(&owner).send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let r = issue().send().await.unwrap();
+    let header = r.headers()["set-cookie"].to_str().unwrap().to_owned();
+    let body = r.json::<Value>().await.unwrap();
+    let url = format!(
+        "{}/web-play/{}/original",
+        f.base,
+        body["play"].as_str().unwrap()
+    );
+    f.send(Method::POST, &owner, "/api/auth/logout", json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        f.http
+            .get(url)
+            .header("cookie", header.split(';').next().unwrap())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn room_clock_only_accepts_current_host_and_in_order_updates() {
+    use reqwest::Method;
+    let f = start().await;
+    let host = f.token("Ada", "ada password").await;
+    let guest = f.token("Bea", "bea password").await;
+    let room = |who: &str, data: Value| f.send(Method::POST, who, "/api/me/room", data);
+    let init = json!({"action":"open","item":f.item,"positionMs":1740000,"playing":false,"rate":1});
+    let leader = room(&host, init)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let code = leader["code"].as_str().unwrap();
+    let tag = leader["tag"].as_str().unwrap();
+    let view = json!({"action":"observe","tag":tag});
+    assert_eq!(
+        room(&guest, view.clone()).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let join = json!({"action":"join","code":code.to_lowercase()});
+    let follower = room(&guest, join.clone())
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(follower["viewers"], 2);
+    assert_eq!(follower["positionMs"], 1740000);
+    assert!(follower["code"].is_null());
+    let publish = |sequence, position| json!({"action":"tick","tag":tag,"sequence":sequence,"positionMs":position,"playing":false,"rate":1});
+    assert_eq!(
+        room(&guest, publish(1, 99)).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    for cmd in [publish(2, 4444), publish(1, 2222)] {
+        let reply = room(&host, cmd)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(reply["positionMs"], 4444);
+    }
+    let leave = json!({"action":"leave","tag":tag});
+    assert!(
+        room(&guest, leave)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        room(&guest, view.clone()).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        room(&guest, join.clone())
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    f.db.delete_session(&kinora_server::auth::token_hash(&host))
+        .await
+        .unwrap();
+    for command in [view, join] {
+        assert_eq!(
+            room(&guest, command).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+}

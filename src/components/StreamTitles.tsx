@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Bookmark, BookmarkCheck, LoaderCircle, Popcorn } from "lucide-react";
 import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
+import { previewOnFocus } from "@/lib/tvPreview";
 import { formatTime } from "@/lib/format";
 import { episodeCode } from "@/services/openStreams";
 import { VersionPicker } from "./VersionPicker";
-import { episodeKey, quickPlay, type LibraryStream } from "@/services/streamLibrary";
+import { episodeKey, type LibraryStream } from "@/services/streamLibrary";
 import { backend } from "@/services/backend";
 import { parseStreamTitle } from "@/services/streamResume";
-import { playDownloaded } from "@/stores/player";
+import { usePlayStreamTitle } from "@/hooks/usePlayStreamTitle";
 import { useSettings } from "@/stores/settings";
 import { toast } from "@/stores/toasts";
 import type { StreamTitle } from "@/types/api";
@@ -50,7 +51,7 @@ export function StreamTitles({ items, reload }: { items: LibraryStream[]; reload
   if (!items.length) return null;
   return (
     <Section title={t("From Streams")}>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(145px,1fr))] gap-x-4 gap-y-6 phone:grid-cols-2">
+      <div data-tv-grid="actions" className="grid grid-cols-[repeat(auto-fill,minmax(145px,1fr))] gap-x-4 gap-y-6 phone:grid-cols-2">
         {items.map((item) => <TitleCard key={item.location} item={item} reload={reload} />)}
       </div>
     </Section>
@@ -65,41 +66,12 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
   const series = parseStreamTitle(location)?.type === "series";
   const progress = resume?.durationMs ? resume.positionMs / resume.durationMs : total ? (completed ?? 0) / total : 0;
   const playable = episodeKey(item);
-  const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => { pending.current?.abort(); }, [playable]);
+  const playback = usePlayStreamTitle(item);
   const time = resume && formatTime(resume.positionMs / 1000);
   const status = [
     episode && episodeCode(episode.season, episode.episode),
     time && resume?.durationMs ? t("{position} of {duration}", { position: time, duration: formatTime(resume.durationMs / 1000) }) : time,
   ].filter(Boolean).join(" · ");
-
-  const start = async () => {
-    pending.current?.abort();
-    const request = new AbortController();
-    pending.current = request;
-    setBusy(true);
-    try {
-      if (playable) {
-        const key = playable;
-        const copies = await backend.downloads().catch(() => []);
-        if (request.signal.aborted) return;
-        const copy = copies.find(d => d.streamLocation === key && d.status === "done");
-        if (copy) {
-          await playDownloaded(copy.id, key);
-          if (!request.signal.aborted) navigate("/player");
-          return;
-        }
-      }
-      navigate("/streams", { state: { streamTitle: quickPlay(item) } });
-    } catch (e) {
-      if (!request.signal.aborted) toast.error((e as Error).message);
-    } finally {
-      if (pending.current === request) {
-        pending.current = null;
-        setBusy(false);
-      }
-    }
-  };
 
   const save = async () => {
     setBusy(true);
@@ -115,6 +87,8 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
   return (
     <div className="relative min-w-0 self-start">
       <button type="button" aria-label={t("Open {title}", { title })}
+        data-tv-card="" data-tv-link={title + year + series}
+        onFocus={event => previewOnFocus(event, { title, detail: status || String(year ?? ""), artwork: online ? poster : null })}
         className="group w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-accent"
         onClick={() => navigate("/streams", { state: { streamTitle: item } })}>
         <div className="relative overflow-hidden rounded-xl ring-1 ring-line group-hover:ring-accent">
@@ -136,7 +110,7 @@ function TitleCard({ item, reload }: { item: LibraryStream; reload?: () => Promi
         </span>
       </button>
       {(!series || episode || total == null || !total) && (
-        <Button className="mt-2 w-full text-xs" disabled={busy} aria-label={series ? undefined : t("Play {name}", { name: title })} onClick={() => void start()}>
+        <Button className="mt-2 w-full text-xs" disabled={busy || playback.busy} aria-label={series ? undefined : t("Play {name}", { name: title })} onClick={() => void playback.play()}>
           {resume ? t("Resume") : series ? t("Play next episode") : t("Play")}
         </Button>
       )}

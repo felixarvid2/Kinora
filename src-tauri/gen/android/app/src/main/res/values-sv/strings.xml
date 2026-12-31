@@ -1,4 +1,5 @@
 <resources>
+    <string name="voice_search">Sök efter en film eller serie i Kinora</string>
     <string name="playback_channel">Uppspelning</string>
     <string name="play">Spela upp</string>
     <string name="pause">Pausa</string>

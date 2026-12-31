@@ -67,9 +67,13 @@ export interface AppSettings {
   interface: {
     theme: Theme;
     home_sections: string[];
+    home_order?: string[];
     poster_size: PosterSize;
     reduce_motion: boolean;
     separate_stream_tabs: boolean;
+    hide_spoilers: boolean;
+    tv_previews: boolean;
+    tv_watch_next: boolean;
     language: UiLanguage;
   };
   playback: {
@@ -78,6 +82,12 @@ export interface AppSettings {
     default_volume: number;
     default_speed: number;
     autoplay_stream_episodes: boolean;
+    auto_skip_intro: boolean;
+    cast_receiver_id: string;
+    tv_match_frame_rate: boolean;
+    tv_match_hdr: boolean;
+    tv_surround: boolean;
+    audio_mode: "original" | "dialogue" | "night";
     preload_stream_episodes: boolean;
     resume_threshold_percent: number;
     watched_threshold_percent: number;
@@ -99,12 +109,17 @@ export interface AppSettings {
     enabled_providers: string[];
   };
   subtitles: {
+    providers: string[] | null;
+    translation_endpoint: string;
     languages: string[];
     auto_select: boolean;
     font_scale: number;
     font: string;
     color: string;
     border_color: string;
+    background_color: string;
+    background_opacity: number;
+    position: number;
   };
 }
 
@@ -179,6 +194,7 @@ export interface PlaybackSnapshot {
   tracks: Track[];
   audioTrack: number | null;
   subtitleTrack: number | null;
+  secondarySubtitleTrack?: number | null;
   videoTrack: number | null;
   subtitleDelay: number;
   audioDelay: number;
@@ -229,6 +245,7 @@ export type PlayerCommand =
   | { type: "set_speed"; speed: number }
   | { type: "set_audio_track"; id: number | null }
   | { type: "set_subtitle_track"; id: number | null }
+  | { type: "set_secondary_subtitle_track"; id: number | null }
   | { type: "add_subtitle"; path: string }
   | { type: "set_subtitle_delay"; seconds: number }
   | { type: "set_audio_delay"; seconds: number }
@@ -323,11 +340,17 @@ export interface TvSession {
   durationMs: number;
   receiver: string;
   remaining: number;
+  renew?: boolean;
+  autoNext?: boolean;
+  canStopAfter?: boolean;
   paused: boolean;
   buffering: boolean;
   volume: number;
   muted: boolean;
   phase: "starting" | "playing" | "needs_phone" | "failed" | "finished" | "stopped";
+  revision?: number;
+  tracks?: { id: number; audio: boolean; language: string; selected: boolean; hearingImpaired: boolean; forced: boolean }[];
+  jumps?: { kind: "intro" | "credits"; start: number; end: number }[];
 }
 
 export interface RemoteServer {
@@ -427,6 +450,8 @@ export interface ItemSummary {
   kind: ItemKind;
   title: string;
   year: number | null;
+  /** Older servers may only supply this on the detail page. */
+  releaseDate?: string | null;
   parentId: number | null;
   parentTitle: string | null;
   seasonNumber: number | null;
@@ -662,6 +687,7 @@ export type RepeatMode = "off" | "all" | "one";
 
 export interface QueueEntry {
   itemId: number | null;
+  showId?: number;
   location: string;
   title: string;
   subtitle: string | null;
@@ -673,6 +699,7 @@ export interface QueueView {
   entries: QueueEntry[];
   current: number | null;
   repeat: RepeatMode;
+  stopAfterCurrent?: boolean;
   hasNext: boolean;
   hasPrevious: boolean;
 }
@@ -684,6 +711,7 @@ export type QueueCommand =
   | { type: "remove"; index: number }
   | { type: "move"; from: number; to: number }
   | { type: "clear_upcoming" }
+  | { type: "stop_after_current"; location: string }
   | { type: "shuffle" }
   | { type: "set_repeat"; mode: RepeatMode };
 
@@ -882,7 +910,12 @@ export interface SubtitleQuery {
   fileName: string | null;
 }
 
-/** A subtitle a plugin found. */
+/** The native player also guards the session and selected tracks. */
+export interface SubtitleSelection {
+  location: string;
+  secondary: boolean;
+}
+
 /** An action an item action plugin offers for an item. */
 export interface PluginAction {
   plugin: string;

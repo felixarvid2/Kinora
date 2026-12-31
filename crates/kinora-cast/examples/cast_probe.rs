@@ -46,6 +46,7 @@ async fn main() -> Result<()> {
     ensure!(finish || goal + watch < duration, "Not enough video left");
     let dir = tempfile::tempdir()?;
     let movie = Movie {
+        receiver: Default::default(),
         title: "Kinora Cast test".into(),
         position,
         paused,

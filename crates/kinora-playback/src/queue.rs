@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct QueueEntry {
     /// Library item, if the entry came from the library.
     pub item_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_id: Option<i64>,
     pub location: String,
     pub title: String,
     /// Show and episode code, or artist.
@@ -35,6 +37,7 @@ impl QueueEntry {
             .to_string();
         Self {
             item_id: None,
+            show_id: None,
             location: location.to_string(),
             title,
             subtitle: None,
@@ -63,6 +66,8 @@ pub struct Queue {
     /// Index of the entry that is playing (or was last played).
     current: Option<usize>,
     repeat: RepeatMode,
+    /// Cancel automatic advance once. Keep the queue available for Next.
+    stop_after_current: bool,
 }
 
 impl Queue {
@@ -88,18 +93,37 @@ impl Queue {
 
     /// Replace the queue and start at `start` (clamped).
     pub fn replace(&mut self, entries: Vec<QueueEntry>, start: usize) -> Option<&QueueEntry> {
+        self.stop_after_current = false;
         self.current = (!entries.is_empty()).then(|| start.min(entries.len() - 1));
         self.entries = entries;
         self.current()
     }
 
     pub fn clear(&mut self) {
+        self.stop_after_current = false;
         self.entries.clear();
         self.current = None;
     }
 
+    pub fn stops_after_current(&self) -> bool {
+        self.stop_after_current
+    }
+
+    /// Ignore a late press after another video has already started.
+    pub fn stop_after(&mut self, location: &str) {
+        if self
+            .current()
+            .is_some_and(|entry| entry.location == location)
+        {
+            self.stop_after_current = true;
+        }
+    }
+
     /// What to play when the current entry reached its end on its own.
     pub fn advance_after_end(&mut self) -> Option<&QueueEntry> {
+        if std::mem::take(&mut self.stop_after_current) {
+            return None;
+        }
         if self.repeat == RepeatMode::One {
             return self.current();
         }
@@ -121,6 +145,7 @@ impl Queue {
         } else {
             return None;
         };
+        self.stop_after_current = false;
         self.current = Some(next);
         self.current()
     }
@@ -134,6 +159,7 @@ impl Queue {
         } else {
             return None;
         };
+        self.stop_after_current = false;
         self.current = Some(prev);
         self.current()
     }
@@ -150,6 +176,7 @@ impl Queue {
 
     pub fn jump(&mut self, index: usize) -> Option<&QueueEntry> {
         if index < self.entries.len() {
+            self.stop_after_current = false;
             self.current = Some(index);
         }
         self.entries.get(index)
@@ -260,6 +287,27 @@ mod tests {
 
     fn at(q: &Queue) -> Option<&str> {
         q.current().map(|e| e.title.as_str())
+    }
+
+    #[test]
+    fn cancelling_the_countdown_stops_once_without_losing_the_queue() {
+        let mut q = q(4);
+        q.stop_after("/m/0.mkv");
+        assert!(q.stops_after_current());
+        assert!(q.has_next());
+        assert!(q.advance_after_end().is_none());
+        assert_eq!(at(&q), Some("0.mkv"));
+        assert!(!q.stops_after_current());
+        assert_eq!(q.entries().len(), 4);
+        assert_eq!(q.skip_forward().unwrap().title, "1.mkv");
+        q.stop_after("/m/0.mkv");
+        assert_eq!(q.advance_after_end().unwrap().title, "2.mkv");
+        q.stop_after("/m/2.mkv");
+        q.jump(0);
+        assert_eq!(q.advance_after_end().unwrap().title, "1.mkv");
+        q.stop_after("/m/1.mkv");
+        q.replace(q.entries().to_vec(), 0);
+        assert_eq!(q.advance_after_end().unwrap().title, "1.mkv");
     }
 
     #[test]

@@ -1,16 +1,17 @@
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Check, ListPlus, Play, X } from "lucide-react";
 import { useNavigate } from "react-router";
+import { usePlayStreamTitle } from "@/hooks/usePlayStreamTitle";
 import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { backend } from "@/services/backend";
 import { episodeCode } from "@/services/openStreams";
 import { orderedQueue, profileKeyFor, saveQueue, useProfileRevision } from "@/services/profileQueue";
-import { episodeKey, libraryStreams, quickPlay, type LibraryStream } from "@/services/streamLibrary";
+import { episodeKey, libraryStreams, type LibraryStream } from "@/services/streamLibrary";
 import { parseStreamLocation } from "@/services/streamResume";
 import { toast } from "@/stores/toasts";
-import { playDownloaded, usePlayer } from "@/stores/player";
+import { usePlayer } from "@/stores/player";
 import type { ProfileValue, StreamCatalogueEntry } from "@/types/api";
 import { VersionPicker } from "./VersionPicker";
 import { Button, IconButton, Section } from "./ui";
@@ -38,11 +39,12 @@ export function QueueToggle({location, guide}: {location: string; guide: StreamC
     onClick={() => void toggle()}>{added ? t("Remove from profile queue") : t("Add to profile queue")}</Button>;
 }
 
-export function ProfileQueue({revision}: {revision: number}) {
+export function ProfileQueue({ revision, showNext = true }: { revision: number; showNext?: boolean }) {
   const change = useProfileRevision(s => s.value);
   const {data} = useLoad(async () => {
-    const [entries, activity] = await Promise.all([backend.profileEntries(), backend.streamActivity()]);
-    const queue = orderedQueue(entries);
+    const queue = orderedQueue(await backend.profileEntries());
+    if (!queue.length && !showNext) return null;
+    const activity = await backend.streamActivity();
     const guides = new Map(activity.catalogue.map(g => [g.location, g]));
     const pinned = queue.flatMap(({location}) => {
       const guide = guides.get(profileKeyFor(location) ?? "");
@@ -61,7 +63,7 @@ export function ProfileQueue({revision}: {revision: number}) {
     const next = library.filter(item => item.episode && !item.resume && (item.completed ?? 0) > 0 &&
       !queued.some(row => episodeKey(row) === episodeKey(item)));
     return {queue, queued, next};
-  }, [revision, change]);
+  }, [revision, change, showNext]);
   if (!data) return null;
   const {queue, queued, next} = data;
   const move = async (index: number, to: number) => {
@@ -89,7 +91,7 @@ export function ProfileQueue({revision}: {revision: number}) {
         </li>)}
       </ol>
     </Section>}
-    {next.length > 0 && <Section title={t("Next from Streams")}>
+    {showNext && next.length > 0 && <Section title={t("Next from Streams")}>
       <div className="grid gap-3 md:grid-cols-2">{next.map(item =>
         <div key={item.location} className="min-w-0 rounded-xl border border-line bg-surface p-3">
           <QueueItem item={item} />
@@ -102,24 +104,10 @@ function QueueItem({item}: {item: LibraryStream}) {
   const navigate = useNavigate();
   const key = episodeKey(item);
   const episode = item.episode && episodeCode(item.episode.season, item.episode.episode);
-  const [busy, setBusy] = useState(false);
-  const play = async () => {
-    setBusy(true);
-    try {
-      if (key) {
-        const copy = (await backend.downloads()).find(d => d.streamLocation === key && d.status === "done");
-        if (copy) {
-          await playDownloaded(copy.id, key);
-          navigate("/player");
-          return;
-        }
-      }
-      navigate("/streams", {state: {streamTitle: key ? quickPlay(item) : item}});
-    } catch (e) { toast.error((e as Error).message); }
-    finally { setBusy(false); }
-  };
+  const { busy, play } = usePlayStreamTitle(item);
+  const start = () => key ? void play() : navigate("/streams", { state: { streamTitle: item } });
   return <div className="min-w-0 flex-1">
-    <button className="flex w-full items-center gap-3 px-2 py-1 text-left" disabled={busy} onClick={() => void play()}>
+    <button className="flex w-full items-center gap-3 px-2 py-1 text-left" disabled={busy} onClick={start}>
       <Play className="shrink-0 text-accent" size={18} />
       <span className="min-w-0">
         <span className="block truncate text-sm font-semibold">{item.title}</span>

@@ -46,7 +46,7 @@ it("allows a manual address when multicast is blocked and shows load failures", 
   expect(await screen.findByRole("alert")).toHaveTextContent("Cannot convert subtitles");
 });
 
-it("shows the remote controls instead of local track settings while casting", async () => {
+it("offers track changes while keeping local sound settings off the TV remote", async () => {
   const snapshot = await backend.playerState();
   vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot!, castDevice: "Bedroom", castServer: "Home" });
   const control = vi.spyOn(backend, "player").mockResolvedValue();
@@ -55,7 +55,10 @@ it("shows the remote controls instead of local track settings while casting", as
   expect(await screen.findByText("Video from Home")).toBeVisible();
   act(() => emit("cast-subtitles-missing", null));
   expect(await screen.findByText(/The TV did not load the subtitles/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Audio track" }));
+  expect(screen.queryByText("Output device")).toBeNull();
+  expect(screen.queryByText("Listening mode")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Audio track" }));
   fireEvent.click(screen.getByRole("button", { name: "Play" }));
   expect(control).toHaveBeenCalledWith({ type: "toggle_pause" });
   fireEvent.click(screen.getByRole("button", { name: "Subtitles" }));
@@ -185,5 +188,56 @@ it.each(["rd", "torrent"] as const)("only hands %s to the explicitly selected lo
   expect(start).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
   expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind } }, location, "auto");
+  await waitForCastDialogToClose();
+});
+
+it.each(["hdmv_pgs_subtitle", "dvd_subtitle", "dvbsub"])("only renders %s with an explicitly chosen server", async codec => {
+  const tv = { name: "Den", address: "192.168.10.2" };
+  const identity = { id: 8, username: "Ada", url: "https://nas:8686", createdAt: 123 };
+  const snapshot = (await backend.playerState())!;
+  const tracks = snapshot.tracks.map(track => track.kind === "subtitle" ? { ...track, codec, external: false } : track);
+  vi.spyOn(backend, "playerState").mockResolvedValue({ ...snapshot, tracks });
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  vi.spyOn(backend, "castStreamKind").mockResolvedValue("torrent");
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([{ ...identity, name: "Home", streamMaxHeight: null }]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  const select = await screen.findByLabelText("Play from");
+  fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
+  expect(screen.getByRole("alert")).toHaveTextContent(/picture subtitles/);
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.change(select, { target: { value: "8" } });
+  expect(screen.getByText(/burn this subtitle into the picture/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Den/ }));
+  expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind: "torrent" } }, location, "auto");
+  await waitForCastDialogToClose();
+});
+
+it("asks again for RD+ actions after changing the selected server", async () => {
+  const tv = { name: "Den", address: "192.168.10.2" };
+  const id = { id: 8, username: "Ada", url: "https://nas:8686", createdAt: 123 };
+  const episode = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/1";
+  await mockCall("player_open", {location:episode,resume:false});
+  vi.spyOn(backend, "castDevices").mockResolvedValue([tv]);
+  vi.spyOn(backend, "castStreamKind").mockResolvedValue("rd");
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([{ ...id, name: "Home", streamMaxHeight: null }]);
+  const start = vi.spyOn(backend, "castStart").mockResolvedValue();
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  const from = await screen.findByLabelText("Play from");
+  const select = (value:string) => fireEvent.change(from, {target:{value}});
+  select("8");
+  const renew = () => screen.getByRole("switch",{name:"Renew expired RD+ links"});
+  const next = () => screen.getByRole("switch",{name:"Play matching episodes from my RD+ cloud"});
+  expect(renew()).toHaveAttribute("aria-checked","false");
+  fireEvent.click(renew());
+  expect(next()).toHaveAttribute("aria-checked","false");
+  select("");
+  select("8");
+  expect(renew()).toHaveAttribute("aria-checked","false");
+  fireEvent.click(next());
+  fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
+  expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...id, kind:"rd",autoNext:true } }, episode, "auto");
   await waitForCastDialogToClose();
 });

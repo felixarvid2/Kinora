@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { Cast, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { backend, on } from "@/services/backend";
 import { formatTime } from "@/lib/format";
+import { languageName } from "@/lib/languages";
 import { useOpenHistory } from "@/hooks/useOpenHistory";
 import { t } from "@/i18n";
 import { toast } from "@/stores/toasts";
 import type { RemoteServer, TvSession } from "@/types/api";
 import { Dialog } from "./Dialog";
-import { Button, IconButton } from "./ui";
+import { Button, IconButton, Select } from "./ui";
 
 function sameLogin(a: RemoteServer, b: RemoteServer) {
   return a.id === b.id && a.username === b.username && a.url === b.url && a.createdAt === b.createdAt;
@@ -117,6 +118,26 @@ export function ServerRemote() {
               {formatTime(s.durationMs / 1000)}
             </div>
             {s.buffering && <p role="status">{t("Buffering")}</p>}
+            {s.jumps?.filter(j => s.positionMs >= j.start * 1000 && s.positionMs < j.end * 1000).map(j =>
+              <Button key={j.kind} onClick={() => void control({action: "seek", positionMs: Math.round(j.end * 1000)})}>
+                {j.kind === "intro" ? t("Skip intro") : t("Skip credits")}
+              </Button>)}
+            {s.revision !== undefined && [true, false].map(audio => {
+              const choices = s.tracks?.filter(track => track.audio === audio);
+              if (!choices?.length || (audio && choices.length === 1)) return null;
+              const active = choices.find(track => track.selected);
+              const label = audio ? t("Audio track") : t("Subtitles");
+              const options = choices.map((track, i) => ({
+                value: String(track.id),
+                label: [languageName(track.language), "#" + (i + 1), track.hearingImpaired && "SDH", track.forced && t("Forced")].filter(Boolean).join(" · "),
+              }));
+              if (!audio) options.unshift({ value: "", label: t("Off") });
+              return <div key={label} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>{label}</span>
+                <Select label={label} value={String(active?.id ?? "")} options={options}
+                  onChange={value => void control({action: "track", audio, id: value ? Number(value) : null, revision: s.revision!})} />
+              </div>;
+            })}
             <div className="flex items-center gap-3">
               <Button variant="primary" icon={s.paused ? Play : Pause}
                 onClick={() => void control({action: s.paused ? "play" : "pause"})}>{s.paused ? t("Play") : t("Pause")}</Button>
@@ -132,6 +153,10 @@ export function ServerRemote() {
             {s.location && <Button onClick={() => { setOpen(undefined); void choose(s.location!, s.title, s.positionMs); }}>
               {t("Choose another source")}</Button>}
           </>}
+        {s.phase === "playing" && (s.autoNext || (s.remaining > 0 && s.canStopAfter)) &&
+          <Button onClick={() => void control({action: "stopAfterCurrent"})}>{t("Stop after this video")}</Button>}
+        {(s.renew || s.autoNext) && <Button onClick={() => void control({action: "revokeDebrid"})}>
+          {t("Revoke RD+ permissions for this account")}</Button>}
         <Button onClick={() => void control({action: "stop"})}>
           {s.phase === "playing" || s.phase === "starting" ? t("Stop casting") : t("Dismiss")}</Button>
       </div>

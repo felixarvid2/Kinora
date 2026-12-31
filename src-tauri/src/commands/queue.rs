@@ -13,6 +13,7 @@ pub(crate) fn entry(row: QueueRow) -> QueueEntry {
     QueueEntry {
         subtitle: row.subtitle(),
         item_id: Some(row.item_id),
+        show_id: row.show_id,
         location: row.path,
         title: row.title,
         kind: Some(row.kind),
@@ -285,6 +286,9 @@ pub enum QueueCommand {
     },
     /// Remove everything except the entry that is playing.
     ClearUpcoming,
+    StopAfterCurrent {
+        location: String,
+    },
     Shuffle,
     SetRepeat {
         mode: RepeatMode,
@@ -315,6 +319,9 @@ pub async fn queue_command(
             let current = q.current().cloned();
             q.replace(current.into_iter().collect(), 0);
         }),
+        QueueCommand::StopAfterCurrent { location } => {
+            playback.edit_queue(&app, |q| q.stop_after(&location));
+        }
         QueueCommand::Shuffle => {
             let seed = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

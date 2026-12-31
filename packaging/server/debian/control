@@ -9,7 +9,7 @@ Homepage: https://github.com/felixarvid2/Kinora
 
 Package: kinora-server
 Architecture: amd64
-Depends: ${shlibs:Depends}, ${misc:Depends}, adduser, ca-certificates, ffmpeg
+Depends: ${shlibs:Depends}, ${misc:Depends}, adduser, ca-certificates, ffmpeg, python3
 Description: Headless media server for Kinora
  Serve a library to Kinora clients on the home network, transcode media
  with FFmpeg and keep progress on the server. Includes a command-line

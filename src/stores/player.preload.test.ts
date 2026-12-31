@@ -157,23 +157,33 @@ it("hands an in-flight lookup to autoplay when playback ends early", async () =>
   expect(warm).not.toHaveBeenCalled();
 });
 
-it("prepares Cast metadata without opening a second torrent and hands the next episode to the TV", async () => {
+it("warms the next Cast torrent only with enough reserve and hands it to the TV", async () => {
   const { lookup, warm, tick } = await setup();
   const cast = { address: "192.168.10.5", name: "TV", quality: "auto" };
   const local = vi.spyOn(backend, "playStream");
   const start = vi.spyOn(backend, "castStart").mockResolvedValue(undefined);
   tick({ cacheSeconds: null });
   tick({ castDevice: "TV", cacheSeconds: 0 });
+  tick({ castDevice: "TV", cacheSeconds: 12 });
   expect(lookup).not.toHaveBeenCalled();
   tick({ castDevice: "TV", cacheSeconds: 30 });
-  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
-  expect(warm).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(warm).toHaveBeenCalledOnce());
   emit(PLAYER_ENDED_EVENT, { location: first, reason: "eof", cast });
   await vi.waitFor(() => expect(usePlayer.getState().episode?.location).toBe(second));
   emit(PLAYER_STATE_EVENT, { ...usePlayer.getState().snapshot, location: second, hasVideo: true, paused: false, idle: false, buffering: false });
   await vi.waitFor(() => expect(start).toHaveBeenCalledWith({ name: "TV", address: cast.address }, second, "auto", true));
   expect(local.mock.calls.at(-1)?.[5]).toBe(true);
   expect(lookup).toHaveBeenCalledOnce();
+});
+
+it("does metadata only on a direct cast without reserve data, and stops on a thin buffer", async () => {
+  const { lookup, warm, tick } = await setup();
+  tick({ castDevice: "TV", cacheSeconds: null });
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+  expect(warm).not.toHaveBeenCalled();
+  const signal = lookup.mock.calls[0]![1]!;
+  tick({ castDevice: "TV", cacheSeconds: 4 });
+  expect(signal.aborted).toBe(true);
 });
 
 it("remembers default audio through EOF and cancels an outdated preload when it changes", async () => {

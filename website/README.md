@@ -17,6 +17,8 @@ desktop clients use `vX.Y.Z` releases.
 
 The Pages workflow publishes the generated directory when the site changes
 and after the release workflow succeeds. Its source is the default branch.
-All assets are local. The three cinematic backgrounds are original generated
+The optional [Cast receiver](../docs/CAST.md#kinora-web-receiver) is built under
+`/cast/`. Only that page loads the Google Cast SDK. The main site's assets
+are local. The three cinematic backgrounds are original generated
 illustrations. Screenshots come from `docs/images`. Inter is distributed under
 the SIL Open Font License (see `assets/Inter-LICENSE.txt`).

@@ -1,0 +1,127 @@
+#!/usr/bin/python3 -I
+"""Check stable Kinora releases. Installation is opt-in and never an HTTP operation."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+from tempfile import TemporaryDirectory
+import urllib.parse
+import urllib.request
+
+PROJECT = "felixarvid2/Kinora"
+LATEST = "https://api.github.com/repos/" + PROJECT + "/releases/latest"
+ASSETS = "https://github.com/" + PROJECT + "/releases/download/"
+HOSTS = {"github.com","api.github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+class Github(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        dest = urllib.parse.urlsplit(newurl)
+        require(dest.scheme == "https" and dest.netloc in HOSTS, "unexpected download destination")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url, maximum):
+    request = urllib.request.Request(url, headers={"User-Agent":"Kinora-Server-Updater"})
+    with urllib.request.build_opener(Github()).open(request, timeout=60) as response:
+        payload = response.read(maximum+1)
+        require(len(payload) <= maximum, "unexpected download size")
+        return payload
+
+
+def release(meta):
+    tag = meta.get("tag_name","")
+    require(meta.get("draft") is False and meta.get("prerelease") is False
+            and re.fullmatch(r"v(?:0|[1-9]\d{0,6})(?:\.(?:0|[1-9]\d{0,6})){2}", tag, re.ASCII),
+            "expected a stable vX.Y.Z release")
+    return tag[1:]
+
+
+def checked(meta, version, name, maximum):
+    matches = [a for a in meta["assets"] if a["name"] == name]
+    require(len(matches) == 1, "missing or ambiguous asset")
+    asset = matches[0]
+    url = ASSETS + "v" + version + "/" + name
+    require(asset["browser_download_url"] == url and 0 < asset["size"] <= maximum, "unexpected asset")
+    payload = fetch(url, asset["size"])
+    sha = hashlib.sha256(payload).hexdigest()
+    require(len(payload) == asset["size"] and asset.get("digest") == "sha256:"+sha, "GitHub digest mismatch")
+    return payload, sha
+
+
+def package(meta, folder):
+    version = release(meta)
+    name = "kinora-server_" + version + "_amd64.deb"
+    checks, _ = checked(meta, version, "SHA256SUMS.txt", 1024*1024)
+    content, sha = checked(meta, version, name, 300*1024*1024)
+    lines = [line for line in checks.decode("ascii").splitlines() if line.endswith(" "+name)]
+    require(lines == [sha+"  "+name], "release checksum mismatch")
+    path = folder / name
+    path.write_bytes(content)
+    for field, expected in (("Package","kinora-server"),("Version",version),("Architecture","amd64")):
+        actual = sp.check_output(["dpkg-deb","-f",str(path),field],text=True).strip()
+        require(actual == expected, "wrong package " + field)
+    return path
+
+
+def installed():
+    return sp.check_output(["dpkg-query","-W","-f=${Version}","kinora-server"], text=True).strip()
+
+
+def newer(version,current):
+    return sp.run(["dpkg","--compare-versions",version,"gt",current]).returncode == 0
+
+
+def install(path, version):
+    require(newer(version,installed()),"package already current")
+    require("kinora-server" not in sp.check_output(["apt-mark","showhold"],text=True).split(),
+            "kinora-server is held")
+    service = ["systemctl","is-active","--quiet","kinora-server.service"]
+    running = sp.run(service).returncode == 0
+    if running:
+        sp.run(["systemctl","stop","kinora-server.service"],check=True)
+    try:
+        # Keep upgrade snapshots separate from the operator's regular rotation.
+        sp.run(["runuser","-u","kinora-server","--","/usr/bin/kinora-server",
+                "--data-dir","/var/lib/kinora-server","backup",
+                "--backup-dir","/var/lib/kinora-server/upgrade-backups","--keep-backups","3"],check=True)
+        sp.run(["apt-get","-y","--no-remove","--no-install-recommends","install",str(path)],
+               check=True,env={**os.environ,"DEBIAN_FRONTEND":"noninteractive"})
+        require(installed()==version,"version check after installation failed")
+    finally:
+        if running:
+            sp.run(["systemctl","start","kinora-server.service"],check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply",action="store_true",help="install a newer stable release")
+    options = parser.parse_args()
+    meta = json.loads(fetch(LATEST,2*1024*1024))
+    version = release(meta)
+    current = installed()
+    if not newer(version,current):
+        print("Kinora Server is up to date",current)
+        return
+    print("New Kinora Server", version, "installed", current,flush=True)
+    if options.apply:
+        require(os.geteuid()==0,"installation requires root")
+        with TemporaryDirectory(prefix="kinora-update-") as work:
+            install(package(meta,Path(work)),version)
+
+
+if __name__=="__main__":
+    os.environ["PATH"]="/usr/sbin:/usr/bin:/sbin:/bin"
+    try:
+        main()
+    except Exception as exc:
+        # Never log signed redirect targets, headers or proxy credentials.
+        raise SystemExit("Kinora update failed ("+type(exc).__name__+")") from None

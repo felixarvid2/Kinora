@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.util.Log
 import android.util.Rational
 import android.view.KeyEvent
@@ -19,6 +20,7 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
@@ -31,13 +33,48 @@ import kotlin.math.roundToInt
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
   private var videoView: SurfaceView? = null
-  private var started = false
+  private var tvOutput: TvOutput? = null
+  private var rateHint = 0
+
+  internal fun updateTvRate(rate: Int) {
+    if (!started || tvOutput == null || rate == rateHint) return
+    rateHint = rate
+    TvOutput.frameRate(videoView?.holder?.surface, rate)
+  }
+  @Volatile private var started = false
   private var videoPlaying = false
   private var mini: Rect? = null
   private val supportsPip by lazy {
     !Bridge.isTv(this) && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
   }
   private var pipAspect = Rational(16, 9)
+
+  // The system recognizer owns the microphone. Kinora receives an accepted
+  // search phrase only and never requests permission to record audio.
+  private var listening = false
+  private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    listening = false
+    if (result.resultCode == RESULT_OK) {
+      val query = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        ?.firstOrNull()?.trim()?.take(180)
+      if (!query.isNullOrEmpty()) Bridge.event("tv_voice", query)
+    }
+  }
+
+  fun voiceSearch() {
+    if (listening || !started || !Bridge.isTv(this) || isFinishing) return
+    listening = true
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+      .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+      .putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_search))
+    try {
+      speech.launch(intent)
+    } catch (_: RuntimeException) {
+      listening = false
+      Bridge.event("tv_voice", "")
+    }
+  }
 
   fun videoState(playing: Boolean, width: Int, height: Int) {
     videoPlaying = playing
@@ -212,8 +249,10 @@ class MainActivity : TauriActivity() {
       object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
-        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
           Bridge.surface(holder.surface, width, height)
+          if (rateHint > 0) TvOutput.frameRate(holder.surface, rateHint)
+        }
 
         // mpv must have let go of the surface when this returns.
         override fun surfaceDestroyed(holder: SurfaceHolder) = Bridge.surface(null, 0, 0)
@@ -235,11 +274,57 @@ class MainActivity : TauriActivity() {
   /** "Open with Kinora" from a file manager, a browser and so on. */
   private fun open(intent: Intent?) {
     val uri = intent?.data ?: return
-    if (intent.action == Intent.ACTION_VIEW) Bridge.event("open", uri.toString())
+    if (intent.action != Intent.ACTION_VIEW) return
+    if (uri.scheme == "kinora") {
+      // Retain a cold start until the foreground profile can resolve the ID.
+      if (Bridge.isTv(this) && WatchNext.open(uri.toString())) Bridge.event("tv_watch", "")
+      return
+    }
+    Bridge.event("open", uri.toString())
+  }
+
+  /** A phone can press these buttons in Kinora only. Never inject system
+   * input, launch an intent, or dispatch keys while another window owns focus. */
+  internal fun phoneKey(key: String) {
+    if (!started || !hasWindowFocus() || !Bridge.isTv(this) || isFinishing) return
+    val code = when (key) {
+      "up" -> KeyEvent.KEYCODE_DPAD_UP
+      "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
+      "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+      "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+      "ok" -> KeyEvent.KEYCODE_DPAD_CENTER
+      "back" -> return onBackPressedDispatcher.onBackPressed()
+      "toggle" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+      "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
+      "forward" -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+      "rewind" -> KeyEvent.KEYCODE_MEDIA_REWIND
+      else -> return
+    }
+    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+  }
+
+  internal fun phoneNetwork(): JSONObject? {
+    if (!started || !Bridge.isTv(this)) return null
+    val manager = getSystemService(android.net.ConnectivityManager::class.java)
+    val net = manager.activeNetwork ?: return null
+    val caps = manager.getNetworkCapabilities(net) ?: return null
+    if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+      !(caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))) return null
+    val link = manager.getLinkProperties(net)?.linkAddresses?.firstOrNull {
+      it.address is java.net.Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 1..30
+    } ?: return null
+    return JSONObject().put("ip", link.address.hostAddress).put("prefix", link.prefixLength)
+      .put("network", net.networkHandle.toString())
   }
 
   /** The player's own keys on a remote control, a keyboard or a headset. */
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.keyCode == KeyEvent.KEYCODE_SEARCH && Bridge.isTv(this)) {
+      if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) voiceSearch()
+      return true
+    }
     val what = when (event.keyCode) {
       KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> "toggle"
       KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
@@ -269,11 +354,15 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     started = true
+    if (Bridge.isTv(this)) tvOutput = TvOutput(this).also { it.start() }
     updateScreenOn()
     Bridge.event("visible", "true")
   }
 
   override fun onStop() {
+    updateTvRate(0)
+    tvOutput?.stop()
+    tvOutput = null
     started = false
     updateScreenOn()
     super.onStop()

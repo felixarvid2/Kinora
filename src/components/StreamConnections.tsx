@@ -14,7 +14,7 @@ import type { DebridTorrent } from "@/types/api";
 import { Dialog } from "./Dialog";
 import { Button, IconButton, TextInput } from "./ui";
 
-function ServiceRow({ icon: Icon, title, description, onClick }: {
+export function ServiceRow({ icon: Icon, title, description, onClick }: {
   icon: LucideIcon; title: string; description: string; onClick: () => void;
 }) {
   return (

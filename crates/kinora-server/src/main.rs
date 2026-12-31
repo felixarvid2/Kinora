@@ -14,10 +14,12 @@ Usage:
   kinora-server [serve] [--bind ADDRESS:PORT] [--allow-lan] [--allow-host NAME]...
                 [--max-transcodes N] [--max-transcode-height LINES] [--hw-encoder KIND]
                 [--scan-every MINUTES [--match]] [--language TAG] [--allow-torrent-cast]
+                [--backup-every HOURS] [--backup-dir PATH] [--keep-backups N]
   kinora-server add-user NAME [--admin] [--password-stdin]
   kinora-server set-password NAME [--password-stdin]
   kinora-server delete-user NAME
   kinora-server list-users [--json]
+  kinora-server backup [--backup-dir PATH] [--keep-backups N]
   kinora-server add-library NAME --kind KIND FOLDER...
   kinora-server remove-library NAME
   kinora-server list-libraries [--json]
@@ -87,6 +89,9 @@ struct Args {
     rest: Vec<String>,
     kind: Option<String>,
     scan_every: Option<u64>,
+    backup_hours: Option<u64>,
+    backup_dir: Option<std::path::PathBuf>,
+    keep_backups: usize,
     thumbnails: bool,
     max_transcode_height: Option<u32>,
     match_after_scan: bool,
@@ -111,6 +116,9 @@ fn parse_args() -> anyhow::Result<Args> {
         rest: Vec::new(),
         kind: None,
         scan_every: None,
+        backup_hours: None,
+        backup_dir: None,
+        keep_backups: 7,
         thumbnails: true,
         max_transcode_height: None,
         match_after_scan: false,
@@ -142,6 +150,29 @@ fn parse_args() -> anyhow::Result<Args> {
                     .context("--max-transcodes needs a number from 1 to 32")?
             }
             "--kind" => args.kind = Some(it.next().context("--kind needs a KIND")?),
+            "--backup-every" => {
+                args.backup_hours = Some(
+                    it.next()
+                        .and_then(|n| n.parse().ok())
+                        .filter(|n| (1..=8760).contains(n))
+                        .context("--backup-every needs hours from 1 to 8760")?,
+                )
+            }
+            "--keep-backups" => {
+                args.keep_backups = it
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| (1..=365).contains(n))
+                    .context("--keep-backups needs a count from 1 to 365")?
+            }
+            "--backup-dir" => {
+                args.backup_dir = Some(
+                    it.next()
+                        .filter(|v| !v.is_empty())
+                        .context("--backup-dir needs a path")?
+                        .into(),
+                )
+            }
             "--scan-every" => {
                 args.scan_every = Some(
                     it.next()
@@ -437,6 +468,7 @@ async fn main() -> anyhow::Result<()> {
             }
             let state = Arc::new(
                 AppState::new(db.clone(), paths, args.max_transcodes)
+                    .with_backups(args.backup_dir, args.backup_hours, args.keep_backups)
                     .with_allowed_hosts(args.allowed_hosts)
                     .with_torrent_cast(args.torrent_cast)
                     .with_max_transcode_height(args.max_transcode_height)
@@ -447,6 +479,15 @@ async fn main() -> anyhow::Result<()> {
                 tracing::info!("stopping");
             })
             .await?;
+        }
+        "backup" => {
+            kinora_server::snapshot(
+                &db,
+                args.backup_dir.unwrap_or_else(|| paths.backups()),
+                args.keep_backups,
+            )
+            .await?;
+            println!("Server database backup verified");
         }
         "add-user" => {
             let name = args.name.context("add-user needs a NAME")?;

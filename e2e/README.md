@@ -146,3 +146,18 @@ speech-dispatcher's silent module.
 e2e/screen-reader/check.sh                   # the debug build, with npm run dev running
 e2e/screen-reader/check.sh /usr/bin/kinora   # an installed package
 ```
+
+### Local profile lock
+
+With the development server and tauri-driver running, use a fresh, empty
+data directory for both launches. The test checks the native data path
+before it creates a test PIN. It records the locked view in `locked.png`
+and removes the test PIN after unlocking.
+
+```sh
+E=$(mktemp -d)
+export KINORA_DATA_DIR="$E/data"
+node e2e/profile.mjs create "$E"
+# Start tauri-driver again here if it exited with the first session.
+node e2e/profile.mjs open "$E"
+```
