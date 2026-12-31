@@ -85,7 +85,7 @@ pub fn run() {
                     kinora_core::settings::UiLanguage::Sv=>"sv",
                 }
             });
-            let metadata = metadata::MetadataService::new(&state)?;
+            let metadata = metadata::MetadataService::default();
             // Automatic matching asks plugins after the built-in providers.
             let plugins = std::sync::Arc::new(plugins::PluginService::default());
             metadata.set_extras(plugins.clone());

@@ -1139,6 +1139,12 @@ async fn finish(
     };
     if let Err(e) = result {
         tracing::warn!(error = %e, "could not update resume point");
+    } else if stream_error && position > 0.0 && !handed_off {
+        // A replacement may only load after the last scene is durable.
+        let _ = app.emit(
+            "player://failed-checkpoint",
+            serde_json::json!({"location": location, "position": position}),
+        );
     }
     drop(done);
     // A Kinora server's item: the server keeps its own resume point.

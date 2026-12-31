@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { backend, PLAYER_ENDED_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
+import { backend, PLAYER_ERROR_EVENT, PLAYER_ENDED_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
 import { emit } from "@/services/mock";
 import * as episodes from "@/services/streamEpisodes";
 import type { Selection } from "@/services/savedStreams";
 import type { PlaybackSnapshot } from "@/types/api";
-import { playDownloaded, rememberReceiver, usePlayer } from "./player";
+import { replacements, playCatalogueStream, playDownloaded, rememberReceiver, usePlayer } from "./player";
 import { rememberTrack } from "@/services/seriesTracks";
 
 import * as device from "@/lib/device";
@@ -445,4 +445,69 @@ it("opens the next library episode paused and matches audio and subtitles before
   emit(PLAYER_STATE_EVENT, { ...after, audioTrack: 3, subtitleTrack: 3 });
   await vi.waitFor(() => expect(start).toHaveBeenCalledWith({ name: cast.name, address: cast.address }, location, "auto", true));
   expect(player).not.toHaveBeenCalledWith({ type: "play" });
+});
+
+it("opens only the selected HTTPS episode in the final five seconds and cancels on pause", async () => {
+  const { lookup, tick } = await setup({ kind: "direct", torrent: false });
+  lookup.mockResolvedValue({ ...result, choices: [{ ...choice, kind: "direct", torrent: false, source: "https://example.test/next.mp4" }] });
+  const warm = vi.spyOn(backend, "preloadEpisode");
+  tick();
+  await Promise.resolve();
+  expect(warm).not.toHaveBeenCalled();
+  tick({ position: 1796 });
+  tick({ position: 1797 });
+  await vi.waitFor(() => expect(warm).toHaveBeenCalledTimes(1));
+  expect(warm).toHaveBeenCalledWith(second, { kind: "direct", url: "https://example.test/next.mp4" }, expect.any(AbortSignal));
+  tick({ paused: true });
+  expect(warm.mock.calls[0]![2].aborted).toBe(true);
+});
+
+it("never speculates on a cloud transfer or an unrestricted mobile video", async () => {
+  vi.spyOn(device, "isAndroid").mockReturnValue(true);
+  vi.spyOn(backend, "preloadWifi").mockResolvedValue(false);
+  setMobileBudget("8");
+  const { lookup, tick, warm } = await setup({ viaDebrid: true });
+  lookup.mockResolvedValue({ ...result, choices: [{ ...choice, viaDebrid: true }] });
+  const open = vi.spyOn(backend, "preloadEpisode");
+  tick({ position: 1796 });
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+  expect(open).not.toHaveBeenCalled();
+  expect(warm).not.toHaveBeenCalled();
+});
+
+it("keeps automatic recovery inside the original episode and edition, without P2P", () => {
+  const started = { ...choice, viaDebrid: true, automatic: true };
+  const alternate = { ...started, source: choice.source.replace(/a{40}/, "b".repeat(40)) };
+  expect(replacements(started, [
+    started, { ...alternate, location: first }, { ...alternate, viaDebrid: false },
+    { ...alternate, filename: "Show.S01E02.Extended.mkv" }, alternate,
+  ])).toEqual([alternate]);
+  expect(replacements({ ...started, automatic: false }, [alternate])).toEqual([]);
+});
+
+it.each(["rd_expired", "rd_access", "stopped", "direct", "decoder"])("waits for a durable checkpoint before replacing a playing link (%s)", async reason => {
+  const { tick, end } = await setup();
+  const started = { ...choice, location: first, filename: "Show.S01E01.mp4", automatic: true, torrent: false,
+    kind: "direct" as const, source: "https://example.test/first.mp4" };
+  const alternate = { ...started, source: "https://other.test/first.mp4" };
+  await playCatalogueStream(started, new AbortController().signal, undefined, true, [alternate]);
+  const open = vi.spyOn(backend, "playStream").mockResolvedValue({ location: first, start: 720 });
+  const commands = vi.spyOn(backend, "player");
+  tick({ position: 720, paused: false, audioTrack: 1 });
+  if (reason === "direct") vi.spyOn(backend, "checkPlaySource").mockRejectedValueOnce(new Error("addon_source"));
+  const message = ["direct", "decoder"].includes(reason) ? "loading failed" : reason === "stopped" ? "rd_expired" : reason;
+  emit(PLAYER_ERROR_EVENT, { location: first, message });
+  end("error");
+  expect(open).not.toHaveBeenCalled();
+  if (reason === "stopped") await usePlayer.getState().send({ type: "stop" });
+  emit("player://failed-checkpoint", { location: first, position: 720 });
+  if (reason === "rd_expired" || reason === "direct") {
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(open.mock.calls[0]![1]).toBe(alternate.source);
+    expect(open.mock.calls[0]![5]).toBe(true);
+    await vi.waitFor(() => expect(commands).toHaveBeenCalledWith({type: "play"}));
+  } else {
+    await Promise.resolve();
+    expect(open).not.toHaveBeenCalled();
+  }
 });

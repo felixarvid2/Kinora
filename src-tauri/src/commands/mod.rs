@@ -11,6 +11,7 @@ mod metadata;
 mod network;
 mod playback;
 mod plugins;
+mod preload;
 mod queue;
 mod remote;
 mod settings;
@@ -160,6 +161,7 @@ fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         stremio::stremio_streams,
         stremio::stremio_play,
         stremio::check_play_source,
+        preload::preload_episode,
         debrid::debrid_token_page,
         debrid::debrid_connected,
         debrid::debrid_provider,

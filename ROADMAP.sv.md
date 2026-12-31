@@ -58,6 +58,8 @@ Bygg lokala rekommendationer från historik och liknande titlar. Ge varje profil
 
 ### v4.0 · Ett helt avsnitt med ett tryck
 
+[Resultat, begränsningar och omprov för 4.0.0](docs/V4_VALIDATION.sv.md)
+
 1. Öppna en profil på tv:n. Ett nytt avsnitt från en följd serie syns på hemskärmen.
 2. Tryck på **Spela** en gång. Verifiera utgåva, kvalitet, ljud och text. Hoppa över introt automatiskt om det är aktiverat.
 3. Förbered nästa avsnitt inom datagränsen. Stäng av tv:n och fortsätt på mobilen vid samma sekund.

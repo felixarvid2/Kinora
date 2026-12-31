@@ -142,8 +142,11 @@ Justera med reglaget eller knapparna för tio sekunder. **Avbryt** behåller
 din tidigare position.
 
 Om en RD+-källa i Strömmar har gått ut hämtar Kinora nya träffar för
-samma film eller avsnitt. Om uppspelningen redan har startat, tryck på
-**Välj en annan källa**. RD+ visar vad leverantören rapporterar som
+samma film eller avsnitt. Vid automatiskt källval kan Kinora också byta
+källa under pågående lokal uppspelning. Appen sparar först din position och
+kontrollerar kända ljud- och textspråk innan den fortsätter. Vid manuellt
+källval eller om ingen källa passar, tryck på **Välj en annan källa**.
+RD+ visar vad leverantören rapporterar som
 cachat. Kinora kontrollerar videon när du väljer den. Med **Uppdatera RD+**
 gör du en ny sökning. **Visa alla källor** visar även andra alternativ.
 Kinora startar ingen lokal torrent när en RD+-länk slutar fungera.
@@ -187,7 +190,7 @@ storlek. Inställningarna gäller din profil på den här enheten. Vid lika
 alternativ kan de senaste 16 uppspelningsformaten avgöra. Stäng av
 **Lär av lyckade starter** för att radera dessa uppgifter.
 
-Om länken har gått ut före start kan Kinora prova högst två andra källor
+Om länken går ut kan Kinora prova högst två andra källor
 för samma film eller avsnitt. Tydligt avvikande klippningar väljs bort.
 Om källorna saknar märkning kan Kinora inte säkert avgöra klippningen.
 Kontrollera då speltiden. Inloggningsfel, begränsningar från tjänsten och
@@ -738,7 +741,10 @@ båda enheterna enligt stegen ovan.
    ligger båda valen kvar till nästa manuella synkronisering.
 
 Kinora jämför upp till 150 aktuella filmer och avsnitt när appen får fokus,
-nätet återkommer och ungefär en gång i minuten. Servern får titelns id,
+nätet återkommer och ungefär en gång i minuten. Från version 4.0 meddelar
+servern också andra anslutna enheter på samma konto när positionen ändras.
+Pausa på tv:n innan du stänger av och vänta tills rätt tid syns på mobilen.
+Då hinner den sista sekunden sparas. Servern får titelns id,
 tidsuppgifter och tittarstatus. Uppspelningslänkar och inloggningsuppgifter
 stannar på enheten. För filmer i serverns eget bibliotek sparas positionen
 på serverkontot även när synkronisering av Strömmar är avstängd.
@@ -891,9 +897,11 @@ en liknande källa. Vid lokal BitTorrent-uppspelning kan appen också
 börja hämta början av nästa video och indexdata nära slutet. Det använder
 extra surf och andra fildelare kan se din IP-adress. Paus, buffring eller
 ett hopp tillbaka utanför tidsintervallet avbryter förladdningen.
-Förladdningen väntar om bufferten är okänd eller för liten. Med HTTPS,
-Real-Debrid och vid casting förbereds bara källvalet. Stäng av reglaget för att vänta med allt detta
-tills avsnittet är slut.
+Vid okänd eller för liten buffert väntar Kinora med att hämta video.
+Under de sista fem sekunderna kan Kinora öppna en direkt HTTPS-fil eller en
+tillgänglig RD+-fil. På Android kräver det wifi, även om du har tillåtit
+några MiB mobildata för torrenter. Det skapas ingen ny RD-överföring.
+Stäng av reglaget om du vill vänta tills avsnittet är slut.
 
 Öppna **Inställningar → Strömmar → Stremio-tillägg**. För att
 använda Torrentio ansluter du Real-Debrid och väljer **Aktivera Torrentio med Real-Debrid**.

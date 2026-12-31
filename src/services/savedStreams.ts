@@ -39,7 +39,20 @@ export function sameSource(saved: SavedStream, stream: AddonStream) {
   return saved.source ? saved.source === stream.url : saved.quality === stream.quality;
 }
 
+// Only compare releases returned for a single catalogue entry. Even within
+// that entry, an explicit alternate cut is not interchangeable with another
+// cut or an unmarked file. The native duration check stays in effect too.
+export function edition(name: string) {
+  const text = name.replaceAll("_", " ");
+  return [
+    /\bextended\b/i, /\bdirector['’]?s?[ .-]+cut\b/i, /\btheatrical\b/i, /\bunrated\b/i,
+    /\bfinal[ .-]+cut\b/i, /\bspecial[ .-]+edition\b/i, /\buncut\b/i, /\bremix\b/i,
+    /\bIMAX\b/i, /\buncensored\b/i, /\b(?:fan|alternate)[ .-]?(?:edit|cut)\b/i,
+  ].map((pattern) => Number(pattern.test(text))).join("");
+}
+
 export interface Selection {
+  edition?: string;
   automatic?: boolean;
   spokenLanguage?: string;
   stremio?: import("@/types/api").StremioReplay;

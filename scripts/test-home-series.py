@@ -186,6 +186,12 @@ def exercise(browser, base, out, device, width, height, sv):
                     page.evaluate("document.activeElement?.outerHTML.slice(0,120)"),
                 )
                 assert calendar.evaluate("el=>el===document.activeElement")
+                # One remote press selects the first unseen episode of the
+                # followed show, without an extra source-picker action.
+                click(button("Play " + name, "Spela " + name))
+                page.wait_for_url("**/#/player")
+                page.get_by_text(re.compile("S01E01.*Vid bryggan")).first.wait_for(state="attached")
+                snap("playing")
             else:
                 button("This month", "Den här månaden").click()
                 page.get_by_role("dialog").get_by_role(

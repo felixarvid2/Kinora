@@ -184,7 +184,7 @@ export function seriesTracks(s: PlaybackSnapshot, start: number, previousAudio?:
   return commands;
 }
 
-function matchSubtitle(s: PlaybackSnapshot, wanted: Choice | null, exclude?: number) {
+export function matchSubtitle(s: PlaybackSnapshot, wanted: Choice | null, exclude?: number) {
   let best = -1;
   let id: number | null = null;
   if (wanted && typeof wanted.language === "string") {

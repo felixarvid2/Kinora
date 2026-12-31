@@ -1381,19 +1381,21 @@ function StreamDetail({
         if (!request.signal.aborted) navigate("/player");
         return;
       }
-      // Only a source-specific error before player acceptance can advance
-      // this snapshot. No background provider can extend it or change titles.
+      // Freeze the permitted list at Play. A late provider cannot extend it.
+      const selections = attempts.map(({ stream, viaDebrid }) => ({
+        location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
+        kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
+        stremio: stream.stremio, addonId: stream.addonId, automatic,
+        viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url,
+        edition: [stream.filename, stream.title, stream.url.split(/[?#]/)[0]?.split("/").pop()].join(" "),
+        torrent: (!!pluginId || !!stream.addonId) && stream.kind === "torrent",
+      }));
       for (const [index, { stream, viaDebrid, reason }] of attempts.entries()) {
         if (request.signal.aborted) return;
         setStarting({ url: stream.url, viaDebrid, reason, retry: index > 0 });
         try {
-          const result = await playCatalogueStream({
-            location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
-            kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
-            stremio: stream.stremio, addonId: stream.addonId, automatic,
-            viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url,
-            torrent: (!!pluginId || !!stream.addonId) && stream.kind === "torrent",
-          }, request.signal, resuming ? resume?.previous : undefined);
+          const result = await playCatalogueStream(selections[index]!, request.signal,
+            resuming ? resume?.previous : undefined, false, automatic ? selections.slice(index + 1) : []);
           if (!result || request.signal.aborted) return;
           remember();
           if (index > 0 || (automatic && (recovery || failedReplay))) toast.info(t("Switched source · {reason}", { reason }));

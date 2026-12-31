@@ -36,9 +36,10 @@ pub enum MetadataEvent {
     Failed { library_id: i64, message: String },
 }
 
+#[derive(Default)]
 pub struct MetadataService {
     /// Shared so every lookup counts against the same per-service limits.
-    http: Http,
+    http: tokio::sync::OnceCell<Http>,
     runs: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Libraries to run again once their current run ends (new items
     /// arrived from a scan meanwhile).
@@ -48,16 +49,6 @@ pub struct MetadataService {
 }
 
 impl MetadataService {
-    pub fn new(state: &AppState) -> CommandResult<Self> {
-        let http = Http::new(Some(state.db.clone())).map_err(to_command_error)?;
-        Ok(Self {
-            http,
-            runs: Mutex::default(),
-            again: Mutex::default(),
-            extras: OnceLock::new(),
-        })
-    }
-
     pub fn set_extras(&self, extras: Arc<dyn ExtraProviders>) {
         let _ = self.extras.set(extras);
     }
@@ -87,12 +78,17 @@ impl MetadataService {
             language: m.language.clone(),
             enabled: m.enabled_providers.clone(),
         };
-        let matcher = Matcher::with_http(
-            self.http.clone(),
-            state.db.clone(),
-            state.paths.clone(),
-            config,
-        );
+        drop(settings);
+        // Initialising TLS and loading system trust roots can wait until
+        // this profile actually requests a matcher.
+        let http = self
+            .http
+            .get_or_try_init(|| async {
+                Http::new(Some(state.db.clone())).map_err(to_command_error)
+            })
+            .await?;
+        let matcher =
+            Matcher::with_http(http.clone(), state.db.clone(), state.paths.clone(), config);
         Ok(match self.extras.get() {
             Some(extras) if online => matcher.with_extras(Arc::clone(extras)),
             _ => matcher,

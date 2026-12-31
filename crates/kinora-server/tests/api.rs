@@ -870,6 +870,9 @@ async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
     );
     let point = json!({"location":"kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/2","positionMs":1740000,"durationMs":2800000,"updatedAt":1000,"completed":false});
     let path = "/api/me/catalogue";
+    let revision = |who: &str| f.get(who, "/api/me/catalogue/changes/0").send();
+    let before = revision(&a).await.unwrap().json::<i64>().await.unwrap();
+    let separate_before = revision(&b).await.unwrap().json::<i64>().await.unwrap();
     let sync = |token: &str, data: Value| f.send(Method::POST, token, path, data);
     assert_eq!(
         sync(&a, json!([point])).send().await.unwrap().status(),
@@ -927,6 +930,20 @@ async fn device_pairing_and_catalogue_sync_are_scoped_and_revocable() {
         .await
         .unwrap();
     assert_eq!(separate, json!({"points":[],"entries":[]}));
+    // A progress write and a profile write, without an echo from the peer.
+    assert_eq!(
+        revision(&paired.token)
+            .await
+            .unwrap()
+            .json::<i64>()
+            .await
+            .unwrap(),
+        before + 2
+    );
+    assert_eq!(
+        revision(&b).await.unwrap().json::<i64>().await.unwrap(),
+        separate_before
+    );
     let mut invalid = entry.clone();
     invalid["value"]["path"] = json!("/home/never-send.mkv");
     assert_eq!(

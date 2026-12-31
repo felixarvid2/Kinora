@@ -104,21 +104,72 @@ export async function pauseForSync(location: string) {
 }
 
 export function useCatalogueSync() {
+  const account = useSyncStatus(() => localStorage.getItem(key));
+  useEffect(() => {
+    if (!inTauri() || !account) return;
+    let stopped = false;
+    let retry: ReturnType<typeof setTimeout>;
+    let generation = 0;
+    async function watch() {
+      const current = ++generation;
+      clearTimeout(retry);
+      const active = () => !stopped && current === generation
+        && account === localStorage.getItem(key) && !document.hidden;
+      if (!active()) return;
+      try {
+        const server = (await backend.remoteServers()).find(s => identity(s) === account);
+        if (!server || !active()) return;
+        let revision = 0;
+        while (active()) {
+          const next = await backend.catalogueChanges(server.id, revision);
+          if (!Number.isSafeInteger(next) || next <= 0) throw new Error("Unsupported server");
+          if (!active()) return;
+          // Subscribe before fetching the snapshot. A concurrent write
+          // changes the cursor, so the following wait returns immediately.
+          if (revision !== next) await syncNow();
+          revision = next;
+        }
+      } catch {
+        // Older servers continue to use focus, pause and periodic sync.
+        if (active()) {
+          void syncNow().catch(() => {});
+          retry = setTimeout(watch, 60000);
+        }
+      }
+    }
+    void watch();
+    document.addEventListener("visibilitychange", watch);
+    window.addEventListener("online", watch);
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
+      document.removeEventListener("visibilitychange", watch);
+      window.removeEventListener("online", watch);
+    };
+  }, [account]);
   useEffect(() => {
     if (!inTauri()) return;
     const run = () => { void syncNow().catch(() => { /* retry on the next interval */ }); };
     const off = on<string>("player://paused-checkpoint", key => {
       if (key.startsWith("kinora-stream://") && !pending.has(key)) run();
     });
-    run();
+    const finished = on<string>("player://stream-progress", run);
+    let queued: ReturnType<typeof setTimeout>;
+    const profileSaved = () => {
+      if (!account || account !== localStorage.getItem(extraKey)) return;
+      clearTimeout(queued);
+      queued = setTimeout(run, 250);
+    };
+    window.addEventListener("kinora-profile-saved", profileSaved);
     const timer = setInterval(run, 60000);
-    window.addEventListener("online", run);
     window.addEventListener("focus", run);
     return () => {
       void off.then(stop => stop());
+      void finished.then(stop => stop());
+      clearTimeout(queued);
+      window.removeEventListener("kinora-profile-saved", profileSaved);
       clearInterval(timer);
-      window.removeEventListener("online", run);
       window.removeEventListener("focus", run);
     };
-  }, []);
+  }, [account]);
 }
