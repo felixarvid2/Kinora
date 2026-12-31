@@ -29,6 +29,7 @@ export function asStream(addon: StremioAddon, video: string, s: StremioSource): 
       : `stremio:${addon.id}/${s.key}`,
     stremio: s.hash ? undefined : { kind: "stremio", addon: addon.id, video, key: s.key, filename, cached: s.cached },
     filename, size: s.size ?? undefined, name: s.name, title: s.title,
+    audioLanguages: s.audioLanguages, subtitleLanguages: s.subtitleLanguages,
     quality: qualityFromText(info) || (s.hash ? "Torrent" : "HTTPS"),
     container: /\.[a-z0-9]{2,5}$/i.test(filename) ? containerFromName(filename) : "",
     codecs: info,

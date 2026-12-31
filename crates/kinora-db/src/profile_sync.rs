@@ -110,7 +110,7 @@ fn language(tag: &str) -> bool {
 }
 
 // Titles come from the public catalogue, never from app labels or filenames.
-fn valid_title(title: &str) -> bool {
+pub fn valid_title(title: &str) -> bool {
     !title.trim().is_empty()
         && title.len() <= 320
         && !title.contains(['/', '\\', '@', '='])
@@ -419,9 +419,18 @@ impl Database {
     }
 
     pub async fn exchange_profile(&self, batch: &ProfileBatch) -> DbResult<ProfileReply> {
+        self.exchange_profile_with_change(batch)
+            .await
+            .map(|(reply, _)| reply)
+    }
+
+    pub async fn exchange_profile_with_change(
+        &self,
+        batch: &ProfileBatch,
+    ) -> DbResult<(ProfileReply, bool)> {
         check(&batch.entries, batch.extended)?;
         let mut tx = self.write_tx().await?;
-        let points = self
+        let (points, progress_changed) = self
             .exchange_points(
                 &mut tx,
                 &batch.progress,
@@ -432,13 +441,16 @@ impl Database {
                 },
             )
             .await?;
-        let entries = if batch.extended {
-            self.merge_entries(&mut tx, &batch.entries).await?.1
+        let (count, entries) = if batch.extended {
+            self.merge_entries(&mut tx, &batch.entries).await?
         } else {
-            Vec::new()
+            (0, Vec::new())
         };
         tx.commit().await?;
-        Ok(ProfileReply { points, entries })
+        Ok((
+            ProfileReply { points, entries },
+            progress_changed || count > 0,
+        ))
     }
 
     pub async fn accept_profile(

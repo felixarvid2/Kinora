@@ -5,11 +5,16 @@
 // translation with the same placeholders.
 
 import type { UiLanguage } from "@/types/api";
-import { sv } from "./sv";
 
 let current: UiLanguage = "en";
 
-const dictionaries: Record<UiLanguage, Record<string, string>> = { en: {}, sv };
+const dictionaries: Record<UiLanguage, Record<string, string>> = { en: {}, sv: {} };
+
+// Keep the full dictionary out of the initial script. The language changes
+// only after its local chunk is ready, so a page never mixes two languages.
+export async function prepareLanguage(language: UiLanguage) {
+  if (language === "sv") dictionaries.sv = (await import("./sv")).sv;
+}
 
 export function setLanguage(language: UiLanguage) {
   current = dictionaries[language] ? language : "en";

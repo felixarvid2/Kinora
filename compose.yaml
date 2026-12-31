@@ -1,0 +1,29 @@
+name: kinora
+services:
+  server:
+    image: kinora-server:local
+    build:
+      context: .
+      dockerfile: packaging/server/Dockerfile
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${KINORA_LISTEN:-127.0.0.1}:8686:8686"
+    volumes:
+      - library:/data
+      - snapshots:/backups
+      - type: bind
+        source: ${KINORA_MEDIA:-./media}
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+volumes:
+  library:
+  snapshots:

@@ -1135,3 +1135,146 @@ fn continue_on_linux() {
     });
     assert!(queue.advance_after_end().is_none());
 }
+
+#[test]
+fn two_languages_live_style_and_audio_modes_do_not_restart_playback() {
+    use kinora_core::settings::{AudioMode, SubtitleSettings};
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, ext) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    p.load(
+        clip.to_str().unwrap(),
+        LoadOptions {
+            paused: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    wait_event(&rx, "file loaded", |e| {
+        matches!(e, PlayerEvent::FileLoaded { .. })
+    });
+    p.add_subtitle(ext.to_str().unwrap()).unwrap();
+    let state = wait_state(&rx, "Swedish and English subtitles", |s| {
+        s.tracks
+            .iter()
+            .any(|t| t.external && Some(t.id) == s.subtitle_track)
+    });
+    let swedish = state.subtitle_track.unwrap();
+    let english = state
+        .tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Subtitle && !t.external)
+        .unwrap()
+        .id;
+    // The automatic sidecar and explicit sub-add can have separate IDs.
+    // Select the observed one before making a second selection.
+    p.set_subtitle_track(Some(swedish)).unwrap();
+    assert!(p.set_secondary_subtitle_track(Some(swedish)).is_err());
+    p.set_secondary_subtitle_track(Some(english)).unwrap();
+    wait_state(&rx, "both languages", |s| {
+        s.secondary_subtitle_track == Some(english) && s.subtitle_track == Some(swedish)
+    });
+    let style = SubtitleSettings {
+        background_color: "#112233".into(),
+        background_opacity: 80,
+        position: 15,
+        font: "serif".into(),
+        font_scale: 1.3,
+        ..Default::default()
+    };
+    p.set_subtitle_style(&(&style).into()).unwrap();
+    p.seek_to(2.).unwrap();
+    wait_state(&rx, "seek with two languages", |s| {
+        s.paused && (s.position - 2.).abs() < 0.2 && s.secondary_subtitle_track == Some(english)
+    });
+    for mode in [AudioMode::Dialogue, AudioMode::Night, AudioMode::Original] {
+        p.set_audio_mode(mode).unwrap();
+    }
+    p.set_subtitle_track(None).unwrap();
+    let s = wait_state(&rx, "both languages off", |s| {
+        s.secondary_subtitle_track.is_none() && s.subtitle_track.is_none()
+    });
+    assert!(s.paused && (s.position - 2.).abs() < 0.25);
+    assert!(p.set_secondary_subtitle_track(Some(english)).is_err());
+    p.set_subtitle_track(Some(english)).unwrap();
+    let download = dir.path().join("download.sv.srt");
+    std::fs::copy(&ext, &download).unwrap();
+    p.add_subtitle_as(download.to_str().unwrap(), true).unwrap();
+    let downloaded = wait_state(&rx, "online second language", |s| {
+        s.subtitle_track == Some(english)
+            && s.tracks.iter().any(|t| {
+                t.external_filename.as_deref() == download.to_str()
+                    && s.secondary_subtitle_track == Some(t.id)
+            })
+    });
+    p.add_subtitle_as(download.to_str().unwrap(), true).unwrap();
+    p.add_subtitle_as(ext.to_str().unwrap(), true).unwrap();
+    wait_state(&rx, "reuse the sidecar", |s| {
+        s.tracks.len() == downloaded.tracks.len() && s.secondary_subtitle_track == Some(swedish)
+    });
+    p.set_subtitle_track(Some(swedish)).unwrap();
+    wait_state(&rx, "promoted language is not duplicated", |s| {
+        s.secondary_subtitle_track.is_none() && s.subtitle_track == Some(swedish)
+    });
+    p.set_subtitle_style(&(&SubtitleSettings::default()).into())
+        .unwrap();
+    p.play().unwrap();
+    wait_state(&rx, "playback continues", |s| s.position > 2.4 && !s.paused);
+}
+
+#[test]
+fn tv_reads_real_hdr_tags_and_switches_output_without_reloading() {
+    use kinora_playback::tv::{Capabilities, Transfer, Video};
+    let dir = tempfile::tempdir().unwrap();
+    let (p, rx) = player(dir.path());
+    for (tag, transfer) in [
+        ("smpte2084", Transfer::Pq),
+        ("arib-std-b67", Transfer::Hlg),
+        ("bt709", Transfer::Sdr),
+    ] {
+        let path = dir.path().join(format!("{tag}.mkv"));
+        assert!(Command::new("ffmpeg").args([
+            "-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=size=128x72:rate=24000/1001:duration=5,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc={tag}:colorspace=bt2020nc"),
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-c:v", "ffv1",
+            "-c:a", "pcm_s16le",
+        ]).arg(&path).status().unwrap().success());
+        p.load(
+            path.to_str().unwrap(),
+            LoadOptions {
+                paused: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        wait_event(&rx, "file loaded", |e| {
+            matches!(e, PlayerEvent::FileLoaded { .. })
+        });
+        let state = wait_state(&rx, "video transfer and frame rate", |s| {
+            s.paused
+                && s.has_video
+                && s.container_fps.is_some()
+                && s.transfer.is_some()
+                && Video::from(s).transfer == transfer
+        });
+        assert!((state.container_fps.unwrap() - 23.976).abs() < 0.01);
+        let caps = Capabilities {
+            channels: 6,
+            pq: true,
+            hlg: true,
+            nits: 750,
+            ten_bit: true,
+        };
+        p.set_tv_target(caps.target(Video::from(&state))).unwrap();
+        p.set_tv_audio(caps).unwrap();
+        p.seek_to(2.).unwrap();
+        wait_state(&rx, "paused seek", |s| {
+            s.paused && (s.position - 2.).abs() < 0.1
+        });
+        p.set_tv_target(Default::default()).unwrap();
+        p.set_tv_audio(Default::default()).unwrap();
+        p.play().unwrap();
+        let state = wait_state(&rx, "resumed", |s| !s.paused && s.position > 2.1);
+        assert_eq!(Video::from(&state).millihertz, 23976);
+        assert!(state.position < 3.5);
+    }
+}

@@ -33,6 +33,7 @@ export function mockListen(event: string, handler: Handler): Promise<() => void>
 export const defaultSettings = (): AppSettings => ({
   interface: {
     theme: "dark",
+    home_order: [],
     home_sections: [
       "continue_watching",
       "recently_added_movies",
@@ -44,6 +45,9 @@ export const defaultSettings = (): AppSettings => ({
     poster_size: "medium",
     reduce_motion: false,
     separate_stream_tabs: true,
+    hide_spoilers: false,
+    tv_previews: false,
+    tv_watch_next: false,
     language: "en",
   },
   playback: {
@@ -52,6 +56,12 @@ export const defaultSettings = (): AppSettings => ({
     default_volume: 100,
     default_speed: 1,
     autoplay_stream_episodes: true,
+    auto_skip_intro: false,
+    cast_receiver_id: "",
+    tv_match_frame_rate: true,
+    tv_match_hdr: true,
+    tv_surround: true,
+    audio_mode: "original",
     preload_stream_episodes: true,
     resume_threshold_percent: 2,
     watched_threshold_percent: 90,
@@ -61,7 +71,8 @@ export const defaultSettings = (): AppSettings => ({
   },
   library: { watch_folders: true, scan_on_startup: false, generate_thumbnails: true, network_rescan_minutes: 60 },
   metadata: { online_lookup: true, language: "en-US", tmdb_api_key: null, enabled_providers: ["tmdb", "tvmaze", "musicbrainz"] },
-  subtitles: { languages: [], auto_select: true, font_scale: 1, font: "sans-serif", color: "#FFFFFF", border_color: "#000000" },
+  subtitles: { providers: null, translation_endpoint: "", languages: [], auto_select: true, font_scale: 1, font: "sans-serif", color: "#FFFFFF", border_color: "#000000",
+    background_color: "#000000", background_opacity: 0, position: 100 },
 });
 
 const idleSnapshot = (): PlaybackSnapshot => ({
@@ -79,6 +90,7 @@ const idleSnapshot = (): PlaybackSnapshot => ({
   tracks: [],
   audioTrack: null,
   subtitleTrack: null,
+  secondarySubtitleTrack: null,
   videoTrack: null,
   subtitleDelay: 0,
   audioDelay: 0,
@@ -178,7 +190,14 @@ function command(c: PlayerCommand) {
     case "set_muted": s.muted = c.muted; break;
     case "set_speed": s.speed = c.speed; break;
     case "set_audio_track": s.audioTrack = c.id; break;
-    case "set_subtitle_track": s.subtitleTrack = c.id; break;
+    case "set_subtitle_track":
+      s.subtitleTrack = c.id;
+      if (c.id == null || c.id === s.secondarySubtitleTrack) s.secondarySubtitleTrack = null;
+      break;
+    case "set_secondary_subtitle_track":
+      if (c.id != null && (c.id === s.subtitleTrack || s.subtitleTrack == null)) throw new Error("Choose a different second subtitle.");
+      s.secondarySubtitleTrack = c.id;
+      break;
     case "add_subtitle": {
       const id = Math.max(0, ...s.tracks.filter((t) => t.kind === "subtitle").map((t) => t.id)) + 1;
       s.tracks = [...s.tracks, { id, kind: "subtitle", title: c.path.split(/[\\/]/).pop() ?? c.path, language: null, codec: "subrip", default: false, forced: false, external: true, selected: true, channels: null, width: null, height: null }];
@@ -228,6 +247,11 @@ function stopMock(reason: "stopped" | "eof") {
     });
   }
   emit("player://ended", { location: s.location, reason, position: s.position });
+  const item = queue.entries.find(row => row.location === s.location && row.kind === "episode");
+  if (item?.itemId != null) {
+    if (completed) lib.setWatched(item.itemId, true);
+    emit("player://library-progress", { itemId: item.itemId });
+  }
   emit("player://stream-progress", s.location);
   db.snapshot = idleSnapshot();
   publish();
@@ -263,6 +287,15 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "restart_app":
       window.location.reload();
       return r(null);
+    case "export_diagnostics": {
+      const file = new Blob([JSON.stringify({ os: "browser", measurements: args.report }, null, 2)], { type: "application/json" });
+      const link = document.createElement("a");
+      link.download = String(args.destination);
+      link.href = URL.createObjectURL(file);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      return r(null);
+    }
     case "export_history":
       return r(db.history?.length ?? 0);
     case "get_settings":
@@ -357,7 +390,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       const d = lib.detail(Number(args.id));
       const path = d.files[0]?.path;
       if (!path) throw { kind: "not_found", message: "nothing to play" };
-      queue = { entries: [{ itemId: d.id, location: path, title: d.title, subtitle: d.parentTitle, kind: d.kind, durationMs: d.runtimeMs }], current: 0, repeat: "off", hasNext: false, hasPrevious: false };
+      const showId = d.kind === "episode" ? lib.items.find(i => i.id === d.parentId)?.parentId ?? undefined : undefined;
+      queue = { entries: [{ itemId: d.id, showId, location: path, title: d.title, subtitle: d.parentTitle, kind: d.kind, durationMs: d.runtimeMs }], current: 0, repeat: "off", hasNext: false, hasPrevious: false };
       emit("player://queue", queue);
       return mockCall<T>("player_open", { location: path, resume: args.resume, fromQueue: true, startPaused: args.startPaused });
     }
@@ -465,6 +499,7 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     case "debrid_connected": return r(false);
     case "debrid_provider": return r("off");
     case "stream_segments": return r(null);
+    case "check_play_source": return r(null);
     case "stream_replay":
       return r(db.positions.some((p) => p.location === args.location) ? db.replays.get(String(args.location)) ?? null : null);
     case "debrid_play": {
@@ -517,12 +552,15 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
     }
     case "queue_command": {
       const c = args.command as QueueCommand;
+      if (c.type === "stop_after_current" && queue.current != null && queue.entries[queue.current]?.location === c.location)
+        queue = { ...queue, stopAfterCurrent: true };
       if (c.type === "set_repeat") queue.repeat = c.mode;
       if (c.type === "remove" && c.index !== queue.current) queue.entries.splice(c.index, 1);
       if (c.type === "clear_upcoming") queue.entries = queue.current != null ? [queue.entries[queue.current]!] : [];
       if (c.type === "clear_upcoming") queue.current = queue.entries.length ? 0 : null;
       const target = c.type === "next" ? (queue.current ?? -1) + 1 : c.type === "previous" ? (queue.current ?? 1) - 1 : c.type === "jump" ? c.index : null;
       if (target != null && queue.entries[target]) {
+        queue.stopAfterCurrent = false;
         queue.current = target;
         await mockCall("player_open", { location: queue.entries[target]!.location, resume: true, fromQueue: true });
       }
@@ -597,6 +635,13 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r([]);
     case "cast_start":
       return Promise.reject(new Error("Chromecast requires the Kinora app."));
+    case "subtitle_tool":
+      throw new Error("Subtitle analysis requires the native player.");
+    case "subtitle_query": {
+      const current = queue.current != null && queue.entries[queue.current];
+      if (!current) throw new Error("Nothing is playing.");
+      return r({ title: current.title, year: null, season: null, episode: null, fileName: null, languages: db.settings.subtitles.languages });
+    }
     case "player_state":
       return r(db.snapshot);
     case "player_command":
@@ -606,7 +651,22 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r("(browser preview)/screenshots/kinora.png");
     case "playback_history":
       return r(db.history.slice(0, Number(args.limit ?? 50)));
+    case "preview_frames":
     case "resume_thumbnail":
+      return r(null);
+    case "tv_invite_phone":
+      throw new Error("TV network unavailable");
+    case "tv_phone_status":
+      return r({ state: "closed" });
+    case "tv_confirm_phone":
+      return r(false);
+    case "tv_disconnect_phone":
+      return r(null);
+    case "tv_voice_search":
+      return r(false);
+    case "tv_watch_next":
+      return r(true);
+    case "tv_pending_watch":
       return r(null);
     case "playback_position":
       return r(db.positions.find((p) => p.location === args.location) ?? null);

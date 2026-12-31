@@ -88,6 +88,9 @@ function Picker({ request, onPick }: { request: PickRequest; onPick: (path: stri
   const fits = (file: string) => !request.extensions || request.extensions.includes(file.split(".").pop()!.toLowerCase());
   const shown = folder?.entries.filter((e) => e.isDir || (request.mode !== "folder" && fits(e.name))) ?? [];
   const exists = shown.some((e) => !e.isDir && e.name.toLowerCase() === name.trim().toLowerCase());
+  const conflict = request.newFileOnly && folder?.entries.some((e) => e.name.toLowerCase() === name.trim().toLowerCase());
+  const invalidType = request.newFileOnly && !!request.extensions?.length && !!name.trim()
+    && !request.extensions.some(ext => name.trim().toLowerCase().endsWith("." + ext));
   const save = () => {
     if (exists && !window.confirm(t("Replace {name}?", { name: name.trim() }))) return;
     onPick(`${folder!.path}/${name.trim()}`);
@@ -105,9 +108,11 @@ function Picker({ request, onPick }: { request: PickRequest; onPick: (path: stri
       {request.mode === "save" && (
         <div className="flex gap-2">
           <TextInput aria-label={t("File name")} value={name} onChange={(e) => setName(e.target.value)} className="min-w-0 flex-1" />
-          <Button variant="primary" disabled={!folder?.path || !name.trim() || name.includes("/")} onClick={save}>{t("Save")}</Button>
+          <Button variant="primary" disabled={!folder?.path || !name.trim() || name.includes("/") || conflict || invalidType} onClick={save}>{t("Save")}</Button>
         </div>
       )}
+      {conflict && <p role="alert" className="text-sm text-danger">{t("This name is taken. Choose a new file name.")}</p>}
+      {invalidType && <p role="alert" className="text-sm text-danger">{t("Use a file name ending in {extension}.", { extension: "." + request.extensions?.[0] })}</p>}
       <ul className="-mx-2 flex min-h-48 flex-col">
         {shown.map((e) => (
           <li key={e.path}>

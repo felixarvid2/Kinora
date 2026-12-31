@@ -10,17 +10,21 @@
 //!   session token (`Authorization: Bearer …`). Tokens are not accepted in
 //!   URLs. Cast media requests instead use a short-lived, receiver-bound
 //!   capability limited to one file. The login token stays on the sender.
+//!   The web player exchanges a login for a file-scoped HttpOnly cookie.
 //! - Accounts: see [`auth`]. Per-user state (watched, resume points,
 //!   favourites, history) is kept per account through
 //!   [`kinora_db::Database::for_user`].
 //! - Non-administrators never see paths on the server's disk.
 
 pub mod auth;
+mod backups;
 mod cast;
+mod console;
 mod devices;
 pub mod hwenc;
 pub mod libraries;
 mod range;
+mod rooms;
 pub mod transcode;
 
 use std::collections::HashMap;
@@ -47,12 +51,17 @@ use tower_http::services::ServeFile;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 pub use auth::Throttle;
+pub use backups::snapshot;
 
 pub struct AppState {
     pub db: Database,
     pub paths: AppPaths,
     pub throttle: Throttle,
     pub transcoder: transcode::Transcoder,
+    monitor: console::metrics::Monitor,
+    backups: backups::Backups,
+    vaapi: PathBuf,
+    check_encoder: tokio::sync::Mutex<()>,
     /// Saved network locations, connected when a file on one is first
     /// streamed; passwords come from `credentials`.
     shares: tokio::sync::OnceCell<Shares>,
@@ -69,8 +78,12 @@ pub struct AppState {
     /// its progress reports.
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
     invitations: devices::Invitations,
+    changes: devices::Changes,
     casts: cast::Grants,
+    browsers: cast::web::Browsers,
+    rooms: rooms::Rooms,
     tv: cast::owned::Sessions,
+    delegations: cast::owned::rd::access::Grants,
     listening: std::sync::OnceLock<SocketAddr>,
     torrent_cast: bool,
     stream_slots: Arc<tokio::sync::Semaphore>,
@@ -102,6 +115,10 @@ impl AppState {
         );
         Self {
             db,
+            backups: backups::Backups::new(paths.backups(), None, 7),
+            monitor: Default::default(),
+            vaapi: hwenc::DEFAULT_VAAPI_DEVICE.into(),
+            check_encoder: Default::default(),
             paths,
             throttle: Throttle::default(),
             transcoder,
@@ -122,8 +139,12 @@ impl AppState {
             max_transcode_height: None,
             playing: std::sync::Mutex::new(HashMap::new()),
             invitations: Default::default(),
+            changes: Default::default(),
             casts: Default::default(),
+            browsers: Default::default(),
+            rooms: Default::default(),
             tv: Default::default(),
+            delegations: Default::default(),
             listening: Default::default(),
             torrent_cast: false,
             stream_slots: Arc::new(tokio::sync::Semaphore::new(max_transcodes.clamp(1, 8))),
@@ -140,7 +161,24 @@ impl AppState {
         self
     }
 
-    pub fn with_video_encoder(self, encoder: hwenc::Encoder) -> Self {
+    pub fn with_backups(
+        mut self,
+        directory: Option<PathBuf>,
+        hours: Option<u64>,
+        keep: usize,
+    ) -> Self {
+        self.backups = backups::Backups::new(
+            directory.unwrap_or_else(|| self.paths.backups()),
+            hours,
+            keep,
+        );
+        self
+    }
+
+    pub fn with_video_encoder(mut self, encoder: hwenc::Encoder) -> Self {
+        if let hwenc::Encoder::Vaapi(path) = &encoder {
+            self.vaapi.clone_from(path);
+        }
         self.transcoder.set_encoder(encoder);
         self
     }
@@ -454,6 +492,10 @@ fn refused(r: auth::Refused) -> ApiError {
 
 async fn logout(State(state): State<Shared>, s: Session) -> ApiResult<StatusCode> {
     state.db.delete_session(&s.token_hash).await?;
+    state.delegations.sign_out(&s.token_hash);
+    state.browsers.sign_out(&s.token_hash);
+    state.rooms.sign_out(&s.token_hash);
+    state.lock_playing().remove(&s.token_hash);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -506,6 +548,7 @@ async fn change_password(
     };
     attempt.succeeded();
     state.db.set_password_hash(s.user.id, &new_hash).await?;
+    state.delegations.clear(s.user.id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -551,6 +594,8 @@ async fn delete_user(
         ));
     }
     state.db.delete_user(id).await?;
+    state.delegations.clear(id);
+    state.lock_playing().retain(|_, entry| entry.user_id != id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -819,9 +864,13 @@ async fn stream_item(
     State(state): State<Shared>,
     s: Session,
     UrlPath(id): UrlPath<i64>,
-    mut req: Request,
+    req: Request,
 ) -> ApiResult<Response> {
     let (_, path) = s.db.playable_file(id).await?;
+    serve_movie(&state, path, req).await
+}
+
+async fn serve_movie(state: &Shared, path: String, mut req: Request) -> ApiResult<Response> {
     // A local file and one on a share are read by different code; the same
     // plain range for both makes them answer the same way.
     let range = req
@@ -829,7 +878,7 @@ async fn stream_item(
         .remove(header::RANGE)
         .and_then(|r| range::ByteRange::parse(r.to_str().ok()?));
     if kinora_core::remote::is_remote(&path) {
-        return stream_from_share(&state, &path, range.map(|r| r.header())).await;
+        return stream_from_share(state, &path, range.map(|r| r.header())).await;
     }
     // A file that is gone is answered with 404 below, not with 416.
     if let Some(range) = range
@@ -1038,10 +1087,24 @@ async fn not_found() -> ApiError {
 /// The API router.
 pub fn router(state: Shared) -> Router {
     Router::new()
+        .route("/", get(console::index))
+        .route("/web/{file}", get(console::file))
         .route("/api/health", get(health))
+        .route("/api/admin/status", get(console::status))
+        .route("/api/admin/users/{id}/role", put(console::change_role))
+        .route("/api/admin/sessions/{id}", delete(console::revoke))
+        .route("/api/admin/cast/{id}", delete(console::end_cast))
+        .route("/api/admin/backups", post(console::backup))
+        .route("/api/admin/encoder", post(console::encoder))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
         .route("/api/me", get(me))
+        .route(
+            "/api/me/debrid",
+            get(cast::owned::rd::access::permissions)
+                .put(cast::owned::rd::access::configure)
+                .delete(cast::owned::rd::access::revoke),
+        )
         .route("/api/me/devices", get(devices::list))
         .route("/api/me/devices/{id}", delete(devices::revoke))
         .route(
@@ -1049,6 +1112,10 @@ pub fn router(state: Shared) -> Router {
             post(devices::invite).delete(devices::cancel),
         )
         .route("/api/auth/pair", post(devices::redeem))
+        .route(
+            "/api/me/catalogue/changes/{revision}",
+            get(devices::changes),
+        )
         .route("/api/me/catalogue", post(devices::sync))
         .route(
             "/api/me/catalogue/profile",
@@ -1090,6 +1157,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/items/{id}/progress", post(report_progress))
         .route("/api/items/{id}/image/{kind}", get(item_image))
         .route("/api/items/{id}/stream", get(stream_item))
+        .route("/api/items/{id}/web", post(cast::web::open))
+        .route("/api/web/{play}", delete(cast::web::close))
+        .route("/web-play/{play}/{file}", get(cast::web::media))
+        .route("/api/me/room", post(rooms::request))
         .route("/api/items/{id}/transcode", post(start_transcode))
         .route("/api/transcode/{session}", delete(stop_transcode))
         .route("/api/transcode/{session}/{file}", get(transcode_file))
@@ -1159,7 +1230,9 @@ async fn check_host(
         .and_then(|h| h.to_str().ok())
         .or_else(|| req.uri().authority().map(|a| a.as_str()));
     match host {
-        Some(h) if host_allowed(h, &state.allowed_hosts) => next.run(req).await,
+        Some(h) if host_allowed(h, &state.allowed_hosts) => {
+            state.monitor.count(next.run(req).await)
+        }
         Some(h) => {
             let name = h.rsplit_once(':').map_or(h, |(n, _)| n).to_string();
             (
@@ -1298,10 +1371,14 @@ pub async fn serve_with(
             loop {
                 tick.tick().await;
                 state.transcoder.reap(transcode::IDLE).await;
+                state.delegations.reap();
+                state.browsers.reap();
+                state.rooms.reap();
             }
         })
     };
     let _stop_reaper = AbortOnDrop(reaper);
+    let _backups = backups::Backups::schedule(&state);
     let app = router(state.clone()).layer(tower_http::timeout::TimeoutLayer::with_status_code(
         StatusCode::REQUEST_TIMEOUT,
         limits.request_timeout,

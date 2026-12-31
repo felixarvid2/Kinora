@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { renderApp, resetStores } from "@/test/app";
+import { renderApp, resetStores, settleRoute } from "@/test/app";
 import { backend } from "@/services/backend";
 import { setLanguage } from "@/i18n";
 import { SubtitleLanguages } from "./SubtitleLanguages";
@@ -13,6 +13,7 @@ it("saves ordered choices and preserves legacy language codes across visits", as
   await backend.saveSettings(settings);
   const user = userEvent.setup();
   const view = renderApp("/settings/subtitles");
+  await settleRoute();
   const select = await screen.findByRole("combobox", { name: "Preferred subtitle languages" });
   expect(screen.queryByRole("option", { name: "English" })).toBeNull();
   expect(screen.getAllByRole("option")[1]).toHaveTextContent("Swedish");
@@ -22,6 +23,7 @@ it("saves ordered choices and preserves legacy language codes across visits", as
   view.unmount();
   resetStores();
   renderApp("/settings/subtitles");
+  await settleRoute();
   await user.click(await screen.findByLabelText("Remove English"));
   await waitFor(async () => expect((await backend.getSettings()).subtitles.languages).toEqual(["sv"]));
   expect(screen.getByRole("option", { name: "English" })).toBeInTheDocument();

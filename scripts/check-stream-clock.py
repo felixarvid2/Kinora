@@ -14,7 +14,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path not in ("/old", "/new"):
+        if self.path == "/gone":
+            return self.send_error(410)
+        if self.path not in ("/old", "/new") and self.path not in self.server.reads:
             return self.send_error(404)
         if self.path == "/old":
             if self.server.used:
@@ -30,6 +32,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             start, end = int(match[1]), int(match[2] or end)
             if not 0 <= start <= end < size:
                 return self.send_error(416)
+        sent = 0
         try:
             self.send_response(206 if byte_range else 200)
             if byte_range:
@@ -45,8 +48,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                         break
                     self.wfile.write(block)
                     start += len(block)
+                    sent += len(block)
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
             pass  # The player cancels its probe when it seeks.
+        finally:
+            if self.path in self.server.reads:
+                with self.server.lock:
+                    self.server.reads[self.path].append(sent)
 
 
 def main():
@@ -60,6 +68,7 @@ def main():
         context.load_cert_chain(cert, key)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         server.movie, server.used = movie, False
+        server.lock, server.reads = threading.Lock(), {"/plain": [], "/segments": []}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             # Exercise direct HTTPS separately from the native RD reader.
@@ -79,6 +88,12 @@ def main():
                            env=dict(os.environ, KINORA_CLOCK_PORT=str(server.server_port), KINORA_CLOCK_CERT=str(cert)),
                            check=True)
             assert server.used
+            for path, label in [("/plain", "Player reader"), ("/segments", "Server Cast reader")]:
+                with server.lock:
+                    reads = list(server.reads[path])
+                assert reads
+                print(f"{label}, 12 adjacent 4-second segments: {len(reads)} HTTPS responses, "
+                      f"{sum(reads) / 2**20:.2f} MiB written (including cancelled read-ahead)")
         finally:
             server.shutdown()
 

@@ -1,3 +1,7 @@
+import { rememberPublicPage, rememberPublicTitles } from "./localSuggestions";
+import { MetadataCache } from "./metadataCache";
+import { releaseDate } from "./episodeDates";
+import { validImage } from "./resumeArtwork";
 import { profileKey } from "@/lib/profile";
 // Loads an installed stream-provider plugin and exposes it as an in-process
 // add-on, so the Streams page works without an HTTP server.
@@ -60,10 +64,10 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Load the first installed, enabled stream plugin. */
-export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
+/** Load the requested running provider, defaulting to the first one. */
+export async function loadStreamPlugin(expectedId?: string): Promise<LoadedStreamPlugin | null> {
   const plugins = await backend.streamPlugins();
-  const info = plugins[0];
+  const info = expectedId ? plugins.find(p => p.id === expectedId) : plugins[0];
   if (!info) return null;
   const key = profileKey(`kinora.streamPlugin.${info.id}.`);
   const storage = {
@@ -93,7 +97,11 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
   // Episode sources also ask for the show's title again on every selection.
   // Share only public metadata within this plugin instance, never stream URLs.
   const pending = new Map<string, Promise<HostResponse>>();
-  let lastTitle: { url: string; expires: number; response: HostResponse } | undefined;
+  const titles = new MetadataCache<HostResponse>(12, 1024 * 1024, 60_000);
+  // Open Streams keeps the episode title but currently drops the air date
+  // and still image. Rejoin just those two fields from the matching
+  // public metadata response, including for large shows above the body cache.
+  const episodeInfo = new MetadataCache<Map<string, { released?: string; thumbnail?: string }>>(6, 768 * 1024, 60_000);
   const host = {
     fetch: async (url: string, init?: { headers?: Record<string, string> }): Promise<HostResponse> => {
       const headers = init?.headers ?? {};
@@ -103,16 +111,35 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
       const archive = /^https:\/\/archive\.org\/metadata\/[a-zA-Z0-9._-]+$/.test(url)
         && Object.keys(headers).every((h) => ["accept", "user-agent"].includes(h.toLowerCase()));
       if (!title && !catalog && !archive) return backend.streamPluginFetch(info.id, { url, headers });
-      if (title && lastTitle?.url === url && lastTitle.expires > Date.now()) return { ...lastTitle.response };
+      const saved = title && titles.get(url);
+      if (saved) return { ...saved };
       const key = archive ? JSON.stringify([url, headers]) : url;
       const running = pending.get(key);
       if (running) return running;
       const request = backend.streamPluginFetch(info.id, { url, headers }).then((response) => {
-        if (title && response.status === 200 && response.body.length <= 512 * 1024) {
+        if (catalog && info.id === "org.kinora.open-streams" && response.status === 200 && response.url === url) {
+          rememberPublicPage(url,response.body);
+        }
+        if (title && response.status === 200 && response.url === url && response.body.length <= 4 * 1024 * 1024) {
           try {
             const meta = JSON.parse(response.body)?.meta;
             if (meta?.id === title[2] && meta.type === title[1] && typeof meta.name === "string" && meta.name.trim()) {
-              lastTitle = { url, expires: Date.now() + 60_000, response: { ...response } };
+              if (info.id === "org.kinora.open-streams") rememberPublicTitles([meta]);
+              if (response.body.length <= 512 * 1024) titles.put(url, { ...response }, response.body.length);
+              if (info.id === "org.kinora.open-streams" && title[1] === "series" && Array.isArray(meta.videos)) {
+                const episodes = new Map<string, { released?: string; thumbnail?: string }>();
+                let size = 0;
+                for (const entry of meta.videos) {
+                  if (!isRecord(entry) || typeof entry.id !== "string") continue;
+                  const parts = entry.id.split(":");
+                  if (parts.length !== 3 || parts[0] !== title[2] || !/^\d+$/.test(parts[1]!) || !/^\d+$/.test(parts[2]!)) continue;
+                  const released = releaseDate(entry.released);
+                  const thumbnail = validImage(entry.thumbnail) ? entry.thumbnail : undefined;
+                  episodes.set(entry.id, { released, thumbnail });
+                  size += entry.id.length + (released?.length ?? 0) + (thumbnail?.length ?? 0) + 32;
+                }
+                episodeInfo.put(meta.id, episodes, size);
+              }
             }
           } catch { /* Let the plugin handle the bad response. A retry must fetch again. */ }
         }
@@ -134,6 +161,22 @@ export async function loadStreamPlugin(): Promise<LoadedStreamPlugin | null> {
     throw new Error(`The ${info.name} plugin script has no create function`);
   }
   const api = bundle.create(host);
+  if (info.id === "org.kinora.open-streams") {
+    const meta = async (type: string, id: string) => {
+      const result = await api.meta(type, id);
+      if (type !== "series" || !isRecord(result) || !isRecord(result.meta) || result.meta.id !== id
+        || !Array.isArray(result.meta.videos)) return result;
+      const dates = episodeInfo.get(id);
+      if (!dates) return result;
+      const videos = result.meta.videos.map((video: unknown) => {
+        if (!isRecord(video) || typeof video.id !== "string" || video.id !== id + ":" + video.season + ":" + video.episode) return video;
+        const info = dates.get(video.id);
+        return info ? { ...video, released: video.released ?? info.released, thumbnail: video.thumbnail ?? info.thumbnail } : video;
+      });
+      return { ...result, meta: { ...result.meta, videos } };
+    };
+    return { info, api: { ...api, meta } };
+  }
   return { info, api };
 }
 

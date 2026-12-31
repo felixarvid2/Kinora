@@ -40,6 +40,8 @@ pub struct Media {
     /// Never replace a failed or stalled stream copy with an encode. The
     /// caller has its own fallback, sized for the machine it runs on.
     pub copy_only: bool,
+    /// Ask FFmpeg for a larger initial reserve on a slow receiver network.
+    pub extra_reserve: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,7 +231,9 @@ impl Job {
         if burst {
             cmd.args([
                 "-readrate_initial_burst",
-                if vod.is_some() {
+                if media.extra_reserve {
+                    "36"
+                } else if vod.is_some() {
                     "16"
                 } else if copy {
                     "32"

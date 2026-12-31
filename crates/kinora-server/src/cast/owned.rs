@@ -1,9 +1,12 @@
 //! Server-owned Cast control. A login can reconnect to a session of the
 //! same account. Only the original login renews its receiver capability.
+pub(crate) mod rd;
+mod tracks;
 use super::*;
-use kinora_cast::{Control, Media, Movie, SessionEnd, Subtitles};
+use kinora_cast::{Control, Media, Movie, SessionEnd, Subtitles, TrackChoice};
 use kinora_media::{MediaProbe, StreamInfo, StreamKind};
 use tokio::sync::{mpsc, watch};
+use tracks::track_command;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -22,6 +25,17 @@ pub(crate) struct Handoff {
     language: Option<String>,
     audio_language: Option<String>,
     external_vtt: Option<String>,
+    delegation: Option<rd::Request>,
+    #[serde(skip)]
+    plan: Option<rd::Plan>,
+    #[serde(default)]
+    presentation: kinora_cast::Receiver,
+    #[serde(default)]
+    preload: bool,
+    #[serde(skip)]
+    probe: Option<MediaProbe>,
+    #[serde(skip)]
+    sidecar: Option<(Arc<Vec<u8>>, String)>,
 }
 
 #[derive(Serialize, Clone)]
@@ -39,7 +53,16 @@ pub(crate) struct View {
     muted: bool,
     volume: f64,
     remaining: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    renew: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    auto_next: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    can_stop_after: bool,
     phase: &'static str,
+    tracks: Vec<TrackChoice>,
+    jumps: Vec<kinora_cast::Jump>,
+    revision: u32,
 }
 
 impl View {
@@ -52,6 +75,8 @@ struct Entry {
     user: i64,
     commands: mpsc::Sender<Control>,
     stop: watch::Sender<bool>,
+    stop_after: watch::Sender<bool>,
+    permission: Option<rd::Rights>,
     view: View,
     changed: Instant,
 }
@@ -60,6 +85,23 @@ struct Entry {
 pub(crate) struct Sessions(Mutex<HashMap<String, Entry>>);
 
 impl Sessions {
+    pub(crate) fn overview(&self) -> Vec<serde_json::Value> {
+        self.lock()
+            .values()
+            .filter(|e| e.view.active())
+            .map(|e| {
+                json!({"userId":e.user, "id":e.view.id, "phase":e.view.phase,
+                "buffering":e.view.buffering, "paused":e.view.paused})
+            })
+            .collect()
+    }
+
+    pub(crate) fn stop(&self, id: &str) -> bool {
+        self.lock()
+            .get(id)
+            .is_some_and(|e| e.view.active() && e.stop.send(true).is_ok())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
         let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
         entries.retain(|_, entry| entry.view.active() || entry.changed.elapsed() < IDLE);
@@ -75,16 +117,37 @@ impl Sessions {
     }
 }
 
-pub(crate) async fn list(State(state): State<Shared>, s: Session) -> Json<Vec<View>> {
-    Json(
+#[derive(Deserialize)]
+pub(crate) struct Options {
+    capabilities: Option<bool>,
+}
+
+pub(crate) async fn list(
+    State(state): State<Shared>,
+    s: Session,
+    Query(options): Query<Options>,
+) -> Json<serde_json::Value> {
+    // Older servers ignore this query and return the normal array.
+    if options.capabilities == Some(true) {
+        return Json(json!({"presentation":1,"preload":true,
+            "delegation":state.delegations.capabilities(&s).await}));
+    }
+    Json(json!(
         state
             .tv
             .lock()
             .values()
             .filter(|entry| entry.user == s.user.id)
-            .map(|entry| entry.view.clone())
-            .collect(),
-    )
+            .map(|entry| {
+                let mut v = entry.view.clone();
+                if entry.permission.as_ref().is_some_and(|p| !p.active()) {
+                    v.renew = false;
+                    v.auto_next = false;
+                }
+                v
+            })
+            .collect::<Vec<_>>()
+    ))
 }
 
 #[derive(Deserialize)]
@@ -93,6 +156,8 @@ pub(crate) enum Action {
     Pause,
     Play,
     Stop,
+    StopAfterCurrent,
+    RevokeDebrid,
     Seek {
         #[serde(rename = "positionMs")]
         position_ms: u64,
@@ -102,6 +167,11 @@ pub(crate) enum Action {
     },
     Mute {
         muted: bool,
+    },
+    Track {
+        audio: bool,
+        id: Option<i64>,
+        revision: u32,
     },
 }
 
@@ -124,6 +194,18 @@ pub(crate) async fn control(
         }
         return Ok(Json(true));
     }
+    if matches!(action, Action::RevokeDebrid)
+        && entry.permission.as_ref().is_some_and(rd::Rights::active)
+    {
+        state.delegations.clear(s.user.id);
+        return Ok(Json(true));
+    }
+    if matches!(action, Action::StopAfterCurrent) && entry.view.active() {
+        entry.stop_after.send_replace(true);
+        entry.view.auto_next = false;
+        entry.view.remaining = 0;
+        return Ok(Json(true));
+    }
     if entry.view.phase != "playing" {
         return Err(missing());
     }
@@ -135,6 +217,12 @@ pub(crate) async fn control(
         }
         Action::Volume { volume } if volume <= 100 => Control::Volume(f64::from(volume)),
         Action::Mute { muted } => Control::Mute(muted),
+        Action::Track {
+            audio,
+            id,
+            revision,
+        } if revision == entry.view.revision => track_command(&entry.view.tracks, audio, id)
+            .ok_or_else(|| ApiError::Invalid("Invalid TV track".into()))?,
         _ => return Err(ApiError::Invalid("Invalid remote command".into())),
     };
     entry
@@ -203,6 +291,9 @@ pub(crate) async fn start(
     if let Some(source) = &req.source {
         require_tls(source, peer, &headers)?;
     }
+    if let Some(access) = req.delegation.take() {
+        req.plan = Some(rd::Plan::authorize(&state, &s, &mut req, access).await?);
+    }
     if let Some(vtt) = req.external_vtt.take() {
         if !vtt.starts_with("WEBVTT\n")
             || vtt.len() > 8 * 1024 * 1024
@@ -210,8 +301,16 @@ pub(crate) async fn start(
         {
             return Err(ApiError::Invalid("Invalid WebVTT subtitles".into()));
         }
-        req.target.external = Some(Arc::new(vtt.into_bytes()));
+        let bytes = Arc::new(vtt.into_bytes());
+        req.sidecar = Some((
+            bytes.clone(),
+            req.language.clone().unwrap_or_else(|| "und".into()),
+        ));
+        req.target.external = Some(bytes);
     }
+    req.presentation = req
+        .presentation
+        .validated(Some(req.target.duration_ms as f64 / 1000.));
     let receiver = req.target.receiver;
     let base = origin(&state, receiver)?;
     let title = match req.item {
@@ -235,10 +334,17 @@ pub(crate) async fn start(
         muted: false,
         volume: 100.,
         remaining: req.queue.len(),
+        renew: req.plan.as_ref().is_some_and(|p| p.renew),
+        auto_next: req.plan.as_ref().is_some_and(|p| p.next),
+        can_stop_after: !req.queue.is_empty(),
         phase: "starting",
+        tracks: vec![],
+        jumps: req.presentation.jumps.clone(),
+        revision: 0,
     };
     let (commands, rx) = mpsc::channel(16);
     let (stop, cancelled) = watch::channel(false);
+    let (stop_after, last_item) = watch::channel(false);
     {
         let mut entries = state.tv.lock();
         entries.retain(|_, entry| {
@@ -265,6 +371,8 @@ pub(crate) async fn start(
                 view: view.clone(),
                 commands,
                 stop,
+                stop_after,
+                permission: req.plan.as_ref().map(rd::Plan::rights),
                 changed: Instant::now(),
             },
         );
@@ -276,6 +384,7 @@ pub(crate) async fn start(
         base,
         rx,
         cancelled,
+        last_item,
     };
     tokio::spawn(async move {
         let rd = matches!(req.source, Some(StreamSource::Rd { .. }));
@@ -305,6 +414,7 @@ struct Playback {
     base: String,
     rx: mpsc::Receiver<Control>,
     cancelled: watch::Receiver<bool>,
+    last_item: watch::Receiver<bool>,
 }
 
 struct Lease {
@@ -319,10 +429,16 @@ impl Drop for Lease {
 }
 
 impl Handoff {
+    // An audio-only change reuses the active subtitle selection. Missing
+    // language metadata must not remove its rendition from the new master.
+    fn subtitle_language(&self) -> Option<String> {
+        (self.target.external.is_some() || self.target.subtitle.is_some())
+            .then(|| self.language.clone().unwrap_or_else(|| "und".to_string()))
+    }
+
     async fn prepare(&mut self, state: &Shared, s: &Session) -> ApiResult<String> {
         let target = self.target.clone();
-        let language = (target.external.is_some() || target.subtitle.is_some())
-            .then(|| self.language.clone().unwrap_or_else(|| "und".to_string()));
+        let language = self.subtitle_language();
         let grant = if let Some(item) = self.item {
             open_library(state, s.clone(), item, target, language).await?
         } else {
@@ -370,6 +486,7 @@ impl Handoff {
                         return None;
                     }
                     if kind == "subtitle"
+                        && !t.codec.as_deref().is_some_and(kinora_cast::bitmap_subtitle)
                         && !matches!(
                             t.codec.as_deref(),
                             Some("subrip" | "srt" | "ass" | "ssa" | "webvtt" | "mov_text" | "text")
@@ -384,7 +501,13 @@ impl Handoff {
         };
         self.target.audio = choose("audio", self.audio_language.as_deref());
         self.target.subtitle = choose("subtitle", self.language.as_deref());
+        self.target.burn_in = false; // open_library resolves the new track's codec.
         self.target.external = None;
+        self.sidecar = None;
+        self.probe = None;
+        self.presentation.artwork = None;
+        self.presentation.jumps.clear();
+        self.presentation.tracks.clear();
         self.item = Some(item);
         self.position_ms = 0;
         self.paused = false;
@@ -460,14 +583,17 @@ fn copyable(video: &StreamInfo, limit: u32) -> bool {
 }
 
 /// `None` when the video has to be encoded.
-async fn copied(
+fn copied(
     cache: PathBuf,
     source: String,
     target: &Target,
     req: &Handoff,
     title: String,
+    probe: &MediaProbe,
 ) -> Option<Copied> {
-    let probe = streams(&source).await?;
+    if target.burn_in {
+        return None;
+    }
     let video = probe.video()?;
     if !copyable(video, req.height.unwrap_or(2160)) {
         return None;
@@ -513,6 +639,7 @@ async fn copied(
             ..Default::default()
         },
         movie: Movie {
+            receiver: req.presentation.clone(),
             source,
             title,
             position: req.position_ms as f64 / 1000.,
@@ -582,36 +709,100 @@ impl Playback {
             {
                 return Ok(false);
             }
-            let key = tokio::select! {
+            let advancing = matches!(req.source, Some(StreamSource::PreparedRd(_)));
+            let mut key = tokio::select! {
                 _ = self.cancelled.changed() => return Ok(false),
                 key = req.prepare(&self.state, &self.s) => key?,
             };
-            let lease = Lease {
+            let mut lease = Lease {
                 state: self.state.clone(),
                 hash: auth::token_hash(&key),
             };
-            let result = self.run_one(&req, &lease, &key).await?;
+            if advancing
+                && let Some(plan) = req.plan.as_ref()
+                && !plan.may_start().await
+            {
+                return Ok(true);
+            }
+            let warm = req
+                .preload
+                .then(|| next.as_slice().first().copied())
+                .flatten();
+            let result = loop {
+                let change = self.run_one(&mut req, &lease, &key, warm).await?;
+                match change {
+                    SessionEnd::Finished => break true,
+                    SessionEnd::Stopped => break false,
+                    SessionEnd::Audio(_) | SessionEnd::Subtitle(_) => {}
+                }
+                if *self.cancelled.borrow()
+                    || self.s.db.session_user(&self.s.token_hash).await?.is_none()
+                {
+                    return Ok(false);
+                }
+                let scene = self
+                    .state
+                    .tv
+                    .update(&self.id, |v| {
+                        v.phase = "starting";
+                        v.buffering = true;
+                    })
+                    .ok_or_else(missing)?;
+                req.switch(change)?;
+                req.position_ms = scene.position_ms;
+                req.paused = scene.paused;
+                key = lease.replace(&self.s.token_hash, &req)?;
+            };
             drop(lease);
             if !result || *self.cancelled.borrow() {
                 return Ok(false);
             }
-            let Some(item) = next.next() else {
+            if *self.last_item.borrow() {
+                return Ok(true);
+            }
+            let title = if let Some(item) = next.next() {
+                req.advance(&self.s.db, item).await?
+            } else if let Some(mut plan) = req.plan.take() {
+                let result = tokio::select! {
+                    _=self.cancelled.changed()=>return Ok(false),
+                    _=self.last_item.changed()=>return Ok(true),
+                    result=tokio::time::timeout(Duration::from_secs(40),plan.advance(&mut req))=>result,
+                };
+                let Some(title) = result.map_err(|_| missing())?? else {
+                    return Ok(true);
+                };
+                req.plan = Some(plan);
+                title
+            } else {
                 return Ok(true);
             };
-            let title = req.advance(&self.s.db, item).await?;
+            if *self.last_item.borrow() {
+                return Ok(true);
+            }
             self.state.tv.update(&self.id, |v| {
-                v.item = Some(item);
+                v.item = req.item;
+                v.location.clone_from(&req.location);
                 v.title = title;
                 v.duration_ms = req.target.duration_ms;
                 v.position_ms = 0;
                 v.remaining = next.len();
                 v.paused = false;
                 v.phase = "starting";
+                v.tracks.clear();
+                v.jumps.clear();
             });
         }
     }
 
-    async fn run_one(&mut self, req: &Handoff, lease: &Lease, key: &str) -> ApiResult<bool> {
+    async fn run_one(
+        &mut self,
+        req: &mut Handoff,
+        lease: &Lease,
+        key: &str,
+        warm: Option<i64>,
+    ) -> ApiResult<SessionEnd> {
+        // Commands for a previous episode or rendition are obsolete.
+        while self.rx.try_recv().is_ok() {}
         let (target, input) = self
             .state
             .casts
@@ -632,6 +823,14 @@ impl Playback {
             #[cfg(test)]
             Input::TestReader(url) => url.clone(),
         };
+        req.target = target.clone();
+        if req.probe.is_none() {
+            req.probe = tokio::select! {
+                _=self.cancelled.changed()=>return Ok(SessionEnd::Stopped),
+                probe=streams(&source)=>probe,
+            };
+        }
+        req.presentation.tracks = req.choices();
         let checkpoint = Checkpoint {
             db: &self.s.db,
             file,
@@ -644,9 +843,12 @@ impl Playback {
         let initial = tv
             .update(id, |v| {
                 v.duration_ms = target.duration_ms;
+                v.tracks = req.presentation.tracks.clone();
+                v.revision = v.revision.wrapping_add(1);
             })
             .ok_or_else(missing)?;
         let mut movie = Movie {
+            receiver: req.presentation.clone(),
             source: String::new(),
             subtitles: None,
             position: req.position_ms as f64 / 1000.,
@@ -656,7 +858,14 @@ impl Playback {
         let url = format!("{}/api/cast/{key}", self.base);
         let cache = scratch(&self.state).join("cast");
         let open_copy = async {
-            let copy = copied(cache, source, &target, req, initial.title).await?;
+            let copy = copied(
+                cache,
+                source,
+                &target,
+                req,
+                initial.title,
+                req.probe.as_ref()?,
+            )?;
             match copy
                 .movie
                 .cast_copied(target.receiver, copy.media, |_| {})
@@ -673,12 +882,13 @@ impl Playback {
             }
         };
         let mut original = tokio::select! {
-            _ = self.cancelled.changed() => return Ok(false),
+            _ = self.cancelled.changed() => return Ok(SessionEnd::Stopped),
             copy = open_copy => copy,
         };
         let mut cancelled = self.cancelled.clone();
         let monitor = async {
             let mut last = None;
+            let mut warm = warm;
             let mut pulse = tokio::time::interval(Duration::from_secs(3));
             loop {
                 tokio::select! {
@@ -707,6 +917,20 @@ impl Playback {
                     }
                     last = Some(view.position_ms);
                 }
+                if !view.paused
+                    && !view.buffering
+                    && view.phase == "playing"
+                    && (8_000..=60_000).contains(&view.duration_ms.saturating_sub(view.position_ms))
+                    && !*self.last_item.borrow()
+                    && let Some(item) = warm.take()
+                {
+                    // This monitor is polled alongside the live player. A
+                    // slow volume must not block commands, logout or STOP.
+                    tokio::select! {
+                        _=cancelled.changed()=>break,
+                        _=tokio::time::timeout(Duration::from_secs(2),warm_library(&self.s.db,item))=>{}
+                    }
+                }
             }
         };
         tokio::pin!(monitor);
@@ -721,16 +945,20 @@ impl Playback {
                     || self.s.db.session_user(&self.s.token_hash).await?.is_none()
                     || !self.state.casts.lock().contains_key(&lease.hash)
                 {
-                    return Ok(false);
+                    return Ok(SessionEnd::Stopped);
                 }
                 tokio::select! {
-                    _ = self.cancelled.changed() => return Ok(false),
+                    _ = self.cancelled.changed() => return Ok(SessionEnd::Stopped),
                     result = movie.cast_from_server(target.receiver, &url,
                         Some(target.duration_ms as f64 / 1000.), true, |_| {}) =>
                         result.map_err(|_| missing())?,
                 }
             };
-            tv.update(id, |v| v.phase = "playing");
+            tv.update(id, |v| {
+                v.phase = "playing";
+                v.buffering = session.status.buffering;
+                v.paused = session.status.paused;
+            });
             let result = session
                 .run_until(&mut self.rx, &mut monitor, |status| {
                     tv.update(id, |v| {
@@ -757,7 +985,7 @@ impl Playback {
             if *self.cancelled.borrow()
                 || self.s.db.session_user(&self.s.token_hash).await?.is_none()
             {
-                return Ok(false);
+                return Ok(SessionEnd::Stopped);
             }
             checkpoint.save(&view, false).await?;
             movie.position = view.position_ms as f64 / 1000.;
@@ -773,9 +1001,24 @@ impl Playback {
         {
             checkpoint.save(&view, finished).await?;
         }
-        result.map_err(|_| missing())?;
-        Ok(finished)
+        result.map_err(|_| missing())
     }
+}
+
+// Prime the OS page cache for the next authorised local item only. No
+// second decoder, torrent reader, stored bytes or early progress writes.
+async fn warm_library(db: &Database, item: i64) -> ApiResult<u64> {
+    let (_, path) = db.playable_file(item).await?;
+    if !Path::new(&path).is_absolute()
+        || kinora_core::remote::is_remote(&path)
+        || !tokio::fs::metadata(&path).await.is_ok_and(|f| f.is_file())
+    {
+        return Err(missing());
+    }
+    let file = tokio::fs::File::open(path).await.map_err(|_| missing())?;
+    tokio::io::copy(&mut file.take(2 * 1024 * 1024), &mut tokio::io::sink())
+        .await
+        .map_err(|_| missing())
 }
 
 #[cfg(test)]
@@ -796,7 +1039,7 @@ mod tests {
         Some(path.to_str()?.to_owned())
     }
 
-    fn request(height: Option<u32>) -> Handoff {
+    pub(super) fn request(height: Option<u32>) -> Handoff {
         serde_json::from_value(json!({
             "target": {"receiver": "192.168.1.5", "durationMs": 6000, "audio": 1},
             "item": 1, "positionMs": 2000, "paused": false, "height": height, "language": "sv",
@@ -819,8 +1062,8 @@ mod tests {
                 &req.target,
                 req,
                 "Film".into(),
+                &streams(source).await?,
             )
-            .await
         };
         let probe = streams(&plain).await.unwrap();
         let mut video = probe.video().unwrap().clone();
@@ -865,14 +1108,15 @@ mod tests {
         req.target.external = Some(Arc::new(
             b"WEBVTT\n\n00:01.000 --> 00:02.000\nHej\n".to_vec(),
         ));
+        let probe = streams(&plain).await.unwrap();
         let copy = copied(
             dir.path().join("cache"),
             plain,
             &req.target,
             &req,
             "Film".into(),
+            &probe,
         )
-        .await
         .unwrap();
         let text = copy.movie.subtitles.clone().unwrap();
         assert_eq!((text.delay, text.index), (-0.5, None));

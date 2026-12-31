@@ -10,6 +10,8 @@ Versionsstegen är förslag i prioriterad ordning inom varje etapp. Börja med v
 
 ### v3.1 · Stabilitet och prestanda
 
+[Mätningar och reproducerbara prov för v3.1 och v3.2](docs/V3_1_3_2_VALIDATION.sv.md)
+
 - Mät kallstart, minne och upprepad bläddring i stora bibliotek. Begränsa hur länge och hur mycket omslag och metadata sparas lokalt. Undvik att hämta samma innehåll flera gånger.
 - Undersök [fördröjningen vid 42:08](docs/V3_VALIDATION.sv.md#uppföljning-inför-v300) i Cast-provet. Mät video, ljud och undertexter var för sig. Låt tillfälliga avbrott återhämta sig med ett begränsat antal försök och behåll pausläge och position.
 - Gör det enkelt att exportera en anonymiserad felsökningsrapport. Följ upp felrapporter från riktiga enheter när de kommer in.
@@ -25,6 +27,8 @@ Versionsstegen är förslag i prioriterad ordning inom varje etapp. Börja med v
 **Kontroll** · Testa ny film och fortsättning vid 29 minuter, långsam leverantör, utgången länk, olika klippningar, fel avsnitt, avbruten start och manuell överstyrning. Kontrollera att två profiler hålls åtskilda och att inget nytt källval sker efter att tittaren lämnat sidan.
 
 ### v3.3 · Gemensam hemskärm
+
+[Prov och resultat för v3.3 till v3.9](docs/V3_3_3_9_VALIDATION.sv.md)
 
 Lyft fram en aktuell titel med en stor bild och samma spelknapp som i v3.2. Låt tittaren välja och ordna rader för Fortsätt titta, Nästa avsnitt, nytt från följda serier, populärt, lokala rekommendationer, senast tillagt och Min lista. Samla bibliotek, server och Strömmar utan dubbla kort. Kontrollera att lokala rader går att använda när nätet är nere.
 
@@ -48,11 +52,13 @@ Ge administratörer ett webbgränssnitt för behörigheter, aktiva sessioner, pr
 
 Förbättra fokus, fjärrkontrollens svarstid och större affischer. Lägg till infällbar sidomeny, röstsökning, Watch Next på systemets startskärm och valfria förhandsvisningar vid fokus. Anpassa bildfrekvens, HDR och surround efter tv:n. Parkoppla mobilen som fjärrkontroll med QR-kod.
 
-### v3.9 · Personliga förslag och fler plattformar
+### v3.9 · Profiler, personliga förslag och gemensamt tittande
 
-Bygg lokala rekommendationer från historik och liknande titlar. Ge varje profil en egen hemskärm och valfri PIN-kod. Prioritera därefter frivillig Trakt- och AniList-koppling, gemensamt tittande, webbspelare via servern och Steam Deck. Utred iOS och Apple TV innan plattformsstöd utlovas.
+Bygg lokala rekommendationer från historik och liknande titlar. Ge varje profil en egen hemskärm och valfri PIN-kod. Erbjud frivillig koppling till Trakt och AniList. Låt tittare spela från sitt bibliotek i Kinora Servers webbspelare och titta tillsammans med andra inloggade på samma server. Behåll dagens plattformar för apparna.
 
 ### v4.0 · Ett helt avsnitt med ett tryck
+
+[Resultat, begränsningar och omprov för 4.0.0](docs/V4_VALIDATION.sv.md)
 
 1. Öppna en profil på tv:n. Ett nytt avsnitt från en följd serie syns på hemskärmen.
 2. Tryck på **Spela** en gång. Verifiera utgåva, kvalitet, ljud och text. Hoppa över introt automatiskt om det är aktiverat.

@@ -11,6 +11,8 @@ export interface PickRequest {
   extensions?: string[];
   /** The suggested name in `save` mode. */
   name?: string;
+  /** Match exports that never overwrite an existing file. */
+  newFileOnly?: boolean;
 }
 
 interface DevicePickerStore {

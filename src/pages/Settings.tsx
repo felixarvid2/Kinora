@@ -1,18 +1,25 @@
+import { changeHomeSection, homeLabels, homeLayout } from "@/services/homeLayout";
 import { mobileBudget, setMobileBudget, type MobileBudget } from "@/services/preloadPolicy";
 import { CustomPages } from "@/components/CustomPages";
+import { StreamConnections } from "@/components/StreamConnections";
+import { PairPhone } from "@/components/PairPhone";
 import { Profiles } from "@/components/Profiles";
+import { WatchAccounts } from "@/components/WatchAccounts";
+import { PlayPreferencesPanel } from "@/components/PlayPreferences";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
-import { FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
-import { Button, Card, EmptyState, ErrorState, Field, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
-import { castHistory, type CastStage, setMeasuring, startupTimes, timingReport } from "@/services/startupTimes";
+import { ArrowDown, ArrowUp, FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
+import { Button, Card, EmptyState, ErrorState, Field, IconButton, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
+import { castHistory, type CastStage, diagnosticSnapshot, setMeasuring, startupTimes, timingReport } from "@/services/startupTimes";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
+import { AudioMode } from "@/components/AudioMode";
+import { subtitleProviders } from "@/services/subtitleProviders";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
-import { backend, pickBackupDestination, pickBackupFile, pickFolder, pickHistoryDestination } from "@/services/backend";
-import { hasAppUpdates, isAndroid } from "@/lib/device";
+import { backend, pickBackupDestination, pickBackupFile, pickDiagnosticsDestination, pickFolder, pickHistoryDestination } from "@/services/backend";
+import { hasAppUpdates, isAndroid, isTv } from "@/lib/device";
 import { useLoad } from "@/hooks/useLoad";
 import { toast } from "@/stores/toasts";
 import { SHORTCUTS, keyLabel, shortcutLabel } from "@/lib/shortcuts";
@@ -27,6 +34,7 @@ export const SETTINGS_TABS = [
   { id: "interface", label: msg("Interface") },
   { id: "playback", label: msg("Playback") },
   { id: "subtitles", label: msg("Subtitles") },
+  { id: "streams", label: msg("Streams") },
   { id: "pages", label: msg("Pages you add") },
   { id: "libraries", label: msg("Libraries") },
   { id: "metadata", label: msg("Metadata") },
@@ -102,6 +110,15 @@ export function SettingsPage() {
             <PlaybackTab s={settings} />
           ) : tab === "subtitles" ? (
             <SubtitlesTab s={settings} />
+          ) : tab === "streams" ? (
+            <>
+              <Group title={t("Streaming services")}>
+                <StreamConnections />
+              </Group>
+              <Group title={t("Watch history")}>
+                <WatchAccounts />
+              </Group>
+            </>
           ) : tab === "pages" ? (
             <CustomPages />
           ) : tab === "libraries" ? (
@@ -147,6 +164,7 @@ function LazyInput({ value, onCommit, label, ...rest }: { value: string; onCommi
 }
 
 function InterfaceTab({ s }: { s: AppSettings }) {
+  const { order, visible } = homeLayout(s.interface);
   const update = useSettings((x) => x.update);
   return (
     <>
@@ -175,6 +193,7 @@ function InterfaceTab({ s }: { s: AppSettings }) {
           ]}
         />
       </Field>
+      {isTv() && <PairPhone />}
       <Field label={t("Poster size")} description={t("Size of artwork in library grids.")}>
         <Select
           label={t("Poster size")}
@@ -194,6 +213,24 @@ function InterfaceTab({ s }: { s: AppSettings }) {
         onChange={(v) => update((d) => void (d.interface.separate_stream_tabs = v))}
       />
       <Toggle
+        label={t("Hide spoilers")}
+        description={t("Hide pictures and plot summaries for episodes you haven't finished.")}
+        checked={s.interface.hide_spoilers}
+        onChange={(v) => update((d) => void (d.interface.hide_spoilers = v))}
+      />
+      {isTv() && <Toggle
+        label={t("Watch Next on the TV home screen")}
+        description={t("Show titles and progress from this profile to everyone who uses this TV. The launcher decides which programmes appear.")}
+        checked={s.interface.tv_watch_next}
+        onChange={(v) => update((d) => void (d.interface.tv_watch_next = v))}
+      />}
+      {isTv() && <Toggle
+        label={t("Preview on focus")}
+        description={t("Pause on a poster to see details. Local videos can show a short silent clip. Streams only show artwork.")}
+        checked={s.interface.tv_previews}
+        onChange={(v) => update((d) => void (d.interface.tv_previews = v))}
+      />}
+      <Toggle
         label={t("Reduce motion")}
         description={t("Turn off transitions and animations.")}
         checked={s.interface.reduce_motion}
@@ -201,20 +238,19 @@ function InterfaceTab({ s }: { s: AppSettings }) {
       />
     </Group>
     <Group title={t("Home sections")}>
-      {([
-        ["continue_watching", t("Continue watching") + " / " + t("Next up")],
-        ["recently_added", t("Saved streams")],
-        ["recently_added_movies", t("Recently added movies")],
-        ["recently_added_shows", t("Recently added shows")],
-        ["favorites", t("Favourites")],
-        ["recently_watched", t("Recently played")],
-      ] as const).map(([key, label]) => (
-        <Toggle key={key} label={label} checked={s.interface.home_sections.includes(key)}
-          onChange={(on) => update((d) => {
-            const sections = d.interface.home_sections.filter((id) => id !== key);
-            d.interface.home_sections = on ? [...sections, key] : sections;
-          })} />
-      ))}
+      <p className="py-3 text-xs leading-relaxed text-muted">{t("Choose sections and move them into the order you want. Hidden sections keep their place.")}</p>
+      {order.map((key, index) => {
+        const label = t(homeLabels[key]);
+        const change = (action: boolean | "up" | "down") =>
+          void update(d => changeHomeSection(d.interface, key, action));
+        return <div key={key} className="flex items-center gap-2">
+          <div className="min-w-0 flex-1"><Toggle label={label} checked={visible.has(key)} onChange={change} /></div>
+          <div className="flex shrink-0">
+            <IconButton icon={ArrowUp} disabled={index === 0} label={t("Move up · {section}", { section: label })} onClick={() => change("up")} />
+            <IconButton icon={ArrowDown} disabled={index === order.length - 1} label={t("Move down · {section}", { section: label })} onClick={() => change("down")} />
+          </div>
+        </div>;
+      })}
     </Group>
     </>
   );
@@ -254,6 +290,12 @@ function PlaybackTab({ s }: { s: AppSettings }) {
       </Group>
       <Group title={t("Defaults")}>
         <Toggle
+          label={t("Skip intros automatically")}
+          description={t("Only skip marked intros. Estimated jumps and credits always require a press.")}
+          checked={p.auto_skip_intro}
+          onChange={(v) => update((d) => void (d.playback.auto_skip_intro = v))}
+        />
+        <Toggle
           label={t("Autoplay the next streamed episode")}
           description={t("Choose a similar source when an episode ends, including across seasons.")}
           checked={p.autoplay_stream_episodes}
@@ -278,12 +320,43 @@ function PlaybackTab({ s }: { s: AppSettings }) {
         <Field label={t("Volume")} description={t("Starting volume for new players (0–150).")}>
           <LazyInput label={t("Default volume")} type="number" min={0} max={150} className="w-24" value={String(p.default_volume)} onCommit={(v) => update((d) => void (d.playback.default_volume = Math.round(Number(v))))} />
         </Field>
+        <Field label={t("Listening mode")} description={t("Bring voices forward or reduce sudden changes in volume on this device.")}>
+          <AudioMode />
+        </Field>
         <Field label={t("Seek step")} description={t("Seconds skipped by the arrow keys.")}>
           <LazyInput label={t("Seek step")} type="number" min={1} max={600} className="w-24" value={String(p.seek_step_seconds)} onCommit={(v) => update((d) => void (d.playback.seek_step_seconds = Number(v)))} />
         </Field>
         <Field label={t("Preferred audio languages")} description={t("ISO codes in order of preference, e.g. sv, en.")}>
           <LazyInput label={t("Preferred audio languages")} className="w-56" value={p.audio_languages.join(", ")} onCommit={(v) => update((d) => void (d.playback.audio_languages = toList(v)))} />
         </Field>
+      </Group>
+      {isTv() && <Group title={t("TV output")}>
+        <Toggle label={t("Match frame rate")} checked={p.tv_match_frame_rate}
+          description={t("Ask Android 11 or later to match the video when the TV can switch seamlessly.")}
+          onChange={v => update(d => void (d.playback.tv_match_frame_rate = v))} />
+        <Toggle label={t("Match HDR")} checked={p.tv_match_hdr}
+          description={t("Use HDR10 or HLG on compatible 10-bit displays. Restart Kinora if you enable this during playback.")}
+          onChange={v => update(d => void (d.playback.tv_match_hdr = v))} />
+        <Toggle label={t("Surround sound")} checked={p.tv_surround}
+          description={t("Play up to 7.1 channels as PCM when supported. Switch off to use stereo.")}
+          onChange={v => update(d => void (d.playback.tv_surround = v))} />
+      </Group>}
+      <Group title={t("Chromecast")}>
+        <Field label={t("Kinora Web Receiver app ID")} description={t("Optional. Only enter an ID you trust. Its app receives the title, public artwork and a temporary video link. Leave blank for the standard receiver.")}>
+          <LazyInput label={t("Kinora Web Receiver app ID")} className="w-44 font-mono" autoComplete="off" autoCapitalize="characters"
+            value={p.cast_receiver_id} placeholder={t("Standard receiver")} spellCheck={false}
+            onCommit={raw => {
+              const value = raw.trim().toUpperCase();
+              if (value && !/^[0-9A-F]{8}$/.test(value)) {
+                toast.error(t("Enter eight hexadecimal characters or leave the field blank."));
+                return;
+              }
+              void update(d => { d.playback.cast_receiver_id = value === "CC1AD845" ? "" : value; });
+            }} />
+        </Field>
+      </Group>
+      <Group title={t("One-tap playback in Streams")}>
+        <PlayPreferencesPanel />
       </Group>
       <Group title={t("Resume and watched state")}>
         <Field label={t("Resume after")} description={t("Offer to resume once at least this share of a file was played (%).")}>
@@ -300,6 +373,9 @@ function PlaybackTab({ s }: { s: AppSettings }) {
 function SubtitlesTab({ s }: { s: AppSettings }) {
   const update = useSettings((x) => x.update);
   const sub = s.subtitles;
+  const { data, error } = useLoad(backend.listPlugins, []);
+  const providers = subtitleProviders(data ?? [], null);
+  const select = (ids: string[] | null) => update(d => void (d.subtitles.providers = ids));
   return (
     <>
       <Group title={t("Selection")}>
@@ -308,7 +384,35 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
         </Field>
         <Toggle label={t("Select subtitles automatically")} description={t("Pick a track in a preferred language when a file starts. External .srt/.ass files next to a video are always found.")} checked={sub.auto_select} onChange={(v) => update((d) => void (d.subtitles.auto_select = v))} />
       </Group>
+      <Group title={t("Online subtitles")}>
+        <Toggle label={t("Search all enabled providers")} description={t("When you open Find subtitles, selected plugins can receive the title, episode, preferred languages and file name.")}
+          checked={sub.providers == null} onChange={v => select(v ? null : [])} />
+        {error && <p role="alert" className="py-2 text-sm text-danger">{t("Could not read the current title or providers.")}</p>}
+        {data && !providers.length && <p className="py-2 text-sm text-muted">{t("Enable a subtitle or stream provider in Plugins first.")}</p>}
+        {providers.map(p => <Toggle key={p.id} label={p.name} checked={sub.providers == null || sub.providers.includes(p.id)}
+          onChange={v => {
+            const ids = new Set(sub.providers ?? providers.map(p => p.id));
+            if (v) ids.add(p.id);
+            else ids.delete(p.id);
+            void select([...ids]);
+          }} />)}
+        <Field label={t("Translate to Swedish")} description={t("Optional LibreTranslate address. Kinora asks before sending subtitle text. Leave empty to turn off translation.")}>
+          <LazyInput label={t("LibreTranslate address")} type="url" className="w-56 max-w-full" value={sub.translation_endpoint}
+            placeholder="https://…/translate" onCommit={v => update(d => void (d.subtitles.translation_endpoint = v.trim()))} />
+        </Field>
+      </Group>
       <Group title={t("Style")}>
+        <div className="relative my-2 h-36 overflow-hidden rounded-xl border border-line bg-linear-to-br from-slate-400 via-slate-600 to-slate-900">
+          <div className="absolute inset-x-0 flex justify-center px-2" style={{
+            top: sub.position + "%", transform: "translateY(-" + sub.position + "%)",
+          }}>
+            <span className="rounded px-2 text-center" style={{
+              fontFamily: sub.font, fontSize: sub.font_scale + "rem", color: sub.color,
+              backgroundColor: sub.background_color + Math.round(sub.background_opacity * 255 / 100).toString(16).padStart(2, "0"),
+              textShadow: "0 1px 2px " + sub.border_color + ", 0 0 2px " + sub.border_color,
+            }}>{t("Subtitle preview")}</span>
+          </div>
+        </div>
         <Field label={t("Size")} description={t("Scale relative to the default size.")}>
           <LazyInput label={t("Subtitle scale")} type="number" step={0.1} min={0.3} max={3} className="w-24" value={String(sub.font_scale)} onCommit={(v) => update((d) => void (d.subtitles.font_scale = Number(v)))} />
         </Field>
@@ -324,8 +428,26 @@ function SubtitlesTab({ s }: { s: AppSettings }) {
             <input type="color" aria-label={t("Subtitle outline colour")} value={sub.border_color} onChange={(e) => update((d) => void (d.subtitles.border_color = e.target.value.toUpperCase()))} className="h-9 w-12 cursor-pointer rounded-lg border border-line bg-surface-2" />
           </div>
         </Field>
+        <Field label={t("Background")}>
+          <div className="flex items-center gap-2">
+            <input type="color" aria-label={t("Subtitle background colour")} value={sub.background_color}
+              onChange={e => update(d => { d.subtitles.background_color = e.target.value.toUpperCase(); })}
+              className="h-9 w-12 cursor-pointer rounded-lg border border-line bg-surface-2" />
+            <Select label={t("Background opacity")} value={String(sub.background_opacity)}
+              onChange={value => update(d => { d.subtitles.background_opacity = Number(value); })}
+              options={[0, 25, 50, 75, 100].map(v => ({ value: String(v), label: v ? v + " %" : t("Transparent") }))} />
+          </div>
+        </Field>
+        <Field label={t("Position")} description={t("The second subtitle appears on the opposite edge. Choose it in the player.")}>
+          <Select label={t("Subtitle position")} value={String(sub.position)}
+            onChange={value => update(d => { d.subtitles.position = Number(value); })}
+            options={[
+              { value: "0", label: t("Top") }, { value: "15", label: t("Below the top") },
+              { value: "85", label: t("Above the bottom") }, { value: "100", label: t("Bottom") },
+            ]} />
+        </Field>
       </Group>
-      <p className="text-xs text-muted">{t("Style changes apply to the next file you open.")}</p>
+      <p className="text-xs text-muted">{t("Style applies to text subtitles on this device. Picture subtitles keep their original appearance.")}</p>
     </>
   );
 }
@@ -634,6 +756,17 @@ function RestoreField() {
 
 function SessionTimings() {
   const [timings, setTimings] = useState(startupTimes);
+  const [saving, setSaving] = useState(false);
+  async function saveReport() {
+    setSaving(true);
+    try {
+      const destination = await pickDiagnosticsDestination();
+      if (!destination || !startupTimes().active) return;
+      await backend.exportDiagnostics(destination, diagnosticSnapshot());
+      toast.success(t("Diagnostics saved"));
+    } catch { toast.error(t("Choose a new JSON file in a writable folder.")); }
+    finally { setSaving(false); }
+  }
   useEffect(() => {
     if (!timings.active) return;
     const id = setInterval(() => setTimings(startupTimes()), 1000);
@@ -654,31 +787,35 @@ function SessionTimings() {
         checked={timings.active} onChange={(on) => { setMeasuring(on); setTimings(startupTimes()); }} />
       {timings.active && (
         <>
-        <Button className="mt-2" onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(timingReport());
-            toast.success(t("Timings copied"));
-          } catch { toast.error(t("Could not copy timings")); }
-        }}>{t("Copy anonymous timings")}</Button>
-        <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
-          {castHistory().map((entry, i) => (
-            <li className="border-t border-line py-2" key={`cast-${i}`}>
-              <strong>{entry.route === "server" ? t("Cast via server") : t("Cast from this device")}</strong>
-              <p>{t("Buffering periods: {count} · {seconds} s · Reconnects: {retries}", { count: entry.waits, seconds: (entry.waitMs / 1000).toFixed(1), retries: entry.retries })}</p>
-              {entry.firstProgressMs != null && <p>{t("First reported progress: {ms} ms", { ms: entry.firstProgressMs })}</p>}
-            </li>
-          ))}
-          {timings.samples.map(({ category, ms, stages }, i) => (
-            <li className="border-t border-line py-2" key={i}>
-              <div className="flex justify-between"><span>{category}</span><span>{ms} ms</span></div>
-              {stages && (Object.keys(stages) as CastStage[]).map((stage) => (
-                <div className="flex justify-between gap-2 pl-3 text-xs text-muted" key={stage}>
-                  <span>{labels[stage]}</span><span>{stages[stage]} ms</span>
-                </div>
-              ))}
-            </li>
-          ))}
-        </ol>
+          <p className="mt-2 text-sm text-muted">{t("The report contains timings and error counts. The JSON file also includes the app version and platform. Nothing is sent.")}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button disabled={saving} onClick={() => void saveReport()}>{t("Save anonymous diagnostics…")}</Button>
+            <Button onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(timingReport());
+                toast.success(t("Timings copied"));
+              } catch { toast.error(t("Could not copy timings")); }
+            }}>{t("Copy anonymous timings")}</Button>
+          </div>
+          <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
+            {castHistory().map((entry, i) => (
+              <li className="border-t border-line py-2" key={`cast-${i}`}>
+                <strong>{entry.route === "server" ? t("Cast via server") : t("Cast from this device")}</strong>
+                <p>{t("Buffering periods: {count} · {seconds} s · Reconnects: {retries}", { count: entry.waits, seconds: (entry.waitMs / 1000).toFixed(1), retries: entry.retries })}</p>
+                {entry.firstProgressMs != null && <p>{t("First reported progress: {ms} ms", { ms: entry.firstProgressMs })}</p>}
+              </li>
+            ))}
+            {timings.samples.map(({ category, ms, stages }, i) => (
+              <li className="border-t border-line py-2" key={i}>
+                <div className="flex justify-between"><span>{category}</span><span>{ms} ms</span></div>
+                {stages && (Object.keys(stages) as CastStage[]).map((stage) => (
+                  <div className="flex justify-between gap-2 pl-3 text-xs text-muted" key={stage}>
+                    <span>{labels[stage]}</span><span>{stages[stage]} ms</span>
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ol>
         </>
       )}
     </div>

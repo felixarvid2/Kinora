@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as services from "@/services/backend";
 import { useOpenHistory } from "@/hooks/useOpenHistory";
 import { usePlayer } from "@/stores/player";
-import { RealDebrid } from "./RealDebrid";
+import { StreamConnections } from "./StreamConnections";
 
 const { backend } = services;
 const location = "kinora-stream://v1/real-debrid/movie/ABC.7";
@@ -28,7 +28,7 @@ async function setup(connected = false) {
   ]);
   const user = userEvent.setup();
   render(<MemoryRouter><Routes>
-    <Route path="/" element={<RealDebrid onConnection={vi.fn()} />} />
+    <Route path="/" element={<StreamConnections />} />
     <Route path="/player" element={<History />} />
   </Routes></MemoryRouter>);
   await user.click(screen.getByRole("button", { name: "Real-Debrid" }));
@@ -36,6 +36,36 @@ async function setup(connected = false) {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+it("returns from connecting Real-Debrid to Torrentio without enabling it on the user's behalf", async () => {
+  vi.spyOn(services, "inTauri").mockReturnValue(true);
+  vi.spyOn(backend, "debridConnected").mockResolvedValue(false);
+  const connect = vi.spyOn(backend, "debridConnect").mockResolvedValue(undefined);
+  const enable = vi.spyOn(backend, "stremioInstall");
+  const user = userEvent.setup();
+  render(<MemoryRouter><StreamConnections /></MemoryRouter>);
+  await user.click(screen.getByRole("button", { name: "Stremio add-ons" }));
+  await user.click(await screen.findByRole("button", { name: "Connect Real-Debrid" }));
+  await user.type(await screen.findByLabelText("Real-Debrid API token"), "fake-token");
+  await user.click(screen.getByRole("button", { name: "Connect" }));
+  expect(connect).toHaveBeenCalledWith("fake-token");
+  await screen.findByRole("button", { name: "Enable Torrentio with Real-Debrid" });
+  expect(enable).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("Real-Debrid API token")).toBeNull();
+});
+
+it("opens the account in Settings if the original cloud file cannot be reopened", async () => {
+  vi.spyOn(services, "inTauri").mockReturnValue(true);
+  vi.spyOn(backend, "debridConnected").mockResolvedValue(false);
+  vi.spyOn(backend, "debridPlay").mockRejectedValue(new Error("rd_auth"));
+  const user = userEvent.setup();
+  render(<MemoryRouter><Routes>
+    <Route path="/" element={<History />} />
+    <Route path="/settings/streams" element={<StreamConnections />} />
+  </Routes></MemoryRouter>);
+  await user.click(screen.getByRole("button", { name: "Resume" }));
+  expect(await screen.findByLabelText("Real-Debrid API token")).toBeVisible();
+});
 
 it("clears rejected credentials, connects and removes the key on disconnect", async () => {
   const connect = vi.spyOn(backend, "debridConnect").mockRejectedValueOnce(new Error("rd_auth")).mockResolvedValue(undefined);

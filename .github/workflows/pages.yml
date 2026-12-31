@@ -3,7 +3,7 @@ name: Kinora website
 on:
   push:
     branches: [claude/new-session-6dmhd7]
-    paths: ['website/**', 'docs/images/**', 'public/kinora.svg', '.github/workflows/pages.yml']
+    paths: ['website/**', 'cast-receiver/**', 'docs/images/**', 'public/kinora.svg', '.github/workflows/pages.yml']
   # release.yml publishes with GITHUB_TOKEN, so its release event cannot start a second workflow.
   workflow_run:
     workflows: [release]

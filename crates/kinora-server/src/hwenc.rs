@@ -67,6 +67,17 @@ impl Encoder {
     /// to `scale_to` lines (never taller than the source) and at most
     /// `max_kbps` when given.
     pub fn video_args(&self, scale_to: Option<u32>, max_kbps: Option<u32>) -> Vec<String> {
+        self.video_with_subtitles(scale_to, max_kbps, None)
+    }
+
+    /// Render image subtitles before resizing and before a hardware upload.
+    /// The optional pair is a validated global stream index and delay in ms.
+    pub(crate) fn video_with_subtitles(
+        &self,
+        scale_to: Option<u32>,
+        max_kbps: Option<u32>,
+        picture: Option<(u32, i64)>,
+    ) -> Vec<String> {
         let mut a: Vec<String> = vec!["-c:v".into(), self.codec().into()];
         let quality = |a: &mut Vec<String>, constant: &[&str]| match max_kbps {
             Some(k) => a.extend([
@@ -123,25 +134,32 @@ impl Encoder {
                 ]);
             }
         }
-        let scale = scale_to.map(|h| format!("scale=-2:'trunc(min({h},ih)/2)*2'"));
-        match self {
+        let mut filters = scale_to.map(|h| format!("scale=-2:'trunc(min({h},ih)/2)*2'"));
+        if matches!(self, Encoder::Vaapi(_)) {
             // Frames go to the graphics card as NV12.
-            Encoder::Vaapi(_) => {
-                let mut f = scale.map(|s| s + ",").unwrap_or_default();
-                f.push_str("format=nv12,hwupload");
-                a.extend(["-vf".into(), f]);
-            }
-            _ => {
-                if let Some(s) = scale {
-                    a.extend(["-vf".into(), s]);
-                }
-                let pix = if *self == Encoder::Qsv {
-                    "nv12"
-                } else {
-                    "yuv420p"
-                };
-                a.extend(["-pix_fmt".into(), pix.into()]);
-            }
+            let mut f = filters.take().map(|s| s + ",").unwrap_or_default();
+            f.push_str("format=nv12,hwupload");
+            filters = Some(f);
+        }
+        if let Some((index, delay)) = picture {
+            // PGS and VobSub canvases can be larger or smaller than the
+            // video. Match the decoded frame first. Never hold the last
+            // caption indefinitely or let the last cue end the programme.
+            let tail = filters.map(|f| format!(",{f}")).unwrap_or_default();
+            let seconds = delay as f64 / 1000.;
+            let graph = format!(
+                "[0:{index}]setpts=PTS{seconds:+.3}/TB[caption];\
+                 [caption][0:v:0]scale2ref=w=iw:h=ih[scaled][main];\
+                 [main][scaled]overlay=eof_action=pass:repeatlast=0{tail}[picture]"
+            );
+            a.extend(["-filter_complex".into(), graph]);
+        } else if let Some(filter) = filters {
+            a.extend(["-vf".into(), filter]);
+        }
+        match self {
+            Encoder::Vaapi(_) => (),
+            Encoder::Qsv => a.extend(["-pix_fmt".into(), "nv12".into()]),
+            _ => a.extend(["-pix_fmt".into(), "yuv420p".into()]),
         }
         a
     }

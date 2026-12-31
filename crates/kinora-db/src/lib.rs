@@ -28,7 +28,7 @@ mod plugins;
 mod profile_sync;
 pub use profile_sync::{
     ProfileBatch, ProfileEntry, ProfileReply, ProfileTrack, ProfileValue, catalogue_root,
-    portable_title,
+    portable_title, valid_title,
 };
 #[cfg(test)]
 mod query_plans;
@@ -39,6 +39,10 @@ mod search;
 mod settings;
 mod stream_titles;
 mod users;
+mod watch_lists;
+pub use watch_lists::{Watch, WatchTitle};
+mod watch_next;
+pub use watch_next::TvVideo;
 
 use std::path::Path;
 use std::str::FromStr;
@@ -74,7 +78,7 @@ pub use remote::RemoteServer;
 pub use saved_streams::SavedStream;
 pub use search::{SearchCount, SearchQuery, SearchResults};
 pub use stream_titles::{StreamActivity, StreamCatalogueEntry, StreamProgress, StreamTitle};
-pub use users::{SESSION_IDLE_SECS, User};
+pub use users::{SESSION_IDLE_SECS, SignIn, User};
 
 /// The local user that exists in every database.
 pub const LOCAL_USER_ID: i64 = 1;
@@ -99,6 +103,8 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 pub struct Database {
     pool: SqlitePool,
     user_id: i64,
+    /// Amortise provider-cache maintenance across scans and user handles.
+    cache_bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Database {
@@ -137,6 +143,7 @@ impl Database {
         Ok(Self {
             pool,
             user_id: LOCAL_USER_ID,
+            cache_bytes: Default::default(),
         })
     }
 
@@ -146,6 +153,7 @@ impl Database {
         Self {
             pool: self.pool.clone(),
             user_id,
+            cache_bytes: self.cache_bytes.clone(),
         }
     }
 

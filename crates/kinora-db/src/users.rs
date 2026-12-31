@@ -23,7 +23,97 @@ const USER_COLUMNS: &str =
 /// A sign-in nobody has used for this long ends, even before it expires.
 pub const SESSION_IDLE_SECS: i64 = 14 * 24 * 3600;
 
+/// The administrator can identify and revoke a sign-in without learning
+/// another user's bearer token or the digest used to authenticate it.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct SignIn {
+    pub id: i64,
+    pub user_id: i64,
+    pub name: String,
+    pub client: Option<String>,
+    pub created_at: i64,
+    pub last_used_at: i64,
+    pub expires_at: i64,
+    pub current: bool,
+}
+
 impl Database {
+    pub async fn active_sign_ins(&self, current: &[u8]) -> DbResult<Vec<SignIn>> {
+        let time = now();
+        Ok(sqlx::query_as(
+            "SELECT s.id, s.user_id, u.name, s.client, s.created_at, s.last_used_at,
+                    s.expires_at, s.token_hash = ? AS current
+             FROM sessions s JOIN users u ON s.user_id=u.id
+             WHERE s.expires_at>? AND s.last_used_at>?
+             ORDER BY s.last_used_at DESC, s.id DESC",
+        )
+        .bind(current)
+        .bind(time)
+        .bind(time - SESSION_IDLE_SECS)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Also compare the owner and sign-in time. SQLite may reuse a deleted id.
+    pub async fn end_sign_in(
+        &self,
+        id: i64,
+        owner: i64,
+        created: i64,
+        current: &[u8],
+    ) -> DbResult<Vec<u8>> {
+        sqlx::query_scalar(
+            "DELETE FROM sessions WHERE id=? AND user_id=? AND created_at=? AND token_hash<>?
+             RETURNING token_hash",
+        )
+        .bind(id)
+        .bind(owner)
+        .bind(created)
+        .bind(current)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| DbError::not_found("session", id))
+    }
+
+    /// A role change requires a fresh password login even when promoting
+    /// an account. Recheck the actor under the same writer lock so two
+    /// administrators cannot simultaneously remove each other's rights.
+    pub async fn change_role(&self, actor: &[u8], id: i64, admin: bool) -> DbResult<User> {
+        let mut tx = self.write_tx().await?;
+        let time = now();
+        let allowed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON s.user_id=u.id
+             WHERE s.token_hash=? AND s.expires_at>? AND s.last_used_at>?
+               AND u.id<>? AND u.is_admin AND u.password_hash IS NOT NULL)",
+        )
+        .bind(actor)
+        .bind(time)
+        .bind(time - SESSION_IDLE_SECS)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !allowed || id == LOCAL_USER_ID {
+            return Err(DbError::Invalid("choose a different server account".into()));
+        }
+        let changed = sqlx::query(
+            "UPDATE users SET is_admin=? WHERE id=? AND is_admin<>? AND password_hash IS NOT NULL",
+        )
+        .bind(admin)
+        .bind(id)
+        .bind(admin)
+        .execute(&mut *tx)
+        .await?;
+        if changed.rows_affected() != 0 {
+            sqlx::query("DELETE FROM sessions WHERE user_id=?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        self.get_user(id).await
+    }
+
     pub async fn list_users(&self) -> DbResult<Vec<User>> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {USER_COLUMNS} FROM users ORDER BY name COLLATE NOCASE"

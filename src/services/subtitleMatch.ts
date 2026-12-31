@@ -19,7 +19,14 @@ export function rememberStream(stream: PlayingStream) {
 }
 
 function basename(name: string) {
-  return name.split(/[\\/]/).pop()?.trim() || null;
+  return name.split(/[?#]/)[0]?.split(/[\\/]/).pop()?.trim().slice(0, 300) || null;
+}
+
+export function subtitleTitle(title: string, fileName?: string | null) {
+  const text = title.trim();
+  // A raw stream URL can contain a debrid token and a private path.
+  if (/(?:[a-z]+:\/\/|magnet:\?|[?&](?:token|key|auth)=)/i.test(text)) return fileName ?? "";
+  return text.replace(/^.*[\\/]/, "").slice(0, 300);
 }
 
 export function subtitleContext(query: SubtitleQuery, location?: string) {
@@ -27,12 +34,14 @@ export function subtitleContext(query: SubtitleQuery, location?: string) {
     let name = query.fileName ?? "";
     if (location && /^https?:/i.test(location)) {
       try { name = decodeURIComponent(name); } catch { /* malformed URL escape */ }
+      name = basename(name) ?? "";
       if (!/\.[a-z0-9]{2,5}$/i.test(name)) name = "";
     }
-    return { ...query, fileName: basename(name) };
+    const fileName = basename(name);
+    return { ...query, title: subtitleTitle(query.title, fileName), fileName };
   }
   return {
-    ...query, title: playing.title, year: playing.year ?? null,
+    ...query, title: subtitleTitle(playing.title, basename(playing.filename)), year: playing.year ?? null,
     season: playing.season ?? null, episode: playing.episode ?? null,
     fileName: basename(playing.filename), imdbId: playing.imdbId, videoSize: playing.size,
   };

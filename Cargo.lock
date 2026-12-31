@@ -3296,8 +3296,9 @@ dependencies = [
 
 [[package]]
 name = "kinora"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
+ "argon2",
  "gtk",
  "jni 0.21.1",
  "kinora-cast",
@@ -3335,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-cast"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3357,7 +3358,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-core"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "directories",
  "serde",
@@ -3371,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-db"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "kinora-core",
  "serde",
@@ -3386,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-library"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "kinora-core",
  "kinora-db",
@@ -3403,7 +3404,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-media"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "hunch",
  "kinora-core",
@@ -3419,7 +3420,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-metadata"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "kinora-core",
  "kinora-db",
@@ -3437,7 +3438,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-network"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "getrandom 0.3.4",
  "httpdate",
@@ -3454,6 +3455,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tracing",
  "url",
@@ -3461,7 +3463,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-playback"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "kinora-core",
  "libmpv2",
@@ -3476,7 +3478,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-plugins"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -3493,13 +3495,14 @@ dependencies = [
 
 [[package]]
 name = "kinora-server"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "argon2",
  "axum",
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "kinora-cast",
@@ -3510,6 +3513,8 @@ dependencies = [
  "kinora-metadata",
  "kinora-network",
  "kinora-torrent",
+ "percent-encoding",
+ "regex",
  "reqwest",
  "rpassword",
  "serde",
@@ -3527,7 +3532,7 @@ dependencies = [
 
 [[package]]
 name = "kinora-torrent"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

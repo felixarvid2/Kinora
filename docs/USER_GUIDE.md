@@ -137,8 +137,10 @@ Scenes can move between cuts. Use the slider or ten-second buttons to
 adjust the time. **Cancel** keeps your previous position.
 
 When an RD+ source in Streams expires, Kinora looks for fresh results
-for the same film or episode. If playback already started, tap **Choose
-another source**. RD+ reflects the provider’s cache reports. Kinora checks
+for the same film or episode. With automatic selection, Kinora can also
+switch sources during local playback. It saves your place and checks known
+audio and subtitle languages before continuing. For manual selections or
+when no alternative matches, tap **Choose another source**. RD+ reflects the provider’s cache reports. Kinora checks
 the video when you select it. Use **Refresh RD+** to check again or
 **Show all sources** to include other options. Kinora never starts a local
 torrent as a fallback for a failed RD+ link.
@@ -155,6 +157,43 @@ Stream cards can show an episode still, backdrop or poster from the catalogue.
 If artwork is missing or online metadata is off, Kinora can take a frame from
 a local video or a cached torrent file. You can turn this off with
 **Generate thumbnails** under **Settings → Libraries**.
+
+### One-tap playback in Streams
+
+Open a title and select **Play now** or **Resume**. For a series, Kinora
+suggests the most recent unfinished episode, then the first unwatched one.
+You can select another episode from the list. The time on the button is
+your saved position. If the video is already loaded, the player keeps the
+current session and tracks. You can also play from a saved title card in
+your library. The card checks for a downloaded copy first.
+
+The line below the button explains the choice. You might see the last
+source, a language listed by the provider or an estimated resolution.
+Filename hints are estimates. **Choose source** opens the manual list.
+
+On Android TV, the play button gets focus when a suggestion is ready.
+Press **OK** to play or move right and press **OK** to choose a source.
+If you have already moved the focus, Kinora leaves it in place.
+
+Under **Settings → Playback → One-tap playback in Streams**, choose a
+preference for RD+ or HTTPS, resolution, SDR, HDR, Dolby Vision, sound,
+languages and compatibility. **RD+ only** excludes ordinary direct links.
+A size limit also excludes files with unknown sizes. Preferences apply
+to this profile on this device. The last 16 successful playback formats
+can break ties. Turn off **Learn from successful starts** to erase them.
+
+If a link expires, Kinora can try up to two other
+sources for the same film or episode. It excludes conflicting cut labels.
+When files have no such labels, check the runtime as the cut may vary.
+Account, rate limit and network errors stop automatic retries. You can
+turn off **Try another matching source**.
+
+Automatic selection never starts local file sharing or adds a transfer to
+your RD account. For a reported RD+ magnet, Kinora looks for a ready file
+among your 50 most recent transfers. Stremio add-ons can supply a playable
+RD+ link directly. When no source qualifies, choose one yourself. Select
+a torrent manually to start it. **Continue watching** can still reopen a
+torrent you played previously.
 
 ### Cast to Chromecast (experimental)
 
@@ -183,8 +222,20 @@ over HTTP. Guest networks that isolate devices will prevent this.
 Pause, seek and adjust volume in Kinora. **Stop casting** leaves local playback
 paused at the TV's position. To switch text tracks or turn subtitles off,
 choose **Subtitles**. Kinora reloads the movie on the TV at the current
-position. Bitmap subtitles are unsupported. For a different audio track,
-stop casting, select the track and cast again.
+position. For embedded picture subtitles such as PGS, use **Automatic**
+with Kinora Server 3.5 or later. The server burns the selected track into
+the video. Keep its delay within ten seconds. Only the primary subtitle
+appears on the TV. Select **Audio track** to change languages during
+playback. Kinora keeps the current position and preserves a pause.
+
+The standard Google receiver needs no setup. Under
+**Settings → Playback → Chromecast**, you can enter the **Kinora Web Receiver app ID**
+of a trusted [registered receiver](CAST.md#kinora-web-receiver). It receives
+the title, a temporary video link and, when online lookup is enabled, public
+artwork if available. On a TV that forwards remote keys, use an arrow key
+to open the track controls. Press OK on an intro or credits button to skip.
+If the receiver is unavailable or rejects the format, Kinora tries the
+standard receiver. Clear the field to always use the standard receiver.
 
 When a streamed episode finishes, autoplay can send the next one to the
 same TV. Cancel during the last ten seconds to stop after this episode.
@@ -315,6 +366,65 @@ On Android TV and Google TV the same app is used with the remote control.
 - **Your files:** when Kinora asks for access to all files, Android may show a
   list of apps: turn on the switch for Kinora, then press Back.
 
+#### Remote and home screen in the development build
+
+Go left from a poster to open the sidebar. Right or Back closes it and
+returns to your previous selection. Choose **Voice search** in the sidebar
+or use the search key if Android passes it to Kinora. The system speech
+service handles the microphone and may use a network connection. Kinora
+receives the search text. You can also move past search fields with the
+arrows and press OK when you want to type.
+
+In **Settings → Interface** choose your poster size and optionally enable
+two features that start off.
+
+- **Preview on focus** shows details when you pause on a poster. Local
+  movies and episodes can show a silent three-second preview when thumbnail
+  generation is enabled. Streams can display artwork without starting a stream.
+- **Watch Next on the TV home screen** makes titles and progress from the
+  active profile visible to anyone using the TV. Kinora offers up to twelve
+  movies or episodes in progress and next episodes of series. Select a card
+  to continue in the matching profile. Turning the option off removes
+  Kinora's cards. The launcher decides which cards appear. Google TV may
+  require approval from Google.
+
+#### Use your phone as a remote
+
+1. Connect the TV and phone to the same trusted home network. The TV can
+   use Ethernet. Guest networks that isolate devices will prevent pairing.
+2. On the TV choose **Settings → Interface → Pair phone**. Scan the QR code
+   with the phone's camera within two minutes. Open the link in a browser
+   and keep the tab open. You can use this without a server account.
+3. Compare the six digits on the TV and phone. Use the TV remote to select
+   **Codes match** within one minute only if the numbers match. Otherwise
+   choose Cancel.
+4. Use the arrows, OK and Back on the phone. The media controls play,
+   pause, stop or skip ten seconds in Kinora. Tap **Disconnect** on the
+   phone or **Disconnect phone** in the TV sidebar or settings.
+
+The QR code is single-use and pairs one phone. Commands use unencrypted
+local HTTP. Only use this on networks where you trust the other participants.
+The person using the phone can navigate Kinora on the TV. Pairing ends on
+a network or profile change, when Kinora leaves the foreground on the TV,
+after 20 minutes without a key press, or after four hours at most. Scan
+a new code if you reload the browser page.
+
+#### Adjust picture and sound
+
+In **Settings → Playback → TV output** you can disable any of the automatic
+options. These settings apply to playback in Kinora on the TV. A Cast
+receiver manages its own picture and sound.
+
+- From Android 11 Kinora can request a seamless change to the film's frame
+  rate. Android decides whether to switch and Kinora releases the request
+  when paused.
+- HDR10 and HLG require matching content, display support and a ten-bit
+  video surface. The player otherwise tone maps to SDR. Restart Kinora if
+  you enable HDR during playback.
+- Kinora sends decoded PCM up to 7.1 channels where the output reports
+  support. It uses stereo when unsure. Switch off surround if a particular
+  TV or receiver has trouble with that mix.
+
 ## Building a library
 
 1. **Settings → Libraries → Add a library.** Choose a type: movies, TV shows,
@@ -411,6 +521,21 @@ each version, and you can choose which one plays.
 ![A film's page: details, actions, cast and crew, and the file with its streams](images/film.webp)
 
 ### Series and downloads in development builds
+
+Choose **Follow show** in **TV Shows**, **Streams** or a server library.
+Open **Episode calendar** from Home or TV Shows. Turn on the bell to
+receive in-app alerts when new episodes arrive. Kinora saves them for
+this profile on this device. Dates come from the catalogue. An episode
+may take longer to get a playable source.
+
+While the app is visible it checks local shows after a scan and once an
+hour. With online lookups enabled, it checks server shows hourly and
+streaming catalogues every six hours. It also checks for overdue updates
+when you return. Select **Refresh shows** to check again. Saved dates
+remain available offline.
+
+During the last ten seconds, select the countdown to cancel the next
+episode. The rest of the queue stays intact.
 
 Use **Play next episode** on a series card. Streams gives unfinished playback
 priority and opens a downloaded episode directly when available. You can
@@ -509,12 +634,53 @@ shows through TVmaze, films only with your own TMDB key) and runs as a
 service. `--hw-encoder auto` lets a server encode with the graphics hardware
 where it works (it falls back to the processor otherwise). [RASPBERRY_PI.md](RASPBERRY_PI.md) walks through it.
 
+### Compare watch history with Trakt or AniList (v3.9)
+
+Open **Settings → Streams → Watch history** in the app. Each connection is
+optional and needs your account and a personal client ID. Never enter
+a client secret.
+
+- **Trakt**. [Register your client](https://app.trakt.tv/settings/apps)
+  with redirect URI `urn:ietf:wg:oauth:2.0:oob`. Enter the client ID and
+  request a code. Enter it at [Trakt](https://auth.trakt.tv/activate).
+  Keep the dialog open until your account name appears.
+- **AniList**. [Register a client](https://anilist.co/settings/developer)
+  with redirect URL `https://anilist.co/api/v2/oauth/pin`. Enter the client
+  ID, choose **Get AniList token**, approve and paste the token into Kinora.
+
+Pick a library or Streams movie or season. Trakt looks up its IMDb ID.
+For AniList enter the link or ID for that exact season and verify that
+episode 1 matches. Select **Compare history** and check both titles and
+the episode numbers. Choose which account to update. Each preview is
+valid once for three minutes. Compare again after an interrupted request.
+
+Kinora adds watched items and leaves resume points alone. Exports include
+watch dates for Trakt and a consecutive episode count and status for
+AniList. Kinora skips specials and multi-episode files and never fills in
+gaps. It does not report playback automatically. Each profile saves its
+credentials in the device keychain. **Disconnect** removes them locally.
+To revoke access at the provider, visit its connected application settings.
+
 ### Profiles and devices in development builds
 
 Use **Settings → Interface → Local profile** to create or switch profiles.
 Kinora restarts on a switch. Your existing library stays in the main profile.
-Each profile keeps its own settings, downloads and history. Anyone using the
-app can switch profiles.
+Each profile keeps its own home rows and order, settings, downloads and history.
+
+**Recommended for you** uses local history and favourites, matching
+genres, credits, years and titles. Kinora can reuse public metadata from
+Open Streams without sending a viewing list to the catalogue. It keeps
+up to 320 public titles for up to 30 days. Hiding this row clears that cache.
+
+Use **Profile PIN → Set PIN** to require 4–8 digits at startup. Choose
+**Lock and restart** before passing the device to someone else. The viewer
+can select another existing profile or use a TV remote to enter the PIN.
+Changing or removing it requires the current PIN. Five failed attempts
+trigger a 30-second delay. Eight trigger a five-minute delay.
+
+This is a local screen lock. Anyone with filesystem access can read local
+files. Watch Next on Android TV can expose titles outside Kinora if you
+enable it. Library backups and profile sync omit the PIN.
 
 1. On a signed-in device, open **Network**, select the key beside your Kinora
    server and choose **Pair a device**. Leave the dialog open.
@@ -539,7 +705,10 @@ both apps and the server, then enable sync on both devices as described above.
    **Sync now**.
 
 Kinora compares up to 150 recent supported movies and episodes when the app
-regains focus, when connectivity returns and about once a minute. Only
+regains focus, when connectivity returns and about once a minute. Starting
+with 4.0, the server also notifies other connected devices on the same
+account when progress changes. Pause before turning off the TV and wait
+for your phone to show the same position so the last second is saved. Only
 catalogue identifiers, timing and completion are exchanged. Playback URLs
 and provider credentials remain local. Items opened from a server library
 save their position to that account independently of Streams sync.
@@ -550,6 +719,28 @@ casting and open the same episode on your computer using the same server
 account. Choose the same cut when switching sources. For Streams, enable
 queue and language sync on both devices to carry your track preferences
 across. The replacement file needs to include matching tracks.
+
+### Watch in a browser and invite others
+
+Open [Kinora Server](LINUX_SERVER.md) over HTTPS. Sign in, allow first-party
+cookies and select **Library**. Search, resume and choose your tracks.
+**Original** requires a file your browser supports. Choose **Server · adaptive**
+to convert video as you watch. Selecting a specific audio track or a picture
+subtitle also uses conversion.
+
+1. Start a movie or episode and choose **Watch together**. Share the code
+   privately with your guests.
+2. Guests sign in on the same server and choose **Library → Join a room**.
+   Enter the code, then choose **Start playback** if prompted.
+3. The host can play, pause, seek and adjust speed. Each viewer chooses
+   their own audio, subtitles and quality. Use separate accounts to keep
+   separate viewing histories.
+4. Choose **Leave room** to continue on your own. **End room** pauses the
+   guests when the host closes the room.
+
+Up to eight people including the host can watch for up to eight hours.
+If the host disconnects, guests wait after six seconds and the room closes
+after 90 seconds of inactivity.
 
 ### Queue and version choices
 
@@ -588,7 +779,10 @@ paired device signed in to the same account and select **TV remote** to
 pause, seek or stop. Closing the controls leaves the TV playing. The server
 saves progress and continues through queued files from its own library.
 Selected text subtitles, including external WebVTT cues, and audio delays
-up to ten seconds are supported. Image subtitles require the phone.
+up to ten seconds are supported. From server 3.6 you can switch audio and
+subtitles, including burned-in picture tracks, in the remote. When preloading
+is enabled, the server reads up to 2 MiB of the next queued library file
+during the final minute.
 
 ### RD+ and public torrents through the home server
 
@@ -662,12 +856,13 @@ of an episode), Kinora looks for a similar source. During local BitTorrent
 playback it can also fetch the beginning of the next video and index data
 near the end. This uses extra data and peers can see your IP address.
 Pausing, buffering or seeking back outside that window cancels preloading.
-Kinora waits if the buffer is unknown or too small.
-For HTTPS and Real-Debrid, Kinora prepares only the source choice.
-During casting Kinora prepares only the source choice. Turn the setting off to wait until
-the episode ends.
+Kinora waits for sufficient buffer before fetching video. In the last five
+seconds it can open a direct HTTPS file or an available RD+ file. On Android
+this requires Wi-Fi even if you allow some mobile data for torrents.
+It never adds a new RD transfer during preparation. Turn the setting off
+to wait until the episode ends.
 
-**Stremio add-ons**. In **Streams**, open **Stremio add-ons**. To use
+Open **Settings → Streams → Stremio add-ons**. To use
 Torrentio, connect Real-Debrid and choose **Enable Torrentio with Real-Debrid**.
 This sends your personal Real-Debrid API token to torrentio.strem.fun in
 the request URL. Only enable it if you trust the service. No separate DMM
@@ -695,7 +890,7 @@ to filter by cache reports and optionally select a resolution. The provider
 resolves the selected file on playback. Its report may be stale. Kinora
 will not start a local torrent when you play a Torrentio RD+ result.
 
-**RD+ for Real-Debrid**. Connect your account in **Streams → Real-Debrid**
+Connect your account in **Settings → Streams → Real-Debrid**
 and choose **Enable RD+**. Enter a Debrid Media Manager sponsor API key to
 send torrent hashes and that key to DMM. Leaving the field empty sends the
 hashes and your personal Real-Debrid token to **stremthru.13377001.xyz**.
@@ -728,7 +923,12 @@ Open **Settings** at the bottom of the sidebar.
 
 ### Interface
 
-Choose which rows to show under **Home sections**. Hiding a row keeps your history and saved items.
+Choose and reorder rows under **Home sections**. **Featured** offers a
+playable title from visible rows. Local titles and downloaded episodes
+remain playable offline. **New from followed shows** starts with the
+first unwatched episode even when a new season arrives. Hiding a row
+keeps your history and saved items. Enable **Hide spoilers** to hide
+pictures and plot summaries of episodes you haven't finished.
 
 - **Language:** English or Swedish (svenska). The whole interface changes
   at once; titles and descriptions of your media stay as they are.
@@ -738,6 +938,9 @@ Choose which rows to show under **Home sections**. Hiding a row keeps your histo
   reduced-motion setting.
 
 ### Playback
+
+**Skip intros automatically** skips a marked intro once per play. It is
+off by default. Credits and estimated jumps always require a press.
 
 - **Hardware decoding:** automatic by default; turn it off if a film shows
   the wrong colours or stutters.
@@ -753,7 +956,39 @@ Choose which rows to show under **Home sections**. Hiding a row keeps your histo
 - Under **Preferred languages**, select **Add language…** to pick one or more
   languages. Use the arrow to move a language up or the cross to remove it.
   Automatic selection tries the languages in order.
-- **Size**, **Font** and **Colours**. They apply from the next file you open.
+- Change font, scale, colours, background opacity and position while watching.
+  Some styled tracks define their own appearance. Use **Second subtitle** in
+  the player to show another language. Kinora places it on the opposite edge
+  when supported. Older mpv versions choose the position themselves. A series
+  remembers your language choices within the current profile. A saved
+  episode can retain its original primary choice.
+- Under **Online subtitles**, select which enabled plugins to search. On
+  **Find subtitles…**, the chosen plugins can receive the title, episode,
+  release name and preferred languages. Results arrive independently.
+  A check mark indicates a matching file name. Choose **Load as second
+  subtitle** to keep the current track visible.
+- In the subtitle menu, open **Subtitle timing and translation**. Choose
+  **Match to audio** during dialogue, review the suggested delay, then
+  choose **Apply delay**. This compares up to 100 seconds on your device.
+  Manual adjustments also work on picture subtitles. A constant delay
+  cannot correct drift between two different cuts.
+- Machine translation is optional. Set the address of a trusted LibreTranslate
+  service that accepts batches without an API key. Use HTTPS or HTTP on
+  localhost. Choose **Send text and translate** to send the selected track's
+  plain text for translation to Swedish. Reading an embedded track can
+  download an entire stream. A separate subtitle file avoids that cost.
+  The translated WebVTT is saved for this profile. Clear the address to
+  disable translation. Cancel stops further batches.
+- **Listening mode** in the audio menu offers **Clear dialogue** and
+  **Night mode** on supported local outputs. Choose **Original sound**
+  to disable processing.
+
+### Streams
+
+Open **Real-Debrid** to connect or disconnect your account, browse your
+torrents and configure RD+. Open **Stremio add-ons** to enable Torrentio,
+install an add-on from a manifest link or remove one. Return to **Streams**
+in the main navigation to see sources for a film or episode.
 
 ### Pages you add
 
@@ -797,8 +1032,11 @@ option off or closing the app clears them.
 Cast measurements include time to the first reported playback progress,
 buffering count and duration, and reconnect attempts. The TV can display
 its first frame at a different time. **Copy anonymous timings** copies
-timings, counts and delivery methods to the clipboard. The report excludes
-filenames, addresses and keys.
+timings, failure counts and delivery methods to the clipboard. **Save
+anonymous diagnostics…** writes a new JSON file with these measurements,
+the app version, operating system and CPU architecture. Choose an unused
+filename. Neither report includes titles, file paths, URLs, keys, raw
+errors or device names. Nothing is sent to Kinora.
 
 The version, the licence and where the metadata comes from.
 

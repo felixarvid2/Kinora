@@ -4,21 +4,35 @@
 mod app;
 mod browse;
 mod debrid;
+mod diagnostics;
 mod library;
 mod lists;
 mod metadata;
 mod network;
 mod playback;
 mod plugins;
+mod preload;
 mod queue;
 mod remote;
 mod settings;
 pub(crate) mod stremio;
+mod subtitles;
+pub(crate) mod tracking;
+pub(crate) mod tv;
 
-pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         app::app_info,
+        tv::tv_voice_search,
+        tv::tv_watch_next,
+        tv::tv_pending_watch,
+        tv::phone::tv_invite_phone,
+        tv::phone::tv_phone_status,
+        tv::phone::tv_confirm_phone,
+        tv::phone::tv_disconnect_phone,
         crate::profiles::local_profiles,
+        crate::profiles::pin::unlock_profile,
+        crate::profiles::pin::change_profile_pin,
         crate::profiles::switch_profile,
         remote::paired_login,
         remote::device_action,
@@ -35,6 +49,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         app::cancel_restore,
         app::restart_app,
         app::export_history,
+        diagnostics::export_diagnostics,
         settings::get_settings,
         settings::save_settings,
         library::list_libraries,
@@ -126,6 +141,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         plugins::remove_plugin,
         plugins::subtitle_query,
         plugins::search_plugin_subtitles,
+        subtitles::subtitle_tool,
         plugins::load_plugin_subtitle,
         plugins::plugin_item_actions,
         plugins::run_plugin_item_action,
@@ -144,9 +160,12 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         stremio::stremio_remove,
         stremio::stremio_streams,
         stremio::stremio_play,
+        stremio::check_play_source,
+        preload::preload_episode,
         debrid::debrid_token_page,
         debrid::debrid_connected,
         debrid::debrid_provider,
+        tracking::watch_accounts,
         debrid::debrid_configure,
         debrid::debrid_cached,
         debrid::debrid_connect,
@@ -191,8 +210,26 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         playback::stream_segments,
         playback::playback_position,
         playback::resume_thumbnail,
+        playback::preview_frames,
         playback::playable_extensions,
         playback::set_video_area,
         playback::video_area_available,
     ]
+}
+
+pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    use tauri::Manager;
+    let dispatch = dispatch();
+    move |invoke: tauri::ipc::Invoke| {
+        let allowed = invoke
+            .message
+            .webview_ref()
+            .try_state::<crate::profiles::Profiles>()
+            .is_some_and(|profiles| profiles.permits(invoke.message.command()));
+        if !allowed {
+            invoke.resolver.reject("pin_locked");
+            return true;
+        }
+        dispatch(invoke)
+    }
 }

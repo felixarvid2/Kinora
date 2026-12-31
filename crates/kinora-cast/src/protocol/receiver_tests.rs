@@ -1,5 +1,6 @@
 //! Exercise the real Cast V2 control channel, TLS and LAN HTTP relay
 //! on an ephemeral loopback port.
+mod custom;
 mod startup;
 use super::*;
 use std::net::Ipv4Addr;
@@ -33,7 +34,7 @@ impl Receiver {
     }
 
     async fn send(&mut self, namespace: &str, data: Value) -> Result<()> {
-        let source = if namespace == MEDIA {
+        let source = if matches!(namespace, MEDIA | NAMESPACE) {
             TRANSPORT
         } else {
             RECEIVER
@@ -198,6 +199,7 @@ async fn lost_ack_one_absolute_seek_and_buffering_at_zero() -> Result<()> {
     let file = dir.path().join("movie.mp4");
     std::fs::write(&file, b"movie")?;
     let movie = Movie {
+        receiver: Default::default(),
         source: file.display().to_string(),
         title: "Test".into(),
         paused: false,
@@ -250,6 +252,7 @@ async fn repeated_outages_survive_a_failed_reconnect() -> Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
     let movie = Movie {
+        receiver: Default::default(),
         source: file.display().to_string(),
         title: "Test".into(),
         paused: false,
@@ -349,6 +352,7 @@ async fn paired_server_load_keeps_absolute_time_and_text_without_a_phone_relay()
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
     let movie = Movie {
+        receiver: Default::default(),
         source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
         title: "Example".into(),
         position: 1740.,
@@ -393,11 +397,86 @@ async fn paired_server_load_keeps_absolute_time_and_text_without_a_phone_relay()
 }
 
 #[tokio::test]
+async fn delayed_status_during_buffering_does_not_reload_the_old_scene() -> Result<()> {
+    let tls = test_tls().await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let movie = Movie {
+        receiver: Default::default(),
+        source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
+        title: "Test".into(),
+        position: 720.,
+        paused: false,
+        subtitles: None,
+    };
+    let sender = async {
+        let session = Session::start(address, &movie, HLS, None, None, Some(3600.), |_| {}).await?;
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut arrived = false;
+        let end = session
+            .run(&mut rx, |s| {
+                assert!(!s.recovering, "reloaded from a stale buffering report");
+                if !s.buffering && s.position == 1740. {
+                    arrived = true;
+                    let _ = tx.try_send(Command::Stop);
+                }
+            })
+            .await?;
+        ensure!(arrived && end == SessionEnd::Stopped);
+        Ok::<(), anyhow::Error>(())
+    };
+    let receiver = async {
+        let mut tv = Receiver::accept(&listener, &tls).await?;
+        let load = tv.media_request().await?;
+        assert_eq!(load["currentTime"], 720.);
+        tv.movie = movie.source.clone();
+        tv.time = 720.;
+        tv.status(&load["requestId"]).await?;
+        while tv.state == "PAUSED" {
+            let cmd = tv.media_request().await?;
+            if cmd["type"] == "PLAY" {
+                tv.state = "PLAYING";
+            }
+            tv.status(&cmd["requestId"]).await?;
+        }
+        tv.time += 0.25;
+        tv.status(&json!(0)).await?;
+        // After a five-second interruption the receiver starts fetching
+        // the new scene. Its next reply arrives after the stall threshold,
+        // but the control connection was only quiet for four seconds.
+        let start = Instant::now();
+        tv.state = "BUFFERING";
+        tv.time = 0.;
+        loop {
+            let cmd = tv.media_request().await?;
+            if cmd["type"] == "STOP" {
+                assert_eq!(tv.time, 1740.);
+                tv.state = "IDLE";
+                return tv.status(&cmd["requestId"]).await;
+            }
+            assert_eq!(cmd["type"], "GET_STATUS");
+            if tv.state == "BUFFERING" && start.elapsed() >= Duration::from_secs(5) {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                tv.state = "PLAYING";
+                tv.time = 1740.;
+            }
+            tv.status(&cmd["requestId"]).await?;
+        }
+    };
+    timeout(Duration::from_secs(20), async {
+        tokio::try_join!(sender, receiver)
+    })
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn stream_server_uses_receiver_text_id_after_resume() -> Result<()> {
     let tls = test_tls().await?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
     let movie = Movie {
+        receiver: Default::default(),
         source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
         title: "Example".into(),
         position: 1740.,

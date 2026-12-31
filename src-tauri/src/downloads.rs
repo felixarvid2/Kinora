@@ -684,26 +684,34 @@ async fn write_transfer(
     let expected_end = t.expected.map(|n| received.saturating_add(n));
     let limit = expected_end.or(t.total);
     let mut last = Instant::now();
-    while let Some(chunk) = t
-        .response
-        .chunk()
-        .await
-        .map_err(|e| e.without_url().to_string())?
-    {
-        if limit.is_some_and(|end| received.saturating_add(chunk.len() as u64) > end) {
-            return Err("the server sent more bytes than it announced".into());
+    let body = loop {
+        let chunk = match t.response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break Ok(()),
+            Err(error) => break Err(error.without_url().to_string()),
+        };
+        // A network read can straddle the end of the announced range.
+        // Keep the entire valid prefix, regardless of TCP packet boundaries.
+        let size = chunk.len() as u64;
+        let keep = limit.map_or(size, |end| end.saturating_sub(received).min(size));
+        out.write_all(&chunk[..keep as usize])
+            .await
+            .map_err(|e| e.to_string())?;
+        received += keep;
+        if keep != size {
+            break Err("the server sent more bytes than it announced".into());
         }
-        out.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        received += chunk.len() as u64;
         if last.elapsed() >= PROGRESS_EVERY {
             last = Instant::now();
             let _ = db.set_download_progress(id, received as i64, None).await;
         }
-    }
+    };
+    // Finish pending writes before making failure visible to a new attempt.
     out.flush().await.map_err(|e| e.to_string())?;
     out.sync_all().await.map_err(|e| e.to_string())?;
     drop(out);
     let _ = db.set_download_progress(id, received as i64, None).await;
+    body?;
     if let Some(end) = expected_end
         && received != end
     {
@@ -1479,13 +1487,19 @@ mod tests {
     /// the announced range's bytes are kept.
     #[tokio::test]
     async fn a_body_larger_than_its_range_fails_and_keeps_the_part() {
+        for pieces in [1, 2, 3] {
+            check_excess_body(pieces).await;
+        }
+    }
+
+    async fn check_excess_body(pieces: usize) {
         let seed = vec![0xEEu8; 1_000];
         let (url, _) = answers(vec![(
             "HTTP/1.1 206 Partial Content\r\nContent-Length: 1500\r\n\
              Content-Range: bytes 1000-1999/2000\r\nConnection: close\r\n\r\n"
                 .into(),
             vec![7u8; 1_500],
-            3,
+            pieces,
         )])
         .await;
         let dir = tempfile::tempdir().unwrap();
@@ -1496,6 +1510,7 @@ mod tests {
         let d = finished(&db, d.id).await;
         assert_eq!(d.status, "failed", "{:?}", d.error);
         assert!(d.error.as_deref().unwrap_or("").contains("more bytes"));
+        assert_eq!(d.received_bytes, 2_000);
         let part = part_of(&paths.root().join(&d.path));
         let got = std::fs::read(&part).unwrap();
         assert_eq!(
@@ -1504,6 +1519,7 @@ mod tests {
             "the announced range is kept, the rest not"
         );
         assert!(got[..1_000].iter().all(|b| *b == 0xEE));
+        assert_eq!(&got[1_000..], &[7u8; 1_000]);
         assert!(!paths.root().join(&d.path).exists());
     }
 

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Kinora</title>
+  <link rel="icon" href="kinora.svg">
+  <link rel="stylesheet" href="receiver.css">
+  <script defer src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <script defer src="receiver.js"></script>
+</head>
+<body>
+  <video id="film" class="castMediaElement" playsinline></video>
+  <section id="cover" aria-live="polite">
+    <img id="image" alt="" hidden referrerpolicy="no-referrer">
+    <div id="brand"><img src="kinora.svg" alt="">Kinora</div>
+    <div id="caption">
+      <h1 id="title"></h1>
+      <p id="status">Ready to cast</p>
+      <div id="progress"><div></div></div>
+    </div>
+  </section>
+  <nav id="controls" hidden>
+    <button id="skip" hidden></button>
+    <button id="tracks" hidden></button>
+  </nav>
+  <aside id="panel" role="dialog" aria-labelledby="heading" hidden>
+    <h2 id="heading"></h2>
+    <div id="items"></div>
+  </aside>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

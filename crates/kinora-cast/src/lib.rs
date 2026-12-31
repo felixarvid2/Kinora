@@ -1,7 +1,10 @@
 //! One Google Cast V2 sender per movie. The Default Media Receiver pulls
 //! bytes over LAN while Kinora continues to handle torrent pieces locally.
 
+pub mod phone;
 mod protocol;
+mod receiver;
+pub use receiver::{Jump, Receiver, TrackChoice};
 mod relay;
 mod transcode;
 mod vod;
@@ -20,6 +23,49 @@ use mdns_sd::{ServiceDaemon, ServiceEvent};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
 pub use protocol::{Command as Control, LoadRejected, Session, SessionEnd, Status};
+
+/// Keep remote addresses out of FFmpeg arguments. The Android binary only
+/// understands HTTP. This short-lived loopback relay also handles HTTPS for
+/// local subtitle tools without disclosing the upstream URL to the WebView.
+pub struct LocalInput(Relay);
+
+impl LocalInput {
+    pub async fn bridge(source: &str) -> Result<Option<Self>> {
+        if !(source.starts_with("https://")
+            || (source.starts_with("http://") && !source.starts_with("http://127.0.0.1:")))
+        {
+            return Ok(None);
+        }
+        let ip = Ipv4Addr::LOCALHOST.into();
+        Ok(Some(Self(
+            Relay::start(ip, ip, source.to_string(), "application/octet-stream", None).await?,
+        )))
+    }
+
+    pub fn url(&self) -> &str {
+        &self.0.movie
+    }
+}
+
+/// libmpv, FFmpeg and Matroska may report different names for the same
+/// picture stream. These cannot be converted to WebVTT without OCR.
+pub fn bitmap_subtitle(codec: &str) -> bool {
+    matches!(
+        codec.to_ascii_lowercase().as_str(),
+        "hdmv_pgs_subtitle"
+            | "pgssub"
+            | "pgs"
+            | "s_hdmv/pgs"
+            | "dvd_subtitle"
+            | "dvdsub"
+            | "vobsub"
+            | "s_vobsub"
+            | "dvb_subtitle"
+            | "dvbsub"
+            | "s_dvbsub"
+            | "xsub"
+    )
+}
 
 #[derive(serde::Serialize)]
 pub struct Device {
@@ -64,6 +110,7 @@ pub fn discover() -> Result<Vec<Device>> {
 
 #[derive(Clone)]
 pub struct Movie {
+    pub receiver: Receiver,
     pub source: String,
     pub title: String,
     pub position: f64,
@@ -159,7 +206,13 @@ impl Movie {
             && media.video == "h264"
             && self.position >= 1.
             && vod::Vod::new(media.duration, self.position).is_some();
-        media.plan(if alongside || resume { None } else { mime })
+        let adaptive =
+            self.receiver.enabled() && media.quality == Quality::Auto && media.height > 720;
+        media.plan(if alongside || resume || adaptive {
+            None
+        } else {
+            mime
+        })
     }
 
     pub async fn cast(&self, address: Ipv4Addr) -> Result<Session> {
@@ -191,7 +244,7 @@ impl Movie {
             movie.subtitles = None;
         }
         timeout(
-            Duration::from_secs(32),
+            Duration::from_secs(if self.receiver.enabled() { 68 } else { 32 }),
             Session::start(
                 std::net::SocketAddrV4::new(address, 8009),
                 &movie,
@@ -291,19 +344,8 @@ impl Movie {
                 .subtitles
                 .as_ref()
                 .is_some_and(|s| s.source == self.source))
-            && (movie.source.starts_with("https://")
-                || (movie.source.starts_with("http://")
-                    && !movie.source.starts_with("http://127.0.0.1:")))
+            && let Some(LocalInput(input)) = LocalInput::bridge(&self.source).await?
         {
-            let ip = Ipv4Addr::LOCALHOST.into();
-            let input = Relay::start(
-                ip,
-                ip,
-                self.source.clone(),
-                "application/octet-stream",
-                None,
-            )
-            .await?;
             if let Some(sub) = movie.subtitles.as_mut().filter(|s| s.source == self.source) {
                 sub.source = input.movie.clone();
             }
@@ -334,7 +376,7 @@ impl Movie {
             _bridge: bridge,
         });
         timeout(
-            Duration::from_secs(72),
+            Duration::from_secs(if self.receiver.enabled() { 106 } else { 72 }),
             Session::start(
                 std::net::SocketAddrV4::new(address, 8009),
                 &movie,

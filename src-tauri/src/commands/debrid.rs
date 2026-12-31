@@ -129,12 +129,17 @@ pub async fn debrid_connected(state: State<'_, AppState>) -> CommandResult<bool>
 }
 
 #[tauri::command]
-pub async fn debrid_connect(state: State<'_, AppState>, token: String) -> CommandResult<()> {
+pub async fn debrid_connect(
+    service: State<'_, super::stremio::Stremio>,
+    state: State<'_, AppState>,
+    token: String,
+) -> CommandResult<()> {
     Debrid::new(&token)
         .map_err(invalid)?
         .verify()
         .await
         .map_err(invalid)?;
+    service.next.clear();
     let name = reference(&state);
     tokio::task::spawn_blocking(move || KeyringStore.set(&name, token.trim()))
         .await
@@ -147,6 +152,7 @@ pub async fn debrid_disconnect(
     state: State<'_, AppState>,
     service: State<'_, super::stremio::Stremio>,
 ) -> CommandResult<()> {
+    service.next.clear();
     service.remove(&state, None).await?;
     let name = reference(&state);
     let plus = plus_reference(&state);
@@ -210,18 +216,21 @@ fn picked(info: &Info, request: &TorrentRequest) -> Option<(usize, String, u64)>
     Some((id + usize::from(indexed), name, size))
 }
 
-async fn existing(api: &Debrid, request: &TorrentRequest) -> Option<Prepared> {
-    let hash = kinora_torrent::magnet_hash(&request.source)?;
-    let (id, file_id, info) = api
+async fn existing(api: &Debrid, request: &TorrentRequest) -> CommandResult<Option<Prepared>> {
+    let Some(hash) = kinora_torrent::magnet_hash(&request.source) else {
+        return Ok(None);
+    };
+    let ready = api
         .ready_transfer(&hash, |info| picked(info, request).map(|item| item.0))
-        .await?;
-    Some(Prepared { id, file_id, info })
+        .await
+        .map_err(invalid)?;
+    Ok(ready.map(|(id, file_id, info)| Prepared { id, file_id, info }))
 }
 
 /// A cached magnet may be ready right away. For a longer transfer leave it
 /// in the user's cloud, where they can follow progress and play it later.
 async fn prepare(api: &Debrid, request: &TorrentRequest) -> CommandResult<Prepared> {
-    if let Ok(Some(ready)) =
+    if let Ok(Ok(Some(ready))) =
         tokio::time::timeout(Duration::from_secs(3), existing(api, request)).await
     {
         return Ok(ready);
@@ -267,7 +276,7 @@ async fn prepare(api: &Debrid, request: &TorrentRequest) -> CommandResult<Prepar
 
 #[derive(serde::Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
-enum Target {
+pub(super) enum Target {
     File { id: String, file_id: usize },
     Magnet { torrent: TorrentRequest },
 }
@@ -276,6 +285,8 @@ enum Target {
 #[serde(rename_all = "camelCase")]
 pub struct PlayRequest {
     request_id: u32,
+    #[serde(default)]
+    existing_only: bool,
     #[serde(flatten)]
     target: Target,
     location: String,
@@ -293,8 +304,65 @@ pub struct Played {
     size: u64,
 }
 
+pub(super) async fn resolve(
+    state: &AppState,
+    location: &str,
+    target: Target,
+    existing_only: bool,
+) -> CommandResult<super::preload::Media> {
+    let api = client(state).await?;
+    let prepared = match target {
+        Target::File { id, file_id } => {
+            let info = api.info(&id).await.map_err(invalid)?;
+            Prepared { id, file_id, info }
+        }
+        // A reported hit is a hint, not permission to start a cloud
+        // transfer. Automatic selection may only reuse a ready file.
+        Target::Magnet { torrent } if existing_only => {
+            tokio::time::timeout(Duration::from_secs(5), existing(&api, &torrent))
+                .await
+                .map_err(|_| invalid("rd_network"))??
+                .ok_or_else(|| invalid("rd_file"))?
+        }
+        Target::Magnet { torrent } => prepare(&api, &torrent).await?,
+    };
+    // A saved cloud file ID may now resolve to a different episode.
+    // Check the fresh listing before requesting an unrestricted URL.
+    if let Some(episode) = kinora_torrent::Episode::from_location(location)
+        && let Some(file) = prepared
+            .info
+            .files
+            .iter()
+            .find(|f| f.id == prepared.file_id)
+        && episode.matches_filename(&file.path) == Some(false)
+    {
+        return Err(invalid("rd_episode"));
+    }
+    let stream = api
+        .stream_file(&prepared.info, prepared.file_id)
+        .await
+        .map_err(invalid)?;
+    let file = prepared
+        .info
+        .files
+        .into_iter()
+        .find(|f| f.id == prepared.file_id)
+        .ok_or_else(|| invalid("rd_file"))?;
+    Ok(super::preload::Media {
+        source: StreamSource::Debrid(
+            stream.into(),
+            kinora_db::StreamReplay::Debrid {
+                id: prepared.id,
+                file_id: file.id,
+                filename: file.path,
+            },
+        ),
+        size: file.bytes,
+    })
+}
 #[tauri::command]
 pub async fn debrid_play(
+    service: State<'_, super::stremio::Stremio>,
     app: AppHandle,
     playback: State<'_, PlaybackService>,
     state: State<'_, AppState>,
@@ -308,37 +376,24 @@ pub async fn debrid_play(
         let _ = cancel.send(());
     });
     let resolve = async {
-        let api = client(&state).await?;
-        let prepared = match request.target {
-            Target::File { id, file_id } => {
-                let info = api.info(&id).await.map_err(invalid)?;
-                Prepared { id, file_id, info }
-            }
-            Target::Magnet { torrent } => prepare(&api, &torrent).await?,
-        };
-        // A saved cloud file ID may now resolve to a different episode.
-        // Check the fresh listing before requesting an unrestricted URL.
-        if let Some(episode) = kinora_torrent::Episode::from_location(&request.location)
-            && let Some(file) = prepared
-                .info
-                .files
-                .iter()
-                .find(|f| f.id == prepared.file_id)
-            && episode.matches_filename(&file.path) == Some(false)
+        if let Target::Magnet { torrent } = &request.target
+            && let Some(next) = service.next.take(
+                state.db.user_id(),
+                &request.location,
+                &super::preload::Target::Existing {
+                    torrent: torrent.clone(),
+                },
+            )
         {
-            return Err(invalid("rd_episode"));
+            return Ok(next);
         }
-        let stream = api
-            .stream_file(&prepared.info, prepared.file_id)
-            .await
-            .map_err(invalid)?;
-        let file = prepared
-            .info
-            .files
-            .into_iter()
-            .find(|f| f.id == prepared.file_id)
-            .ok_or_else(|| invalid("rd_file"))?;
-        Ok((stream, prepared.id, file))
+        resolve(
+            &state,
+            &request.location,
+            request.target,
+            request.existing_only,
+        )
+        .await
     };
     let result = tokio::select! {
         biased;
@@ -346,19 +401,16 @@ pub async fn debrid_play(
         stream = resolve => stream,
     };
     app.unlisten(listener);
-    let (stream, id, file) = result?;
+    let super::preload::Media { source, size } = result?;
+    let StreamSource::Debrid(_, kinora_db::StreamReplay::Debrid { filename, .. }) = &source else {
+        return Err(invalid("rd_file"));
+    };
+    let filename = filename.clone();
     let result = super::queue::play_catalogue(
         &app,
         &playback,
         request.location,
-        StreamSource::Debrid(
-            stream.into(),
-            kinora_db::StreamReplay::Debrid {
-                id,
-                file_id: file.id,
-                filename: file.path.clone(),
-            },
-        ),
+        source,
         request.title,
         request.previous,
         request.start_paused,
@@ -366,14 +418,30 @@ pub async fn debrid_play(
     .await?;
     Ok(Played {
         result,
-        filename: file.path,
-        size: file.bytes,
+        filename,
+        size,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn existing_only_survives_the_flattened_magnet_request() {
+        let mut data = serde_json::json!({
+            "requestId":1, "location":"episode", "title":"Test",
+            "torrent":{"source":"magnet:?xt=urn:btih:test", "season":1,"episode":2}
+        });
+        assert!(
+            !serde_json::from_value::<PlayRequest>(data.clone())
+                .unwrap()
+                .existing_only
+        );
+        data["existingOnly"] = true.into();
+        let parsed = serde_json::from_value::<PlayRequest>(data).unwrap();
+        assert!(parsed.existing_only && matches!(parsed.target, Target::Magnet { .. }));
+    }
+
     #[test]
     fn replay_targets_the_file_directly_and_cloud_links_stay_private() {
         let request = |target: serde_json::Value| {

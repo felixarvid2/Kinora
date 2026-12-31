@@ -33,7 +33,7 @@ pub struct MediaServerListing {
 
 #[derive(Default)]
 pub struct MediaServers {
-    client: DlnaClient,
+    client: std::sync::LazyLock<DlnaClient>,
     /// Servers found or opened in this run, by description URL; `None`
     /// until the first search.
     found: Mutex<Option<HashMap<String, DlnaServer>>>,

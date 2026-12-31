@@ -5,10 +5,10 @@ server. It is written from `router()` in
 [`crates/kinora-server/src/lib.rs`](../crates/kinora-server/src/lib.rs), and
 `crates/kinora-server/tests/api_docs.rs` fails when a route in that router has
 no row in the [route table](#routes) below, or when a row names a route the
-router no longer has. The server reads the same `library.db` as the desktop app;
-see [TD-14](TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built)
-for the security model and [RASPBERRY_PI.md](RASPBERRY_PI.md) for running it
-headless.
+router no longer has. The server uses the same `library.db` format as the
+desktop app. See [TD-14](../TECHNICAL_DECISIONS.md#td-14-media-server-phase-6-first-part-built)
+for the security model and [RASPBERRY_PI.md](RASPBERRY_PI.md) for running
+the server without a desktop.
 
 The server speaks plain HTTP, never HTTPS. It listens on `127.0.0.1:8686` by
 default; another address needs `--allow-lan` and an administrator with a
@@ -51,8 +51,10 @@ header naming the methods it does serve.
 
 ## Signing in
 
-All routes except `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/pair`
-and receiver media under `/api/cast/{key}/{file}` require this header.
+All routes except the static pages `GET /` and `GET /web/{file}`,
+`GET /api/health`, `POST /api/auth/login`, `POST /api/auth/pair`,
+receiver media under `/api/cast/{key}/{file}` and browser media under
+`/web-play/{play}/{file}` require this header.
 
 ```
 Authorization: Bearer <token>
@@ -115,6 +117,17 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | Method | Path | Sign-in |
 | --- | --- | --- |
 | `GET` | `/api/health` | none |
+| `GET` | `/` | none |
+| `GET` | `/web/{file}` | none |
+| `GET` | `/api/admin/status` | administrator |
+| `GET` | `/api/me/debrid` | account |
+| `PUT` | `/api/me/debrid` | account, local console or trusted HTTPS proxy |
+| `DELETE` | `/api/me/debrid` | account |
+| `PUT` | `/api/admin/users/{id}/role` | administrator |
+| `DELETE` | `/api/admin/sessions/{id}` | administrator |
+| `DELETE` | `/api/admin/cast/{id}` | administrator |
+| `POST` | `/api/admin/backups` | administrator |
+| `POST` | `/api/admin/encoder` | administrator |
 | `POST` | `/api/auth/login` | none |
 | `POST` | `/api/auth/pair` | one-time code |
 | `POST` | `/api/me/invite` | account |
@@ -122,6 +135,7 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `GET` | `/api/me/devices` | account |
 | `DELETE` | `/api/me/devices/{id}` | account |
 | `POST` | `/api/me/catalogue` | account |
+| `GET` | `/api/me/catalogue/changes/{revision}` | account |
 | `POST` | `/api/me/catalogue/exchange` | account |
 | `POST` | `/api/me/catalogue/profile` | account |
 | `GET` | `/api/me/cast` | account |
@@ -150,12 +164,45 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `POST` | `/api/items/{id}/progress` | account |
 | `GET` | `/api/items/{id}/image/{kind}` | account |
 | `GET` | `/api/items/{id}/stream` | account |
+| `POST` | `/api/items/{id}/web` | account |
+| `DELETE` | `/api/web/{play}` | account |
+| `GET` | `/web-play/{play}/{file}` | file cookie |
+| `POST` | `/api/me/room` | account |
 | `POST` | `/api/items/{id}/transcode` | account |
 | `DELETE` | `/api/transcode/{session}` | account |
 | `GET` | `/api/transcode/{session}/{file}` | account |
 <!-- routes:end -->
 
 ## Route reference
+
+### Server administration
+
+Open `/` in a browser to sign in. The page loads its own scripts, styles and
+icon from the allowlist under `/web/`. It holds the bearer in memory for the
+current page. Use HTTPS on a network. The admin endpoints check the user's
+current role on every call.
+
+* `GET /api/admin/status` returns the version, active sign-ins (public id,
+  userId, client, createdAt, lastUsedAt, expiresAt and current), Cast state,
+  number of transcodes, active encoder, backup schedule and server metrics.
+  Login times are Unix seconds. Backup times are Unix milliseconds. On Linux
+  hostCpuPercent measures the whole host and residentBytes measures this
+  server process. sentBytes counts response bodies as they stream, excluding
+  HTTP headers. bytesPerSecond and CPU need two samples at least 750 ms
+  apart. Missing measurements are null.
+* `PUT /api/admin/users/{id}/role` accepts `{"isAdmin":true}` or false. A
+  change ends existing logins of that account. The local user and your own
+  role cannot be changed through this endpoint.
+* `DELETE /api/admin/sessions/{id}?userId=3&createdAt=1700000000` ends a
+  different sign-in. Use the values from the same status entry.
+  `DELETE /api/admin/cast/{id}` stops an active server-owned cast.
+* `POST /api/admin/backups` queues one verified SQLite backup and replies
+  with 202. The status includes running, failed, count, last, keep and hours.
+  The operator sets the folder and schedule at startup.
+* `POST /api/admin/encoder` accepts e.g. `{"encoder":"qsv","apply":false}`.
+  The choices are qsv, nvenc, vaapi and cpu. A real FFmpeg trial must succeed
+  before apply can change the encoder for new streams. The response includes
+  tested, available and active. Restarting restores the command-line choice.
 
 ### `GET /api/health`
 
@@ -222,6 +269,14 @@ or Internet Archive identifier), `positionMs`, nullable `durationMs`,
 a zero position. A later timestamp wins, then completion, then the greater
 position. Other fields, playback URLs and unknown providers are rejected.
 
+Since 4.0, GET `/api/me/catalogue/changes/0` returns the signed-in account's
+current revision as a JSON integer. First obtain a revision and exchange
+progress. Then pass the last revision to the same endpoint. A matching
+revision waits for a committed change or returns unchanged after 20 seconds.
+Exchange again when the number differs. Treat the number as opaque and
+start at zero on reconnect. A notification contains no media information.
+Older servers support periodic exchanges without notifications.
+
 New clients use `POST /api/me/catalogue/exchange` with `points` and `base`
 arrays of up to 150 records each. Each base record is the last server
 snapshot acknowledged for that key. The server inserts missing items and
@@ -274,7 +329,41 @@ replaces it when moving to the next file. A second login can use
 `POST /api/me/cast/{id}` with an `action` of `play`, `pause`, `stop`,
 `seek` (with `positionMs`), `volume` (with `volume` from 0 to 100) or
 `mute` (with `muted`). `needs_phone` asks the client to select a fresh RD+
-source at the saved position. The server cannot renew a provider link.
+source at the saved position. The server only renews a provider link with
+the separate permission below. A session with `autoNext` or `canStopAfter`
+accepts `stopAfterCurrent` to discard the remaining queue. A `track`
+command includes the current `revision`, boolean `audio` and an opaque
+track `id` from the session or null to turn subtitles off.
+
+### Real-Debrid permissions
+
+`GET /api/me/debrid` reports `renew`, `next` and seconds remaining.
+Both permissions default to false. The console sends
+`PUT /api/me/debrid` with `token` and both booleans. A same-origin loopback
+browser or a local reverse proxy with an authoritative HTTPS header is
+required. Kinora verifies the provider login and holds the token in memory
+for at most four hours. The permission belongs to this user and issuing
+sign-in. Logout on that browser, session revocation, a new grant, restarting
+the server or `DELETE /api/me/debrid` invalidates it. A Cast session with
+active rights also accepts `revokeDebrid` for account-wide revocation.
+
+Ask `GET /api/me/cast?capabilities=true` before sending a handoff. Older
+servers return a list or lack `delegation`. With consent in both places,
+the body of `POST /api/me/cast` can include a separate `delegation` object.
+It has booleans `renew` and `next`, plus `identity` with `size` in bytes
+and `header` holding the lowercase SHA-256 digest of the first 1,024 bytes
+(or the complete file if shorter). Set both `transfer` and `file` for an
+exact cloud torrent and file ID. Without those fields a renewal requires
+the identical download URL and size among the last 100 downloads. A new
+CDN response has to match size and header before the server resumes.
+Never include credentials in a Cast request.
+
+The `next` permission requires a portable series key. It is limited to
+12 further episodes in the same season, using playable selections already
+in the account. Kinora looks in the current pack and checks up to four
+matching ready transfers. Ambiguous files, missing requested languages,
+expiry and revocation interrupt automatic progression. No new transfer is
+created. The current temporary link can still finish after revocation.
 
 ### Cast from the home server
 
@@ -476,6 +565,51 @@ local stream proxy; its status and `Content-Type`, `Content-Length`,
 `Content-Range`, `Accept-Ranges` and `Last-Modified` are passed back.
 `502 Bad Gateway` when the location, its saved password or the file cannot be
 read; the answer does not name the location or its address.
+
+### Browser playback
+
+`POST /api/items/{id}/web` requires a bearer. An empty object selects the
+default audio and no subtitles. Optional `audio` and `subtitle` are integer
+indices from the previous response for this item. The server checks them
+against the selected library file. The reply contains `item`, `durationMs`,
+`positionMs`, `type`, `video`, `audio`, `subtitles`, `burn`, `convert`, `captionWindowMs` and
+`play`. Use same-origin credentials so the browser stores the response's
+HttpOnly, SameSite=Strict cookie. The cookie has a unique path and an
+eight-hour upper bound. An HTTPS origin receives a Secure cookie.
+
+`GET /web-play/{play}/{file}` needs that cookie and a live sign-in. The
+selector alone conveys no authority. The endpoint checks the same file is
+still selected and does not grant cross-origin access. `original` supports
+byte ranges. When `convert` is true, `master.m3u8`, `low.m3u8` and
+`high.m3u8` use the same four-second, on-demand segments and limits as
+server Cast. For a selected text track with a positive `captionWindowMs`,
+request `captions-N.vtt` where N is the zero-based window number at
+`floor(positionMs / captionWindowMs)`. Each window uses the video's clock.
+Fetch the next window before the current one ends. A cue that spans the
+boundary appears in both windows and should only be displayed once. With
+a null `captionWindowMs`, `captions.vtt` supplies a short embedded track
+or a supported file alongside the video. Picture subtitles require conversion. Close via
+`DELETE /api/web/{play}` with the original bearer. The browser keeps no
+login in local storage and sends progress on its own account.
+
+### Watch together
+
+`POST /api/me/room` accepts a bearer and one action per call. The owner
+publishes a clock. Membership grants no media or sign-in permissions.
+
+* `{"action":"open","item":42,"positionMs":3000,"playing":true,"rate":1}`
+  creates a room and returns its state including an invitation code.
+* `{"action":"join","code":"ABCDE FGHJK"}` joins from another signed-in
+  session that can play the same file. Up to eight viewers participate.
+* `{"action":"observe","tag":"…"}` reads the clock for a participant. The
+  reply includes `tag`, `item`, `host`, `viewers`, `positionMs`, `playing`,
+  `rate`, `waiting` and `sequence`. Only the host receives the code.
+* `{"action":"tick","tag":"…","sequence":1,"positionMs":4000,"playing":false,"rate":1}`
+  is host-only. A later sequence wins. The clock stops advancing after
+  six seconds without an update. Rooms close after 90 seconds of host
+  inactivity, eight hours total, host sign-out or a server restart.
+* `{"action":"leave","tag":"…"}` removes the caller. The host ends the room
+  for all participants. This action returns `true`.
 
 ### `POST /api/items/{id}/transcode`
 

@@ -1,4 +1,5 @@
 import { profileKey } from "@/lib/profile";
+import { videoHeight as height } from "./playPreferences";
 import { t } from "@/i18n";
 import { audioHints, sameAudioLanguage } from "./episodeAudio";
 import { chromecastSupport, type AddonStream, type SeriesVideo } from "./openStreams";
@@ -34,7 +35,7 @@ export function languageRank(stream: Pick<AddonStream, "filename" | "codecs"> & 
 }
 
 // Leave unlabelled files and season packs to the native file selector.
-export function episodeRank(source: AddonStream, episode?: Episode | null) {
+export function episodeRank(source: Pick<AddonStream, "filename" | "stremio">, episode?: Episode | null) {
   if (!episode) return 0;
   if (source.stremio) {
     const [, season, number] = source.stremio.video.split(":");
@@ -43,11 +44,6 @@ export function episodeRank(source: AddonStream, episode?: Episode | null) {
   const matches = [...source.filename.matchAll(/(?:^|[^a-z0-9])(?:s(\d{1,3})[ ._-]*e|(\d{1,2})x)(\d{1,4})(?!\d)/gi)];
   if (!matches.length) return source.stremio ? 1 : 0;
   return matches.some((m) => Number(m[1] ?? m[2]) === episode.season && Number(m[3]) === episode.episode) ? 1 : -1;
-}
-
-function height(source: AddonStream) {
-  const match = [source.quality, source.filename].join(" ").match(/\b(4k|2160|1440|1080|720|576|480|360)p?\b/i)?.[1];
-  return match?.toLowerCase() === "4k" ? 2160 : Number(match) || 0;
 }
 
 function scores(s: AddonStream, order: SourceOrder, cached: boolean) {

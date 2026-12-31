@@ -8,6 +8,8 @@
 //! keychain entry's name. The token is sent only to the server it came
 //! from, and never to mpv (see `kinora_network::server_proxy`).
 
+mod images;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -36,6 +38,10 @@ pub struct StreamServer {
     username: String,
     created_at: i64,
     pub kind: String,
+    #[serde(default)]
+    pub renew: bool,
+    #[serde(default)]
+    pub auto_next: bool,
 }
 
 pub(crate) struct CastGrant {
@@ -85,7 +91,8 @@ pub struct RemoteListing {
 }
 
 pub struct RemoteService {
-    client: ServerClient,
+    images: images::Images,
+    client: std::sync::LazyLock<ServerClient>,
     creds: Arc<dyn CredentialStore>,
     /// Tokens read from the keychain, by server id.
     tokens: Mutex<HashMap<i64, String>>,
@@ -157,7 +164,8 @@ fn fresh(path: &Path) -> bool {
 impl RemoteService {
     pub fn with_store(creds: Arc<dyn CredentialStore>) -> Self {
         Self {
-            client: ServerClient::new(),
+            images: Default::default(),
+            client: std::sync::LazyLock::new(ServerClient::new),
             creds,
             tokens: Mutex::new(HashMap::new()),
             proxy: tokio::sync::OnceCell::new(),
@@ -256,7 +264,7 @@ impl RemoteService {
             })?;
             request["item"] = json!(item);
             request["queue"] = json!(
-                queue
+                (if choice.auto_next { queue } else { &[] })
                     .iter()
                     .take(100)
                     .map_while(|url| item_of(&server.url, url))
@@ -280,7 +288,16 @@ impl RemoteService {
         }
         // Older versions have no independent sender. Discover that before
         // transmitting any subtitle contents or temporary links.
-        self.get(&server, "/api/me/cast").await?;
+        if request.get("presentation").is_some()
+            || request.get("preload").is_some()
+            || request.get("delegation").is_some()
+        {
+            let support = self.get(&server, "/api/me/cast?capabilities=true").await?;
+            validate_delegation(&request, &support)?;
+            limit_cast_options(&mut request, &support);
+        } else {
+            self.get(&server, "/api/me/cast").await?;
+        }
         let response = self.post(&server, "/api/me/cast", &request).await?;
         response["id"]
             .as_str()
@@ -300,6 +317,13 @@ impl RemoteService {
         let server = db.get_remote_server(id).await?;
         match action {
             "invite" => self.post(&server, "/api/me/invite", &json!({})).await,
+            "changes" => {
+                self.get(
+                    &server,
+                    &format!("/api/me/catalogue/changes/{}", device.unwrap_or_default()),
+                )
+                .await
+            }
             "list" => self.get(&server, "/api/me/devices").await,
             "cancel" | "revoke" => {
                 let path = if action == "cancel" {
@@ -516,6 +540,7 @@ impl RemoteService {
         }
         let mut set = JoinSet::new();
         let mut done = Vec::new();
+        let mut refresh = false;
         let mut pending = jobs.into_iter();
         loop {
             while set.len() < PARALLEL_IMAGES {
@@ -526,17 +551,21 @@ impl RemoteService {
                     done.push((i, kind, relative));
                     continue;
                 }
+                refresh = true;
+                let shared = self.images.request(&local);
                 let client = self.client.clone();
                 let (base, token) = (server.url.clone(), token.clone());
                 set.spawn(async move {
-                    let ok = match client.download(&base, &token, &path, &local).await {
-                        Ok(found) => found,
-                        Err(e) => {
-                            tracing::debug!(error = %e, path, "could not fetch a server image");
-                            // An older copy still beats no picture.
-                            local.exists()
+                    let ok = *shared.get_or_init(|| async {
+                        match client.download(&base, &token, &path, &local).await {
+                            Ok(found) => found,
+                            Err(e) => {
+                                tracing::debug!(error = %e, path, "could not fetch a server image");
+                                // An older copy still beats no picture.
+                                local.exists()
+                            }
                         }
-                    };
+                    }).await;
                     ok.then_some((i, kind, relative))
                 });
             }
@@ -545,6 +574,15 @@ impl RemoteService {
                 Some(_) => {}
                 None => break,
             }
+        }
+        if refresh {
+            let visible = done
+                .iter()
+                .filter_map(|(_, _, relative)| {
+                    relative.rsplit_once('/').map(|(_, file)| file.to_owned())
+                })
+                .collect();
+            tokio::task::spawn_blocking(move || images::trim(&dir, &visible));
         }
         for (i, kind, relative) in done {
             items[i][kind] = Value::String(relative);
@@ -597,17 +635,20 @@ impl RemoteService {
             _ => return Err(CommandError::Invalid("the server sent no item list".into())),
         };
         let first_page = query["offset"].as_i64().unwrap_or(0) == 0;
-        let total = if first_page {
-            // Servers before the count endpoint answer 404: no total then.
+        let count = async {
+            if !first_page {
+                return None;
+            }
+            // Servers before the count endpoint answer 404.
             self.post(&server, "/api/items/count", &query)
                 .await
                 .ok()
                 .and_then(|n| n.as_i64())
-        } else {
-            None
         };
-        self.localise_images(&server, paths, &mut items, &["poster"])
-            .await;
+        let (total, ()) = tokio::join!(
+            count,
+            self.localise_images(&server, paths, &mut items, &["poster"]),
+        );
         Ok(RemoteListing {
             server,
             items,
@@ -968,9 +1009,58 @@ impl RemoteService {
     }
 }
 
+fn validate_delegation(request: &Value, support: &Value) -> CommandResult<()> {
+    if let Some(delegation) = request.get("delegation")
+        && ["renew", "next"]
+            .iter()
+            .any(|&key| delegation[key] == true && support["delegation"][key] != true)
+    {
+        return Err(CommandError::Invalid(
+            "Enable these RD+ permissions in the Kinora Server web app first.".into(),
+        ));
+    }
+    Ok(())
+}
+
+// A 2.8–3.5 server replies to the capability query with its session array
+// and rejects unknown fields on POST. Never replay a one-use RD+ link.
+fn limit_cast_options(request: &mut Value, support: &Value) {
+    if let Some(fields) = request.as_object_mut() {
+        if support["presentation"] != 1 {
+            fields.remove("presentation");
+        }
+        if support["preload"] != true {
+            fields.remove("preload");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protected_links_are_not_posted_before_consent() {
+        let assist = json!({"delegation":{"renew":true,"next":true}});
+        let support = json!({"delegation":{"renew":true,"next":false}});
+        assert!(validate_delegation(&assist, &json!([])).is_err());
+        assert!(validate_delegation(&assist, &support).is_err());
+        assert!(
+            validate_delegation(&json!({"delegation":{"renew":true,"next":false}}), &support)
+                .is_ok()
+        );
+        assert!(validate_delegation(&json!({}), &json!([])).is_ok());
+    }
+    #[test]
+    fn older_servers_keep_the_original_cast_contract() {
+        let body = json!({"target":{"audio":0},"presentation":{"appId":"1234abcd"},"preload":true,"queue":[3]});
+        let mut current = body.clone();
+        limit_cast_options(&mut current, &json!({"presentation":1,"preload":true}));
+        assert_eq!(current, body);
+        let mut old = body;
+        limit_cast_options(&mut old, &json!([]));
+        assert_eq!(old, json!({"target":{"audio":0},"queue":[3]}));
+    }
 
     /// The harness starts a temporary server behind the documented TLS proxy.
     #[tokio::test]
@@ -997,6 +1087,8 @@ mod tests {
             url: server.url,
             created_at: server.created_at,
             kind: "rd".into(),
+            renew: false,
+            auto_next: false,
         };
         let location = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/1";
         let session = service.hand_off(&db, &choice, location, &[], json!({
@@ -1262,6 +1354,8 @@ mod tests {
             url: server.url.clone(),
             created_at: server.created_at,
             kind: "library".into(),
+            renew: false,
+            auto_next: false,
         };
         let proxy = service.proxy().await.unwrap();
         let preview = proxy.hls_url(server.id, "preview");

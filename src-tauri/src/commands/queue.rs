@@ -13,6 +13,7 @@ pub(crate) fn entry(row: QueueRow) -> QueueEntry {
     QueueEntry {
         subtitle: row.subtitle(),
         item_id: Some(row.item_id),
+        show_id: row.show_id,
         location: row.path,
         title: row.title,
         kind: Some(row.kind),
@@ -164,11 +165,20 @@ pub async fn play_stream(
         kinora_db::StreamReplay::Direct { url } => source == *url,
         kinora_db::StreamReplay::Debrid { .. } | kinora_db::StreamReplay::Stremio { .. } => false,
     });
+    let prepared = app.state::<super::stremio::Stremio>().next.take(
+        app.state::<AppState>().db.user_id(),
+        &location,
+        &super::preload::Target::Direct {
+            url: source.clone(),
+        },
+    );
     play_catalogue(
         &app,
         &app.state::<PlaybackService>(),
         location,
-        StreamSource::Direct(source, replay),
+        prepared
+            .map(|m| m.source)
+            .unwrap_or(StreamSource::Direct(source, replay)),
         title,
         previous,
         start_paused.unwrap_or_default(),
@@ -285,6 +295,9 @@ pub enum QueueCommand {
     },
     /// Remove everything except the entry that is playing.
     ClearUpcoming,
+    StopAfterCurrent {
+        location: String,
+    },
     Shuffle,
     SetRepeat {
         mode: RepeatMode,
@@ -315,6 +328,9 @@ pub async fn queue_command(
             let current = q.current().cloned();
             q.replace(current.into_iter().collect(), 0);
         }),
+        QueueCommand::StopAfterCurrent { location } => {
+            playback.edit_queue(&app, |q| q.stop_after(&location));
+        }
         QueueCommand::Shuffle => {
             let seed = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

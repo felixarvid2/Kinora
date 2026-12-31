@@ -1,29 +1,35 @@
 import { SyncConflicts } from "@/components/ScreenHandoff";
 import { useCatalogueSync } from "@/services/catalogueSync";
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { Sidebar } from "@/components/Sidebar";
 import { UpdateNotice } from "@/components/AppUpdates";
 import { AndroidVideo } from "@/components/MiniPlayer";
-import { NowPlayingBar } from "@/components/NowPlayingBar";
 import { BottomNav, TopBar } from "@/components/BottomNav";
 import { DevicePicker } from "@/components/DevicePicker";
 import { AudioChoiceDialog } from "@/components/AudioChoiceDialog";
 import { ResumeDialog } from "@/components/ResumeDialog";
 import { ServerRemote } from "@/components/ServerRemote";
-import { CastFailure } from "@/components/CastButton";
 import { Toasts } from "@/components/Toasts";
 import { isActive, usePlayer } from "@/stores/player";
-import { hasAppUpdates, isAndroid, usePhone } from "@/lib/device";
+import { hasAppUpdates, isAndroid, isTv, usePhone } from "@/lib/device";
 import { useSettings } from "@/stores/settings";
 import { useLibraries } from "@/stores/libraries";
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
 import { pageKey, useRouteFocus } from "@/hooks/useRouteFocus";
 import { useRemote } from "@/hooks/useRemote";
+import { useSeriesRefresh } from "@/hooks/useSeriesRefresh";
 import { useScans } from "@/stores/scans";
 import { useMetadata } from "@/stores/metadata";
 import { initArt, on, OPENED_EVENT } from "@/services/backend";
 import { useDevicePicker } from "@/stores/devicePicker";
+
+// Keep player controls and Cast setup out of the idle home screen, while
+// the store and native video lifecycle stay connected across every route.
+const TvServices = lazy(async () => ({ default: (await import("@/components/TvServices")).TvServices }));
+const FocusPreview = lazy(async () => ({ default: (await import("@/components/TvPreview")).TvFocusPreview }));
+const NowPlayingBar = lazy(async () => ({ default: (await import("@/components/NowPlayingBar")).NowPlayingBar }));
+const CastFailure = lazy(async () => ({ default: (await import("@/components/CastButton")).CastFailure }));
 
 /** On Android a film shows on the Now Playing page: go there when one starts. */
 function useFilmOnScreen() {
@@ -50,10 +56,14 @@ function useFilmOnScreen() {
 export function AppLayout() {
   usePlayerShortcuts();
   useRemote();
+  useSeriesRefresh();
   useCatalogueSync();
-  const phone = usePhone();
+  const phone = usePhone() && !isTv();
+  const previews = useSettings(s => isTv() && s.settings?.interface.tv_previews);
   const page = useRef<HTMLDivElement>(null);
   const watching = useFilmOnScreen();
+  const active = usePlayer((p) => isActive(p.snapshot));
+  const castFailed = usePlayer((p) => !!p.castError);
   const pageName = useRouteFocus();
   const { pathname } = useLocation();
   useEffect(() => {
@@ -89,13 +99,15 @@ export function AppLayout() {
         </div>
         {hasAppUpdates() && <UpdateNotice />}
         <ServerRemote />
-        <NowPlayingBar />
+        {active && pathname !== "/player" && <Suspense fallback={null}><NowPlayingBar /></Suspense>}
         {phone && !watching && <BottomNav />}
       </div>
       {isAndroid() && <AndroidVideo page={page} fullscreen={pathname === "/player"} />}
+      {isTv() && <Suspense fallback={null}><TvServices /></Suspense>}
+      {previews && !watching && <Suspense fallback={null}><FocusPreview /></Suspense>}
       <DevicePicker />
       <Toasts />
-      <CastFailure />
+      {castFailed && <Suspense fallback={null}><CastFailure /></Suspense>}
       <SyncConflicts />
       <ResumeDialog />
       <AudioChoiceDialog />

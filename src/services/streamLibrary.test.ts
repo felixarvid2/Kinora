@@ -57,5 +57,9 @@ it("only folds an unambiguous title, kind and year into a dual-source card", () 
   expect(result.linked[0]?.localId).toBe(1);
   expect(result.items).toEqual([remake, movie]);
   expect(combineLibrary([show], [title, title]).items).toEqual([show]);
+  const second = { ...show, id: 8 };
+  expect(combineLibrary([show, second], [title]).items).toEqual([show, second]);
+  const library = [show, movie, remake];
+  expect(combineLibrary(library, []).items).toBe(library);
   expect(combineLibrary([show], [{ ...title, year: null }]).items).toEqual([show]);
 });

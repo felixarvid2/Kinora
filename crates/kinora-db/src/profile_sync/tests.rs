@@ -239,6 +239,7 @@ async fn upgrade_v25_and_restore_both_backup_generations() {
     let old_db = Database {
         pool: old,
         user_id: crate::LOCAL_USER_ID,
+        cache_bytes: Default::default(),
     };
     position(&old_db, 1740000).await;
     let old_backup = dir.path().join("old.db");

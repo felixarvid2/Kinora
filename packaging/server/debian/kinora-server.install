@@ -1,1 +1,4 @@
 kinora-server usr/bin/
+debian/update/kinora-server-update usr/lib/kinora-server/
+debian/update/kinora-server-update.service usr/lib/systemd/system/
+debian/update/kinora-server-update.timer usr/lib/systemd/system/

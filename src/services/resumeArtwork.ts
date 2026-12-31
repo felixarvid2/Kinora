@@ -34,7 +34,7 @@ function readCards(): Record<string, StreamCard> {
   return {};
 }
 
-function validImage(src: unknown): src is string {
+export function validImage(src: unknown): src is string {
   if (typeof src !== "string" || src.length > 4096) return false;
   try {
     const url = new URL(src);

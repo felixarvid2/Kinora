@@ -7,11 +7,26 @@ type Sample = { category: Category; ms: number; stages?: Partial<Record<CastStag
 let generation = 0;
 let active = false;
 let samples: Sample[] = [];
+type Failure = "streamStart" | "sourceUnavailable" | "playback" | "castStart" | "castPlayback" | "castSubtitles";
+let failures: Partial<Record<Failure, number>> = {};
+
+// Accept fixed event categories only. Error messages may contain media
+// titles, device names, URLs and credentials.
+export function countFailure(kind: Failure) {
+  if (active) failures[kind] = (failures[kind] ?? 0) + 1;
+}
+
+// Do not attribute a late failure to a newly enabled measurement session.
+export function trackAttempt() {
+  const started = generation;
+  return (kind: Failure) => { if (started === generation) countFailure(kind); };
+}
 
 export function setMeasuring(enabled: boolean) {
   generation++;
   active = enabled;
   samples = [];
+  failures = {};
   history = [];
   session = undefined;
 }
@@ -102,6 +117,10 @@ export function castHistory() {
   }));
 }
 
+export function diagnosticSnapshot() {
+  return { startup: samples, cast: castHistory(), failures: { ...failures } };
+}
+
 export function timingReport() {
-  return JSON.stringify({ startup: samples, cast: castHistory() }, null, 2);
+  return JSON.stringify(diagnosticSnapshot(), null, 2);
 }

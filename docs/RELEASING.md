@@ -17,7 +17,7 @@ reserves the 99 version codes immediately below the stable version. For
 example, 2.9.1, 3.0.0-rc.1 and 3.0.0 use 2009001, 2999901 and 3000000.
 Both Debian packages use `3.0.0~rc.1` internally, so apt will upgrade to
 3.0.0. The GitHub filenames retain the SemVer spelling with a hyphen.
-Check the [3.0 acceptance procedure](V3_VALIDATION.sv.md) before promoting
+Check the [4.0 measurements and acceptance tests](V4_VALIDATION.sv.md) before promoting
 a candidate. Build and sign the stable version separately.
 
 The workflow builds nothing. It publishes the packages of the newest CI run of the same code, the ones

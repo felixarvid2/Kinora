@@ -1,4 +1,5 @@
 import { profileKey } from "@/lib/profile";
+import { releaseDate } from "./episodeDates";
 // Client for the Stremio-protocol add-on that powers the Streams page.
 //
 // The add-on is a small local HTTP server (plugins/open-streams in
@@ -66,6 +67,7 @@ export interface SeriesVideo {
   episode: number;
   overview?: string;
   thumbnail?: string;
+  released?: string;
 }
 
 export interface AddonMeta {
@@ -93,6 +95,7 @@ export type StreamKind = "torrent" | "direct";
 
 export interface AddonStream {
   audioLanguages?: string[];
+  subtitleLanguages?: string[];
   stremio?: import("@/types/api").StremioReplay;
   addonId?: string;
   /** The playback URL, torrent URL or magnet link. */
@@ -369,6 +372,7 @@ export function parseAddonMeta(raw: unknown, type: string): AddonMeta {
         return [{
           id: v.id, title, season, episode,
           thumbnail: typeof v.thumbnail === "string" ? v.thumbnail : undefined,
+          released: releaseDate(v.released) ?? releaseDate(v.airDate) ?? releaseDate(v.firstAired),
           overview: typeof v.overview === "string" ? v.overview : undefined,
         }];
       })
@@ -464,6 +468,18 @@ function spokenLanguages(data: Record<string, unknown>) {
   return values.length ? { audioLanguages: [...new Set(values)] } : {};
 }
 
+// Subtitle links may be short lived or contain tokens. Only keep declared
+// language hints here, and never let them count as spoken languages.
+function subtitleLanguages(data: Record<string, unknown>) {
+  const values = [data.subtitleLanguages, data.subtitles]
+    .flatMap(v => Array.isArray(v) ? v : [v])
+    .map(v => isRecord(v) ? v.lang ?? v.language : v)
+    .filter((v): v is string => typeof v === "string")
+    .flatMap(v => v.split(/[,;|]/)).map(v => v.trim())
+    .filter(v => /^[\p{L}][\p{L}\d _-]{1,47}$/u.test(v) && !/^(?:und|unk|unknown|mul|zxx)$/i.test(v));
+  return values.length ? { subtitleLanguages: [...new Set(values)] } : {};
+}
+
 /** Turn raw Stremio stream objects into what the Streams page can play. */
 export function parseStreams(rawStreams: unknown[]): StreamsResponse {
   const streams: AddonStream[] = [];
@@ -511,6 +527,7 @@ export function parseStreams(rawStreams: unknown[]): StreamsResponse {
           : (parsedUrl?.hostname ?? "Kinora");
     streams.push({
       ...spokenLanguages({ ...hints, ...x, ...item }),
+      ...subtitleLanguages({ ...hints, ...x, ...item }),
       url: raw.url,
       kind,
       quality,

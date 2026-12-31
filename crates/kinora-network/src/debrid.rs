@@ -4,7 +4,7 @@ mod availability;
 pub use availability::Availability;
 mod stream;
 use std::time::Duration;
-pub use stream::DebridStream;
+pub use stream::{CastIdentity, CastRenewal, DebridStream};
 
 use reqwest::{Client, Method, StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -183,33 +183,63 @@ impl Debrid {
             .await
     }
 
+    /// Resolve exactly one already selected file. This operation never
+    /// adds a torrent, changes its selection or opens a provider-supplied host.
+    pub async fn cast_file(&self, info: &Info, file: usize) -> Result<Url> {
+        let url = self.unrestrict(info.link(file)?).await?;
+        if !stream::cdn(&url) {
+            return Err("rd_access");
+        }
+        Ok(url)
+    }
+
+    /// An add-on may expose only the final CDN URL. In that case the
+    /// server must find that exact download in its own authorised history.
+    pub async fn previous_cast(&self, expired: &str, size: u64) -> Result<Url> {
+        #[derive(Deserialize)]
+        struct Download {
+            download: String,
+            link: String,
+            filesize: u64,
+        }
+        let history: Vec<Download> = self.request("downloads?limit=100", None).await?;
+        let item = history
+            .into_iter()
+            .find(|d| d.filesize == size && d.download == expired)
+            .ok_or("rd_file")?;
+        let url = self.unrestrict(&item.link).await?;
+        if !stream::cdn(&url) {
+            return Err("rd_access");
+        }
+        Ok(url)
+    }
+
     /// A cloud availability report is only a hint. Reuse an existing
     /// transfer only when it has a distinct link for the requested file.
     pub async fn ready_transfer(
         &self,
         hash: &str,
         pick: impl Fn(&Info) -> Option<usize>,
-    ) -> Option<(String, usize, Info)> {
+    ) -> Result<Option<(String, usize, Info)>> {
         if hash.len() != 40 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return None;
+            return Ok(None);
         }
         // Bound both the listing and any duplicate transfers we inspect.
         for torrent in self
             .torrents(1)
-            .await
-            .ok()?
+            .await?
             .into_iter()
             .filter(|t| t.status == "downloaded" && t.hash.eq_ignore_ascii_case(hash))
             .take(3)
         {
-            if let Ok(info) = self.info(&torrent.id).await
-                && let Some(id) = pick(&info)
+            let info = self.info(&torrent.id).await?;
+            if let Some(id) = pick(&info)
                 && info.can_play(id)
             {
-                return Some((torrent.id, id, info));
+                return Ok(Some((torrent.id, id, info)));
             }
         }
-        None
+        Ok(None)
     }
 
     pub async fn add(&self, magnet: &str) -> Result<String> {
@@ -335,6 +365,30 @@ mod tests {
                     "links":["hidden2"]}"#,
                 ),
                 (
+                    "POST /unrestrict/link ",
+                    "link=hidden2",
+                    "200 OK",
+                    r#"{"download":"https://cache.real-debrid.com/d/new/video.mp4"}"#,
+                ),
+                (
+                    "GET /downloads?limit=100 ",
+                    "",
+                    "200 OK",
+                    r#"[{"download":"https://cache.real-debrid.com/d/old/video.mp4","filesize":250000,"link":"old"}]"#,
+                ),
+                (
+                    "GET /downloads?limit=100 ",
+                    "",
+                    "200 OK",
+                    r#"[{"download":"https://cache.real-debrid.com/d/different/video.mp4","filesize":250000,"link":"other"},{"download":"https://cache.real-debrid.com/d/old/video.mp4","filesize":250000,"link":"old"}]"#,
+                ),
+                (
+                    "POST /unrestrict/link ",
+                    "link=old",
+                    "200 OK",
+                    r#"{"download":"https://cache.real-debrid.com/d/fresh/video.mp4"}"#,
+                ),
+                (
                     "POST /torrents/addMagnet ",
                     "magnet=magnet%3A%3Fxt%3Durn%3Abtih%3Atest%26dn%3Ddemo",
                     "201 Created",
@@ -395,10 +449,22 @@ mod tests {
                     .map(|f| f.id)
             })
             .await
+            .unwrap()
             .unwrap();
         let file = info.files.iter().find(|f| f.id == id).unwrap();
         assert_eq!((ready.as_str(), file.id, file.bytes), ("b", 6, 250000));
         assert!(info.can_play(id));
+        let old = "https://cache.real-debrid.com/d/old/video.mp4";
+        assert_eq!(api.cast_file(&info, 2).await, Err("rd_file"));
+        assert_eq!(
+            api.cast_file(&info, id).await.unwrap().path(),
+            "/d/new/video.mp4"
+        );
+        assert_eq!(api.previous_cast(old, 999).await, Err("rd_file"));
+        assert_eq!(
+            api.previous_cast(old, 250000).await.unwrap().path(),
+            "/d/fresh/video.mp4"
+        );
         let torrent = api.add("magnet:?xt=urn:btih:test&dn=demo").await.unwrap();
         api.select(&torrent, 3).await.unwrap();
         assert_eq!(

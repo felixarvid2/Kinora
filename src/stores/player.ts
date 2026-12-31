@@ -1,14 +1,17 @@
-import { castRetry, observeCast } from "@/services/startupTimes";
+import { castRetry, countFailure, observeCast } from "@/services/startupTimes";
+import { introSkipper } from "@/services/autoIntro";
+import { libraryTracks } from "@/services/libraryTracks";
+import { learnOnProgress, playPreferences } from "@/services/playPreferences";
 import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
 import { mobileBudget } from "@/services/preloadPolicy";
 import { isAndroid } from "@/lib/device";
 import { matchingAudio, playingLanguage } from "@/services/episodeAudio";
-import { needsAudioCheck, playingTracks, preferredAudio, rememberPlayedAudio, rememberTrack, seriesTracks, type TrackPreferences } from "@/services/seriesTracks";
+import { matchSubtitle, needsAudioCheck, playingTracks, preferredAudio, rememberPlayedAudio, rememberTrack, seriesTracks, type TrackPreferences } from "@/services/seriesTracks";
 import { debridError } from "@/services/debrid";
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
-import { cloudSourceKey, isCloudSourceError, openCatalogueStream, type Selection, UnavailableCloudSource } from "@/services/savedStreams";
+import { cloudSourceKey, edition, isCloudSourceError, openCatalogueStream, type Selection, UnavailableCloudSource, UnavailableSource } from "@/services/savedStreams";
 import { episodeLanguage, resolveNextEpisode, type EpisodeContext } from "@/services/streamEpisodes";
 import { useSettings } from "./settings";
 import { type CloudFailure, parseStreamLocation } from "@/services/streamResume";
@@ -20,6 +23,12 @@ type CastTarget = Parameters<typeof backend.castStart>[0] & { quality: Parameter
 let offline: { id: number; location: string } | undefined;
 let receiver: CastTarget | undefined;
 export function rememberReceiver(target: CastTarget) { receiver = target; }
+
+export function receiverOptions(snapshot: PlaybackSnapshot) {
+  const settings = useSettings.getState().settings;
+  if (!settings?.playback.cast_receiver_id || settings.playback.cast_receiver_id.toUpperCase() === "CC1AD845") return;
+  return import("@/services/castPresentation").then(m => m.presentation(snapshot, settings)).catch(() => ({}));
+}
 
 interface Upcoming {
   title?: string;
@@ -61,6 +70,9 @@ function resumingAt(start: number): string {
   return t("Resuming at {time}", { time: `${Math.floor(start / 60)}:${String(Math.floor(start % 60)).padStart(2, "0")}` });
 }
 
+let learn: ReturnType<typeof learnOnProgress>;
+const libraryLanguages = libraryTracks();
+
 export const usePlayer = create<PlayerStore>((set, get) => ({
   castError: null,
   episode: null,
@@ -82,19 +94,22 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     await get().refresh();
     let last: PlaybackSnapshot | undefined;
     let remembered: string | undefined;
+    const intros = introSkipper();
+    libraryLanguages.observe(get());
     window.addEventListener("kinora-preload-policy", cancelPreload);
     const offs = await Promise.all([
       useSettings.subscribe(({ settings }) => {
         if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
       }),
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => {
+        if (learn?.(snapshot)) learn = undefined;
         const prior = get().snapshot;
         observeCast(snapshot, snapshot.location !== prior?.location || snapshot.castDevice !== prior?.castDevice);
         // mpv clears its tracks before EOF. Retain the last actual language,
         // even for default audio and when the user changes it during preload.
         const { episode: previous, queue } = get();
         const episode = previous && withPlayingLanguage(previous, snapshot);
-        if (episode && snapshot.location === episode.location && !snapshot.idle && !snapshot.checkingResume
+        if (snapshot.location?.startsWith("kinora-stream://") && !snapshot.idle && !snapshot.checkingResume
           && snapshot.tracks.some((t) => t.kind === "audio" && t.id === snapshot.audioTrack)) last = snapshot;
         if (snapshot.location?.startsWith("kinora-stream://") && snapshot.location !== remembered
           && snapshot.position >= 1 && !snapshot.paused && !snapshot.idle && !snapshot.buffering
@@ -103,27 +118,50 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
           remembered = snapshot.location;
         }
         set({ snapshot, episode, error: null });
+        libraryLanguages.observe(get());
+        const seconds = intros.target(snapshot, useSettings.getState().settings);
+        if (seconds !== undefined) void get().send({ type: "seek_to", seconds });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
       on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
-      on<string>("cast-failed", (castError) => set({ castError })),
+      on("cast-track-rejected", () => toast.info(t("The TV could not use this track. Restoring your previous track…"))),
+      on("player://audio-effect-unavailable", () => toast.info(t("Audio effects are unavailable on this output."))),
+      on<string>("cast-failed", (castError) => { countFailure("castPlayback"); set({ castError }); }),
       on("cast-subtitles-missing", () => {
+        countFailure("castSubtitles");
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
       }),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
-        // The proxy can lose a signed link after playback has already started.
-        // Leave switching to the viewer and keep unrelated queue entries intact.
+        if (current(get().queue) === e.location) learn = undefined;
+        countFailure("playback");
+        // Only a source failure is eligible. Auth, network and rate limits
+        // are never permission to try a different provider.
         const { playingCloudKey, queue } = get();
         const catalogue = parseStreamLocation(e.location);
-        if (catalogue && isCloudSourceError(e.message) && current(queue) === e.location) {
+        const direct = fallback?.location === e.location && fallback.direct && !/^(?:rd|addon)_/.test(e.message);
+        if (catalogue && (isCloudSourceError(e.message) || direct) && current(queue) === e.location) {
           set({ cloudFailure: { location: e.location, key: playingCloudKey } });
+          if (fallback?.location === e.location && last?.location === e.location && !last.paused
+              && !last.castDevice && last.position > 0 && playPreferences().retry) {
+            fallback.carry = playingTracks(last);
+            if (!direct) fallback.direct = undefined;
+            return;
+          }
         }
         const title = catalogue && queue?.entries.find((entry) => entry.location === e.location)?.title;
         const name = title ?? e.location.split(/[\\/]/).pop() ?? e.location;
         const message = e.message.startsWith("rd_") ? debridError(new Error(e.message)) : e.message;
         toast.error(t("Could not play {name}: {message}", { name, message }));
       }),
+      on<{ location: string; position: number }>("player://failed-checkpoint", ({ location, position }) => {
+        if (fallback?.location !== location || !fallback.carry || current(get().queue) !== location) return;
+        const { choices, carry, direct } = fallback;
+        fallback = undefined;
+        void recover(location, position, choices, carry, direct);
+      }),
       on<{ reason: string; location: string; cast?: CastTarget }>(PLAYER_ENDED_EVENT, ({ reason, location, cast }) => {
+        intros.ended(location);
+        libraryLanguages.clear();
         if (offline?.location === location) {
           const { id } = offline;
           offline = undefined;
@@ -148,12 +186,17 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (upcoming?.failed && current(queue) !== current(get().queue)) cancelAutoplay();
         if (preload && !canAdvance(queue, preload.episode.location)) cancelPreload();
         if (episode && current(queue) !== episode.location) set({ episode: null });
-        if (current(queue) !== current(get().queue)) set({ cloudFailure: undefined, playingCloudKey: undefined });
+        if (current(queue) !== current(get().queue)) {
+          if (fallback?.location !== current(queue)) fallback = undefined;
+          set({ cloudFailure: undefined, playingCloudKey: undefined });
+        }
         set({ queue });
+        libraryLanguages.observe(get());
       }),
     ]);
     return () => {
       window.removeEventListener("kinora-preload-policy", cancelPreload);
+      libraryLanguages.clear();
       offs.forEach((off) => off());
       manual?.abort();
       cancelAutoplay();
@@ -230,7 +273,10 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
     try {
       const { snapshot } = get();
       await backend.player(command);
-      if (snapshot) rememberTrack(snapshot, command);
+      if (snapshot) {
+        rememberTrack(snapshot, command);
+        libraryLanguages.remember(snapshot, command);
+      }
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -284,6 +330,8 @@ let pending: { from: string; to?: string; controller: AbortController } | null =
 // change the player, queue, visible "Next episode" state or viewing history.
 let preload: {
   casting: boolean;
+  warming?: boolean;
+  mediaAllowed: () => boolean;
   episode: EpisodeContext;
   controller: AbortController;
   lookup: Promise<Awaited<ReturnType<typeof resolveNextEpisode>> | undefined>;
@@ -292,6 +340,39 @@ let preload: {
 function cancelPreload() {
   preload?.controller.abort();
   preload = null;
+}
+
+// A replay may only have a catalogue ID. Share the existing preparation
+// without starting another lookup or exposing its playable links to the UI.
+export async function preparedMetadata(location: string) {
+  const task = preload;
+  if (task?.episode.location !== location) return;
+  const result = await task.lookup;
+  if (preload === task && !task.controller.signal.aborted) return result?.choices[0]?.meta;
+}
+
+function warmEpisode(task: NonNullable<typeof preload>, remaining: number) {
+  // Native validation holds a single initial response for up to seven seconds.
+  // Never start an unbounded HTTP request against a mobile data allowance.
+  if (remaining > 5 || task.warming) return;
+  task.warming = true;
+  void task.lookup.then(async next => {
+    const first = next?.choices[0];
+    const { signal } = task.controller;
+    if (!first || preload !== task || signal.aborted || !task.mediaAllowed()) return;
+    if (isAndroid() && !(await backend.preloadWifi())) return;
+    if (preload !== task || signal.aborted) return;
+    const { location, source, filename, stremio } = first;
+    const key = parseStreamLocation(location);
+    if (!key?.episode) return;
+    if (stremio?.cached) {
+      await backend.preloadEpisode(location, { kind: "addon", replay: stremio }, signal);
+    } else if (first.viaDebrid && source.startsWith("magnet:?")) {
+      await backend.preloadEpisode(location, { kind: "existing", torrent: { source, filename, ...key.episode } }, signal);
+    } else if (!stremio && first.kind === "direct" && /^https:\/\/[^?#]+\.(mp4|mkv|webm|m4v)$/i.test(source)) {
+      await backend.preloadEpisode(location, { kind: "direct", url: source }, signal);
+    }
+  }).catch(() => { /* An ordinary foreground open remains available. */ });
 }
 
 function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: PlaybackSnapshot) {
@@ -312,12 +393,18 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
   // it already reaches the end of the episode.
   const casting = !!s.castDevice;
   if (preload && casting !== preload.casting) cancelPreload();
-  const reserve = preload?.episode === episode ? 8 : 15;
-  if (s.cacheSeconds == null || !Number.isFinite(s.cacheSeconds) || s.cacheSeconds + 1 < Math.min(reserve, remaining)) {
+  const reserve = casting ? (preload?.episode === episode ? 10 : 20) : (preload?.episode === episode ? 8 : 15);
+  // The standard receiver does not expose a buffer on direct MP4.
+  // It can still resolve the next title without starting another reader.
+  const metadataOnly = casting && s.cacheSeconds == null;
+  if (!metadataOnly && (s.cacheSeconds == null || !Number.isFinite(s.cacheSeconds) || s.cacheSeconds + 1 < Math.min(reserve, remaining))) {
     cancelPreload();
     return;
   }
-  if (preload?.episode === episode) return;
+  if (preload?.episode === episode) {
+    if (!metadataOnly) warmEpisode(preload, remaining);
+    return;
+  }
   cancelPreload();
   const controller = new AbortController();
   const { signal } = controller;
@@ -340,11 +427,12 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
     }
     return resolveNextEpisode(episode, signal);
   })().catch(() => undefined);
-  preload = { episode, controller, lookup, casting };
+  preload = { episode, controller, lookup, casting, mediaAllowed: () => !mobile && !metadataOnly };
+  if (!metadataOnly) warmEpisode(preload, remaining);
   void lookup.then((next) => {
     const first = next?.choices[0];
     // Never initiate P2P on behalf of an HTTPS or Real-Debrid viewer.
-    if (signal.aborted || preload?.controller !== controller || s.castDevice || !episode.torrent || episode.viaDebrid
+    if (signal.aborted || preload?.controller !== controller || metadataOnly || !episode.torrent || episode.viaDebrid || episode.automatic
         || !first?.torrent || first.viaDebrid) return;
     const key = parseStreamLocation(first.location);
     if (!key?.episode) return;
@@ -356,6 +444,7 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
 }
 
 export function cancelAutoplay() {
+  fallback = undefined;
   cancelPreload();
   pending?.controller.abort();
   pending = null;
@@ -369,9 +458,13 @@ function applySeriesTracks(location: string, start: number) {
     if (!s || s.location !== location || s.idle || !s.tracks.length || s.buffering || s.checkingResume) return false;
     if (!s.castDevice) {
       if (start > 0 && !s.tracks.some((track) => track.kind === "audio")) return false;
-      for (const command of seriesTracks(s, start)) {
-        void backend.player(command).catch(() => { /* Keep the native default. */ });
-      }
+      // The secondary language requires its primary to be selected first.
+      void (async () => {
+        for (const command of seriesTracks(s, start)) {
+          if (current(usePlayer.getState().queue) !== location) return;
+          await backend.player(command);
+        }
+      })().catch(() => { /* Keep the native default. */ });
     }
     return true;
   }
@@ -442,7 +535,65 @@ export async function playDownloaded(id: number, location?: string | null) {
 }
 
 /** All episode starts, including those from saved sources, arm the same end handler. */
-export async function playCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string, startPaused = false) {
+let fallback: { location: string; choices: Selection[]; carry?: TrackPreferences; direct?: string } | undefined;
+
+export function replacements(selection: Selection, alternatives: Selection[]) {
+  if (!selection.automatic || !playPreferences().retry) return [];
+  const cut = edition(selection.edition ?? selection.filename);
+  return alternatives.filter(candidate => candidate.automatic && candidate.location === selection.location
+    && edition(candidate.edition ?? candidate.filename) === cut
+    && (candidate.kind !== "torrent" || candidate.viaDebrid)
+    && (candidate.viaDebrid || candidate.stremio?.cached || (playPreferences().delivery !== "cloudOnly"
+      && candidate.kind === "direct" && candidate.source.startsWith("https://")))
+    && (cloudSourceKey(candidate) ?? candidate.source) !== (cloudSourceKey(selection) ?? selection.source)
+  ).slice(0, 2);
+}
+
+async function recover(location: string, position: number, choices: Selection[], carry: TrackPreferences, direct?: string) {
+  cancelAutoplay();
+  const controller = new AbortController();
+  const { signal } = controller;
+  pending = { controller, from: location, to: location };
+  try {
+    // A generic decoder failure is not evidence that an HTTPS URL expired.
+    if (direct) {
+      const dead = await backend.checkPlaySource(direct).then(() => false,
+        e => e instanceof Error && e.message === "addon_source");
+      if (signal.aborted) return;
+      if (!dead) {
+        toast.error(t("Choose another source"));
+        return;
+      }
+    }
+    toast.info(t("Trying another matching source…"));
+    for (const choice of choices) {
+      if (signal.aborted || current(usePlayer.getState().queue) !== location || !playPreferences().retry) return;
+      try {
+        const opened = await playCatalogueStream(choice, signal, undefined, true);
+        if (!opened || signal.aborted) return;
+        if (Math.abs(opened.start - position) > 1) throw new Error(t("Choose another source"));
+        const outcome = await startPrepared(location, opened.start, signal, { carry, recovering: true });
+        if (outcome !== "mismatch" || signal.aborted) return;
+        // Never start a mismatched dub or reuse its tracks for a new file.
+        await backend.player({ type: "stop" });
+        if (!await waitForPlayer(location, signal, s => s.snapshot?.location !== location, 3000)) break;
+      } catch (e) {
+        if (!(e instanceof UnavailableSource)) {
+          if (!signal.aborted) toast.error((e as Error).message);
+          return;
+        }
+      }
+    }
+    if (!signal.aborted) {
+      usePlayer.setState({ cloudFailure: { location } });
+      toast.error(t("No matching source could start. Choose a source manually."));
+    }
+  } finally {
+    if (pending?.controller === controller) pending = null;
+  }
+}
+
+export async function playCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string, startPaused = false, alternatives: Selection[] = []) {
   if (pending?.controller.signal !== signal) cancelAutoplay();
   manual?.abort();
   const currentFile = usePlayer.getState().snapshot;
@@ -466,6 +617,12 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   const accepted = owner ? !owner.signal.aborted : !signal.aborted;
   if (accepted && current(usePlayer.getState().queue) === location) {
     offline = undefined;
+    const choices = replacements(selection, alternatives);
+    const direct = kind === "direct" && !stremio ? selection.source : undefined;
+    fallback = choices.length ? { location, choices, direct } : undefined;
+    learn = viaDebrid || stremio?.cached || kind === "direct"
+      ? learnOnProgress(location, { quality, filename, container }, !!(viaDebrid || stremio?.cached), result.start)
+      : undefined;
     const series = parseStreamLocation(location)?.episode;
     if (owner) startManual(owner, location, result.start, carry, cast);
     else if (!startPaused) applySeriesTracks(location, result.start);
@@ -473,7 +630,8 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
       playingCloudKey: viaDebrid || stremio?.cached ? cloudSourceKey(selection) : undefined,
       cloudFailure: undefined,
       episode: series ? withPlayingLanguage({
-        location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId, torrent: selection.torrent,
+        location, baseUrl, meta, year, quality, kind, filename, container, codecs, viaDebrid, stremio, addonId,
+        torrent: selection.torrent, automatic: selection.automatic,
       }, usePlayer.getState().snapshot) : null,
       upcoming: null,
     });
@@ -503,6 +661,21 @@ function waitForPlayer(location: string, signal: AbortSignal, ready: (state: Pla
   });
 }
 
+/** A new external track may appear in the subscriber just after the
+ * native download command returns. Resolve its language on this file only. */
+export async function rememberExternal(before: PlaybackSnapshot, secondary: boolean) {
+  if (!before.location) return;
+  const selected = (s: PlaybackSnapshot) => secondary ? s.secondarySubtitleTrack : s.subtitleTrack;
+  const ready = await waitForPlayer(before.location, new AbortController().signal, ({ snapshot: s }) =>
+    !!s && s.location === before.location && !s.idle && selected(s) != null && selected(s) !== selected(before)
+    && s.tracks.some(t => t.kind === "subtitle" && t.external && t.id === selected(s)), 2000);
+  const current = ready?.snapshot;
+  if (!current) return;
+  const command: PlayerCommand = { type: secondary ? "set_secondary_subtitle_track" : "set_subtitle_track", id: selected(current)! };
+  rememberTrack(current, command);
+  libraryLanguages.remember(current, command);
+}
+
 function askAudio(location: string, language: string, signal: AbortSignal) {
   return new Promise<number | undefined>((resolve) => {
     const cancel = () => choose();
@@ -521,6 +694,7 @@ function trackApplied(s: PlaybackSnapshot, command: PlayerCommand) {
   switch (command.type) {
     case "set_audio_track": return s.audioTrack === command.id;
     case "set_subtitle_track": return s.subtitleTrack === command.id;
+    case "set_secondary_subtitle_track": return s.secondarySubtitleTrack === command.id;
     case "set_audio_delay": return Math.abs(s.audioDelay - command.seconds) < 0.001;
     case "set_subtitle_delay": return Math.abs(s.subtitleDelay - command.seconds) < 0.001;
     default: return true;
@@ -528,8 +702,8 @@ function trackApplied(s: PlaybackSnapshot, command: PlayerCommand) {
 }
 
 async function startPrepared(location: string, start: number, signal: AbortSignal,
-  { language, cast, carry, retry }: {
-    language?: string; cast?: CastTarget; carry?: TrackPreferences; retry?: boolean;
+  { language, cast, carry, retry, recovering }: {
+    recovering?: boolean; language?: string; cast?: CastTarget; carry?: TrackPreferences; retry?: boolean;
   }) {
   const ready = ({ snapshot: s }: PlayerStore) =>
     s?.location === location && !s.idle && !s.buffering && !s.checkingResume && !s.resumeReview
@@ -554,11 +728,12 @@ async function startPrepared(location: string, start: number, signal: AbortSigna
   if (usePlayer.getState().snapshot?.checkingResume || usePlayer.getState().snapshot?.resumeReview) return;
   const snapshot = loaded?.snapshot;
   if (!snapshot) throw new Error(t("Could not read the audio tracks. Playback is paused."));
-  const wanted = preferredAudio(location, start, language, carry);
-  const commands = seriesTracks(snapshot, start, language, carry);
+  const wanted = preferredAudio(location, recovering ? 0 : start, language, carry);
+  if (recovering && carry?.subtitle && matchSubtitle(snapshot, carry.subtitle) == null) return "mismatch";
+  const commands = seriesTracks(snapshot, recovering ? 0 : start, language, carry);
   let picked: PlayerCommand | undefined;
   if (wanted && !matchingAudio(snapshot, wanted.language, wanted.role)) {
-    if (retry) return "mismatch";
+    if (retry || recovering) return "mismatch";
     const id = await askAudio(location, wanted.language, signal);
     if (id == null || !active()) return;
     const current = usePlayer.getState().snapshot!;
@@ -580,7 +755,9 @@ async function startPrepared(location: string, start: number, signal: AbortSigna
     if (!active()) return;
     if (!selected) throw new Error(t("Could not confirm audio and subtitles before casting."));
     const { quality, ...target } = cast;
-    await backend.castStart(target, location, quality, true);
+    const options = await receiverOptions(selected.snapshot ?? snapshot);
+    if (!active()) return;
+    await backend.castStart({ ...target, ...options }, location, quality, true);
   } else {
     await backend.player({ type: "play" });
   }
@@ -610,14 +787,18 @@ async function advance(episode: EpisodeContext, cast?: CastTarget, carry?: Track
     // to the viewer's Real-Debrid account.
     let from = episode.location;
     let cloudFailure: CloudFailure | undefined;
-    const attempts = choices.slice(0, episode.viaDebrid ? 1 : 3);
+    const attempts = choices.slice(0, episode.viaDebrid && !episode.automatic ? 1 : 3);
     for (const [index, choice] of attempts.entries()) {
       if (signal.aborted || !canAdvance(usePlayer.getState().queue, from)) return;
       let opened;
       try {
-        opened = await playCatalogueStream(choice, signal, undefined, paused);
+        opened = await playCatalogueStream(choice, signal, undefined, paused, attempts.slice(index + 1));
       } catch (e) {
         if (e instanceof UnavailableCloudSource) cloudFailure = e.failure;
+        if (episode.automatic && !(e instanceof UnavailableSource)) {
+          if (!signal.aborted) toast.error((e as Error).message || t("Could not load the next episode."));
+          break;
+        }
         continue;
       }
       if (!opened || !paused || signal.aborted) return;

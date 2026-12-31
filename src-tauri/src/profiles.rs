@@ -1,21 +1,27 @@
 //! Keep the original root and key names for the existing viewer. Other
 //! profiles have their own DB, backups, downloads, plugin state and key names.
 //! A switch takes effect on restart so workers never change owners mid-job.
+pub(crate) mod pin;
 use crate::{CommandError, CommandResult};
 use kinora_core::AppPaths;
 use serde::Serialize;
+use std::sync::{Mutex, atomic::AtomicBool};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Profile {
+    has_pin: bool,
     id: String,
     name: String,
 }
 
 pub struct Profiles {
+    locked: AtomicBool,
+    access: Mutex<()>,
     root: PathBuf,
     pub active: String,
 }
@@ -41,10 +47,20 @@ impl Profiles {
         } else {
             return Err(std::io::Error::other("invalid local profile"));
         };
-        Ok((Self { root, active }, paths))
+        let locked = AtomicBool::new(pin::path(&root, &active).try_exists()?);
+        Ok((
+            Self {
+                root,
+                active,
+                locked,
+                access: Mutex::new(()),
+            },
+            paths,
+        ))
     }
     fn list(&self) -> CommandResult<Vec<Profile>> {
         let mut list = vec![Profile {
+            has_pin: pin::path(&self.root, "").try_exists().map_err(io)?,
             id: String::new(),
             name: String::new(),
         }];
@@ -56,7 +72,11 @@ impl Profiles {
                     && entry.file_type().map_err(io)?.is_dir()
                     && let Ok(name) = fs::read_to_string(entry.path().join("name"))
                 {
-                    list.push(Profile { id, name });
+                    list.push(Profile {
+                        has_pin: pin::path(&self.root, &id).try_exists().map_err(io)?,
+                        id,
+                        name,
+                    });
                 }
             }
         }
@@ -65,6 +85,13 @@ impl Profiles {
     }
 
     fn select(&self, id: Option<String>, name: String) -> CommandResult<()> {
+        let _busy = self
+            .access
+            .try_lock()
+            .map_err(|_| CommandError::Invalid("pin_wait".into()))?;
+        if self.locked() && id.is_none() {
+            return Err(CommandError::Invalid("pin_locked".into()));
+        }
         let profiles = self.list()?;
         fs::create_dir_all(&self.root).map_err(io)?;
         let id = match id {
@@ -123,7 +150,9 @@ pub fn switch_profile(
     id: Option<String>,
     name: String,
 ) -> CommandResult<()> {
-    profiles.select(id, name)
+    profiles.select(id, name)?;
+    crate::commands::tv::phone::close();
+    Ok(())
 }
 
 #[cfg(test)]

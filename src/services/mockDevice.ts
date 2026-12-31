@@ -6,7 +6,7 @@ const ROOT = "/storage/emulated/0";
 const FOLDERS: Record<string, string[]> = {
   [ROOT]: ["Download/", "Movies/", "Music/"],
   [`${ROOT}/Download`]: ["backup.db", "list.m3u8", "notes.txt"],
-  [`${ROOT}/Movies`]: ["Series/", "Heat (1995).mkv", "Heat (1995).sv.srt", "poster.jpg"],
+  [`${ROOT}/Movies`]: ["Series/", "Heat (1995).mkv", "Heat (1995).sv.srt", "poster.jpg", "report.json"],
   [`${ROOT}/Movies/Series`]: [],
   [`${ROOT}/Music`]: ["song.flac"],
 };

@@ -1,0 +1,14 @@
+**
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!crates/
+!crates/**
+crates/**/target
+crates/**/target/**
+crates/**/.env*
+crates/**/tests
+!src-tauri/Cargo.toml
+!src-tauri/build.rs
+!src-tauri/src/lib.rs
+!cast-receiver/kinora.svg

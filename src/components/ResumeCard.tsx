@@ -4,10 +4,12 @@ import { cloudFile } from "@/services/debrid";
 import { ListVideo, LoaderCircle, Play } from "lucide-react";
 import { useLoad } from "@/hooks/useLoad";
 import { t } from "@/i18n";
+import { previewOnFocus } from "@/lib/tvPreview";
 import { formatTime, relativeTime } from "@/lib/format";
 import { artUrl, backend } from "@/services/backend";
 import { archiveArtwork, resumeTitle, streamCard } from "@/services/resumeArtwork";
 import { useSettings } from "@/stores/settings";
+import { useOnline } from "@/hooks/useOnline";
 import type { PlaybackPosition } from "@/types/api";
 
 export function ResumeCard({ position: p, onPlay, busy }: { position: PlaybackPosition; onPlay: (choose?: boolean) => void; busy?: boolean }) {
@@ -20,21 +22,27 @@ export function ResumeCard({ position: p, onPlay, busy }: { position: PlaybackPo
     return { title: saved?.title || resumeTitle(p.location), images: [...images], cachedFilename: saved?.cachedFilename };
   }, [p.location]);
   const online = useSettings((s) => s.settings?.metadata.online_lookup);
-  const image = online ? card.data?.images[index] : undefined;
+  const connected = useOnline();
+  const hide = useSettings(s => s.settings?.interface.hide_spoilers) && !!parseStreamLocation(p.location)?.episode;
+  const image = !hide && online && connected ? card.data?.images[index] : undefined;
   // Only decode a frame if all the catalogue pictures are missing or broken.
-  const needFrame = !!card.data && online !== undefined && !image;
+  const needFrame = !hide && !!card.data && online !== undefined && !image;
   const frame = useLoad(
     async () => needFrame ? artUrl(await backend.resumeThumbnail(p.location, card.data?.cachedFilename)) : null,
     [needFrame, p.location, card.data?.cachedFilename],
   );
   const [frameFailed, setFrameFailed] = useState(false);
-  const src = image ?? (frameFailed ? null : frame.data);
+  const src = hide ? null : image ?? (frameFailed ? null : frame.data);
   const pct = p.durationMs ? Math.min(100, (p.positionMs / p.durationMs) * 100) : 0;
 
   return (
     <div className="relative min-w-0">
       <button
         type="button"
+        data-tv-card="" onFocus={event => {
+          if (!hide && card.data) previewOnFocus(event, { title: card.data.title,
+            detail: formatTime(p.positionMs / 1000), artwork: src });
+        }}
         disabled={busy} onClick={() => onPlay(false)}
         className="group relative isolate flex h-44 w-full min-w-0 flex-col justify-end overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-surface-2 to-surface p-4 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-accent/40"
       >

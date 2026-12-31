@@ -14,6 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+argon2 = { version = "0.5", features = ["std"] }
 kinora-core.workspace = true
 kinora-cast.workspace = true
 kinora-db.workspace = true
@@ -29,6 +30,7 @@ tauri-plugin-dialog = "2"
 raw-window-handle = "0.6"
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -56,7 +58,6 @@ native-tls = { version = "0.2", features = ["vendored"] }
 # GitHub releases for the Linux .deb package.
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
 semver = { version = "1", features = ["serde"] }
-sha2 = "0.10"
 tempfile.workspace = true
 gtk = "0.19"
 # Embedded video under X11 (a child window mpv draws into); pure Rust, so

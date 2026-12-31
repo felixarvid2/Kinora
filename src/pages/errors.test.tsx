@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLanguage, t } from "@/i18n";
 import { answerWith, mockCall } from "@/services/mock";
-import { matches, patterns, renderApp, resetStores, seed } from "@/test/app";
+import { matches, patterns, renderApp, resetStores, seed, settleRoute } from "@/test/app";
 
 const DLNA = "/network/dlna?server=" + encodeURIComponent("http://192.168.1.20:8200/rootDesc.xml");
 
@@ -70,6 +70,7 @@ describe("a page that cannot be loaded", () => {
         throw { kind: "internal", message: "the disk is on fire" };
       });
       renderApp(path);
+      await settleRoute();
       const main = await screen.findByRole("main");
       const text = await within(main).findByText("the disk is on fire");
       const box = text.closest("div.rounded-2xl") as HTMLElement;

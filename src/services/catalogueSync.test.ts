@@ -3,7 +3,7 @@ import { renderHook } from "@testing-library/react";
 import * as bridge from "./backend";
 import { emit } from "./mock";
 import { backend } from "./backend";
-import { chooseSync, enabledFor, syncNow, useCatalogueSync } from "./catalogueSync";
+import { chooseProfile, chooseSync, enabledFor, syncNow, useCatalogueSync } from "./catalogueSync";
 const a = { id:1, username:"Ada",url:"https://kinora.test",createdAt:1, name:"Media",streamMaxHeight:null };
 afterEach(() => { chooseSync(a,false); vi.restoreAllMocks(); });
 it("does not share positions until opted in and never silently reuses a different sign-in",async () => {
@@ -50,6 +50,7 @@ it("retries an offline pause on reconnect and stops listening on unmount", async
   vi.spyOn(bridge, "inTauri").mockReturnValue(true);
   vi.spyOn(backend, "remoteServers").mockResolvedValue([a]);
   const sync = vi.spyOn(backend, "syncCatalogue").mockResolvedValue({changed: 0, conflicts: []});
+  vi.spyOn(backend, "catalogueChanges").mockRejectedValue(new Error("legacy"));
   const { unmount } = renderHook(useCatalogueSync);
   await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
   sync.mockRejectedValueOnce(new Error("offline"));
@@ -64,4 +65,40 @@ it("retries an offline pause on reconnect and stops listening on unmount", async
   window.dispatchEvent(new Event("online"));
   await syncNow();
   expect(sync).toHaveBeenCalledTimes(4);
+});
+
+it("wakes a connected profile once per committed revision and ignores stale notifications", async () => {
+  chooseSync(a, true);
+  vi.spyOn(bridge, "inTauri").mockReturnValue(true);
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([a]);
+  const sync = vi.spyOn(backend,"syncCatalogue").mockResolvedValue({changed:1, conflicts:[]});
+  let finish!: (n: number) => void;
+  const wait = vi.spyOn(backend,"catalogueChanges").mockResolvedValueOnce(4)
+    .mockResolvedValueOnce(4).mockResolvedValueOnce(5)
+    .mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const { unmount } = renderHook(useCatalogueSync);
+  await vi.waitFor(() => expect(wait).toHaveBeenLastCalledWith(1,5));
+  expect(sync).toHaveBeenCalledTimes(2);
+  unmount();
+  finish(6);
+  await syncNow();
+  expect(sync).toHaveBeenCalledTimes(3);
+});
+
+it("uploads changes to an opted-in profile without waiting a minute", async () => {
+  chooseSync(a, true);
+  chooseProfile(a, true);
+  vi.spyOn(bridge, "inTauri").mockReturnValue(true);
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([a]);
+  vi.spyOn(backend, "profileEntries").mockResolvedValue([]);
+  vi.spyOn(backend, "catalogueChanges").mockResolvedValueOnce(1).mockImplementation(() => new Promise(() => {}));
+  const sync = vi.spyOn(backend, "syncProfile").mockResolvedValue({changed: 0, conflicts: []});
+  const { unmount } = renderHook(useCatalogueSync);
+  await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce());
+  window.dispatchEvent(new Event("kinora-profile-saved"));
+  window.dispatchEvent(new Event("kinora-profile-saved"));
+  await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2));
+  emit("player://stream-progress", "kinora-stream://v1/demo/series/123/1/1");
+  await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(3));
+  unmount();
 });

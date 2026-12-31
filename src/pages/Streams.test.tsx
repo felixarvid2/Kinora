@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HomePage } from "./Home";
 import { PlayerPage } from "./Player";
 import { streamLocation, streamResume } from "@/services/streamResume";
-import { renderApp, resetStores } from "@/test/app";
+import { defaults, savePlayPreferences } from "@/services/playPreferences";
+import { renderApp, resetStores, settleRoute } from "@/test/app";
 import { goBack } from "@/lib/back";
 import { startRemote } from "@/lib/remote";
 import { SettingsPage } from "./Settings";
@@ -17,6 +18,7 @@ import { streamCard } from "@/services/resumeArtwork";
 import { backend, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT } from "@/services/backend";
 import { emit, mockCall } from "@/services/mock";
 import { useSettings } from "@/stores/settings";
+import { getShow, readFollows, useFollows } from "@/services/followedShows";
 import { setMockStreamPlugin } from "@/services/mockPlugins";
 import { ADDON_URL_KEY, DEFAULT_ADDON_URL } from "@/services/openStreams";
 import type { BundledPlugin, PluginView } from "@/types/api";
@@ -142,11 +144,18 @@ const STREAMS = {
   ],
 };
 
+function pendingResult<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function mockAddon(movieSources: unknown = STREAMS) {
+function mockAddon(movieSources: unknown = STREAMS, series: unknown = SERIES_META) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === `${DEFAULT_ADDON_URL}/manifest.json`) return json(MANIFEST);
@@ -163,7 +172,7 @@ function mockAddon(movieSources: unknown = STREAMS) {
     if (url === `${DEFAULT_ADDON_URL}/catalog/series/series-newest.json`) return json(SERIES_CATALOG);
     if (url === `${DEFAULT_ADDON_URL}/meta/movie/ia%3Asample.json`) return json(META);
     if (url === `${DEFAULT_ADDON_URL}/stream/movie/ia%3Asample.json`) return json(movieSources);
-    if (url === `${DEFAULT_ADDON_URL}/meta/series/ia%3Aseries.json`) return json(SERIES_META);
+    if (url === `${DEFAULT_ADDON_URL}/meta/series/ia%3Aseries.json`) return json(series);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A1.json`) return json(SERIES_EPISODE_ONE);
     if (url === `${DEFAULT_ADDON_URL}/stream/series/ia%3Aseries%3A1%3A2.json`) {
       return json({ streams: [
@@ -189,8 +198,24 @@ function renderPage(resume?: Awaited<ReturnType<typeof streamResume>>) {
   );
 }
 
+// Wait for the mock plugin check and catalogue to finish mounting before
+// typing. These tests exercise searches against an already open catalogue.
+async function openFilmCatalog() {
+  renderPage();
+  await settleRoute();
+  await screen.findByText("A Sample Film");
+}
+
+async function renderStreamSettings() {
+  await useSettings.getState().load();
+  return render(<MemoryRouter initialEntries={["/settings/streams"]}>
+    <Routes><Route path="/settings/:tab" element={<SettingsPage />} /></Routes>
+  </MemoryRouter>);
+}
+
 beforeEach(() => {
   localStorage.clear();
+  useFollows.setState({ shows: [], pending: [], failed: [] });
   useSettings.setState({ settings: null });
   useToasts.setState({ toasts: [] });
   usePlayer.setState({ snapshot: null, queue: null, error: null });
@@ -216,10 +241,166 @@ async function installedAs(view: Partial<PluginView>, newer = false): Promise<Bu
 }
 
 describe("streams page", () => {
+  it("follows a whole show, keeps premieres out of playback and only reveals finished episodes", async () => {
+    const meta = SERIES_META.meta;
+    const fetch = mockAddon(STREAMS, { meta: { ...meta, videos: [
+      { ...meta.videos[0], overview: "The secret in the village." },
+      { ...meta.videos[1], released: "2999-05-01" },
+    ] } });
+    const user = userEvent.setup();
+    const location = streamLocation(MANIFEST.id, meta, null);
+    await useSettings.getState().load();
+    const settings = useSettings.getState().settings!;
+    useSettings.setState({ settings: { ...settings, interface: { ...settings.interface, hide_spoilers: true } } });
+    const { container } = renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await screen.findByRole("button", { name: "Play series-s01e01-4k.mkv" });
+    expect(screen.getByText("1 episode left")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Upcoming" })).toHaveTextContent("Stopover");
+    expect(screen.queryByRole("button", { name: /S01E02 Stopover/ })).toBeNull();
+    expect(container.querySelector('img[src="https://example.test/episode.jpg"]')).toBeNull();
+    expect(screen.queryByText("The secret in the village.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Follow show" }));
+    expect(getShow(location)?.episodes).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Notify me about new episodes of A Sample Series" }));
+    expect(readFollows()[0]?.notify).toBe(true);
+    expect((await backend.streamActivity()).catalogue.find(c => c.location === location)?.episodes).toEqual([[1, 1]]);
+    await user.click(screen.getByRole("button", { name: "Mark watched S01E01" }));
+    expect(await screen.findByText("The secret in the village.")).toBeVisible();
+    expect(container.querySelector('img[src="https://example.test/episode.jpg"]')).not.toBeNull();
+    expect(await screen.findByText("All available episodes watched")).toBeVisible();
+    expect(getShow(location)?.episodes[0]?.watched).toBe(true);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("stream/series/ia%3Aseries%3A1%3A2"))).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Following" }));
+    expect(readFollows()).toHaveLength(0);
+  });
+
+  it("plays a film from the library card in one tap without resolving a torrent", async () => {
+    mockAddon();
+    resetStores();
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    await backend.setStreamTitle({ location, title: META.meta.name, poster: null, year: null }, true);
+    const peer = vi.spyOn(backend, "streamPluginTorrent");
+    const direct = vi.spyOn(backend, "playStream");
+    const user = userEvent.setup();
+    renderApp("/movies");
+    await settleRoute();
+    await user.click(await screen.findByRole("button", { name: "Play A Sample Film" }));
+    await waitFor(() => expect(direct).toHaveBeenCalledTimes(1));
+    expect(direct.mock.calls[0]?.slice(0, 2)).toEqual([location, STREAMS.streams[1]!.url]);
+    expect(peer).not.toHaveBeenCalled();
+    await settleRoute();
+    await screen.findByRole("slider", { name: "Seek" });
+    await user.click(screen.getByRole("link", { name: "Streams" }));
+    expect(direct).toHaveBeenCalledTimes(1);
+  });
+
+  it("never opens the library selection after leaving while looking for an offline copy", async () => {
+    mockAddon();
+    resetStores();
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    await backend.setStreamTitle({ location, title: META.meta.name, poster: null, year: null }, true);
+    const direct = vi.spyOn(backend, "playStream");
+    const user = userEvent.setup();
+    renderApp("/movies");
+    const play = await screen.findByRole("button", { name: "Play A Sample Film" });
+    const pending = pendingResult<[]>();
+    vi.spyOn(backend, "downloads").mockImplementationOnce(() => pending.promise);
+    await user.click(play);
+    await user.click(screen.getByRole("link", { name: "Home" }));
+    await screen.findByText("Nothing in progress");
+    await act(async () => pending.resolve([]));
+    expect(screen.getByText("Nothing in progress")).toBeVisible();
+    expect(direct).not.toHaveBeenCalled();
+  });
+
+  it("resumes a paused video without replacing the current source, tracks or clock", async () => {
+    mockAddon();
+    resetStores();
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    await backend.playStream(location, "https://example.test/film.mkv", META.meta.name);
+    await backend.player({ type: "pause" });
+    await backend.player({ type: "set_subtitle_track", id: 2 });
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    usePlayer.setState({ snapshot: await backend.playerState() });
+    const check = vi.spyOn(backend, "checkPlaySource");
+    const reopen = vi.spyOn(backend, "playStream");
+    const controls = vi.spyOn(backend, "player");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await user.click(await screen.findByRole("button", { name: "Resume" }));
+    await screen.findByText("Player page");
+    expect(controls.mock.calls).toEqual([[{ type: "play" }]]);
+    expect(check).not.toHaveBeenCalled();
+    expect(reopen).not.toHaveBeenCalled();
+    expect((await backend.playerState())?.position).toBeGreaterThanOrEqual(1740);
+    expect((await backend.playerState())?.subtitleTrack).toBe(2);
+  });
+
+  it("tries another HTTPS file only when opening a source fails before queue acceptance", async () => {
+    const second = { title: "Alt.720p.mp4", url: "https://archive.org/alt.mp4" };
+    mockAddon({ streams: [...STREAMS.streams, second] });
+    const check = vi.spyOn(backend, "checkPlaySource").mockRejectedValueOnce(new Error("addon_source"));
+    const direct = vi.spyOn(backend, "playStream");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    const play = await screen.findByRole("button", { name: "Play now" });
+    await waitFor(() => expect(play).toBeEnabled());
+    await user.click(play);
+    await screen.findByText("Player page");
+    expect(check.mock.calls.map(([url]) => url)).toEqual([STREAMS.streams[1]!.url, second.url]);
+    expect(direct).toHaveBeenCalledTimes(1);
+    expect(direct.mock.calls[0]?.[1]).toBe(second.url);
+  });
+
+  it.each(["cancel", "leave"])("does not start or switch after %s while checking a source", async action => {
+    mockAddon({ streams: [...STREAMS.streams, { url: "https://archive.org/alt.mp4" }] });
+    const gate = pendingResult<void>();
+    const check = vi.spyOn(backend, "checkPlaySource").mockImplementation(() => gate.promise);
+    const direct = vi.spyOn(backend, "playStream");
+    const user = userEvent.setup();
+    const page = renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    const play = await screen.findByRole("button", { name: "Play now" });
+    await waitFor(() => expect(play).toBeEnabled());
+    await user.click(play);
+    await screen.findByRole("dialog");
+    if (action === "cancel") await user.click(screen.getByRole("button", { name: "Cancel" }));
+    else page.unmount();
+    await act(async () => {
+      if (action === "cancel") gate.resolve();
+      else gate.reject(new Error("addon_source"));
+    });
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(direct).not.toHaveBeenCalled();
+  });
+
+  it("keeps all manual choices when no automatic source meets the limits", async () => {
+    mockAddon();
+    savePlayPreferences({ ...defaults, delivery: "cloudOnly" });
+    const direct = vi.spyOn(backend, "playStream");
+    const check = vi.spyOn(backend, "checkPlaySource");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    await screen.findByText("Choose a source manually to play this title.");
+    expect(screen.queryByRole("button", { name: "Play now" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Choose source" }));
+    await user.click(screen.getByRole("button", { name: "Play sample-https.mp4" }));
+    await screen.findByText("Player page");
+    expect(check).not.toHaveBeenCalled();
+    expect(direct).toHaveBeenCalledTimes(1);
+  });
+
   it("connects to the add-on and lists its films", async () => {
     mockAddon();
     renderPage();
     expect(await screen.findByRole("heading", { level: 1, name: "Streams" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Real-Debrid" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stremio add-ons" })).toBeNull();
     expect(await screen.findByText("A Sample Film")).toBeInTheDocument();
     expect(screen.getByText("Add-on connected at http://127.0.0.1:8787")).toBeInTheDocument();
     expect(screen.getByText("Open Streams")).toBeInTheDocument();
@@ -264,6 +445,7 @@ describe("streams page", () => {
     });
     const user = userEvent.setup();
     renderApp("/search?q=early");
+    await settleRoute();
     expect(await screen.findByRole("button", { name: "Open Fast early" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open Archive early" })).toBeNull();
     expect(fetch.mock.calls.filter(([, r]) => r.url.includes("cinemeta"))).toHaveLength(1);
@@ -282,8 +464,7 @@ describe("streams page", () => {
     try {
       mockAddon();
       const user = userEvent.setup();
-      renderPage();
-      await screen.findByText("A Sample Film");
+      await openFilmCatalog();
       const combined = "Search movies and TV shows";
       const tab = screen.getByRole("tab", { name: "Movies" });
       const search = (name: string) => screen.getByRole("button", { name });
@@ -330,8 +511,7 @@ describe("streams page", () => {
   it("searches both catalogues above the tabs and returns to the same result from a series", async () => {
     const fetch = mockAddon();
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     const both = screen.getByRole("searchbox", { name: "Search movies and TV shows" });
     const tabs = screen.getByRole("tablist", { name: "Browse" });
     expect(both.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -359,8 +539,7 @@ describe("streams page", () => {
   it("keeps the tab search separate and restores it when the combined search is cleared", async () => {
     const fetch = mockAddon();
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     await user.type(screen.getByRole("searchbox", { name: "Search films" }), "chaplin");
     await screen.findByRole("button", { name: "Open Search Hit" });
     expect(fetch.mock.calls.some(([url]) => String(url).includes("/catalog/series/"))).toBe(false);
@@ -383,8 +562,7 @@ describe("streams page", () => {
   it("searches the catalog after a pause in typing", async () => {
     const fetchMock = mockAddon();
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     await user.type(screen.getByRole("searchbox", { name: "Search films" }), "chaplin");
     expect(await screen.findByRole("button", { name: "Open Search Hit" })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/catalog/movie/movies-popular/search=chaplin.json"))).toBe(true);
@@ -464,8 +642,7 @@ describe("streams page", () => {
       return standard(input);
     });
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     expect(screen.queryByRole("tab", { name: "Kids" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Spoken language" })).toBeNull();
     await user.selectOptions(screen.getByRole("combobox", { name: "Genre" }), "Family");
@@ -542,8 +719,7 @@ describe("streams page", () => {
   it("switches between Movies and TV Shows and between Popular and Newest", async () => {
     const fetchMock = mockAddon();
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
 
     const moviesTab = screen.getByRole("tab", { name: "Movies" });
     const showsTab = screen.getByRole("tab", { name: "TV Shows" });
@@ -839,11 +1015,15 @@ describe("streams page", () => {
       title: SERIES_META.meta.name, year: 2010, poster: null,
     }, true);
     renderApp("/tv");
+    await settleRoute();
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await settleRoute();
     await user.click(await screen.findByRole("button", { name: /S01E02 Stopover/ }));
     await user.click(await screen.findByRole("button", { name: "Play series-s01e02-480p.mp4" }));
+    await settleRoute();
     await screen.findByRole("slider", { name: "Seek" });
     await user.click(await screen.findByRole("button", { name: "Back" }));
+    await settleRoute();
     expect(await screen.findByRole("button", { name: /S01E02 Stopover/ })).toHaveAttribute("aria-pressed", "true");
     act(() => { expect(goBack()).toBe(true); });
     await screen.findByRole("heading", { name: "TV Shows" });
@@ -988,8 +1168,10 @@ describe("streams page", () => {
     await user.click(await screen.findByRole("button", { name: "Play next episode" }));
     await waitFor(() => expect(offline).toHaveBeenCalledWith(copy.id));
     expect(play).not.toHaveBeenCalled();
-    await backend.player({ type: "seek_to", seconds: 1740 });
-    await backend.player({ type: "stop" });
+    await act(async () => {
+      await backend.player({ type: "seek_to", seconds: 1740 });
+      await backend.player({ type: "stop" });
+    });
     expect(await backend.streamProgress(location)).toContainEqual(expect.objectContaining({
       location: location + "/1/2", positionMs: 1740000,
     }));
@@ -1113,6 +1295,31 @@ describe("streams page", () => {
       expect(usePlayer.getState().upcoming).toBeNull();
       expect(fetch).not.toHaveBeenCalled();
     } finally { off(); }
+  });
+
+  it("only checks existing transfers for a reported magnet and never adds or shares it automatically", async () => {
+    resetStores();
+    const hash = "b".repeat(40);
+    const url = "magnet:?xt=urn:btih:" + hash;
+    mockAddon({ streams: [{ url, title: "Movie.1080p.mkv" }, STREAMS.streams[1]!] });
+    vi.spyOn(backend, "debridConnected").mockResolvedValue(true);
+    vi.spyOn(backend, "debridProvider").mockResolvedValue("dmm");
+    vi.spyOn(backend, "debridCached").mockResolvedValue([hash]);
+    const existing = vi.spyOn(backend, "debridPlayExisting").mockRejectedValue(new Error("rd_file"));
+    const local = vi.spyOn(backend, "streamPluginTorrent");
+    const add = vi.spyOn(backend, "debridPlayTorrent");
+    const direct = vi.spyOn(backend, "playStream");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Film" }));
+    const button = await screen.findByRole("button", { name: "Play now" });
+    await waitFor(() => expect(button).toHaveAccessibleDescription(/RD\+ · Reported/));
+    await user.click(button);
+    await screen.findByText("Player page");
+    expect(existing.mock.calls[0]?.[0].source).toBe(url);
+    expect(direct).toHaveBeenCalledOnce();
+    expect(local).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
   });
 
   it("filters reported RD+ sources by quality and only offers cloud playback in RD+ mode", async () => {
@@ -1263,9 +1470,33 @@ describe("streams page", () => {
     vi.spyOn(backend, "streamPluginTorrent").mockRejectedValueOnce(new Error("unavailable"));
     const user = userEvent.setup();
     renderApp("/movies");
+    await settleRoute();
     await user.click(await screen.findByRole("button", { name: "Play A Sample Film" }));
+    await settleRoute();
     expect(await screen.findByRole("button", { name: "Play sample-https.mp4" })).toBeVisible();
     expect((await backend.savedStreams()).length).toBe(1);
+  });
+
+  it("focuses Play on TV and keeps manual sources a remote press away from the first episode", async () => {
+    window.__KINORA_TV__ = true;
+    const stop = startRemote();
+    try {
+      mockAddon();
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+      await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+      const play = await screen.findByRole("button", { name: "Play now S01E01" });
+      await waitFor(() => expect(play).toHaveFocus());
+      screen.getByRole("button", { name: "Back to shows" }).focus();
+      await user.keyboard("{ArrowDown}");
+      expect(play).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Choose source" }));
+      expect(screen.getByRole("button", { name: "All" })).toHaveFocus();
+    } finally {
+      stop();
+      delete window.__KINORA_TV__;
+    }
   });
 
   it("cancels a slow TV source and restores the exact poster on the next Back", async () => {
@@ -1331,6 +1562,7 @@ describe("streams page", () => {
     await backend.player({ type: "stop" });
     resetStores();
     const user = userEvent.setup();
+    await useSettings.getState().load();
     render(<MemoryRouter><Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/streams" element={<StreamsPage />} />
@@ -1356,6 +1588,44 @@ describe("streams page", () => {
     }
   });
 
+  it("skips the expired HTTPS replay and an alternate cut from Home at 29:00", async () => {
+    resetStores();
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    const url = "https://archive.org/Film.1080p.mp4";
+    const fresh = "https://archive.org/Film.720p.mp4";
+    mockAddon({ streams: [{ url }, { url: "https://archive.org/Film.Extended.mp4" }, { url: fresh }] });
+    await backend.playStream(location, url, META.meta.name, undefined, { kind: "direct", url });
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    await backend.player({ type: "stop" });
+    const check = vi.spyOn(backend, "checkPlaySource").mockRejectedValueOnce(new Error("addon_source"));
+    const direct = vi.spyOn(backend, "playStream");
+    const user = userEvent.setup();
+    renderApp("/");
+    await user.click((await screen.findAllByRole("button", { name: /29:00 of/ }))[0]!);
+    await waitFor(() => expect(direct).toHaveBeenCalledOnce());
+    expect(direct.mock.calls[0]?.slice(0, 2)).toEqual([location, fresh]);
+    expect(check.mock.calls.map(([link]) => link)).toEqual([url, fresh]);
+    await waitFor(() => expect(usePlayer.getState().snapshot?.position).toBeGreaterThanOrEqual(1740));
+  });
+
+  it("rechecks hard limits before reusing a Home history link of unknown size", async () => {
+    resetStores();
+    savePlayPreferences({ ...defaults, maxGiB: "1", retry: false });
+    const location = streamLocation(MANIFEST.id, META.meta, null);
+    const url = "https://archive.org/Film.1080p.mp4";
+    const fresh = "https://archive.org/Film.720p.mp4";
+    mockAddon({ streams: [{ url }, { url: fresh, behaviorHints: { videoSize: 1024 ** 3 } }] });
+    await backend.playStream(location, url, META.meta.name, undefined, { kind: "direct", url });
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    await backend.player({ type: "stop" });
+    const check = vi.spyOn(backend, "checkPlaySource");
+    const user = userEvent.setup();
+    renderApp("/");
+    await user.click((await screen.findAllByRole("button", { name: /29:00 of/ }))[0]!);
+    await waitFor(() => expect(check).toHaveBeenCalledOnce());
+    expect(check).toHaveBeenCalledWith(fresh);
+  });
+
   it("lets viewers bypass the last source from the Continue watching card", async () => {
     resetStores();
     mockAddon();
@@ -1367,6 +1637,7 @@ describe("streams page", () => {
     const play = vi.spyOn(backend, "playStream");
     renderApp("/");
     await userEvent.click(await screen.findByRole("button", { name: /^Sources for/ }));
+    await settleRoute();
     await screen.findByText("Choose a source to resume at 29:00");
     expect(play).not.toHaveBeenCalled();
   });
@@ -1379,6 +1650,7 @@ describe("streams page", () => {
     await backend.player({ type: "seek_to", seconds: 1740 });
     await backend.player({ type: "stop" });
     const user = userEvent.setup();
+    await useSettings.getState().load();
     render(<MemoryRouter><Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/streams" element={<StreamsPage />} />
@@ -1671,8 +1943,7 @@ describe("streams page", () => {
 
     settings.unmount();
     fetchMock.mockClear();
-    renderPage();
-    await screen.findByText("A Sample Film");
+    await openFilmCatalog();
     expect(screen.queryByText("Pages you add")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add page" })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/sources"))).toBe(false);
@@ -1730,13 +2001,14 @@ describe("Stremio stream providers", () => {
 
   it("installs Torrentio with explicit consent and plays an RD+ episode with no local torrent or DMM", async () => {
     catalogue();
+    const installed = vi.spyOn(backend, "stremioList").mockResolvedValue([]);
     const install = vi.spyOn(backend, "stremioInstall").mockResolvedValue([torrentio]);
     const streams = vi.spyOn(backend, "stremioStreams").mockResolvedValue([hit]);
     const cloud = vi.spyOn(backend, "stremioPlay");
     const local = vi.spyOn(backend, "streamPluginTorrent");
     const availability = vi.spyOn(backend, "debridCached");
     const user = userEvent.setup();
-    renderPage();
+    const settings = await renderStreamSettings();
     await user.click(await screen.findByRole("button", { name: "Stremio add-ons" }));
     expect(await screen.findByText(/shares your Real-Debrid API token/)).toBeInTheDocument();
     expect(install).not.toHaveBeenCalled();
@@ -1744,6 +2016,9 @@ describe("Stremio stream providers", () => {
     expect(install).toHaveBeenCalledWith(null);
     await screen.findByText("Torrentio is enabled");
     await user.click(screen.getByRole("button", { name: "Close" }));
+    settings.unmount();
+    installed.mockResolvedValue([torrentio]);
+    renderPage();
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
     await user.click(await screen.findByRole("button", { name: /Stopover/ }));
@@ -1758,6 +2033,37 @@ describe("Stremio stream providers", () => {
       expect.stringMatching(/\/1\/2$/), expect.stringContaining("Stopover"), undefined, expect.any(AbortSignal), false);
     expect(local).not.toHaveBeenCalled();
     expect(availability).not.toHaveBeenCalled();
+  });
+
+  it.each(["play", "choose"])("waits briefly for installed RD+ add-ons and respects a manual %s", async action => {
+    catalogue();
+    resetStores();
+    const location = streamLocation(MANIFEST.id, SERIES_META.meta, null);
+    const pin = { location, title: SERIES_META.meta.name, poster: null, year: null };
+    await backend.setStreamTitle(pin, true);
+    await backend.rememberStreamCatalogue({ ...pin, episodes: [[1, 1], [1, 2]] });
+    const gate = pendingResult<(typeof torrentio)[]>();
+    const list = vi.spyOn(backend, "stremioList").mockImplementation(() => gate.promise);
+    vi.spyOn(backend, "stremioStreams").mockResolvedValue([{ ...hit, filename: "Show.S01E01.mkv" }]);
+    const cloud = vi.spyOn(backend, "stremioPlay");
+    const direct = vi.spyOn(backend, "playStream");
+    const user = userEvent.setup();
+    renderApp("/tv");
+    await user.click(await screen.findByRole("button", { name: "Play next episode" }));
+    await screen.findByRole("button", { name: "Play series-s01e01-480.mp4" });
+    expect(direct).not.toHaveBeenCalled();
+    if (action === "choose") await user.click(screen.getByRole("button", { name: "Choose source" }));
+    await act(async () => gate.resolve([torrentio]));
+    if (action === "play") {
+      await waitFor(() => expect(cloud).toHaveBeenCalledOnce());
+      expect(direct).not.toHaveBeenCalled();
+    } else {
+      await screen.findByRole("button", { name: "Play Show.S01E01.mkv via Real-Debrid" });
+      await user.click(screen.getByRole("button", { name: "Play series-s01e01-480.mp4" }));
+      expect(cloud).not.toHaveBeenCalled();
+      expect(direct).toHaveBeenCalledOnce();
+    }
+    expect(list).toHaveBeenCalledOnce();
   });
 
   it("verifies just the RD+ source playing this episode", async () => {
@@ -1780,9 +2086,66 @@ describe("Stremio stream providers", () => {
     expect(screen.getAllByText("RD+ · Reported")).toHaveLength(2);
   });
 
-  it("refreshes expired RD+ history for the same episode without starting a local torrent", async () => {
+  it("continues at 29:00 on another RD+ link for the same episode and cut, without waiting for a slow add-on", async () => {
     catalogue();
     resetStores();
+    const location = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
+    const replay = { kind: "stremio", addon: "addon", video: "tt1234567:1:2", key: hit.key, cached: true, filename: hit.filename };
+    await mockCall("play_stream", { location, title: "A Sample Series · S01E02 · Stopover", replay });
+    await backend.player({ type: "seek_to", seconds: 1740 });
+    await backend.player({ type: "stop" });
+    vi.spyOn(backend, "stremioList").mockResolvedValue([{ ...torrentio, id: "slow" }, torrentio]);
+    const gate = pendingResult<(typeof hit)[]>();
+    vi.spyOn(backend, "stremioStreams").mockImplementation(async (id) => id === "slow" ? gate.promise : [
+      hit, { ...hit, key: "wrong", filename: "Sample.S01E03.mkv" },
+      { ...hit, key: "different", filename: "Sample.S01E02.Extended.mkv" },
+      { ...hit, key: "peer", cached: false, hash: "b".repeat(40) },
+      { ...hit, key: "fresh", filename: "Other.S01E02.mkv" },
+    ]);
+    const play = vi.spyOn(backend, "stremioPlay").mockRejectedValueOnce(new Error("rd_expired"));
+    const local = vi.spyOn(backend, "streamPluginTorrent");
+    const add = vi.spyOn(backend, "debridPlayTorrent");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    const start = await screen.findByRole("button", { name: "Resume at 29:00 S01E02" });
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(start).toHaveAccessibleDescription(/Last source/);
+    await user.click(start);
+    await screen.findByText("Player page");
+    await act(async () => gate.resolve([hit]));
+    expect(play.mock.calls.map(([link, at]) => [link.key, link.video, at])).toEqual([
+      ["chosen", replay.video, location], ["fresh", replay.video, location],
+    ]);
+    expect(usePlayer.getState().snapshot?.position).toBeCloseTo(1740, 0);
+    expect(local).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it.each(["rd_auth", "rd_limit", "rd_network"])("stops automatic selection on %s", async code => {
+    catalogue();
+    resetStores();
+    vi.spyOn(backend, "stremioList").mockResolvedValue([torrentio]);
+    vi.spyOn(backend, "stremioStreams").mockResolvedValue([hit, { ...hit, key: "other" }]);
+    const play = vi.spyOn(backend, "stremioPlay").mockRejectedValueOnce(new Error(code));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
+    await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
+    await user.click(await screen.findByRole("button", { name: /S01E02 Stopover/ }));
+    const start = await screen.findByRole("button", { name: "Play now S01E02" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+    await waitFor(() => expect(useToasts.getState().toasts.at(-1)?.kind).toBe("error"));
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Player page")).toBeNull();
+  });
+
+  it.each([true, false])("refreshes expired RD+ history for the same episode without starting a local torrent (automatic %s)", async automatic => {
+    catalogue();
+    resetStores();
+    savePlayPreferences({ ...defaults, retry: automatic });
     const location = streamLocation(MANIFEST.id, SERIES_META.meta, { season: 1, episode: 2 });
     const replay = { kind: "stremio", addon: "addon", video: "tt1234567:1:2", key: hit.key, cached: true, filename: hit.filename };
     await mockCall("play_stream", { location, title: "A Sample Series · S01E02 · Stopover", replay });
@@ -1797,21 +2160,25 @@ describe("Stremio stream providers", () => {
     const local = vi.spyOn(backend, "streamPluginTorrent");
     const play = vi.spyOn(backend, "stremioPlay").mockRejectedValueOnce(new Error("rd_expired"));
     const user = userEvent.setup();
+    await useSettings.getState().load();
     render(<MemoryRouter><Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/streams" element={<StreamsPage />} />
       <Route path="/player" element={<h1>Player page</h1>} />
     </Routes></MemoryRouter>);
     await user.click((await screen.findAllByRole("button", { name: /29:00 of/ }))[0]!);
-    await screen.findByText("Choose a source to resume at 29:00");
-    const alternative = await screen.findByRole("button", { name: "Play New.S01E02.mkv via Real-Debrid" });
-    expect(streams).toHaveBeenLastCalledWith("addon", replay.video, true, expect.any(AbortSignal));
-    expect(screen.queryByText(hit.filename)).toBeNull();
-    expect(screen.queryByText("Peer.S01E02.mkv")).toBeNull();
-    expect(play).toHaveBeenCalledTimes(1);
-    expect((await backend.playbackPosition(location))?.positionMs).toBe(1740000);
-    await user.click(alternative);
+    if (!automatic) {
+      await screen.findByText("Choose a source to resume at 29:00");
+      const alternative = await screen.findByRole("button", { name: "Play New.S01E02.mkv via Real-Debrid" });
+      expect(screen.queryByText(hit.filename)).toBeNull();
+      expect(screen.queryByText("Peer.S01E02.mkv")).toBeNull();
+      expect(play).toHaveBeenCalledTimes(1);
+      expect((await backend.playbackPosition(location))?.positionMs).toBe(1740000);
+      await user.click(alternative);
+    }
     await screen.findByText("Player page");
+    expect(streams).toHaveBeenLastCalledWith("addon", replay.video, true, expect.any(AbortSignal));
+    expect(play).toHaveBeenCalledTimes(2);
     expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ video: replay.video, key: "fresh" }),
       location, expect.stringContaining("Stopover"), undefined, expect.any(AbortSignal), false);
     expect(usePlayer.getState().snapshot?.position).toBeCloseTo(1740, 0);
@@ -1898,7 +2265,7 @@ describe("Stremio stream providers", () => {
     const install = vi.spyOn(backend, "stremioInstall").mockResolvedValue([custom]);
     const remove = vi.spyOn(backend, "stremioRemove").mockResolvedValue([]);
     const user = userEvent.setup();
-    renderPage();
+    await renderStreamSettings();
     await user.click(await screen.findByRole("button", { name: "Stremio add-ons" }));
     const field = screen.getByLabelText("Stremio manifest link");
     const url = "stremio://provider.example/secret/manifest.json";

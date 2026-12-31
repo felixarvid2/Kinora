@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Kinora Server</title>
+  <link rel="icon" href="/web/kinora.svg">
+  <link rel="stylesheet" href="/web/app.css">
+  <script type="module" src="/web/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img width="38" height="38" alt="" src="/web/kinora.svg">Kinora <span>Server</span></div>
+    <nav id="nav" hidden></nav>
+    <div id="account" hidden><span id="user"></span><button id="leave" type="button" class="quiet" data-sv="Logga ut">Sign out</button></div>
+  </header>
+  <main>
+    <form id="login" class="panel">
+      <img width="60" height="60" alt="" src="/web/kinora.svg">
+      <h1 data-sv="Logga in">Sign in</h1>
+      <p data-sv="Använd ditt konto på den här Kinora-servern.">Use your account on this Kinora server.</p>
+      <label><span data-sv="Användarnamn">User name</span><input id="name" name="name" autocomplete="username" maxlength="64" required autofocus></label>
+      <label><span data-sv="Lösenord">Password</span><input type="password" id="password" autocomplete="current-password" required></label>
+      <p id="unsafe" hidden data-sv="HTTP saknar kryptering. Använd HTTPS eller en dator på servern när du loggar in.">HTTP is unencrypted. Use HTTPS or sign in on the server itself.</p>
+      <button class="primary" data-sv="Logga in">Sign in</button>
+    </form>
+    <section id="page" hidden></section>
+  </main>
+  <div id="notice" role="status" hidden></div>
+  <dialog id="prompt">
+    <h2 id="question"></h2>
+    <p id="hint"></p>
+    <div class="actions">
+      <button class="quiet" id="cancel" type="button" data-sv="Avbryt" autofocus>Cancel</button>
+      <button class="primary" id="accept" type="button"></button>
+    </div>
+  </dialog>
+  <noscript>Kinora requires JavaScript.</noscript>
+</body>
+</html>

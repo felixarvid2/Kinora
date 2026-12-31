@@ -65,16 +65,27 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("kinora-plugin", |ctx, request| {
+            if !ctx.app_handle().try_state::<profiles::Profiles>().is_some_and(|p|!p.locked()) {
+                return tauri::http::Response::builder().status(403).body(Vec::new()).unwrap();
+            }
             ctx.app_handle()
                 .state::<std::sync::Arc<plugins::PluginService>>()
                 .serve_script(request.uri().path())
         })
         .setup(move |app| {
             let state = tauri::async_runtime::block_on(AppState::initialise(paths.clone()))?;
-            // Artwork and thumbnails are served from the data directory only.
-            app.asset_protocol_scope()
-                .allow_directory(paths.root(), true)?;
-            let metadata = metadata::MetadataService::new(&state)?;
+            // Only the active, unlocked profile may expose artwork or start jobs.
+            let locked=profiles.locked();
+            if !locked {
+                app.asset_protocol_scope().allow_directory(paths.root(),true)?;
+            }
+            let language = tauri::async_runtime::block_on(async {
+                match state.settings.read().await.interface.language {
+                    kinora_core::settings::UiLanguage::En=>"en",
+                    kinora_core::settings::UiLanguage::Sv=>"sv",
+                }
+            });
+            let metadata = metadata::MetadataService::default();
             // Automatic matching asks plugins after the built-in providers.
             let plugins = std::sync::Arc::new(plugins::PluginService::default());
             metadata.set_extras(plugins.clone());
@@ -91,19 +102,13 @@ pub fn run() {
             app.manage(dlna::MediaServers::default());
             let remote = remote::RemoteService::default();
             let downloads = downloads::DownloadService::for_profile(&paths);
-            if let Err(e) = tauri::async_runtime::block_on(downloads.restart(
-                &app.state::<AppState>().db,
-                &paths,
-                &remote,
-            )) {
-                tracing::warn!(error = %e, "could not resume interrupted downloads");
-            }
             app.manage(remote);
             app.manage(downloads);
             app.manage(kinora_torrent::TorrentService::new(
                 paths.root().join("cache").join("torrents"),
             ));
             app.manage(commands::stremio::Stremio::default());
+            app.manage(commands::tracking::Connections::default());
             app.manage(playback::PlaybackService::new());
             app.manage(video_area::VideoArea::default());
             app.manage(library::LibraryService::default());
@@ -114,7 +119,7 @@ pub fn run() {
             for window in app.config().app.windows.clone() {
                 let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?;
                 let window = window
-                    .initialization_script(format!("window.__KINORA_PROFILE__ = '{profile_id}';"));
+                    .initialization_script(format!("window.__KINORA_PROFILE__ = '{profile_id}'; window.__KINORA_LOCKED__ = {locked}; window.__KINORA_LANG__ = '{language}';"));
                 // The page needs to know from the start: it is used with a
                 // remote control. Set by `Bridge.kt`.
                 #[cfg(target_os = "android")]
@@ -134,13 +139,7 @@ pub fn run() {
                         .install_wayland(&_window)?;
                 }
             }
-            start_plugins(app.handle().clone());
-            start_library(app.handle().clone());
-            library::LibraryService::start_network_rescans(app.handle().clone());
-            #[cfg(target_os = "android")]
-            android::ready(app.handle().clone());
-            #[cfg(not(target_os = "android"))]
-            open_from_command_line(app.handle().clone());
+            if !locked { start_profile(app.handle()); }
             Ok(())
         })
         .invoke_handler(commands::handler())
@@ -159,6 +158,38 @@ pub fn run() {
             std::process::exit(1);
         }
     }
+}
+
+fn activate_profile(app: &tauri::AppHandle) -> tauri::Result<()> {
+    app.asset_protocol_scope()
+        .allow_directory(app.state::<AppState>().paths.root(), true)?;
+    start_profile(app);
+    Ok(())
+}
+
+fn start_profile(app: &tauri::AppHandle) {
+    let owner = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = owner.state::<AppState>();
+        if let Err(e) = owner
+            .state::<downloads::DownloadService>()
+            .restart(
+                &state.db,
+                &state.paths,
+                &owner.state::<remote::RemoteService>(),
+            )
+            .await
+        {
+            tracing::warn!(error = %e, "could not resume interrupted downloads");
+        }
+    });
+    start_plugins(app.clone());
+    start_library(app.clone());
+    library::LibraryService::start_network_rescans(app.clone());
+    #[cfg(target_os = "android")]
+    android::ready(app.clone());
+    #[cfg(not(target_os = "android"))]
+    open_from_command_line(app.clone());
 }
 
 #[cfg(not(target_os = "android"))]

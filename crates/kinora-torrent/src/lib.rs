@@ -46,7 +46,7 @@ pub enum TorrentError {
     Stream(String),
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentRequest {
     /// A `magnet:` URI, a 40-character info hash, or an HTTP(S) `.torrent` URL.

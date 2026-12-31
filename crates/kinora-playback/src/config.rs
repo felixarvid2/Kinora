@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use kinora_core::settings::{AppSettings, HwDecode};
+use kinora_core::settings::{AppSettings, AudioMode, HwDecode, SubtitleSettings};
 
 /// Where decoded video is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,70 @@ pub struct SubtitleStyle {
     pub font: String,
     pub color: String,
     pub border_color: String,
+    pub background_color: String,
+    pub background_opacity: u8,
+    pub position: u8,
+}
+
+impl From<&SubtitleSettings> for SubtitleStyle {
+    fn from(s: &SubtitleSettings) -> Self {
+        Self {
+            scale: s.font_scale,
+            font: s.font.clone(),
+            color: s.color.clone(),
+            border_color: s.border_color.clone(),
+            background_color: s.background_color.clone(),
+            background_opacity: s.background_opacity,
+            position: s.position,
+        }
+    }
+}
+
+impl SubtitleStyle {
+    pub(crate) fn options(&self) -> Vec<(&'static str, String)> {
+        let alpha = (u16::from(self.background_opacity.min(100)) * 255 + 50) / 100;
+        let rgb = self.background_color.strip_prefix('#').unwrap_or("000000");
+        let customised = self != &Self::from(&SubtitleSettings::default());
+        vec![
+            ("sub-scale", self.scale.to_string()),
+            ("sub-font", self.font.clone()),
+            ("sub-color", self.color.clone()),
+            ("sub-border-color", self.border_color.clone()),
+            ("sub-pos", self.position.to_string()),
+            (
+                "secondary-sub-pos",
+                if self.position < 50 { "100" } else { "0" }.into(),
+            ),
+            ("sub-back-color", format!("#{alpha:02X}{rgb}")),
+            (
+                "sub-border-style",
+                if alpha == 0 {
+                    "outline-and-shadow"
+                } else {
+                    "background-box"
+                }
+                .into(),
+            ),
+            (
+                "sub-ass-override",
+                if customised { "force" } else { "scale" }.into(),
+            ),
+        ]
+    }
+}
+
+/// Only fixed graphs reach libavfilter. The Android libmpv package is
+/// compiled without audio filters and uses native session effects instead.
+pub(crate) fn audio_filter(mode: AudioMode) -> &'static str {
+    match mode {
+        AudioMode::Original => "",
+        AudioMode::Dialogue => {
+            "lavfi=[highpass=f=85,equalizer=f=2500:t=o:w=1.5:g=4,alimiter=limit=0.93:level=false:latency=true]"
+        }
+        AudioMode::Night => {
+            "lavfi=[highpass=f=70,acompressor=threshold=0.10:ratio=5:attack=8:release=250:makeup=1.6,alimiter=limit=0.70:level=false:latency=true]"
+        }
+    }
 }
 
 /// Everything fixed at player creation time.
@@ -38,6 +102,8 @@ pub struct PlayerConfig {
     pub volume: u32,
     pub speed: f64,
     pub audio_device: String,
+    pub audio_mode: AudioMode,
+    pub tv: Option<crate::tv::Capabilities>,
     pub audio_languages: Vec<String>,
     pub subtitle_languages: Vec<String>,
     pub subtitle_auto_select: bool,
@@ -149,15 +215,12 @@ impl PlayerConfig {
             volume: p.default_volume,
             speed: p.default_speed,
             audio_device: p.audio_device.clone(),
+            audio_mode: p.audio_mode,
+            tv: None,
             audio_languages: p.audio_languages.clone(),
             subtitle_languages: s.languages.clone(),
             subtitle_auto_select: s.auto_select,
-            subtitle_style: SubtitleStyle {
-                scale: s.font_scale,
-                font: s.font.clone(),
-                color: s.color.clone(),
-                border_color: s.border_color.clone(),
-            },
+            subtitle_style: s.into(),
             screenshot_dir,
             audio_output: default_audio_outputs().map(String::from),
             own_screenshots: cfg!(target_os = "android"),
@@ -189,10 +252,6 @@ impl PlayerConfig {
             ("audio-device", self.audio_device.clone()),
             ("sub-auto", "fuzzy".into()),
             ("audio-file-auto", "no".into()),
-            ("sub-scale", self.subtitle_style.scale.to_string()),
-            ("sub-font", self.subtitle_style.font.clone()),
-            ("sub-color", self.subtitle_style.color.clone()),
-            ("sub-border-color", self.subtitle_style.border_color.clone()),
             (
                 "screenshot-directory",
                 self.screenshot_dir.display().to_string(),
@@ -209,6 +268,18 @@ impl PlayerConfig {
             ("ytdl", "no".into()),
             ("title", "${media-title} · Kinora".into()),
         ];
+        o.extend(self.subtitle_style.options());
+        if self.surface != VideoSurface::Attached && self.audio_mode != AudioMode::Original {
+            o.push(("af", audio_filter(self.audio_mode).into()));
+        }
+        #[cfg(target_os = "android")]
+        if let Some(id) = std::env::var("KINORA_AUDIO_SESSION")
+            .ok()
+            .and_then(|id| id.parse::<i32>().ok())
+            .filter(|id| *id > 0)
+        {
+            o.push(("audiotrack-session-id", id.to_string()));
+        }
         if !self.audio_languages.is_empty() {
             o.push(("alang", self.audio_languages.join(",")));
         }
@@ -268,6 +339,12 @@ impl PlayerConfig {
             }
             VideoSurface::Attached => {
                 o.extend(ANDROID.iter().map(|(k, v)| (*k, v.to_string())));
+                if let Some(tv) = self.tv {
+                    o.push(("audio-channels", tv.layout().into()));
+                    if tv.hdr() {
+                        o.push(("egl-output-format", "rgb10_a2".into()));
+                    }
+                }
             }
             VideoSurface::Headless => {
                 o.extend([("vo", "null".into()), ("osc", "no".into())]);

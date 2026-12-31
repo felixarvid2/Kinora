@@ -6,7 +6,68 @@ session. For sender delivery we also require a video GET. Only the server
 can observe that GET during direct server delivery. An intentional paused
 load can stay paused. The phone stays paused on failure.
 
-## Paired server delivery
+## Kinora Web Receiver
+
+The [optional receiver](../cast-receiver/) uses the [Cast Application
+Framework](https://developers.google.com/cast/docs/web_receiver/core_features)
+and its [per-load playback settings](https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.PlaybackConfig).
+It requires a public HTTPS origin and a [Custom Receiver registration](https://developers.google.com/cast/docs/registration).
+The normal Google Default Media Receiver remains the default.
+
+1. Run `node website/build.mjs` from the repository root. The Pages build
+   includes `website/dist/cast/`. After that build has been deployed, check
+   `https://felixarvid2.github.io/Kinora/cast/index.html` on the intended
+   host. You can also serve the four files in `cast-receiver/` from an
+   HTTPS origin you control. Keep the relative paths and use Google's
+   hosted SDK. A plain browser cannot act as a Cast device.
+2. In Google Cast SDK Developer Console create a Custom Receiver with
+   that HTTPS URL. Register any development devices while the app is
+   unpublished. Google supplies an eight-digit hexadecimal application ID.
+   Publishing this registration is separate from releasing the Kinora app.
+3. Enter the ID under **Settings → Playback → Chromecast**. Use only a
+   trusted app. It can read the title, public artwork, track languages,
+   time markers and the receiver-specific LAN video and subtitle links.
+   The nonce correlates controls with the current media. It does not
+   authenticate a third party's receiver code. Server-owned delivery
+   requires server 3.6 for this option. Older servers use Google's player.
+4. Start a movie, then select **Automatic**. Check skip, audio, subtitles,
+   pause and reconnect using the sender or the server remote. Receivers
+   that deliver directional keys to the page can also use its menu. Leave
+   the ID empty to revert. The HTTPS page still needs permission and a
+   route to the HTTP LAN relay. Some firmware limits mixed content,
+   keyboard input or network hints. Verify the standard fallback as well.
+
+The sender confirms version 1 on `urn:x-cast:app.kinora.playback.v1`
+before sending media. A missing handshake or a rejected initial format
+gets one stock receiver attempt for the same video, timestamp and text.
+A stop or takeover cancels playback. On a changed transport, the sender
+requires both the active media session and the same relay URL. Track
+changes use a new LOAD at the confirmed playhead. Server changes retain
+the reader but rotate the single-receiver grant and discard old segments.
+A stale remote menu cannot change tracks on a different episode.
+
+The Web Receiver reports its display capability and a downlink estimate
+when available. Automatic quality can limit an encode to 720p on a small
+display or a connection up to 5.5 Mbit/s. A server with multiple HLS
+renditions uses Shaka's bandwidth adaptation. A single rendition cannot
+switch quality seamlessly. The receiver requests 20 seconds of buffered
+media, or 36 on a slower connection, and reports only the contiguous
+buffer ahead. Direct Cast with no buffer reading can look up the next
+episode. Preloading bytes requires a safe reserve and an existing
+peer-to-peer choice. The personal server only warms authorised local
+items in its queue. No provider keys are sent to the receiver.
+
+Run `python3 scripts/test-cast-receiver.py --chromium /usr/bin/chromium`
+for a network-isolated Chromium test with simulated CAF events. Run
+`cargo test -p kinora-cast --lib receiver_tests::custom` on Linux for TLS
+and HTTP tests with a simulated TV. Run
+`python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --web-tracks`
+on an isolated Linux host to decode a different audio tone at the paused
+position, switch captions off and back on, reject stale remote commands,
+advance the queue and revoke the session. These checks do not register or
+publish a Google receiver.
+
+## Phone-controlled server delivery
 
 With Automatic selected, a paired server can deliver library files and
 [eligible Streams sources](USER_GUIDE.md#rd-and-public-torrents-through-the-home-server).
@@ -26,7 +87,10 @@ torrent access on the server must leave RD delivery independent.
 
 With Automatic quality, choose the paired server under **Play from**.
 It controls Cast V2, renews the receiver-bound HLS grant while the original
-login remains valid and advances its library queue. Reconnecting from
+login remains valid. Enable **Play queued items on the server** to hand
+over the library queue as well. Choose **Stop after this video** on the
+TV remote to cancel it. [RD+ assistance](SERVER_API.md#real-debrid-permissions)
+requires a separate temporary permission and a choice at handoff. Reconnecting from
 another login of the same account must never issue a second LOAD. For RD+
 use the [local HTTPS proxy](LINUX_SERVER.md#rd-over-https). For public
 torrents enable `--allow-torrent-cast` explicitly. The sender transfers
@@ -103,10 +167,12 @@ python3 scripts/test-owned-cast.py target/debug/kinora-server LAN_IP --queue --c
    original end and checking Content-Range before appending bytes.
 7. If the control socket drops, rejoin only the same receiver session.
    After a lost first LOAD acknowledgement, require the exact private URL.
-   An unchanged playing clock for eight seconds triggers a restart at the
-   last good position. A second stall within a minute of playback can
-   escalate to a compatibility retry in Automatic. An explicit pause stops
-   the stall timer. Stop cancels work in progress.
+   Restart at the last good position only when receiver reports confirm
+   an unchanged playhead for eight seconds. A receiver can be fetching a
+   new scene while the last report still says BUFFERING. The separate
+   control timeout handles a silent receiver. A second stall within a
+   minute of playback can escalate to a compatibility retry in Automatic.
+   An explicit pause stops the stall timer. Stop cancels work in progress.
 
 The receiver can fetch video without fetching its subtitles. Kinora
 selects the receiver's text track ID and warns if no subtitle GET arrives.
@@ -156,7 +222,7 @@ pass the pixel checks.
 
 On Linux, use FFmpeg with libx264 and drawtext, OpenSSL and the Rust
 toolchain. Run the measurements separately on an idle machine. Allow
-roughly 200 MB for the clock file plus space for the build and relay.
+roughly 400 MB for the clock file plus space for the build and relay.
 Use a new absolute file path for the clock.
 
 ```sh
@@ -184,6 +250,24 @@ the last fragment and continues through the Swedish cue at 60 minutes.
 The regular receiver tests interrupt the TLS channel separately, including
 a failed first reconnect. See the [local results and remaining release
 checks](V2_VALIDATION.sv.md) before interpreting these numbers.
+
+## Server segments and repeated reads in 3.2.0
+
+Use the same clock file and keep `KINORA_CAST_CLOCK` set. The first test
+requests one hour of four-second segments with Swedish subtitles. It
+simulates bandwidth changes, measures the slowest requests and decodes
+the video and audio at 42:08 separately. The second test serves the file
+over local HTTPS. It checks a link renewal at 29:00, then compares the
+packet timing and checksums from two readers with the local file across
+twelve consecutive segments. The HTTPS server counts bytes sent even
+when the client discards read-ahead on a seek.
+
+```sh
+cargo test --locked -p kinora-server --lib server_episode -- --ignored --nocapture
+python3 scripts/check-stream-clock.py
+```
+
+See the [measurements and limitations in Swedish](V3_1_3_2_VALIDATION.sv.md).
 
 ## Optional tests on physical receivers
 

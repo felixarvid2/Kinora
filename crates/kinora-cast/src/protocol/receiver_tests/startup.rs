@@ -87,6 +87,7 @@ fn clock_conversion(
     quality: Quality,
 ) -> Result<Conversion> {
     let movie = Movie {
+        receiver: Default::default(),
         source: source.into(),
         title: "Clock".into(),
         paused,
@@ -286,6 +287,7 @@ async fn compare_sender_conversion() -> Result<()> {
     let root = std::env::var_os("KINORA_CAST_BENCH").context("benchmark fixture")?;
     let dir = Path::new(&root);
     let movie = Movie {
+        receiver: Default::default(),
         source: dir.join("input.mkv").to_string_lossy().into_owned(),
         title: "Clip".into(),
         position: 0.,

@@ -7,15 +7,18 @@ import { languageRank, orderedSources, savedOrder } from "./sourceOrder";
 import { audioHints } from "./episodeAudio";
 import { backend } from "./backend";
 import { addonSources, videoIdFor } from "./stremio";
-import { preferCached } from "./rdPlus";
+import { availability, preferCached, sourceHashes, torrentHash } from "./rdPlus";
+import { playPreferences } from "./playPreferences";
+import { preferences } from "./seriesTracks";
 import type { Selection } from "./savedStreams";
 import { loadStreamPlugin } from "./streamPlugin";
 import { parseStreamLocation, streamLocation } from "./streamResume";
+import { upcoming } from "./episodeDates";
 
 // Only keep matching hints and series metadata while the episode plays.
 // An expiring link or a torrent's loopback address cannot play the next file.
 export type EpisodeContext = Pick<Selection,
-  "location" | "stremio" | "addonId" | "viaDebrid" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs" | "torrent"
+  "location" | "stremio" | "addonId" | "viaDebrid" | "automatic" | "baseUrl" | "meta" | "year" | "quality" | "kind" | "filename" | "container" | "codecs" | "torrent"
 > & { audioLanguage?: string };
 
 export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "season" | "episode">) {
@@ -24,10 +27,12 @@ export function nextEpisode(videos: SeriesVideo[], current: Pick<SeriesVideo, "s
   const here = ordered.find((v) => v.season === current.season && v.episode === current.episode);
   if (!here) return;
   // Specials form their own sequence. Never jump back to them after the finale.
-  return ordered.find((v) => v.id !== here.id && (
+  const next = ordered.find((v) => v.id !== here.id && (
     (v.season === here.season && v.episode > here.episode)
     || (here.season > 0 && v.season > here.season)
   ));
+  // If the immediate next episode has not aired, do not jump over it.
+  return next && !upcoming(next) ? next : undefined;
 }
 
 type Hints = Pick<EpisodeContext, "audioLanguage" | "kind" | "quality" | "filename" | "container" | "codecs">;
@@ -66,6 +71,28 @@ export function similarSources(previous: Hints, streams: AddonStream[]) {
     };
   }).sort((a, b) => b.language - a.language || Number(b.sameKind) - Number(a.sameKind)
     || a.distance - b.distance || b.matches - a.matches).map((s) => s.stream);
+}
+
+// A one-tap start must stay within the same constraints at EOF. In
+// particular, inheriting viaDebrid alone would enqueue a new transfer.
+async function automaticNext(current: EpisodeContext, streams: AddonStream[], location: string,
+  video: SeriesVideo, imdbVideo: string | undefined, signal: AbortSignal) {
+  const hashes = current.viaDebrid ? sourceHashes(streams) : [];
+  const hits = hashes.length ? backend.debridProvider().then(provider => {
+    signal.throwIfAborted();
+    return availability({ provider }, hashes);
+  }) : new Set<string>();
+  const [{ automaticSources }, cached, replay] = await Promise.all([
+    import("./automaticSource"), hits, backend.streamReplay(location),
+  ]);
+  signal.throwIfAborted();
+  const prefs = playPreferences();
+  const tracks = preferences(location);
+  const audio = tracks.specific?.language ?? episodeLanguage(current);
+  return automaticSources(streams, {
+    episode: video, imdbVideo, replay, audio, keepAudio: !!audio, subtitles: tracks.subtitle?.language,
+    cached: s => cached.has(torrentHash(s) ?? ""),
+  }, prefs).slice(0, prefs.retry ? 3 : 1).map(choice => choice.stream);
 }
 
 export async function resolveNextEpisode(current: EpisodeContext, signal: AbortSignal) {
@@ -110,8 +137,11 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
     signal.throwIfAborted();
     const matching = similarSources(current, results.filter((s) => s.kind === current.kind
       && (!current.stremio?.cached || s.stremio?.cached)));
-    const choices: Selection[] = orderedSources(matching, savedOrder(), (s) => !!s.stremio?.cached,
-      { episode: video, language: episodeLanguage(current) }).map((s) => ({
+    const ordered = orderedSources(matching, savedOrder(), (s) => !!s.stremio?.cached,
+      { episode: video, language: episodeLanguage(current) });
+    const allowed = current.automatic ? await automaticNext(current, ordered, location, video, next, signal) : ordered;
+    const choices: Selection[] = allowed.map((s) => ({
+      automatic: current.automatic,
       ...s, source: s.url, torrent: s.kind === "torrent", viaDebrid: current.viaDebrid,
       title, location, year: current.year, images, meta, baseUrl: plugin ? PLUGIN_ADDON_URL : base,
     }));
@@ -127,16 +157,18 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
     : streams.filter((s) => current.torrent || s.kind !== "torrent");
   const ordered = orderedSources(similarSources(current, candidates), savedOrder(), () => false,
     { episode: video, language: episodeLanguage(current) });
-  const preferred = current.viaDebrid ? await preferCached(ordered, signal) : ordered;
+  const preferred = current.automatic
+    ? await automaticNext(current, ordered, location, video, videoIdFor(meta, meta, video), signal)
+    : current.viaDebrid ? await preferCached(ordered, signal) : ordered;
   // A cache hit for a different dub should not outrank a language match.
   const language = episodeLanguage(current);
-  if (current.viaDebrid && language) {
+  if (!current.automatic && current.viaDebrid && language) {
     const rank = new Map(preferred.map((stream) => [stream, languageRank(stream, language)]));
     preferred.sort((a, b) => rank.get(b)! - rank.get(a)!);
   }
   signal.throwIfAborted();
   const choices: Selection[] = preferred.map((s) => ({
-    viaDebrid: current.viaDebrid,
+    viaDebrid: current.viaDebrid, automatic: current.automatic,
     title, location, year: current.year, images, meta, baseUrl: plugin ? PLUGIN_ADDON_URL : base,
     kind: s.kind, quality: s.quality, filename: s.filename, container: s.container, codecs: s.codecs,
     source: s.url, torrent: s.kind === "torrent" && !!plugin,

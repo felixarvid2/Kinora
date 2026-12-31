@@ -385,12 +385,83 @@ impl Player {
 
     /// Select a subtitle track by mpv id, or `None` to hide subtitles.
     pub fn set_subtitle_track(&self, id: Option<i64>) -> PlaybackResult<()> {
+        if id.is_none() || self.mpv.get_property::<i64>("secondary-sid").ok() == id {
+            self.set("secondary-sid", "no")?;
+        }
         self.set("sid", track_value(id).as_str())
+    }
+
+    pub fn set_secondary_subtitle_track(&self, id: Option<i64>) -> PlaybackResult<()> {
+        if let Some(id) = id {
+            let primary = self.mpv.get_property::<i64>("sid").unwrap_or(0);
+            if primary <= 0 || primary == id || id <= 0 {
+                return Err(PlaybackError::Invalid(
+                    "Choose a different second subtitle.".into(),
+                ));
+            }
+        }
+        self.set("secondary-sid", track_value(id).as_str())
+    }
+
+    pub fn set_subtitle_style(&self, style: &crate::SubtitleStyle) -> PlaybackResult<()> {
+        for (name, value) in style.options() {
+            // mpv 0.37 places the second track itself and uses sub-back-color
+            // without a border style. Keep applying the remaining settings.
+            if matches!(name, "secondary-sub-pos" | "sub-border-style")
+                && matches!(
+                    self.mpv.get_property::<String>(name),
+                    Err(libmpv2::Error::Raw(libmpv2::mpv_error::PropertyNotFound))
+                )
+            {
+                continue;
+            }
+            self.set(name, value.as_str())?;
+        }
+        Ok(())
+    }
+
+    pub fn set_audio_mode(&self, mode: kinora_core::settings::AudioMode) -> PlaybackResult<()> {
+        self.set("af", crate::config::audio_filter(mode))
     }
 
     /// Load an external subtitle file and select it.
     pub fn add_subtitle(&self, path: &str) -> PlaybackResult<()> {
-        self.command("sub-add", &[path, "select"])
+        self.add_subtitle_as(path, false)
+    }
+
+    /// Resolve the ID from mpv after the synchronous sub-add. IDs are local
+    /// to this file, and a sidecar might already have been auto-loaded.
+    pub fn add_subtitle_as(&self, path: &str, secondary: bool) -> PlaybackResult<()> {
+        let find = || {
+            let tracks = self.mpv.get_property::<String>("track-list").ok()?;
+            parse_tracks(&tracks)
+                .into_iter()
+                .find(|t| {
+                    t.kind == crate::TrackKind::Subtitle
+                        && t.external_filename.as_deref() == Some(path)
+                })
+                .map(|t| t.id)
+        };
+        if secondary && self.mpv.get_property::<i64>("sid").unwrap_or(0) <= 0 {
+            return Err(PlaybackError::Invalid(
+                "Choose the first subtitle first.".into(),
+            ));
+        }
+        let id = match find() {
+            Some(id) => id,
+            None if !secondary => return self.command("sub-add", &[path, "select"]),
+            None => {
+                self.command("sub-add", &[path, "auto"])?;
+                find().ok_or_else(|| {
+                    PlaybackError::Invalid("Could not load the second subtitle.".into())
+                })?
+            }
+        };
+        if secondary {
+            self.set_secondary_subtitle_track(Some(id))
+        } else {
+            self.set_subtitle_track(Some(id))
+        }
     }
 
     /// Subtitle delay in seconds (positive shows subtitles later).
@@ -435,6 +506,31 @@ impl Player {
 
     pub fn resize_surface(&self, width: i32, height: i32) -> PlaybackResult<()> {
         self.set("android-surface-size", format!("{width}x{height}").as_str())
+    }
+
+    pub fn set_tv_audio(&self, caps: crate::tv::Capabilities) -> PlaybackResult<()> {
+        self.set("audio-channels", caps.layout())
+    }
+
+    /// Only select an HDR target after the window accepted the same transfer.
+    /// Returning to mpv's defaults also restores its HDR-to-SDR tone mapping.
+    pub fn set_tv_target(&self, target: crate::tv::Target) -> PlaybackResult<()> {
+        use crate::tv::Transfer;
+        let (prim, trc) = match target.transfer {
+            Transfer::Sdr => ("auto", "auto"),
+            Transfer::Pq => ("bt.2020", "pq"),
+            Transfer::Hlg => ("bt.2020", "hlg"),
+        };
+        let peak = target
+            .nits
+            .map_or_else(|| "auto".to_owned(), |v| v.to_string());
+        self.set("target-prim", prim)?;
+        self.set("target-trc", trc)?;
+        self.set("target-peak", peak.as_str())
+    }
+
+    pub fn use_default_egl(&self) -> PlaybackResult<()> {
+        self.set("egl-output-format", "auto")
     }
 
     /// Let go of the surface; the sound goes on.
@@ -636,6 +732,7 @@ const OBSERVED: &[(&str, Format)] = &[
     ("track-list", Format::String),
     ("aid", Format::String),
     ("sid", Format::String),
+    ("secondary-sid", Format::String),
     ("vid", Format::String),
     ("sub-delay", Format::Double),
     ("audio-delay", Format::Double),
@@ -647,6 +744,8 @@ const OBSERVED: &[(&str, Format)] = &[
     ("ontop", Format::Flag),
     ("hwdec-current", Format::String),
     ("video-codec", Format::String),
+    ("container-fps", Format::Double),
+    ("video-params/gamma", Format::String),
     ("video-params/pixelformat", Format::String),
     ("video-params/w", Format::Int64),
     ("video-params/h", Format::Int64),
@@ -907,6 +1006,9 @@ fn apply_load_options(mpv: &Mpv, o: &LoadOptions) {
             tracing::warn!(property = name, %value, error = %describe(&e), "could not restore playback option");
         }
     };
+    // Track numbers never carry over from another cut. The UI restores an
+    // optional second language only once the current tracks are available.
+    set("secondary-sid", "no".into());
     for path in &o.external_subtitles {
         if let Err(e) = mpv.command("sub-add", &[path, "auto"]) {
             tracing::warn!(%path, error = %describe(&e), "could not add subtitle");
@@ -993,6 +1095,7 @@ fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: Value<'_>) -> bo
         "track-list" => s.tracks = text().map(parse_tracks).unwrap_or_default(),
         "aid" => s.audio_track = track_id(),
         "sid" => s.subtitle_track = track_id(),
+        "secondary-sid" => s.secondary_subtitle_track = track_id(),
         "vid" => {
             s.video_track = track_id();
             s.has_video = s.video_track.is_some();
@@ -1011,6 +1114,8 @@ fn apply_property(s: &mut PlaybackSnapshot, name: &str, change: Value<'_>) -> bo
                 .map(String::from)
         }
         "video-codec" => s.video_codec = text().map(String::from),
+        "container-fps" => s.container_fps = double(),
+        "video-params/gamma" => s.transfer = text().map(String::from),
         "video-params/pixelformat" => s.pixel_format = text().map(String::from),
         "video-params/w" => s.width = int(),
         "video-params/h" => s.height = int(),

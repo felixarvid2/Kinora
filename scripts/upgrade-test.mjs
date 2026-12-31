@@ -11,7 +11,7 @@ export async function upgradeStep(mode, invoke, until, file) {
   const position = async () => (await invoke("playback_position", { location: file }))?.positionMs;
   const rank = async () => (await invoke("profile_entries")).find(e => e.value.location === location)?.value.rank;
   if (mode === "seed") {
-    assert.equal(version, "2.9.1");
+    assert.equal(version, "3.9.0");
     await invoke("create_library", { name: "Before upgrade", kind: "movies" });
     await invoke("save_profile_values", { values: [queue(7)] });
     await invoke("player_open", { location: file });

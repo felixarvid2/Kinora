@@ -53,6 +53,7 @@ struct Lookup {
 
 #[derive(Default)]
 pub struct Stremio {
+    pub(super) next: super::preload::Slot,
     pending: Mutex<HashMap<Lookup, Weak<Mutex<()>>>>,
     generation: AtomicU64,
     results: Mutex<VecDeque<Results>>,
@@ -135,6 +136,7 @@ pub async fn stremio_install(
 
 impl Stremio {
     async fn invalidate(&self) {
+        self.next.clear();
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.results.lock().await.clear();
     }
@@ -301,6 +303,85 @@ pub struct Request {
     start_paused: bool,
 }
 
+// Validate a direct alternative before changing the queue or adopting a
+// legacy resume position. The caller checks cancellation after this probe.
+#[tauri::command]
+pub async fn check_play_source(
+    state: State<'_, AppState>,
+    service: State<'_, Stremio>,
+    source: String,
+) -> CommandResult<()> {
+    if service.next.checked(state.db.user_id(), &source) {
+        return Ok(());
+    }
+    kinora_network::stremio::check_play_source(&source)
+        .await
+        .map_err(invalid)
+}
+
+pub(super) async fn resolve(
+    state: &AppState,
+    service: &Stremio,
+    replay: &StreamReplay,
+    location: &str,
+    speculative: bool,
+) -> CommandResult<StreamSource> {
+    let StreamReplay::Stremio {
+        addon, video, key, ..
+    } = replay
+    else {
+        return Err(invalid("addon_source"));
+    };
+
+    let mut refresh = false;
+    loop {
+        let ttl = if refresh { Duration::ZERO } else { PLAY_TTL };
+        let list = service.lookup(state, addon, video, ttl).await?;
+        let source = list
+            .iter()
+            .find(|s| &s.key == key && s.hash.is_none())
+            .ok_or_else(|| invalid("addon_source"))?;
+        if speculative && !source.cached {
+            return Err(invalid("addon_source"));
+        }
+        if let Some(episode) = kinora_torrent::Episode::from_location(location)
+            && episode.matches_filename(&source.filename) == Some(false)
+        {
+            return Err(invalid("rd_episode"));
+        }
+        match source.open().await {
+            // Signed URLs may expire while the source list is open.
+            // Retry only the exact selection, never an adjacent episode.
+            Err("rd_access" | "rd_expired") if !refresh => {
+                refresh = true;
+            }
+            Err(code) => {
+                // Preserve terminal errors. Turning a rate limit or an
+                // account problem into a dead link would cause retries.
+                return Err(invalid(if source.cached {
+                    code
+                } else {
+                    match code {
+                        "rd_access" | "rd_auth" => "addon_auth",
+                        "rd_limit" => "addon_limit",
+                        "rd_expired" | "rd_range" | "rd_content" | "addon_source" => "addon_source",
+                        _ => "addon_network",
+                    }
+                }));
+            }
+            Ok(proxy) => {
+                let replay = StreamReplay::Stremio {
+                    addon: addon.clone(),
+                    video: video.clone(),
+                    key: key.clone(),
+                    filename: source.filename.clone(),
+                    cached: source.cached,
+                };
+                return Ok(StreamSource::Debrid(proxy.into(), replay));
+            }
+        }
+    }
+}
 #[tauri::command]
 pub async fn stremio_play(
     app: AppHandle,
@@ -309,47 +390,17 @@ pub async fn stremio_play(
     playback: State<'_, PlaybackService>,
     request: Request,
 ) -> CommandResult<OpenResult> {
-    let StreamReplay::Stremio {
-        addon, video, key, ..
-    } = &request.replay
-    else {
-        return Err(invalid("addon_source"));
-    };
     let resolve = async {
-        let mut refresh = false;
-        loop {
-            let ttl = if refresh { Duration::ZERO } else { PLAY_TTL };
-            let list = service.lookup(&state, addon, video, ttl).await?;
-            let source = list
-                .iter()
-                .find(|s| &s.key == key && s.hash.is_none())
-                .ok_or_else(|| invalid("addon_source"))?;
-            if let Some(episode) = kinora_torrent::Episode::from_location(&request.location)
-                && episode.matches_filename(&source.filename) == Some(false)
-            {
-                return Err(invalid("rd_episode"));
-            }
-            match source.open().await {
-                // Signed URLs may expire while the source list is open.
-                // Retry only the exact selection, never an adjacent episode.
-                Err("rd_access" | "rd_expired") if !refresh => {
-                    refresh = true;
-                }
-                Err(code) => {
-                    return Err(invalid(if source.cached { code } else { "addon_source" }));
-                }
-                Ok(proxy) => {
-                    let replay = StreamReplay::Stremio {
-                        addon: addon.clone(),
-                        video: video.clone(),
-                        key: key.clone(),
-                        filename: source.filename.clone(),
-                        cached: source.cached,
-                    };
-                    return Ok(StreamSource::Debrid(proxy.into(), replay));
-                }
-            }
+        if let Some(next) = service.next.take(
+            state.db.user_id(),
+            &request.location,
+            &super::preload::Target::Addon {
+                replay: request.replay.clone(),
+            },
+        ) {
+            return Ok(next.source);
         }
+        resolve(&state, &service, &request.replay, &request.location, false).await
     };
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let listener = app.once(
