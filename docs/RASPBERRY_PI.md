@@ -248,8 +248,25 @@ the server to the internet.
 
 - **Update:** replace `/usr/local/bin/kinora-server` and run
   `sudo systemctl restart kinora-server`. The database is upgraded on start.
-- **Back up** `/var/lib/kinora/library.db` (libraries, accounts, progress),
-  best with the service stopped.
+- **Back up** libraries, accounts and progress with the service stopped:
+
+  ```bash
+  sudo systemctl stop kinora-server
+  sudo sh -c 'umask 077; cd /var/lib/kinora && tar -czf /root/kinora-backup.tar.gz library.db*'
+  sudo systemctl start kinora-server
+  ```
+
+  Include every file that starts with `library.db`. Up to 4.0.0 the
+  server could leave its latest changes in `library.db-wal` when it was
+  stopped, so a copy of `library.db` alone may lack them. The next backup
+  replaces this file; copy it to another machine to keep it.
+- **Restore** that backup. This replaces the current library:
+
+  ```bash
+  sudo systemctl stop kinora-server
+  sudo sh -c 'cd /var/lib/kinora && rm -f library.db-wal library.db-shm && tar -xzf /root/kinora-backup.tar.gz'
+  sudo systemctl start kinora-server
+  ```
 
 ## What has been tested
 

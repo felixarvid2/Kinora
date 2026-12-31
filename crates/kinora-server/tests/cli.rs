@@ -427,3 +427,81 @@ async fn match_finds_a_show_on_tvmaze() {
     );
     assert!(shows[0].poster.is_some(), "a poster was stored");
 }
+
+/// `systemctl stop` sends SIGTERM. A copy of library.db alone, made after
+/// that, must have what was written while the server ran.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_the_service_puts_every_change_in_library_db() {
+    use std::io::{BufRead, BufReader, Read};
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let films = dir.path().join("Films");
+    std::fs::create_dir_all(&films).unwrap();
+    let mut serving = Command::new(env!("CARGO_BIN_EXE_kinora-server"))
+        .args(["serve", "--bind", "127.0.0.1:0", "--data-dir"])
+        .arg(&data)
+        .env("RUST_LOG", "info")
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(serving.stderr.take().unwrap());
+    let mut line = String::new();
+    while !line.contains("listening on") {
+        line.clear();
+        assert!(log.read_line(&mut line).unwrap() > 0, "it did not start");
+    }
+
+    let added = server(
+        &data,
+        &[
+            "add-library",
+            "Films",
+            "--kind",
+            "movies",
+            films.to_str().unwrap(),
+        ],
+    );
+    assert!(added.status.success(), "{}", text(&added));
+    let database = AppPaths::at(&data).database();
+    let wal = data.join("library.db-wal");
+    assert!(
+        std::fs::metadata(&wal).unwrap().len() > 0,
+        "nothing to lose, so this would prove nothing"
+    );
+
+    let sent = Command::new("kill")
+        .args(["-TERM", &serving.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let asked = Instant::now();
+    let status = loop {
+        if let Some(status) = serving.try_wait().unwrap() {
+            break status;
+        }
+        if asked.elapsed() > Duration::from_secs(20) {
+            serving.kill().unwrap();
+            panic!("it did not stop");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut rest = String::new();
+    log.read_to_string(&mut rest).unwrap();
+    assert!(status.success(), "{status}: {rest}");
+    assert!(!wal.exists(), "changes left outside library.db: {rest}");
+
+    let copy = dir.path().join("copy.db");
+    std::fs::copy(&database, &copy).unwrap();
+    let db = Database::open(&copy).await.unwrap();
+    let names: Vec<_> = db
+        .list_libraries()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.name)
+        .collect();
+    db.close().await;
+    assert_eq!(names, ["Films"]);
+}

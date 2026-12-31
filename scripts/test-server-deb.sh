@@ -23,6 +23,9 @@ sudo systemctl start kinora-server
 curl -fsS --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/api/health |
     python3 -c 'import json,sys; assert json.load(sys.stdin) == {"name": "Kinora", "version": sys.argv[1]}' "${version/\~rc./-rc.}"
 sudo systemctl stop kinora-server
+# Stopped by systemd, the server must close its database: no change may wait in the WAL.
+sudo test -s /var/lib/kinora-server/library.db
+sudo test ! -e /var/lib/kinora-server/library.db-wal
 sudo dpkg -i "$deb"
 "${as_server[@]}" list-users --json | python3 -c 'import json,sys; assert any(u["name"] == "TestAdmin" and u["isAdmin"] for u in json.load(sys.stdin))'
 # Use a private test address for both the sender and an isolated Cast receiver.

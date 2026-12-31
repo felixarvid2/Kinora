@@ -397,6 +397,30 @@ async fn scan_and_report(
     }
 }
 
+/// Resolves when the server is asked to stop: Ctrl+C, or SIGTERM from
+/// systemd. The signals are caught from this call on. Unhandled, SIGTERM
+/// ends the process before the database is closed, and the latest changes
+/// stay behind in `library.db-wal`.
+#[cfg(unix)]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -431,6 +455,7 @@ async fn main() -> anyhow::Result<()> {
             let listener = tokio::net::TcpListener::bind(addr)
                 .await
                 .with_context(|| format!("cannot listen on {addr}"))?;
+            let stop = stop_signal().context("cannot listen for the signals to stop")?;
             let local = listener.local_addr()?;
             if local.ip().is_loopback() {
                 tracing::info!("listening on http://{local} (this computer only)");
@@ -475,7 +500,7 @@ async fn main() -> anyhow::Result<()> {
                     .with_video_encoder(encoder),
             );
             kinora_server::serve(state, listener, async {
-                let _ = tokio::signal::ctrl_c().await;
+                stop.await;
                 tracing::info!("stopping");
             })
             .await?;
