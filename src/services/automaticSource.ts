@@ -3,7 +3,7 @@ import type { SavedStream, StreamReplay } from "@/types/api";
 import { sameAudioLanguage } from "./episodeAudio";
 import { chromecastSupport, type AddonStream, type SeriesVideo } from "./openStreams";
 import { learnedFormats, videoHeight, type PlayPreferences } from "./playPreferences";
-import { cloudSourceKey, sameSource } from "./savedStreams";
+import { cloudSourceKey, edition, sameSource } from "./savedStreams";
 import { episodeRank, languageRank } from "./sourceOrder";
 
 type Context = {
@@ -24,18 +24,6 @@ export type Choice = {
   reason: string;
   preferred: boolean;
 };
-
-// Only compare releases returned for a single catalogue entry. Even within
-// that entry, an explicit alternate cut is not interchangeable with another
-// cut or an unmarked file. The native duration check stays in effect too.
-function edition(name: string) {
-  const text = name.replaceAll("_", " ");
-  return [
-    /\bextended\b/i, /\bdirector['’]?s?[ .-]+cut\b/i, /\btheatrical\b/i, /\bunrated\b/i,
-    /\bfinal[ .-]+cut\b/i, /\bspecial[ .-]+edition\b/i, /\buncut\b/i, /\bremix\b/i,
-    /\bIMAX\b/i, /\buncensored\b/i, /\b(?:fan|alternate)[ .-]?(?:edit|cut)\b/i,
-  ].map((pattern) => Number(pattern.test(text))).join("");
-}
 
 function urlName(url: string) {
   const name = url.split(/[?#]/, 1)[0]?.split("/").pop() ?? "";

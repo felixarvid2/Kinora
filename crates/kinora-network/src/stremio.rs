@@ -88,6 +88,21 @@ fn client(media: bool) -> Result<Client> {
     .map_err(|_| "addon_network")
 }
 
+/// Speculatively open only an unsigned, public media file.
+pub async fn open_episode(source: &str) -> Result<DebridStream> {
+    let url = Url::parse(source).map_err(|_| "addon_source")?;
+    let filename = url.path().rsplit('/').next().unwrap_or_default().to_owned();
+    if !allowed(&url)
+        || url.query().is_some()
+        || ![".mp4", ".mkv", ".webm", ".m4v"]
+            .iter()
+            .any(|ext| filename.to_ascii_lowercase().ends_with(ext))
+    {
+        return Err("addon_source");
+    }
+    DebridStream::from_addon(client(true)?, url, &filename).await
+}
+
 // A direct link normally goes straight to mpv, which accepts the queue
 // entry before an expired link fails. Probe only the selected alternative
 // with the same public HTTPS and redirect policy as the add-on resolver.

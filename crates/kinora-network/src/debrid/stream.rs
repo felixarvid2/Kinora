@@ -1546,6 +1546,8 @@ mod tests {
         new_server.await.unwrap();
     }
 
+    include!("../../../../scripts/measure-frame.rs");
+
     #[tokio::test]
     #[ignore = "scripts/check-stream-clock.py starts the isolated HTTPS fixture"]
     async fn https_rd_episode() {
@@ -1566,6 +1568,41 @@ mod tests {
         reader.size = std::fs::metadata(std::env::var("KINORA_CAST_CLOCK").unwrap())
             .unwrap()
             .len();
+        if std::env::var_os("KINORA_MEASURE_FRAMES").is_some() {
+            for (name, limit) in [
+                ("RD", 3000),
+                ("resume", 4000),
+                ("prepared", 2000),
+                ("recovery", 5000),
+            ] {
+                let mut times = vec![];
+                for _ in 0..20 {
+                    let (mut probe, _) = media(Vec::new()).await;
+                    probe.client = client.clone();
+                    probe.size = reader.size;
+                    probe.url = base.join("new").unwrap();
+                    let mut start = std::time::Instant::now();
+                    probe.probe().await.unwrap();
+                    if name == "recovery" {
+                        probe.renewal = Some(Renewal::Redirect(probe.url.clone()));
+                        probe.url = base.join("gone").unwrap();
+                    }
+                    let stream = probe.listen().await.unwrap();
+                    if matches!(name, "prepared" | "recovery") {
+                        start = std::time::Instant::now();
+                    }
+                    measure_frame(stream.url(), matches!(name, "resume" | "recovery")).await;
+                    if name == "recovery" {
+                        assert_eq!(
+                            *stream.current.lock().unwrap(),
+                            Some(base.join("new").unwrap())
+                        );
+                    }
+                    times.push(start.elapsed().as_millis());
+                }
+                report_frames(name, times, limit);
+            }
+        }
         reader.url = base.join("old").unwrap();
         let fresh = base.join("new").unwrap();
         reader.renewal = Some(Renewal::Redirect(fresh.clone()));

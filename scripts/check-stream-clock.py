@@ -14,6 +14,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/gone":
+            return self.send_error(410)
         if self.path not in ("/old", "/new") and self.path not in self.server.reads:
             return self.send_error(404)
         if self.path == "/old":

@@ -92,7 +92,7 @@ pub struct RemoteListing {
 
 pub struct RemoteService {
     images: images::Images,
-    client: ServerClient,
+    client: std::sync::LazyLock<ServerClient>,
     creds: Arc<dyn CredentialStore>,
     /// Tokens read from the keychain, by server id.
     tokens: Mutex<HashMap<i64, String>>,
@@ -165,7 +165,7 @@ impl RemoteService {
     pub fn with_store(creds: Arc<dyn CredentialStore>) -> Self {
         Self {
             images: Default::default(),
-            client: ServerClient::new(),
+            client: std::sync::LazyLock::new(ServerClient::new),
             creds,
             tokens: Mutex::new(HashMap::new()),
             proxy: tokio::sync::OnceCell::new(),
@@ -317,6 +317,13 @@ impl RemoteService {
         let server = db.get_remote_server(id).await?;
         match action {
             "invite" => self.post(&server, "/api/me/invite", &json!({})).await,
+            "changes" => {
+                self.get(
+                    &server,
+                    &format!("/api/me/catalogue/changes/{}", device.unwrap_or_default()),
+                )
+                .await
+            }
             "list" => self.get(&server, "/api/me/devices").await,
             "cancel" | "revoke" => {
                 let path = if action == "cancel" {

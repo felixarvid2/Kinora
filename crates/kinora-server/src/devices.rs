@@ -96,27 +96,85 @@ pub(super) async fn revoke(s: Session, UrlPath(id): UrlPath<i64>) -> ApiResult<S
     s.db.revoke_device(id, &s.token_hash).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+// Only signal committed changes. No playback data or device identifiers
+// cross this channel. Revision zero asks for an immediate snapshot.
+#[derive(Default)]
+pub(super) struct Changes(std::sync::Mutex<HashMap<i64, tokio::sync::watch::Sender<i64>>>);
+
+impl Changes {
+    fn notify(&self, user: i64) {
+        if let Some(tx) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&user) {
+            tx.send_modify(|rev| *rev += 1);
+        }
+    }
+}
+
+pub(super) async fn changes(
+    State(state): State<Shared>,
+    s: Session,
+    UrlPath(revision): UrlPath<i64>,
+) -> Json<i64> {
+    let mut rx = state
+        .changes
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(s.user.id)
+        .or_insert_with(|| {
+            let start = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64;
+            tokio::sync::watch::channel(start.max(1)).0
+        })
+        .subscribe();
+    if *rx.borrow_and_update() == revision {
+        let _ = tokio::time::timeout(Duration::from_secs(20), rx.changed()).await;
+    }
+    let current = *rx.borrow();
+    Json(current)
+}
+
 pub(super) async fn profile(
+    State(state): State<Shared>,
     s: Session,
     Json(batch): Json<kinora_db::ProfileBatch>,
 ) -> ApiResult<Json<kinora_db::ProfileReply>> {
-    Ok(Json(s.db.exchange_profile(&batch).await?))
+    let (reply, changed) = s.db.exchange_profile_with_change(&batch).await?;
+    if changed {
+        state.changes.notify(s.user.id);
+    }
+    Ok(Json(reply))
 }
 
 pub(super) async fn exchange(
+    State(state): State<Shared>,
     s: Session,
     Json(batch): Json<kinora_db::CatalogueBatch>,
 ) -> ApiResult<Json<Vec<CataloguePoint>>> {
-    let mut points = s.db.exchange_catalogue(&batch).await?;
+    let (reply, changed) =
+        s.db.exchange_profile_with_change(&kinora_db::ProfileBatch {
+            progress: batch,
+            extended: false,
+            entries: vec![],
+        })
+        .await?;
+    if changed {
+        state.changes.notify(s.user.id);
+    }
+    let mut points = reply.points;
     kinora_db::legacy_points(&mut points);
     Ok(Json(points))
 }
 
 pub(super) async fn sync(
+    State(state): State<Shared>,
     s: Session,
     Json(points): Json<Vec<CataloguePoint>>,
 ) -> ApiResult<Json<Vec<CataloguePoint>>> {
-    s.db.merge_catalogue(&points).await?;
+    if s.db.merge_catalogue(&points).await? > 0 {
+        state.changes.notify(s.user.id);
+    }
     let mut points = s.db.catalogue_points().await?;
     kinora_db::legacy_points(&mut points);
     Ok(Json(points))

@@ -107,16 +107,22 @@ export function SearchBox() {
   const onSearchPage = location.pathname === "/search";
   const [text, setText] = useState(onSearchPage ? (params.get("q") ?? "") : "");
   const ref = useRef<HTMLInputElement>(null);
+  const submitted = useRef<string | null>(null);
   // Leaving the results page clears the box; arriving from a link fills it.
   useEffect(() => {
-    if (!onSearchPage) setText("");
-    else setText(params.get("q") ?? "");
+    const query = onSearchPage ? params.get("q") ?? "" : "";
+    // A lazy results page can finish navigating after the next keystroke.
+    if (!onSearchPage || query !== submitted.current) setText(query);
+    submitted.current = null;
   }, [onSearchPage, params]);
   useEffect(() => {
     // A repeat navigation to the current query would cancel a pending
     // navigation to a result whose page module is still loading.
     if (!text.trim() || (onSearchPage && params.get("q") === text.trim())) return;
-    const timer = setTimeout(() => navigate(`/search?q=${encodeURIComponent(text.trim())}`, { replace: onSearchPage }), 250);
+    const timer = setTimeout(() => {
+      submitted.current = text.trim();
+      navigate("/search?q=" + encodeURIComponent(text.trim()), { replace: onSearchPage });
+    }, 100);
     return () => clearTimeout(timer);
   }, [text, navigate, onSearchPage, params]);
   if (isTv()) return (

@@ -1,4 +1,5 @@
 use super::*;
+include!("../../../scripts/measure-frame.rs");
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -571,6 +572,28 @@ async fn one_peer_episode() {
     }
     data.extend(b"ee");
     let seed = local_seed(dir.path(), &data).await;
+    if std::env::var_os("KINORA_MEASURE_FRAMES").is_some() {
+        let mut times = vec![];
+        for _ in 0..20 {
+            let client = tempfile::tempdir().unwrap();
+            let sender = TorrentService::new(client.path().into());
+            let (source, _) = fixture_with_data(data.clone()).await;
+            let start = Instant::now();
+            let playing = sender.open(&source).await.unwrap();
+            let selection = sender.cast_source(&playing.url).await.unwrap();
+            let stream = selection
+                .open_inner(
+                    &client.path().join("cache/transcode/torrent"),
+                    None,
+                    seed.listen_addr(),
+                )
+                .await
+                .unwrap();
+            measure_frame(stream.url(), false).await;
+            times.push(start.elapsed().as_millis());
+        }
+        report_frames("torrent", times, 8000);
+    }
     let sender = TorrentService::new(dir.path().into());
     let (source, _) = fixture_with_data(data).await;
     let playing = sender.open(&source).await.unwrap();

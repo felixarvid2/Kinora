@@ -137,8 +137,10 @@ Scenes can move between cuts. Use the slider or ten-second buttons to
 adjust the time. **Cancel** keeps your previous position.
 
 When an RD+ source in Streams expires, Kinora looks for fresh results
-for the same film or episode. If playback already started, tap **Choose
-another source**. RD+ reflects the provider’s cache reports. Kinora checks
+for the same film or episode. With automatic selection, Kinora can also
+switch sources during local playback. It saves your place and checks known
+audio and subtitle languages before continuing. For manual selections or
+when no alternative matches, tap **Choose another source**. RD+ reflects the provider’s cache reports. Kinora checks
 the video when you select it. Use **Refresh RD+** to check again or
 **Show all sources** to include other options. Kinora never starts a local
 torrent as a fallback for a failed RD+ link.
@@ -180,7 +182,7 @@ A size limit also excludes files with unknown sizes. Preferences apply
 to this profile on this device. The last 16 successful playback formats
 can break ties. Turn off **Learn from successful starts** to erase them.
 
-If a link expires before playback starts, Kinora can try up to two other
+If a link expires, Kinora can try up to two other
 sources for the same film or episode. It excludes conflicting cut labels.
 When files have no such labels, check the runtime as the cut may vary.
 Account, rate limit and network errors stop automatic retries. You can
@@ -703,7 +705,10 @@ both apps and the server, then enable sync on both devices as described above.
    **Sync now**.
 
 Kinora compares up to 150 recent supported movies and episodes when the app
-regains focus, when connectivity returns and about once a minute. Only
+regains focus, when connectivity returns and about once a minute. Starting
+with 4.0, the server also notifies other connected devices on the same
+account when progress changes. Pause before turning off the TV and wait
+for your phone to show the same position so the last second is saved. Only
 catalogue identifiers, timing and completion are exchanged. Playback URLs
 and provider credentials remain local. Items opened from a server library
 save their position to that account independently of Streams sync.
@@ -851,10 +856,11 @@ of an episode), Kinora looks for a similar source. During local BitTorrent
 playback it can also fetch the beginning of the next video and index data
 near the end. This uses extra data and peers can see your IP address.
 Pausing, buffering or seeking back outside that window cancels preloading.
-Kinora waits if the buffer is unknown or too small.
-For HTTPS and Real-Debrid, Kinora prepares only the source choice.
-During casting Kinora prepares only the source choice. Turn the setting off to wait until
-the episode ends.
+Kinora waits for sufficient buffer before fetching video. In the last five
+seconds it can open a direct HTTPS file or an available RD+ file. On Android
+this requires Wi-Fi even if you allow some mobile data for torrents.
+It never adds a new RD transfer during preparation. Turn the setting off
+to wait until the episode ends.
 
 Open **Settings → Streams → Stremio add-ons**. To use
 Torrentio, connect Real-Debrid and choose **Enable Torrentio with Real-Debrid**.

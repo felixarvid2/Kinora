@@ -9,7 +9,7 @@ name: ci
 # (what Raspberry Pi OS 64-bit runs) and keeps the binary as an artifact.
 
 # The linux-package job builds the desktop app as a .deb, installs it with
-# apt, starts it once under a virtual display and keeps the package.
+# apt, measures startup under a virtual display and keeps the package.
 
 # The windows-package job builds the installer for Windows with libmpv and
 # FFmpeg in it and keeps it as an artifact; windows-app installs it on a clean
@@ -211,7 +211,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmpv-dev ffmpeg libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev xvfb
+          sudo apt-get install -y libmpv-dev ffmpeg libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev xvfb xauth dbus-daemon python3-psutil
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -271,6 +271,24 @@ jobs:
           echo "--- again without WebKit's sandbox (diagnostic only)"
           start nosandbox WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 && echo "started without the sandbox" || echo "did not start either"
           exit 1
+      # Shared runners vary in load, fonts and portal startup time. Keep
+      # timing diagnostic and the install and playback checks mandatory.
+      - name: Measure the installed Linux app on fresh profiles
+        timeout-minutes: 4
+        continue-on-error: true
+        shell: bash
+        run: |
+          {
+            echo '### Linux startup (Xvfb, 20 new profiles per case)'
+            echo '~~~'
+            for mode in fresh system-cache; do
+              options=()
+              if [[ "$mode" == system-cache ]]; then options+=(--system-cache); fi
+              echo "$mode"
+              /usr/bin/python3 -u scripts/measure-linux-startup.py /usr/bin/kinora --runs 20 "${options[@]}"
+            done
+            echo '~~~'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: kinora-linux-amd64-deb

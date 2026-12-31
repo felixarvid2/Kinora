@@ -1,9 +1,10 @@
 """Time fresh Kinora processes through a painted empty home page on Linux.
 
 Requires xvfb-run, dbus-run-session and Python psutil.
-Use two binaries built with the same profile and the embedded frontend.
+Use one embedded build, or two binaries built with the same profile for comparison.
 """
 import argparse
+from contextlib import ExitStack, nullcontext
 import math
 import mmap
 import os
@@ -21,7 +22,7 @@ import psutil
 
 def painted(frame):
     # Fixed 1440x960 Xvfb display, centred 1360x860 window, default scale.
-    # Require both empty history and library headings AND the orange Add
+    # Require both empty history headings AND the orange Open file
     # button. A mapped window, splash or skeleton is not a finished load.
     # Xvfb's -fbdir stores an XWD header, colour table and frame in shared
     # memory. Read a few pixels in place instead of capturing the screen.
@@ -40,7 +41,7 @@ def painted(frame):
                 return True
         return False
 
-    button = offset + 790 * stride + 780 * 4
+    button = offset + 128 * stride + 1251 * 4
     red, blue = frame[button + 2], frame[button]
     return red > 165 and red - blue > 57 and light_text(341) and light_text(678)
 
@@ -58,14 +59,14 @@ def memory_mib(pid):
     return total / (1024 * 1024)
 
 
-def measure(binary, frame):
+def measure(binary, frame, profile=None, system_cache=None):
     # Xvfb can still be repainting the root window when wait() returns.
     deadline = time.monotonic() + 5
     while painted(frame):
         if time.monotonic() >= deadline:
             raise RuntimeError("The previous window did not close")
         time.sleep(0.05)
-    with tempfile.TemporaryDirectory() as home:
+    with (nullcontext(profile) if profile else tempfile.TemporaryDirectory()) as home:
         env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home + "/config",
                    XDG_DATA_HOME=home + "/data", XDG_CACHE_HOME=home + "/cache",
                    XDG_STATE_HOME=home + "/state", XDG_RUNTIME_DIR=home,
@@ -73,6 +74,16 @@ def measure(binary, frame):
                    XDG_SESSION_TYPE="x11", GDK_SCALE="1", GDK_DPI_SCALE="1",
                    GSETTINGS_BACKEND="memory", WEBKIT_DISABLE_DMABUF_RENDERER="1",
                    LIBGL_ALWAYS_SOFTWARE="1")
+        if system_cache:
+            # A user can install Kinora on a desktop where other apps
+            # have already enumerated fonts and GStreamer plugins. Share
+            # only those two caches, never the WebKit or Kinora data.
+            for name in ("fontconfig", "gstreamer-1.0"):
+                cache = Path(env["XDG_CACHE_HOME"]) / name
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                target = Path(system_cache) / name
+                target.mkdir(exist_ok=True)
+                cache.symlink_to(target, target_is_directory=True)
         env.pop("WAYLAND_DISPLAY", None)
         start = time.monotonic()
         app = subprocess.Popen([binary], env=env, start_new_session=True)
@@ -100,13 +111,18 @@ def measure(binary, frame):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("builds", type=Path, nargs=2)
+    parser.add_argument("builds", type=Path, nargs="+")
     parser.add_argument("--runs", type=int, default=10)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--system-cache", action="store_true",
+                      help="Fresh Kinora profiles, reusing only temporary fontconfig and GStreamer caches")
+    mode.add_argument("--returning", action="store_true",
+                      help="Reuse the disposable profile but restart the process each time")
     parser.add_argument("--frame", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     binaries = [path.resolve() for path in args.builds]
-    if args.runs < 1 or len(set(binaries)) != 2 or not all(p.is_file() for p in binaries):
-        parser.error("Provide two different build paths and a positive run count")
+    if args.runs < 1 or len(set(binaries)) != len(binaries) or not all(p.is_file() for p in binaries):
+        parser.error("Provide unique build paths and a positive run count")
     if not args.frame:
         # Never inspect the user's desktop. Start a private display and bus.
         with tempfile.TemporaryDirectory() as tmp:
@@ -115,20 +131,26 @@ def main():
                             "--frame", Path(tmp) / "Xvfb_screen0", *sys.argv[1:]], check=True)
         return
     with args.frame.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as frame:
-        compare(binaries, args.runs, frame)
+        with ExitStack() as stack:
+            profiles = {path: stack.enter_context(tempfile.TemporaryDirectory()) if args.returning else None
+                        for path in binaries}
+            cache = stack.enter_context(tempfile.TemporaryDirectory()) if args.system_cache else None
+            compare(binaries, args.runs, frame, profiles, cache)
 
 
-def compare(binaries, runs, frame):
+def compare(binaries, runs, frame, profiles, cache):
     results = {path: [] for path in binaries}
     for path in binaries:
-        measure(path, frame)
+        measure(path, frame, profiles[path], cache)
     for i in range(runs):
         for path in (reversed(binaries) if i % 2 else binaries):
-            sample = measure(path, frame)
+            sample = measure(path, frame, profiles[path], cache)
             results[path].append(sample)
             print(path, i + 1, *sample, flush=True)
     for path, samples in results.items():
         print(path)
+        slow = sum(ms >= 2000 for ms, _ in samples)
+        print(f"  Home at or above 2 seconds: {slow}/{len(samples)}")
         for label, series in zip(("Home (ms)", "Process tree PSS (MiB)"), zip(*samples)):
             p95 = sorted(series)[math.ceil(len(series) * 0.95) - 1]
             print(f"  {label} median {median(series):.2f}, p95 {p95:.2f}")

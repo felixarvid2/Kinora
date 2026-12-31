@@ -30,7 +30,9 @@ export function languages(s: AppSettings): ProfileValue {
 let pending: Promise<void> = Promise.resolve();
 export function flushProfile() { return pending; }
 export function saveProfile(values: ProfileValue[]) {
-  const operation = pending.then(() => backend.saveProfileValues(values));
+  const operation = pending.then(() => backend.saveProfileValues(values)).then(() => {
+    window.dispatchEvent(new Event("kinora-profile-saved"));
+  });
   pending = operation.catch(() => {});
   return operation;
 }

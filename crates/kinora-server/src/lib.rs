@@ -78,6 +78,7 @@ pub struct AppState {
     /// its progress reports.
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
     invitations: devices::Invitations,
+    changes: devices::Changes,
     casts: cast::Grants,
     browsers: cast::web::Browsers,
     rooms: rooms::Rooms,
@@ -138,6 +139,7 @@ impl AppState {
             max_transcode_height: None,
             playing: std::sync::Mutex::new(HashMap::new()),
             invitations: Default::default(),
+            changes: Default::default(),
             casts: Default::default(),
             browsers: Default::default(),
             rooms: Default::default(),
@@ -1110,6 +1112,10 @@ pub fn router(state: Shared) -> Router {
             post(devices::invite).delete(devices::cancel),
         )
         .route("/api/auth/pair", post(devices::redeem))
+        .route(
+            "/api/me/catalogue/changes/{revision}",
+            get(devices::changes),
+        )
         .route("/api/me/catalogue", post(devices::sync))
         .route(
             "/api/me/catalogue/profile",

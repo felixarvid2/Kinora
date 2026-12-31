@@ -135,6 +135,7 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `GET` | `/api/me/devices` | account |
 | `DELETE` | `/api/me/devices/{id}` | account |
 | `POST` | `/api/me/catalogue` | account |
+| `GET` | `/api/me/catalogue/changes/{revision}` | account |
 | `POST` | `/api/me/catalogue/exchange` | account |
 | `POST` | `/api/me/catalogue/profile` | account |
 | `GET` | `/api/me/cast` | account |
@@ -267,6 +268,14 @@ or Internet Archive identifier), `positionMs`, nullable `durationMs`,
 `updatedAt` (Unix seconds) and `completed` (boolean). A completed record has
 a zero position. A later timestamp wins, then completion, then the greater
 position. Other fields, playback URLs and unknown providers are rejected.
+
+Since 4.0, GET `/api/me/catalogue/changes/0` returns the signed-in account's
+current revision as a JSON integer. First obtain a revision and exchange
+progress. Then pass the last revision to the same endpoint. A matching
+revision waits for a committed change or returns unchanged after 20 seconds.
+Exchange again when the number differs. Treat the number as opaque and
+start at zero on reconnect. A notification contains no media information.
+Older servers support periodic exchanges without notifications.
 
 New clients use `POST /api/me/catalogue/exchange` with `points` and `base`
 arrays of up to 150 records each. Each base record is the last server

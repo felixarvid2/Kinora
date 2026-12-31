@@ -230,7 +230,7 @@ impl Database {
         batch: &CatalogueBatch,
     ) -> DbResult<Vec<CataloguePoint>> {
         let mut tx = self.write_tx().await?;
-        let result = self.exchange_points(&mut tx, batch, LIMIT).await?;
+        let (result, _) = self.exchange_points(&mut tx, batch, LIMIT).await?;
         tx.commit().await?;
         Ok(result)
     }
@@ -240,7 +240,8 @@ impl Database {
         tx: &mut Tx,
         batch: &CatalogueBatch,
         limit: usize,
-    ) -> DbResult<Vec<CataloguePoint>> {
+    ) -> DbResult<(Vec<CataloguePoint>, bool)> {
+        let mut changed = false;
         check(&batch.points, limit)?;
         check(&batch.base, limit)?;
         let mut result = Vec::new();
@@ -251,6 +252,7 @@ impl Database {
                 p.mark > c.mark || (p.mark == c.mark && Some(c) == base && !same(c, p))
             }) {
                 self.replace_point(tx, p).await?;
+                changed = true;
                 result.extend(self.latest(tx, &p.location).await?);
             } else {
                 result.extend(current);
@@ -263,7 +265,7 @@ impl Database {
                 result.push(p);
             }
         }
-        Ok(result)
+        Ok((result, changed))
     }
 
     pub async fn catalogue_batch(

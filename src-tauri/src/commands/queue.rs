@@ -165,11 +165,20 @@ pub async fn play_stream(
         kinora_db::StreamReplay::Direct { url } => source == *url,
         kinora_db::StreamReplay::Debrid { .. } | kinora_db::StreamReplay::Stremio { .. } => false,
     });
+    let prepared = app.state::<super::stremio::Stremio>().next.take(
+        app.state::<AppState>().db.user_id(),
+        &location,
+        &super::preload::Target::Direct {
+            url: source.clone(),
+        },
+    );
     play_catalogue(
         &app,
         &app.state::<PlaybackService>(),
         location,
-        StreamSource::Direct(source, replay),
+        prepared
+            .map(|m| m.source)
+            .unwrap_or(StreamSource::Direct(source, replay)),
         title,
         previous,
         start_paused.unwrap_or_default(),

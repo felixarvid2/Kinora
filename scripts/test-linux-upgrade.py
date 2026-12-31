@@ -54,7 +54,7 @@ def play(root, flatpak):
 def test(root, package):
     flatpak = package.endswith(".flatpak")
     suffix = "x86_64.flatpak" if flatpak else "amd64.deb"
-    baseline = "./Kinora_2.9.1_" + suffix
+    baseline = "./Kinora_3.9.0_" + suffix
     run("scripts/previous-package.sh", suffix, baseline)
     location = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567/1/1"
     slot = "queue/" + location

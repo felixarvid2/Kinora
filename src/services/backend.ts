@@ -339,6 +339,8 @@ export const backend = {
   deviceInvite: (id:number) => call<{code:string}>("device_action",{id,action:"invite"}),
   cancelInvite: (id:number) => call<void>("device_action",{id,action:"cancel"}),
   revokeDevice: (id:number,device:number) => call<void>("device_action",{id,action:"revoke",device}),
+  catalogueChanges: (id: number, revision: number) =>
+    call<number>("device_action", { id, action: "changes", device: revision }),
   syncProfile: (id:number, decision?: import("./catalogueSync").Decision) =>
     call<import("./catalogueSync").SyncResult>("device_action",{id,action:"profile",decision}),
   syncCatalogue: (id:number, decision?: import("./catalogueSync").Decision) =>
@@ -409,6 +411,21 @@ export const backend = {
   streamPluginFetch: (id: string, request: { url: string; headers?: Record<string, string> }) =>
     call<StreamPluginPage>("stream_plugin_fetch", { id, request }),
   inspectStreamTorrent: (request: StreamTorrentRequest) => call<string>("inspect_stream_torrent", { request }),
+  preloadEpisode: async (location: string, target:
+    | { kind: "direct"; url: string }
+    | { kind: "addon"; replay: StremioReplay }
+    | { kind: "existing"; torrent: StreamTorrentRequest }, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    if (!inTauri()) return;
+    const requestId = ++preloadRequest;
+    const cancel = () => void emit('episode-cancel-' + requestId).catch(() => {});
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      await call<void>("preload_episode", { location, target, requestId });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  },
   preloadStreamTorrent: async (request: StreamTorrentRequest, signal: AbortSignal, budgetMiB?: number) => {
     signal.throwIfAborted();
     if (!inTauri()) return;

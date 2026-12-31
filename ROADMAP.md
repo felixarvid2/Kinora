@@ -31,6 +31,8 @@ with software, emulators and simulated receivers.
 
 ### Performance targets for 4.0
 
+[4.0.0 measurements, limitations and reproducible checks (Swedish)](docs/V4_VALIDATION.sv.md)
+
 Measure cold start to a usable home screen (under 2 s), cached search
 (0.3 s) and first usable online result (1.5 s). Target the first decoded
 frame in under 3 s for verified RD+, 8 s for a well-seeded torrent, 4 s
