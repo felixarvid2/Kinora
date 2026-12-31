@@ -94,7 +94,14 @@ impl Backups {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).await?;
         }
-        fs::File::open(&file).await?.sync_all().await?;
+        // Windows FlushFileBuffers needs write access. Open the verified
+        // snapshot in place, without creating or truncating it.
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .await?
+            .sync_all()
+            .await?;
         let suffix = temp
             .path()
             .file_name()
