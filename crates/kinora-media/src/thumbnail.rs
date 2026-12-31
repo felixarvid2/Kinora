@@ -155,6 +155,8 @@ mod tests {
                 .success()
         );
         let paths = kinora_core::AppPaths::at(dir.path());
+        #[cfg(target_os = "linux")]
+        let _launcher = crate::start::LAUNCH_TEST.lock().await;
         let sheet = preview_frames(&video, 0.0).await.unwrap();
         let header = sheet.windows(2).position(|x| x == [0xff, 0xc0]).unwrap();
         assert_eq!(&sheet[header + 5..header + 7], &(216u16 * 6).to_be_bytes());
