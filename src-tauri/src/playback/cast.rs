@@ -619,6 +619,8 @@ impl PlaybackService {
                         match view.and_then(|v| v["phase"].as_str()) {
                             Some("playing") => return Ok(()),
                             Some("starting") => tokio::time::sleep(Duration::from_millis(300)).await,
+                            _ if view.is_some_and(|v| v["encoder"]["busy"] == true) => return Err(invalid("Encoder busy")),
+                            _ if view.is_some_and(|v| v["encoder"]["failed"] == true) => return Err(invalid("Video conversion failed")),
                             Some("needs_phone") => return Err(invalid("Select a fresh RD+ source on this device.")),
                             _ => return Err(invalid("The server could not start playback. Choose This device to cast directly.")),
                         }
@@ -626,7 +628,7 @@ impl PlaybackService {
                 }) => status.unwrap_or_else(|_| Err(invalid("The server did not confirm TV playback."))),
             };
             if ready.is_ok() && self.release_to_server(&token) {
-                let _ = app.emit("cast-remote", choice.id);
+                let _ = app.emit("cast-remote", (choice.id, &session_id));
                 if choice.kind == "library" {
                     // Only retire the old preview after the receiver has
                     // confirmed playback. Never close a newer session.

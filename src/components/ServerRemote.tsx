@@ -7,6 +7,8 @@ import { useOpenHistory } from "@/hooks/useOpenHistory";
 import { t } from "@/i18n";
 import { toast } from "@/stores/toasts";
 import type { RemoteServer, TvSession } from "@/types/api";
+import { endHealth, observeHealth, serverAttempt } from "@/services/playbackHealth";
+import { FailureAdvice, PlaybackHealth } from "./PlaybackHealth";
 import { Dialog } from "./Dialog";
 import { Button, IconButton, Select } from "./ui";
 
@@ -17,16 +19,22 @@ function sameLogin(a: RemoteServer, b: RemoteServer) {
 type Remote = { server: RemoteServer; session: TvSession };
 type Action = Parameters<typeof backend.tvControl>[2];
 
+function remoteState(s: TvSession) {
+  return { castDevice: "server", paused: s.paused, buffering: s.buffering, cacheSeconds: null, encoder: s.encoder };
+}
+
 export function ServerRemote() {
   const [sessions, setSessions] = useState<Remote[]>([]);
   const [open, setOpen] = useState<string>();
   const [refresh, setRefresh] = useState(0);
-  const [follow, setFollow] = useState<number>();
+  const [follow, setFollow] = useState<{ server: number; session: string }>();
+  const [handoff, setHandoff] = useState<{ session: string; server: number; active: () => boolean }>();
   const choose = useOpenHistory({ chooseSource: true });
 
   useEffect(() => {
-    const off = on<number>("cast-remote", id => {
-      setFollow(id);
+    const off = on<[number, string]>("cast-remote", ([server, session]) => {
+      setFollow({ server, session });
+      setHandoff({ server, session, active: serverAttempt() });
       setRefresh(n => n + 1);
     });
     const resume = () => { if (!document.hidden) setRefresh(n => n + 1); };
@@ -65,9 +73,9 @@ export function ServerRemote() {
           const current = list.filter(s => !["stopped", "finished"].includes(s.phase));
           setSessions(previous => [...previous.filter(s => s.server.id !== server.id),
             ...current.map(session => ({ server, session }))]);
-          const playing = current.find(s => s.phase === "playing");
-          if (playing && server.id === follow) {
-            setOpen(playing.id);
+          if (server.id === follow?.server) {
+            const target = current.find(s => s.id === follow.session);
+            if (target) setOpen(target.id);
             setFollow(undefined);
           }
         });
@@ -77,6 +85,17 @@ export function ServerRemote() {
     void poll();
     return () => { removed = true; clearTimeout(timer); };
   }, [open, refresh, follow]);
+
+  useEffect(() => {
+    if (!handoff?.active()) return;
+    const remote = sessions.find(v => v.server.id === handoff.server && v.session.id === handoff.session)?.session;
+    if (remote?.phase === "playing") {
+      observeHealth({ ...remoteState(remote), position: remote.positionMs / 1000, idle: false });
+    } else if (remote?.phase === "failed" || remote?.phase === "needs_phone") {
+      endHealth(remote.encoder?.busy ? "encoderBusy" : remote.encoder?.failed ? "conversionFailed"
+        : remote.phase === "needs_phone" ? "sourceUnavailable" : "failed");
+    }
+  }, [handoff, sessions]);
 
   const selected = sessions.find(v => v.session.id === open);
   const s = selected?.session;
@@ -117,6 +136,8 @@ export function ServerRemote() {
                 send={positionMs => void control({action: "seek", positionMs})} />
               {formatTime(s.durationMs / 1000)}
             </div>
+            <PlaybackHealth s={remoteState(s)} compact={false}
+              showTimeline={handoff?.session === s.id && handoff.server === selected.server.id && handoff.active()} />
             {s.buffering && <p role="status">{t("Buffering")}</p>}
             {s.jumps?.filter(j => s.positionMs >= j.start * 1000 && s.positionMs < j.end * 1000).map(j =>
               <Button key={j.kind} onClick={() => void control({action: "seek", positionMs: Math.round(j.end * 1000)})}>
@@ -147,9 +168,11 @@ export function ServerRemote() {
                 send={volume => void control({action: "volume", volume})} />
             </div>
           </> : <>
-            <p role="alert">{s.phase === "needs_phone"
+            {s.encoder?.busy || s.encoder?.failed
+              ? <FailureAdvice error={s.encoder.busy ? "Encoder busy" : "Video conversion failed"} />
+              : <p role="alert">{s.phase === "needs_phone"
               ? t("Select a fresh RD+ source on this device to continue at {time}.", {time: formatTime(s.positionMs / 1000)})
-              : t("Server playback stopped at {time}. Check the server and the TV connection.", {time: formatTime(s.positionMs / 1000)})}</p>
+              : t("Server playback stopped at {time}. Check the server and the TV connection.", {time: formatTime(s.positionMs / 1000)})}</p>}
             {s.location && <Button onClick={() => { setOpen(undefined); void choose(s.location!, s.title, s.positionMs); }}>
               {t("Choose another source")}</Button>}
           </>}

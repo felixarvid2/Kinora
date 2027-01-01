@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Cast, LoaderCircle, RefreshCw, Tv } from "lucide-react";
 import { parseStreamLocation } from "@/services/streamResume";
 import { backend, on } from "@/services/backend";
+import { beginHealth, castMilestone } from "@/services/playbackHealth";
 import { measureStartup, trackAttempt } from "@/services/startupTimes";
 import { receiverOptions, rememberReceiver, usePlayer } from "@/stores/player";
 import { trackLabel } from "@/lib/format";
@@ -10,6 +11,7 @@ import { pictureSubtitle } from "@/lib/subtitles";
 import { t } from "@/i18n";
 import { toast } from "@/stores/toasts";
 import type { PlaybackSnapshot, RemoteServer } from "@/types/api";
+import { FailureAdvice, PlaybackHealth } from "./PlaybackHealth";
 import { Dialog } from "./Dialog";
 import { Button, IconButton, Select, TextInput, Toggle } from "./ui";
 
@@ -35,6 +37,7 @@ export function CastFailure() {
     <Dialog open title={t("Chromecast playback failed")} onClose={dismiss}
       footer={<Button onClick={dismiss}>{t("OK")}</Button>}>
       <p role="alert" className="break-words text-sm">{message}</p>
+      <FailureAdvice error={message} showTimeline />
     </Dialog>
   );
 }
@@ -82,6 +85,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
     if (!open) return;
     const subscription = on<string>("cast-progress", (value) => {
       if (typeof value !== "string") return;
+      if (["prepare-start", "remux-ready", "encode-ready"].includes(value)) return;
       timing.current?.(value);
       setPhase(value);
       if (value === "phone") toast.info(t("Server playback unavailable. Trying this device…"));
@@ -126,6 +130,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       setError(t("Choose Automatic to keep your audio track and timing."));
       return;
     }
+    const health = beginHealth("cast");
     const failed = trackAttempt();
     setPhase("connect");
     setConnecting(true);
@@ -142,7 +147,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
       const request = receiverOptions(s);
       preparing.current = !!request;
       const options = request ? await request : {};
-      if (request && !preparing.current) return;
+      if (request && !preparing.current) { health?.cancel(); return; }
       preparing.current = false;
       await backend.castStart({ ...target, ...options }, s.location, quality);
       // Delegated actions belong to this session only. A later handoff
@@ -151,11 +156,13 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
         const {id,url,username,createdAt,kind} = target.streamServer;
         rememberReceiver({ ...device, quality, streamServer: {id,url,username,createdAt,kind} });
       } else rememberReceiver({ ...target, quality });
+      castMilestone("accepted");
       timing.current();
       setOpen(false);
     } catch (e) {
       const message = (e as Error).message;
       setOpen(false);
+      health?.fail(message);
       if (message !== "Casting cancelled") {
         failed("castStart");
         usePlayer.setState({ castError: message.includes("Enable these RD+ permissions")
@@ -207,7 +214,7 @@ export function CastButton({ s }: { s: PlaybackSnapshot }) {
                 : phase === "load" ? t("Waiting for the TV to load the video…")
                 : t("Connecting to Chromecast…")}
             </p>
-            <Button onClick={close}>{t("Cancel")}</Button>
+            <PlaybackHealth /><Button onClick={close}>{t("Cancel")}</Button>
           </div>
         ) : (
           <>

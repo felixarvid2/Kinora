@@ -1,3 +1,4 @@
+import { playTimestamp } from "@/services/playbackHealth";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { backend } from "@/services/backend";
@@ -19,6 +20,7 @@ export function usePlayStreamTitle(item?: LibraryStream) {
 
   const play = async () => {
     if (!item) return;
+    const clickedAt = playTimestamp();
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
@@ -34,7 +36,7 @@ export function usePlayStreamTitle(item?: LibraryStream) {
           return;
         }
       }
-      navigate("/streams", { state: { streamTitle: quickPlay(item) } });
+      navigate("/streams", { state: { streamTitle: quickPlay(item, clickedAt) } });
     } catch (e) {
       if (!request.signal.aborted) toast.error((e as Error).message);
     } finally {

@@ -1029,10 +1029,23 @@ for the player or TV to accept the request. Buffering can continue afterward.
 Only the last 20 successful measurements are held in memory. Turning the
 option off or closing the app clears them.
 
-Cast measurements include time to the first reported playback progress,
-buffering count and duration, and reconnect attempts. The TV can display
-its first frame at a different time. **Copy anonymous timings** copies
-timings, failure counts and delivery methods to the clipboard. **Save
+Open **What’s happening with playback?** using the pulse icon in the
+player or Cast controls. Buffering advice is available even with timing
+turned off. Kinora shows a general message when there is too little
+information to identify which step is waiting.
+
+With measurement enabled, the most recent attempt has a timeline of up
+to 32 events. For video in the app, timing starts at **Play** and ends
+at the first decoded frame. Automatic source selection includes provider
+lookup. Selecting a Cast receiver starts a new timeline. Connecting and
+preparing video may overlap. The TV reports position changes, so the first
+reported progress can differ from the first visible frame. For server-owned
+Cast, Kinora Server 4.1 can also report a busy encoder and the time it took
+to encode the first video segment.
+
+Choose **Review anonymous diagnostics…** in **Settings → About**. Reopen
+the preview to include subsequent events. **Copy anonymous timings** copies
+the timeline, timings, failure counts and delivery methods to the clipboard. **Save
 anonymous diagnostics…** writes a new JSON file with these measurements,
 the app version, operating system and CPU architecture. Choose an unused
 filename. Neither report includes titles, file paths, URLs, keys, raw

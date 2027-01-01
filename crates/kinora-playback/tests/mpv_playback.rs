@@ -132,6 +132,37 @@ fn wait_event(
 }
 
 #[test]
+fn first_video_frame_is_reported_once_even_when_paused_and_seeked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    let loc = clip.to_str().unwrap();
+    p.load(
+        loc,
+        LoadOptions {
+            paused: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    wait_event(
+        &rx,
+        "first decoded frame",
+        |e| matches!(e, PlayerEvent::FirstFrame { location } if location == loc),
+    );
+    p.seek_to(2.).unwrap();
+    wait_event(&rx, "seek", |e| {
+        assert!(!matches!(e, PlayerEvent::FirstFrame { .. }));
+        matches!(e, PlayerEvent::State(s) if s.position >= 1.9)
+    });
+    p.stop().unwrap();
+    wait_event(&rx, "end", |e| {
+        assert!(!matches!(e, PlayerEvent::FirstFrame { .. }));
+        matches!(e, PlayerEvent::Ended { .. })
+    });
+}
+
+#[test]
 fn plays_seeks_and_reports_tracks() {
     let dir = tempfile::tempdir().unwrap();
     let (clip, ext_srt) = fixture(dir.path());

@@ -1075,10 +1075,25 @@ eller tv:n att ta emot begäran. Buffringen kan fortsätta efteråt. Bara de
 senaste 20 lyckade mätningarna finns i minnet. De rensas när du stänger av
 mätningen eller avslutar appen.
 
-Vid casting ser du även hur snart mottagaren rapporterar att tiden går
-framåt, hur ofta videon buffrar, väntetid och återanslutningar. Tv:n kan
-visa första bilden vid en annan tidpunkt. **Kopiera anonyma mätvärden**
-kopierar tider, antal fel och uppspelningssätt till urklipp. Med **Spara
+Öppna **Vad händer med uppspelningen?** med pulssymbolen i spelaren
+eller i Cast-vyn. Vid buffring ser du vad Kinora kan avgöra och får ett
+råd även om mätningen är avstängd. Om uppgifter saknas kan Kinora inte
+alltid avgöra om det är källan, kodaren eller tv:n som dröjer.
+
+När mätningen är på visas en tidslinje för det senaste försöket, med
+högst 32 händelser. För video i appen räknas tiden från trycket på
+**Spela** till den första avkodade bilden. Vid automatiskt källval ingår
+väntan på leverantören. Vid casting börjar en ny tidslinje när du väljer
+mottagare. Anslutning och förberedelse av video kan pågå samtidigt.
+Tv:n rapporterar när uppspelningspositionen börjar röra sig. Exakt när
+första bilden syns på tv:n går inte att mäta. Vid serverstyrd casting kan
+Kinora Server 4.1 även visa om kodaren är upptagen och hur lång tid det
+tog att koda det första videosegmentet.
+
+Välj **Granska anonym felsökningsrapport…** under **Inställningar → Om**.
+Rapporten är en ögonblicksbild. Öppna den igen för att ta med senare
+händelser. **Kopiera anonyma mätvärden** kopierar tidslinjen, tider,
+antal fel och uppspelningssätt till urklipp. Med **Spara
 anonym felsökningsrapport…** skapar du en JSON-fil med samma uppgifter
 samt appversion, operativsystem och processorarkitektur. Välj ett ledigt
 filnamn. Båda rapporterna utelämnar titlar, sökvägar, adresser, nycklar,

@@ -1,3 +1,5 @@
+import { PlaybackAdvice } from "@/components/PlaybackHealth";
+import { classifyFailure, playTimestamp, type Problem } from "@/services/playbackHealth";
 import { useLanguageOptions } from "@/components/SubtitleLanguages";
 import { Dialog } from "@/components/Dialog";
 // Streams: browse the catalogs of Open Streams, public-domain and openly
@@ -1023,6 +1025,7 @@ function StreamDetail({
   const [prefs] = useState(playPreferences);
   const [primaryResult, setPrimary] = useState<{ key: string; streams?: AddonStream[]; error?: Error }>();
   const [quality, setQuality] = useState<string | null>(null);
+  const [playProblem, setPlayProblem] = useState<{ location: string; problem: Problem }>();
   const [starting, setStarting] = useState<{ url: string; viaDebrid: boolean; reason?: string; retry?: boolean } | null>(null);
   const [run, setRun] = useState(0);
 
@@ -1366,6 +1369,8 @@ function StreamDetail({
   };
 
   const start = async (attempts: Pick<Choice, "stream" | "viaDebrid" | "reason">[], automatic: boolean) => {
+    setPlayProblem(undefined);
+    const clickedAt = quick.current ? fromLibrary?.clickedAt : playTimestamp();
     quick.current = false;
     const previous = usePlayer.getState().snapshot;
     const request = new AbortController();
@@ -1383,7 +1388,7 @@ function StreamDetail({
       }
       // Freeze the permitted list at Play. A late provider cannot extend it.
       const selections = attempts.map(({ stream, viaDebrid }) => ({
-        location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
+        location, clickedAt, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
         kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
         stremio: stream.stremio, addonId: stream.addonId, automatic,
         viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url,
@@ -1420,7 +1425,11 @@ function StreamDetail({
       if (automatic) toast.info(t("No matching source could start. Choose a source manually."));
       showSources();
     } catch (e) {
-      if (!request.signal.aborted) toast.error(errorText(e));
+      if (!request.signal.aborted) {
+        const problem = classifyFailure(e);
+        if (problem !== "failed") setPlayProblem({ location, problem });
+        toast.error(errorText(e));
+      }
     } finally {
       if (opening.current === request) {
         opening.current = null;
@@ -1718,6 +1727,7 @@ function StreamDetail({
           )}
         </div>
 
+        {playProblem?.location === location && <PlaybackAdvice problem={playProblem.problem} />}
         {selectedVideo && (!hideSpoilers || progress.get(location)?.watched) && (selectedVideo.overview || validImage(selectedVideo.thumbnail)) && (
           <div className="mb-4 flex flex-wrap items-start gap-3 text-sm leading-relaxed text-muted">
             {validImage(selectedVideo.thumbnail) && <img alt="" className="aspect-video w-48 max-w-full rounded-lg object-cover"

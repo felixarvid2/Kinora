@@ -1,3 +1,5 @@
+import { healthChanged, resetHealth, timeline } from "./playbackHealth";
+
 // Memory only, opt-in. Keep only fixed categories, Cast stages and elapsed times.
 // Never keep catalogue IDs, links, device names, headers or query strings.
 type Category = "BitTorrent" | "HTTPS" | "Real-Debrid" | "Stremio" | "Chromecast";
@@ -13,7 +15,10 @@ let failures: Partial<Record<Failure, number>> = {};
 // Accept fixed event categories only. Error messages may contain media
 // titles, device names, URLs and credentials.
 export function countFailure(kind: Failure) {
-  if (active) failures[kind] = (failures[kind] ?? 0) + 1;
+  if (active) {
+    failures[kind] = (failures[kind] ?? 0) + 1;
+    healthChanged();
+  }
 }
 
 // Do not attribute a late failure to a newly enabled measurement session.
@@ -29,6 +34,7 @@ export function setMeasuring(enabled: boolean) {
   failures = {};
   history = [];
   session = undefined;
+  resetHealth(enabled);
 }
 
 export function startupTimes() {
@@ -60,6 +66,7 @@ export function measureStartup(category: Category): (progress?: string) => void 
     const sample: Sample = { category, ms };
     if (Object.keys(stages).length) sample.stages = stages;
     samples = [sample, ...samples.slice(0, 19)];
+    healthChanged();
   };
 }
 
@@ -87,6 +94,7 @@ export function observeCast(
   if (session?.wait != null && (reset || state.paused || !state.buffering)) {
     session.stats.waitMs += Math.round(now - session.wait);
     session.wait = undefined;
+    healthChanged();
   }
   if (reset) session = undefined;
   if (!playing) return;
@@ -94,6 +102,7 @@ export function observeCast(
     const stats: CastStats = { route, waits: 0, waitMs: 0, retries: 0 };
     history = [stats, ...history.slice(0, 19)];
     session = { stats, started: now, position: state.position };
+    healthChanged();
   }
   if (state.paused) {
     session.position = state.position;
@@ -101,13 +110,15 @@ export function observeCast(
   } else if (state.buffering && session.wait == null) {
     session.wait = now;
     session.stats.waits++;
-  } else if (!state.buffering && state.position > session.position + 0.05) {
-    session.stats.firstProgressMs ??= Math.round(now - session.started);
+    healthChanged();
+  } else if (!state.buffering && session.stats.firstProgressMs == null && state.position > session.position + 0.05) {
+    session.stats.firstProgressMs = Math.round(now - session.started);
+    healthChanged();
   }
 }
 
 export function castRetry() {
-  if (active && session) session.stats.retries++;
+  if (active && session) { session.stats.retries++; healthChanged(); }
 }
 
 export function castHistory() {
@@ -118,7 +129,8 @@ export function castHistory() {
 }
 
 export function diagnosticSnapshot() {
-  return { startup: samples, cast: castHistory(), failures: { ...failures } };
+  const events = timeline();
+  return { startup: [...samples], cast: castHistory(), failures: { ...failures }, ...(events.length ? { timeline: events } : {}) };
 }
 
 export function timingReport() {

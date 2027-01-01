@@ -632,7 +632,18 @@ impl Session {
         };
         let prepare = async {
             match &conversion {
-                Some(c) => c.prepare(offset).await.map(Some),
+                Some(c) => {
+                    // This work overlaps connection setup. Time it independently
+                    // and report the actual route after any compatibility retry.
+                    progress("prepare-start");
+                    let job = c.prepare(offset).await?;
+                    progress(if job.copy {
+                        "remux-ready"
+                    } else {
+                        "encode-ready"
+                    });
+                    Ok(Some(job))
+                }
                 None => Ok::<_, anyhow::Error>(None),
             }
         };

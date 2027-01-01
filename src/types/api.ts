@@ -332,6 +332,7 @@ export interface MediaServerListing {
 
 /** A Kinora server the app is signed in to (the token is in the keychain). */
 export interface TvSession {
+  encoder?: { busy: boolean; failed: boolean; firstMs: number | null };
   id: string;
   title: string;
   item: number | null;

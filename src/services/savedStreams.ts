@@ -7,6 +7,7 @@ import { debridError } from "./debrid";
 import { backend } from "./backend";
 import type { AddonMeta, AddonStream } from "./openStreams";
 import { torrentHash } from "./rdPlus";
+import { beginHealth } from "./playbackHealth";
 import { measureStartup, trackAttempt } from "./startupTimes";
 import { rememberArtwork, streamCard } from "./resumeArtwork";
 import { type CloudFailure, parseStreamLocation } from "./streamResume";
@@ -52,6 +53,7 @@ export function edition(name: string) {
 }
 
 export interface Selection {
+  clickedAt?: number;
   edition?: string;
   automatic?: boolean;
   spokenLanguage?: string;
@@ -109,16 +111,22 @@ function cloudError(selection: Selection, error: unknown) {
     return new UnavailableCloudSource(selection);
   }
   if (selection.automatic && code === "addon_source") return new UnavailableSource(addonError(error));
-  return new Error(selection.stremio ? addonError(error) : debridError(error));
+  return new Error(selection.stremio ? addonError(error) : debridError(error), { cause: error });
 }
 
 /** Both the library and Streams must start a fresh torrent session and
  * report the same catalogue identity for resume, Cast and subtitle matching. */
 export async function openCatalogueStream(selection: Selection, signal: AbortSignal, previous?: string, startPaused = false) {
+  if (signal.aborted) return;
   const failed = trackAttempt();
+  const health = beginHealth("stream", selection.clickedAt);
   try {
-    return await startStream(selection, signal, previous, startPaused);
+    const result = await startStream(selection, signal, previous, startPaused);
+    if (!result) health?.cancel();
+    return result;
   } catch (error) {
+    if (signal.aborted) health?.cancel();
+    else health?.fail(error instanceof UnavailableSource ? "addon_source" : error);
     if (!signal.aborted) failed(error instanceof UnavailableSource ? "sourceUnavailable" : "streamStart");
     throw error;
   }
@@ -168,9 +176,9 @@ async function startStream(selection: Selection, signal: AbortSignal, previous: 
       await backend.checkPlaySource(source).catch((e) => {
         const code = (e as Error).message;
         if (code === "addon_source") throw new UnavailableSource(addonError(e));
-        if (code === "addon_auth") throw new Error(t("This source requires permission to play."));
+        if (code === "addon_auth") throw new Error(t("This source requires permission to play."), { cause: e });
         if (code === "addon_limit") throw new Error(t("Too many requests. Try again later."));
-        throw new Error(t("Could not check the video. Check your connection or choose a source."));
+        throw new Error(t("Could not check the video. Check your connection or choose a source."), { cause: e });
       });
       if (signal.aborted) return;
     }

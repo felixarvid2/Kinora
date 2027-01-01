@@ -72,6 +72,7 @@ import type {
   StremioAddon, StremioSource, StremioReplay,
   StreamSegments,
 } from "@/types/api";
+import { beginHealth } from "./playbackHealth";
 import { isAndroid } from "@/lib/device";
 import { t } from "@/i18n";
 import { pickOnDevice } from "@/stores/devicePicker";
@@ -119,11 +120,18 @@ async function loadPluginScript(id: string, version: string): Promise<StreamPlug
   return factory;
 }
 
+// Catalogue opens and Cast have their own earlier Play boundary.
+const localOpens = new Set(["player_open", "play_item", "play_items", "play_version",
+  "play_download", "play_remote", "play_playlist", "play_locations", "play_catalogue_version"]);
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const health = localOpens.has(command) ? beginHealth("local") : undefined;
   try {
     return inTauri() ? await invoke<T>(command, args) : await (preview ?? await loadPreview()).mockCall<T>(command, args);
   } catch (e) {
-    throw toError(e);
+    const error = toError(e);
+    health?.fail(error);
+    throw error;
   }
 }
 

@@ -901,7 +901,11 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             }
             publish(app, inner, snapshot);
         }
+        PlayerEvent::FirstFrame { .. } => {
+            let _ = app.emit("player://first-frame", ());
+        }
         PlayerEvent::FileLoaded { location } => {
+            let _ = app.emit("player://file-loaded", ());
             // Install the session before dispatching the DB write. A pause or
             // stop can arrive while the history row is still being inserted.
             let (tx, history_id) = tokio::sync::oneshot::channel();

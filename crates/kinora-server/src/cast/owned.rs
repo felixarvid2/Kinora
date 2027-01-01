@@ -41,6 +41,7 @@ pub(crate) struct Handoff {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
+    encoder: EncoderStatus,
     id: String,
     receiver: Ipv4Addr,
     location: Option<String>,
@@ -322,6 +323,7 @@ pub(crate) async fn start(
             .unwrap_or_else(|| "Kinora Streams".into()),
     };
     let view = View {
+        encoder: Default::default(),
         id: auth::new_token(),
         receiver,
         location: req.location.clone(),
@@ -803,12 +805,18 @@ impl Playback {
     ) -> ApiResult<SessionEnd> {
         // Commands for a previous episode or rendition are obsolete.
         while self.rx.try_recv().is_ok() {}
-        let (target, input) = self
+        let (target, input, encoder) = self
             .state
             .casts
             .lock()
             .get(&lease.hash)
-            .map(|grant| (grant.target.clone(), grant.input.clone()))
+            .map(|grant| {
+                (
+                    grant.target.clone(),
+                    grant.input.clone(),
+                    grant.encoder.clone(),
+                )
+            })
             .ok_or_else(missing)?;
         let (file, location) = if let Some(item) = req.item {
             let (id, path) = self.s.db.playable_file(item).await?;
@@ -842,6 +850,7 @@ impl Playback {
         let id = &self.id;
         let initial = tv
             .update(id, |v| {
+                v.encoder = encoder;
                 v.duration_ms = target.duration_ms;
                 v.tracks = req.presentation.tracks.clone();
                 v.revision = v.revision.wrapping_add(1);

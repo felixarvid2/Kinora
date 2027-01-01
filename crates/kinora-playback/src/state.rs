@@ -140,6 +140,8 @@ pub enum PlayerEvent {
     State(PlaybackSnapshot),
     /// A file finished loading and is about to play.
     FileLoaded { location: String },
+    /// First video frame ready at the decoder, including paused starts.
+    FirstFrame { location: String },
     /// Playback of `location` ended at `position` seconds.
     Ended {
         location: String,

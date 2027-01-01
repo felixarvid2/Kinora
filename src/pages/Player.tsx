@@ -24,6 +24,7 @@ import { SkipSegment } from "@/components/SkipSegment";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
+import { PlaybackHealth } from "@/components/PlaybackHealth";
 import { ScreenHandoff } from "@/components/ScreenHandoff";
 import { CastButton } from "@/components/CastButton";
 import { WatchScreen } from "@/components/WatchScreen";
@@ -88,7 +89,7 @@ export function PlayerPage() {
     if (current && parseStreamLocation(current.location)) {
       return (
         <EmptyState page icon={Film} title={current.title}
-          action={<ChangeStreamSource location={current.location} title={current.title} />}>
+          action={<><ChangeStreamSource location={current.location} title={current.title} /><PlaybackHealth /></>}>
           {t("Your saved position follows you when you change sources.")}
         </EmptyState>
       );
@@ -167,6 +168,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             <SubtitleMenu s={s} />
           </div>
           {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}
+          <PlaybackHealth s={s} compact={false} />
           <ScreenHandoff s={s} /><Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
         </div>
       </Card>
@@ -188,7 +190,10 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             {s.hasVideo ? <Film size={56} strokeWidth={1.5} /> : <Music2 size={56} strokeWidth={1.5} />}
           </div>
           <div className="min-w-0 flex-1">
-            {s.hasVideo && <div className="float-right"><ScreenHandoff s={s} /><CastButton key={s.location} s={s} /></div>}
+            <div className="float-right">
+              <PlaybackHealth s={s} />
+              {s.hasVideo && <><ScreenHandoff s={s} /><CastButton key={s.location} s={s} /></>}
+            </div>
             <div className="mb-1 text-xs font-semibold tracking-[0.1em] text-accent uppercase">
               {s.buffering ? t("Buffering") : s.paused ? t("Paused") : t("Now playing")}
             </div>

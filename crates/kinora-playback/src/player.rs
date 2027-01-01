@@ -758,6 +758,7 @@ const OBSERVED: &[(&str, Format)] = &[
 fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
     let mut current: Option<(String, LoadOptions)> = None;
     let mut deferred_load = false;
+    let mut awaiting_frame = false;
     let mut dirty = false;
     let mut urgent = false;
     let mut last_emit = Instant::now() - STATE_INTERVAL;
@@ -781,7 +782,22 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
             follow_step(mpv, shared, event);
         }
         match event {
-            None | Some(RawEvent::PlaybackRestart | RawEvent::Other) => {}
+            None | Some(RawEvent::Other) => {}
+            Some(RawEvent::PlaybackRestart) => {
+                // Restart is also emitted after seeks and buffering. Only
+                // report the first one with an actual decoded video size.
+                if awaiting_frame
+                    && let Some((location, _)) = &current
+                    && mpv
+                        .get_property::<i64>("video-params/w")
+                        .is_ok_and(|w| w > 0)
+                {
+                    awaiting_frame = false;
+                    sink(PlayerEvent::FirstFrame {
+                        location: location.clone(),
+                    });
+                }
+            }
             // Video and sound output and decoders only: the other parts of mpv
             // write addresses, which may hold a password or a token.
             Some(RawEvent::Log { part, failed, text }) => {
@@ -818,6 +834,7 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                 dirty = true;
             }
             Some(RawEvent::StartFile) => {
+                awaiting_frame = false;
                 *lock(&shared.step) = None;
                 current = lock(&shared.queue)
                     .pop_front()
@@ -846,6 +863,7 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                 urgent = true;
             }
             Some(RawEvent::FileLoaded) => {
+                awaiting_frame = true;
                 if let Some((location, options)) = &current {
                     apply_load_options(mpv, options);
                     if let Some(previous) = options.resume_duration {

@@ -1,3 +1,4 @@
+import { beginHealth, castMilestone, classifyFailure, endHealth, localMilestone, observeHealth, playTimestamp } from "@/services/playbackHealth";
 import { castRetry, countFailure, observeCast } from "@/services/startupTimes";
 import { introSkipper } from "@/services/autoIntro";
 import { libraryTracks } from "@/services/libraryTracks";
@@ -101,7 +102,11 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
       useSettings.subscribe(({ settings }) => {
         if (!settings?.playback.preload_stream_episodes || !settings.playback.autoplay_stream_episodes) cancelPreload();
       }),
+      on<void>("player://file-loaded", () => localMilestone("loaded")),
+      on<void>("player://first-frame", () => localMilestone("firstFrame")),
+      on<string>("cast-progress", castMilestone),
       on<PlaybackSnapshot>(PLAYER_STATE_EVENT, (snapshot) => {
+        observeHealth(snapshot);
         if (learn?.(snapshot)) learn = undefined;
         const prior = get().snapshot;
         observeCast(snapshot, snapshot.location !== prior?.location || snapshot.castDevice !== prior?.castDevice);
@@ -123,16 +128,17 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (seconds !== undefined) void get().send({ type: "seek_to", seconds });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
-      on("cast-retrying", () => { castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
+      on("cast-retrying", () => { castMilestone("reconnecting"); castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
       on("cast-track-rejected", () => toast.info(t("The TV could not use this track. Restoring your previous track…"))),
       on("player://audio-effect-unavailable", () => toast.info(t("Audio effects are unavailable on this output."))),
-      on<string>("cast-failed", (castError) => { countFailure("castPlayback"); set({ castError }); }),
+      on<string>("cast-failed", (castError) => { endHealth(classifyFailure(castError)); countFailure("castPlayback"); set({ castError }); }),
       on("cast-subtitles-missing", () => {
         countFailure("castSubtitles");
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));
       }),
       on<{ location: string; message: string }>(PLAYER_ERROR_EVENT, (e) => {
         if (current(get().queue) === e.location) learn = undefined;
+        if (get().snapshot?.location === e.location) endHealth(classifyFailure(e.message));
         countFailure("playback");
         // Only a source failure is eligible. Auth, network and rate limits
         // are never permission to try a different provider.
@@ -418,10 +424,15 @@ function prepareNext(episode: EpisodeContext, queue: QueueView | null, s: Playba
         if (mobile === "off") return undefined;
       }
       // A connection switch invalidates any work authorised on Wi-Fi.
+      // Never queue more bridge calls behind a slow Android network query.
+      let checking = false;
       const monitor = setInterval(() => {
+        if (checking) return;
+        checking = true;
         void backend.preloadWifi().then((connected) => {
           if (connected !== wifi && preload?.controller === controller) cancelPreload();
-        }).catch(() => { if (preload?.controller === controller) cancelPreload(); });
+        }).catch(() => { if (preload?.controller === controller) cancelPreload(); })
+          .finally(() => { checking = false; });
       }, 1500);
       signal.addEventListener("abort", () => clearInterval(monitor), { once: true });
     }
@@ -757,13 +768,21 @@ async function startPrepared(location: string, start: number, signal: AbortSigna
     const { quality, ...target } = cast;
     const options = await receiverOptions(selected.snapshot ?? snapshot);
     if (!active()) return;
-    await backend.castStart({ ...target, ...options }, location, quality, true);
+    const health = beginHealth("cast");
+    try {
+      await backend.castStart({ ...target, ...options }, location, quality, true);
+      castMilestone("accepted");
+    } catch (error) {
+      health?.fail(error);
+      throw error;
+    }
   } else {
     await backend.player({ type: "play" });
   }
 }
 
 async function advance(episode: EpisodeContext, cast?: CastTarget, carry?: TrackPreferences) {
+  const clickedAt = playTimestamp();
   const prepared = preload?.episode === episode ? preload : null;
   if (prepared) preload = null;
   cancelAutoplay();
@@ -792,7 +811,7 @@ async function advance(episode: EpisodeContext, cast?: CastTarget, carry?: Track
       if (signal.aborted || !canAdvance(usePlayer.getState().queue, from)) return;
       let opened;
       try {
-        opened = await playCatalogueStream(choice, signal, undefined, paused, attempts.slice(index + 1));
+        opened = await playCatalogueStream({ ...choice, clickedAt }, signal, undefined, paused, attempts.slice(index + 1));
       } catch (e) {
         if (e instanceof UnavailableCloudSource) cloudFailure = e.failure;
         if (episode.automatic && !(e instanceof UnavailableSource)) {

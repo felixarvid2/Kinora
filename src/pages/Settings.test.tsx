@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { backend } from "@/services/backend";
 import { resetMock } from "@/services/mock";
 import { defaults, playPreferences } from "@/services/playPreferences";
+import { beginHealth, localMilestone } from "@/services/playbackHealth";
 import { countFailure, diagnosticSnapshot, measureStartup, setMeasuring } from "@/services/startupTimes";
 import { useSettings } from "@/stores/settings";
 import { SettingsPage } from "./Settings";
@@ -49,12 +50,26 @@ it("exports an opt-in report with counters only and clears it when measurement s
   const toggle = screen.getByRole("switch", { name: "Measure stream and Cast startup" });
   expect(screen.queryByRole("button", { name: /Save anonymous diagnostics/ })).toBeNull();
   fireEvent.click(toggle);
-  measureStartup("HTTPS")();
-  countFailure("sourceUnavailable");
+  act(() => {
+    beginHealth("local");
+    measureStartup("HTTPS")();
+    countFailure("sourceUnavailable");
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Review anonymous diagnostics/ }));
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("(browser preview)");
+  expect(screen.getByRole("dialog")).toHaveTextContent('"sourceUnavailable": 1');
+  expect(screen.getByRole("dialog")).toHaveTextContent("Opening media");
+  act(() => {
+    localMilestone("loaded");
+    countFailure("sourceUnavailable");
+  });
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("Media opened");
   fireEvent.click(screen.getByRole("button", { name: /Save anonymous diagnostics/ }));
   await waitFor(() => expect(save).toHaveBeenCalledWith(
     expect.stringMatching(/^kinora-diagnostics-.*\.json$/),
-    { startup: [{ category: "HTTPS", ms: expect.any(Number) }], cast: [], failures: { sourceUnavailable: 1 } },
+    { startup: [{ category: "HTTPS", ms: expect.any(Number) }], cast: [], failures: { sourceUnavailable: 1 },
+      timeline: [{ event: "play", ms: 0 }, { event: "open", ms: expect.any(Number) }] },
   ));
   fireEvent.click(toggle);
   expect(screen.queryByRole("button", { name: /Save anonymous diagnostics/ })).toBeNull();

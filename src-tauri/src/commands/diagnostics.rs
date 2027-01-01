@@ -11,6 +11,53 @@ pub struct Diagnostics {
     startup: Vec<Start>,
     cast: Vec<Cast>,
     failures: BTreeMap<Failure, u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    timeline: Vec<Milestone>,
+}
+
+// Keep in sync with playbackHealth.ts. IPC callers cannot smuggle an error
+// message or key into the report even if they bypass the preview.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Milestone {
+    event: Event,
+    ms: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Event {
+    Play,
+    SourceSelected,
+    Open,
+    Loaded,
+    FirstFrame,
+    Cast,
+    Server,
+    Connect,
+    Receiver,
+    Preparing,
+    Remuxed,
+    Encoded,
+    Load,
+    Accepted,
+    Progress,
+    BufferEmpty,
+    Buffering,
+    WaitingForTv,
+    Paused,
+    Playing,
+    Reconnecting,
+    SourceSlow,
+    NetworkError,
+    SourceUnavailable,
+    EncoderBusy,
+    EncoderUnavailable,
+    ConversionFailed,
+    ReceiverLost,
+    AccessDenied,
+    Failed,
+    Stopped,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,6 +129,8 @@ pub async fn export_diagnostics(destination: String, report: Diagnostics) -> Com
             .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
         || report.startup.len() > 20
         || report.cast.len() > 20
+        || report.timeline.len() > 32
+        || report.timeline.windows(2).any(|p| p[0].ms > p[1].ms)
     {
         return Err(CommandError::Invalid("Invalid diagnostics export".into()));
     }
@@ -120,7 +169,8 @@ mod tests {
         let data = json!({
             "startup": [{"category":"Real-Debrid","ms":70}, {"category":"Chromecast","ms":100,"stages":{"receiver":25,"video":75}}],
             "cast": [{"route":"server","waits":1,"waitMs":5,"retries":0,"firstProgressMs":10}],
-            "failures": {"castSubtitles":1}
+            "failures": {"castSubtitles":1},
+            "timeline": [{"event":"play","ms":0},{"event":"firstFrame","ms":123}]
         });
         let parse = || serde_json::from_value(data.clone()).unwrap();
         let file = dir.path().join("private-name.json");
@@ -151,6 +201,27 @@ mod tests {
             *bad.pointer_mut(pointer).unwrap() = json!("private link");
             assert!(serde_json::from_value::<Diagnostics>(bad).is_err());
         }
+        for bad_events in [
+            json!([{"event":"magnet:?xt=private","ms":10}]),
+            json!([{"event":"play","ms":0,"url":"https://user:pass@example.org/key"}]),
+            json!([{"event":"play","ms":"/private/film.mkv"}]),
+        ] {
+            let mut bad = data.clone();
+            bad["timeline"] = bad_events;
+            assert!(serde_json::from_value::<Diagnostics>(bad).is_err());
+        }
+        let mut long = parse();
+        long.timeline = (0..33)
+            .map(|ms| Milestone {
+                event: Event::Playing,
+                ms,
+            })
+            .collect();
+        assert!(
+            export_diagnostics(dir.path().join("long.json").display().to_string(), long)
+                .await
+                .is_err()
+        );
         let mut bad = data;
         bad["cast"][0]["device"] = json!("Private device");
         assert!(serde_json::from_value::<Diagnostics>(bad).is_err());

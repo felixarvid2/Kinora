@@ -40,7 +40,7 @@ export default {
   "Compatibility retry": "Nytt försök med kompatibelt format",
   "Waiting for TV": "Väntan på tv:n",
   "Measure stream and Cast startup": "Mät starttider för strömmar och casting",
-  "Keep the last 20 successful requests in memory, from Play to player or TV acceptance. First frame may come later. Turning this off clears all times.": "Spara de senaste 20 lyckade starttiderna i minnet, från start till att spelaren eller tv:n tar emot videon. Första bilden kan komma senare. Stäng av för att rensa alla tider.",
+  "Keep the latest playback timeline and up to 20 successful startup times in memory. Turning this off clears all measurements.": "Behåll tidslinjen för senaste uppspelningen och upp till 20 lyckade starttider i minnet. När du stänger av rensas alla mätvärden.",
   "Home sections": "Avsnitt på startsidan",
   "Separate tabs in Streams": "Separata flikar i Streams",
   "Turn off to browse movies, TV shows and anime in one list.": "Stäng av för att visa filmer, serier och anime i samma lista.",
