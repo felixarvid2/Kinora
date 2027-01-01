@@ -1,3 +1,4 @@
+import { recordRoute, type ConfirmedRoute, type Delivery } from "@/services/castDelivery";
 import { beginHealth, castMilestone, classifyFailure, endHealth, localMilestone, observeHealth, playTimestamp } from "@/services/playbackHealth";
 import { castRetry, countFailure, observeCast } from "@/services/startupTimes";
 import { introSkipper } from "@/services/autoIntro";
@@ -40,6 +41,9 @@ interface Upcoming {
 interface PlayerStore {
   audioReview?: { location: string; language: string; choose: (id?: number) => void };
   castError: string | null;
+  castRoute?: Delivery;
+  castQuality?: ConfirmedRoute[2];
+  castReturn?: string;
   playingCloudKey?: string;
   cloudFailure?: CloudFailure;
   episode: EpisodeContext | null;
@@ -128,10 +132,27 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (seconds !== undefined) void get().send({ type: "seek_to", seconds });
         if (episode) prepareNext(episode, queue, snapshot);
       }),
-      on("cast-retrying", () => { castMilestone("reconnecting"); castRetry(); toast.info(t("Reconnecting to Chromecast from your last position…")); }),
+      on<ConfirmedRoute>("cast-route", (result) => {
+        recordRoute(result);
+        if (receiver?.address === result[0] && !receiver.streamServer) {
+          receiver = { ...receiver, quality: result[2] };
+        }
+        set({ castRoute: result[1], castQuality: result[2], castReturn: undefined });
+      }),
+      on<boolean>("cast-retrying", (controlOnly) => {
+        castMilestone("reconnecting");
+        castRetry();
+        toast.info(controlOnly ? t("Reconnecting the remote. Video may still be playing on TV.")
+          : t("Reconnecting to Chromecast from your last position…"));
+      }),
+      on("cast-quality-rejected", () => toast.info(t("The TV rejected this quality. Restoring the previous setting…"))),
       on("cast-track-rejected", () => toast.info(t("The TV could not use this track. Restoring your previous track…"))),
       on("player://audio-effect-unavailable", () => toast.info(t("Audio effects are unavailable on this output."))),
-      on<string>("cast-failed", (castError) => { endHealth(classifyFailure(castError)); countFailure("castPlayback"); set({ castError }); }),
+      on<string>("cast-failed", (castError) => {
+        endHealth(classifyFailure(castError));
+        countFailure("castPlayback");
+        set({ castError, castReturn: get().snapshot?.location ?? undefined });
+      }),
       on("cast-subtitles-missing", () => {
         countFailure("castSubtitles");
         toast.info(t("The TV did not load the subtitles. Try another track in Subtitles."));

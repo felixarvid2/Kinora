@@ -26,9 +26,10 @@ import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, Transp
 import { displayName, formatTime, trackLabel } from "@/lib/format";
 import { PlaybackHealth } from "@/components/PlaybackHealth";
 import { ScreenHandoff } from "@/components/ScreenHandoff";
-import { CastButton } from "@/components/CastButton";
+import { CastButton, CastQualityControl } from "@/components/CastButton";
 import { WatchScreen } from "@/components/WatchScreen";
 import { parseStreamLocation, streamResume } from "@/services/streamResume";
+import { deliveryLabel } from "@/services/castDelivery";
 import { backend } from "@/services/backend";
 import { isAndroid } from "@/lib/device";
 import { cancelAutoplay, isActive, usePlayer } from "@/stores/player";
@@ -112,6 +113,7 @@ export function PlayerPage() {
 }
 
 function NowPlaying({ s }: { s: PlaybackSnapshot }) {
+  const route = usePlayer(p => p.castRoute);
   const send = usePlayer((p) => p.send);
   const surface = useSettings((x) => x.settings?.playback.video_surface ?? "window");
   const embeddable = useVideoAreaAvailable();
@@ -142,6 +144,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
           <p className="max-w-full break-words text-center text-accent">{t("Casting to {device}", { device: s.castDevice })}
             {s.castServer && <span className="block text-sm text-muted">{t("Video from {server}", { server: s.castServer })}</span>}
           </p>
+          {route && <p className="text-sm text-muted">{deliveryLabel(route)}</p>}
           <h1 className="max-w-full truncate text-2xl font-semibold">{title}</h1>
           {sub && <p className="text-sm text-muted">{t("Subtitles on TV · {track}", { track: trackLabel(sub) })}</p>}
           {s.buffering && (
@@ -168,6 +171,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             <SubtitleMenu s={s} />
           </div>
           {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}
+          <CastQualityControl s={s} />
           <PlaybackHealth s={s} compact={false} />
           <ScreenHandoff s={s} /><Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
         </div>

@@ -348,6 +348,15 @@ async fn repeated_outages_survive_a_failed_reconnect() -> Result<()> {
 
 #[tokio::test]
 async fn paired_server_load_keeps_absolute_time_and_text_without_a_phone_relay() -> Result<()> {
+    for position in [0., 720., 1740.] {
+        for paused in [true, false] {
+            timeout(Duration::from_secs(8), server_scene(position, paused)).await??;
+        }
+    }
+    Ok(())
+}
+
+async fn server_scene(position: f64, paused: bool) -> Result<()> {
     let tls = test_tls().await?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
@@ -355,8 +364,8 @@ async fn paired_server_load_keeps_absolute_time_and_text_without_a_phone_relay()
         receiver: Default::default(),
         source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
         title: "Example".into(),
-        position: 1740.,
-        paused: false,
+        position,
+        paused,
         subtitles: Some(crate::Subtitles {
             source: "private".into(),
             index: Some(2),
@@ -375,24 +384,36 @@ async fn paired_server_load_keeps_absolute_time_and_text_without_a_phone_relay()
         );
         assert_eq!(load["media"]["tracks"][0]["language"], "sv");
         assert!(!load.to_string().contains("private"));
-        assert_eq!(load["currentTime"], 1740.);
-        tv.movie = movie.source.clone();
-        tv.time = 1740.;
-        tv.status(&load["requestId"]).await?;
-        while tv.state == "PAUSED" {
-            let cmd = tv.media_request().await?;
-            if cmd["type"] == "PLAY" {
-                tv.state = "PLAYING";
-            }
-            tv.status(&cmd["requestId"]).await?;
+        assert_eq!(load["currentTime"], position);
+        if paused || position > 0. {
+            assert_eq!(load["autoplay"], false);
         }
-        tv.time += 0.25;
-        tv.status(&json!(0)).await?;
+        tv.movie = movie.source.clone();
+        tv.time = position;
+        if load["autoplay"] == true {
+            tv.state = "PLAYING";
+        }
+        tv.status(&load["requestId"]).await?;
+        if !paused {
+            while tv.state == "PAUSED" {
+                let cmd = tv.media_request().await?;
+                if cmd["type"] == "PLAY" {
+                    tv.state = "PLAYING";
+                }
+                tv.status(&cmd["requestId"]).await?;
+            }
+            tv.time += 0.25;
+            tv.status(&json!(0)).await?;
+        }
         Ok::<_, anyhow::Error>(tv)
     };
     let (session, _) = tokio::try_join!(sender, receiver)?;
     assert!(session.relay.is_server_backed());
-    assert_eq!(session.status.position, 1740.25);
+    assert_eq!(session.status.paused, paused);
+    assert_eq!(
+        session.status.position,
+        if paused { position } else { position + 0.25 }
+    );
     Ok(())
 }
 
@@ -519,5 +540,228 @@ async fn stream_server_uses_receiver_text_id_after_resume() -> Result<()> {
     })
     .await??;
     assert!(session.relay.is_server_backed());
+    Ok(())
+}
+
+// An accelerated episode on the real TLS control channel. The independent
+// clock tests decode video and cues. A control outage must not issue LOAD.
+#[tokio::test]
+async fn episode_rejoins_at_one_and_forty_two_minutes_without_reloading() -> Result<()> {
+    let tls = test_tls().await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let movie = Movie {
+        receiver: Default::default(),
+        source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
+        title: "Test".into(),
+        paused: false,
+        position: 0.,
+        subtitles: None,
+    };
+    let sender = async {
+        let session = Session::start(address, &movie, HLS, None, None, Some(3600.), |_| {}).await?;
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut reconnects = 0;
+        let mut last = 0.;
+        let mut changing = false;
+        let end = session
+            .run(&mut rx, |s| {
+                assert!(s.position >= last, "a reconnect reset the clock");
+                last = s.position;
+                if s.reconnecting {
+                    reconnects += 1;
+                    assert!(s.recovering);
+                }
+                if s.position >= 3599. && !changing {
+                    changing = true;
+                    tx.try_send(Command::Quality(crate::Quality::Mobile))
+                        .unwrap();
+                }
+            })
+            .await?;
+        assert_eq!(end, SessionEnd::Quality(crate::Quality::Mobile));
+        assert_eq!(reconnects, 2);
+        assert_eq!(last, 3599.);
+        Ok::<(), anyhow::Error>(())
+    };
+    let receiver = async {
+        let mut tv = Receiver::accept(&listener, &tls).await?;
+        let load = tv.media_request().await?;
+        assert_eq!(load["type"], "LOAD");
+        tv.movie = movie.source.clone();
+        tv.state = "PLAYING";
+        tv.status(&load["requestId"]).await?;
+        for second in 1..=3599 {
+            tv.time = f64::from(second);
+            tv.status(&json!(0)).await?;
+            if matches!(second, 60 | 2528) {
+                // Wait for a poll after all previous frames, then sever TLS.
+                let request = tv.media_request().await?;
+                assert_eq!(request["type"], "GET_STATUS");
+                tv.channel.socket.shutdown().await?;
+                drop(tv);
+                tv = Receiver::accept(&listener, &tls).await?;
+                let probe = tv.media_request().await?;
+                assert_eq!(probe["type"], "GET_STATUS");
+                tv.movie = movie.source.clone();
+                tv.state = "BUFFERING";
+                tv.status(&probe["requestId"]).await?;
+                tv.state = "PLAYING";
+            }
+        }
+        loop {
+            let cmd = tv.media_request().await?;
+            match cmd["type"].as_str() {
+                Some("GET_STATUS") => {}
+                Some("PAUSE") => tv.state = "PAUSED",
+                _ => bail!("unexpected control command {}", cmd["type"]),
+            }
+            tv.status(&cmd["requestId"]).await?;
+            if tv.state == "PAUSED" {
+                break;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(20), async {
+        tokio::try_join!(sender, receiver)
+    })
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn idle_error_reloads_once_at_confirmed_scene_with_captions_and_pause() -> Result<()> {
+    let tls = test_tls().await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let movie = Movie {
+        receiver: Default::default(),
+        source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
+        title: "Test".into(),
+        paused: true,
+        position: 720.,
+        subtitles: Some(crate::Subtitles {
+            source: "private".into(),
+            index: Some(2),
+            language: "sv".into(),
+            delay: 0.,
+        }),
+    };
+    let sender = async {
+        let session = Session::start(address, &movie, HLS, None, None, Some(3600.), |_| {}).await?;
+        let (_tx, mut rx) = mpsc::channel(1);
+        let mut restarts = 0;
+        let error = session
+            .run(&mut rx, |s| {
+                assert!(s.paused && s.position >= 720.);
+                if s.recovering {
+                    assert!(!s.reconnecting);
+                    restarts += 1;
+                }
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(restarts, 1);
+        assert!(!error.is::<LoadRejected>());
+        ensure!(error.to_string().contains("again"));
+        Ok::<(), anyhow::Error>(())
+    };
+    let receiver = async {
+        let mut tv = Receiver::accept(&listener, &tls).await?;
+        for (i, start) in [720., 1740.].into_iter().enumerate() {
+            let load = loop {
+                let cmd = tv.media_request().await?;
+                match cmd["type"].as_str() {
+                    Some("LOAD") => break cmd,
+                    Some("GET_STATUS" | "EDIT_TRACKS_INFO") => (),
+                    _ => bail!("Unexpected command {}", cmd["type"]),
+                }
+            };
+            assert_eq!(load["autoplay"], false);
+            assert_eq!(load["currentTime"], start);
+            assert_eq!(load["media"]["tracks"][0]["language"], "sv");
+            tv.movie = load["media"]["contentId"].as_str().unwrap().to_owned();
+            tv.id = i as u64 + 1;
+            tv.time = start;
+            tv.status(&load["requestId"]).await?;
+            tv.time = 1740.;
+            tv.status(&json!(0)).await?;
+            tv.state = "BUFFERING";
+            tv.time = 0.;
+            tv.status(&json!(0)).await?;
+            tv.send(
+                MEDIA,
+                json!({"type":"MEDIA_STATUS","status":[{
+                    "mediaSessionId":tv.id,"playerState":"IDLE","currentTime":0,
+                    "idleReason":"ERROR","media":{"contentId":tv.movie}
+                }]}),
+            )
+            .await?;
+            tv.state = "PAUSED";
+        }
+        Ok::<_, anyhow::Error>(tv)
+    };
+    timeout(Duration::from_secs(12), async {
+        tokio::try_join!(sender, receiver)
+    })
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn switch_after_lost_pause_reply_requires_same_paused_video() -> Result<()> {
+    let tls = test_tls().await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+    let movie = Movie {
+        receiver: Default::default(),
+        source: "http://192.168.10.2:7000/api/cast/grant/master.m3u8".into(),
+        title: "Test".into(),
+        position: 720.,
+        paused: true,
+        subtitles: None,
+    };
+    for (same, paused) in [(true, true), (true, false), (false, true)] {
+        let sender = async {
+            let mut session =
+                Session::start(address, &movie, HLS, None, None, Some(3600.), |_| {}).await?;
+            let result = session.pause_for_switch().await;
+            if same && paused {
+                result?;
+                assert_eq!(session.status.position, 720.);
+                assert!(session.status.paused);
+            } else {
+                assert!(!result.unwrap_err().is::<LoadRejected>());
+            }
+            Ok::<(), anyhow::Error>(())
+        };
+        let receiver = async {
+            let mut tv = Receiver::accept(&listener, &tls).await?;
+            let load = tv.media_request().await?;
+            assert_eq!(load["type"], "LOAD");
+            tv.movie = movie.source.clone();
+            tv.time = movie.position;
+            tv.status(&load["requestId"]).await?;
+            assert_eq!(tv.media_request().await?["type"], "PAUSE");
+            tv.channel.socket.shutdown().await?;
+            drop(tv);
+            let mut tv = Receiver::accept(&listener, &tls).await?;
+            let probe = tv.media_request().await?;
+            assert_eq!(probe["type"], "GET_STATUS");
+            tv.movie = if same {
+                movie.source.clone()
+            } else {
+                "another movie".into()
+            };
+            tv.state = if paused { "PAUSED" } else { "PLAYING" };
+            tv.time = movie.position;
+            tv.status(&probe["requestId"]).await
+        };
+        timeout(Duration::from_secs(12), async {
+            tokio::try_join!(sender, receiver)
+        })
+        .await??;
+    }
     Ok(())
 }

@@ -292,7 +292,28 @@ felmeddelandet kvar tills du stänger det. **Förbereder mer video…** betyder
 att telefonen behöver mer spelbar video. Vid **Väntar på tv:n** ser du hur
 många sekunder som är klara att spela.
 
-Kinora sparar **Cast-kvalitet** på enheten. **Automatisk** kan skicka
+När du öppnar Cast kontrollerar Kinora videon, ljudspåret och undertexten.
+Om enheten behöver koda om bilden kontrollerar Kinora också att FFmpeg
+har en H.264-kodare. Du ser hur uppspelningen är tänkt att fungera och
+om din enhet eller Kinora Server ska göra jobbet. Under uppspelningen ser
+du vilken metod som används, även om Kinora behövde byta vid starten.
+
+**Cast-kvalitet** kan ändras även under uppspelning från den här enheten.
+Tv:n kan behöva ladda om vid samma scen. En pausad film förblir pausad.
+Kinora Server anpassar kvaliteten automatiskt. Om Kinora tappar kontakten
+med tv:n försöker den först återansluta till den pågående filmen. Om
+försöken tar slut kan du bekräfta att tv:n har stannat och välja **Fortsätt
+på den här enheten**. För en ström som behöver en ny länk väljer du en
+annan källa vid den sparade positionen.
+
+Kinora kommer ihåg fungerande kvalitet per tv i den lokala profilen.
+Tv-apparater som upptäcks i nätverket känns igen via sitt Cast-id när det
+finns. Vid manuell anslutning används IP-adressen. Ett eget kvalitetsval
+går före det sparade. Med **Använd sparade tv-val** väljer Kinora den
+sparade kvaliteten när den passar filmen. Välj **Återställ sparade tv-val** för att rensa
+profilens val. Behörigheter för serveruppspelning sparas aldrig här.
+
+**Automatisk** kan skicka
 kompatibla MP4- och WebM-filer direkt utan inbyggda undertexter. När du
 återupptar en MP4-fil med H.264 kan Kinora packa om videon från den sparade
 scenen. Vid behov kan Kinora koda om ljudet till AAC i stereo eller videon

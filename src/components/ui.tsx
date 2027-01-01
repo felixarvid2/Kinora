@@ -200,7 +200,9 @@ export function Select<T extends string>({
   onChange,
   options,
   label,
+  disabled,
 }: {
+  disabled?: boolean;
   value: T;
   onChange: (v: T) => void;
   options: { value: T; label: string }[];
@@ -208,6 +210,7 @@ export function Select<T extends string>({
 }) {
   return (
     <select
+      disabled={disabled}
       aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value as T)}

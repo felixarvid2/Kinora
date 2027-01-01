@@ -42,6 +42,8 @@ pub(crate) struct Handoff {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
     encoder: EncoderStatus,
+    delivery: Option<&'static str>,
+    reconnecting: bool,
     id: String,
     receiver: Ipv4Addr,
     location: Option<String>,
@@ -324,6 +326,8 @@ pub(crate) async fn start(
     };
     let view = View {
         encoder: Default::default(),
+        delivery: None,
+        reconnecting: false,
         id: auth::new_token(),
         receiver,
         location: req.location.clone(),
@@ -391,18 +395,16 @@ pub(crate) async fn start(
     tokio::spawn(async move {
         let rd = matches!(req.source, Some(StreamSource::Rd { .. }));
         let result = session.play(req).await;
-        let phase = if *session.cancelled.borrow() {
-            "stopped"
-        } else {
-            match result {
+        let cancelled = *session.cancelled.borrow();
+        session.state.tv.update(&session.id, |v| {
+            v.phase = match result {
+                _ if cancelled => "stopped",
                 Ok(true) => "finished",
                 Ok(false) => "stopped",
-                Err(_) if rd => "needs_phone",
+                // A failed control reconnect is not an expired RD+ link.
+                Err(_) if rd && !v.reconnecting => "needs_phone",
                 Err(_) => "failed",
-            }
-        };
-        session.state.tv.update(&session.id, |v| {
-            v.phase = phase;
+            };
             v.buffering = false;
         });
     });
@@ -734,7 +736,8 @@ impl Playback {
                 let change = self.run_one(&mut req, &lease, &key, warm).await?;
                 match change {
                     SessionEnd::Finished => break true,
-                    SessionEnd::Stopped => break false,
+                    // Server-owned sessions always use the adaptive ladder.
+                    SessionEnd::Stopped | SessionEnd::Quality(_) => break false,
                     SessionEnd::Audio(_) | SessionEnd::Subtitle(_) => {}
                 }
                 if *self.cancelled.borrow()
@@ -965,6 +968,8 @@ impl Playback {
             };
             tv.update(id, |v| {
                 v.phase = "playing";
+                v.delivery = Some(if copying { "remux" } else { "encode" });
+                v.reconnecting = false;
                 v.buffering = session.status.buffering;
                 v.paused = session.status.paused;
             });
@@ -974,6 +979,7 @@ impl Playback {
                         v.position_ms =
                             ((status.position * 1000.).round() as u64).min(v.duration_ms);
                         v.paused = status.paused;
+                        v.reconnecting = status.reconnecting;
                         v.buffering = status.buffering || status.recovering;
                         v.volume = status.volume;
                         v.muted = status.muted;

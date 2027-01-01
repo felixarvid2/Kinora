@@ -199,6 +199,8 @@ fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         queue::queue_command,
         playback::cast_devices,
         playback::cast_stream_kind,
+        playback::cast_preview,
+        playback::cast_quality,
         playback::cast_start,
         playback::player_open,
         playback::player_state,

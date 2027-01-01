@@ -24,6 +24,120 @@ pub(super) struct CastTarget {
     stream_server: Option<StreamServer>,
 }
 
+struct CastInput {
+    movie: Movie,
+    media: kinora_cast::Media,
+    stream: StreamSource,
+    audio_language: Option<String>,
+    burn_in: bool,
+}
+
+// The preview and actual LOAD use identical source and track validation.
+// Re-read the snapshot when casting in case the viewer changed tracks.
+fn cast_input(
+    inner: &Inner,
+    snapshot: &PlaybackSnapshot,
+    app: &AppHandle,
+    location: &str,
+    quality: kinora_cast::Quality,
+    destination: Option<&str>,
+    mut receiver: kinora_cast::Receiver,
+) -> CommandResult<CastInput> {
+    if snapshot.checking_resume || snapshot.resume_review.is_some() {
+        return Err(invalid("Confirm the resume position before casting"));
+    }
+    let stream = inner
+        .source
+        .as_ref()
+        .filter(|(key, _)| key == location && snapshot.location.as_ref() == Some(key))
+        .map(|(_, source)| source.clone())
+        .ok_or_else(|| invalid("The movie changed"))?;
+    let source = stream.url().to_owned();
+    if !snapshot.has_video || snapshot.idle {
+        return Err(invalid("No video is playing"));
+    }
+    let selected = |kind, id| {
+        snapshot
+            .tracks
+            .iter()
+            .find(|t| t.kind == kind && Some(t.id) == id)
+    };
+    let video = selected(TrackKind::Video, snapshot.video_track);
+    let audio = selected(TrackKind::Audio, snapshot.audio_track);
+    let media = kinora_cast::Media {
+        quality,
+        video: video
+            .and_then(|t| t.codec.clone())
+            .or_else(|| snapshot.video_codec.clone())
+            .unwrap_or_default(),
+        pixel_format: snapshot.pixel_format.clone(),
+        width: snapshot.width.unwrap_or_default(),
+        height: snapshot.height.unwrap_or_default(),
+        video_index: video.and_then(|t| t.ff_index),
+        audio_index: cast_audio_index(
+            inner.transcoded.is_some(),
+            destination,
+            audio.and_then(|t| t.ff_index),
+        )?,
+        audio_delay: snapshot.audio_delay,
+        audio: audio.and_then(|t| t.codec.clone()),
+        channels: audio.and_then(|t| t.channels),
+        alternate_audio: audio.is_some_and(|t| {
+            snapshot
+                .tracks
+                .iter()
+                .find(|x| x.kind == TrackKind::Audio)
+                .is_some_and(|a| a.id != t.id)
+        }),
+        duration: snapshot.duration,
+        cache: app.state::<AppState>().paths.root().join("cache/cast"),
+        copy_only: false,
+        extra_reserve: false,
+    };
+    if media.alternate_audio && media.audio_index.is_none() {
+        return Err(invalid("Cannot identify the selected audio track"));
+    }
+    if media.quality == kinora_cast::Quality::Original
+        && (media.alternate_audio || media.audio_delay != 0.)
+    {
+        return Err(invalid(
+            "Choose Automatic to keep your audio track and timing.",
+        ));
+    }
+    let audio_language = audio.and_then(|t| t.language.clone());
+    let burn_in = picture_track(snapshot);
+    if burn_in
+        && (destination.is_none()
+            || selected(TrackKind::Subtitle, snapshot.subtitle_track).is_some_and(|t| t.external)
+            || snapshot.subtitle_delay.abs() > 10.)
+    {
+        return Err(invalid(
+            "Picture subtitles require an embedded track, Kinora Server and a delay of at most 10 seconds.",
+        ));
+    }
+    receiver.tracks = track_menu(snapshot);
+    let movie = Movie {
+        receiver: receiver.validated(snapshot.duration),
+        subtitles: selected_subtitles(snapshot, &source)?,
+        source,
+        title: inner
+            .queue
+            .current()
+            .and_then(|e| e.given_title())
+            .or_else(|| snapshot.media_title.clone().filter(|t| !is_url(t)))
+            .unwrap_or_else(|| "Kinora".into()),
+        position: snapshot.position,
+        paused: snapshot.paused,
+    };
+    Ok(CastInput {
+        movie,
+        media,
+        stream,
+        audio_language,
+        burn_in,
+    })
+}
+
 struct Origin {
     location: String,
     stream: StreamSource,
@@ -203,6 +317,7 @@ fn picture_track(s: &PlaybackSnapshot) -> bool {
 
 #[derive(Clone, Copy)]
 enum Switch {
+    Quality(kinora_cast::Quality),
     Audio(i64),
     Text(Option<i64>),
 }
@@ -302,6 +417,28 @@ struct DeliveryError {
     rejected: bool,
 }
 
+fn publish_route(
+    app: &AppHandle,
+    address: Ipv4Addr,
+    session: &kinora_cast::Session,
+    quality: kinora_cast::Quality,
+) {
+    let _ = app.emit(
+        "cast-route",
+        (address, session.route(), session.effective_quality(quality)),
+    );
+}
+
+fn can_relay(movie: &Movie, media: &kinora_cast::Media) -> bool {
+    media.quality == kinora_cast::Quality::Auto
+        && media.audio_delay == 0.
+        && movie.subtitles.as_ref().is_none_or(|s| s.index.is_some())
+}
+
+fn library_stream(location: &str) -> bool {
+    location.starts_with("http") && location.contains("/api/items/")
+}
+
 async fn start_delivery(
     app: &AppHandle,
     origin: &Origin,
@@ -314,12 +451,9 @@ async fn start_delivery(
         let _ = app.emit("cast-progress", phase);
     };
     let stream = origin.choice.as_ref();
-    let library = origin.location.starts_with("http") && origin.location.contains("/api/items/");
     if try_server
-        && (library || stream.is_some())
-        && media.quality == kinora_cast::Quality::Auto
-        && media.audio_delay == 0.
-        && movie.subtitles.as_ref().is_none_or(|s| s.index.is_some())
+        && (library_stream(&origin.location) || stream.is_some())
+        && can_relay(movie, media)
     {
         let target = serde_json::json!({
             "receiver":address,"durationMs":(media.duration.unwrap_or_default()*1000.).round() as u64,
@@ -388,6 +522,27 @@ impl PlaybackService {
             .map_err(|_| invalid("Chromecast is busy"))
     }
 
+    pub fn cast_quality(&self, location: &str, quality: kinora_cast::Quality) -> CommandResult<()> {
+        let inner = self.lock();
+        let cast = inner
+            .cast
+            .as_ref()
+            .filter(|c| {
+                c.snapshot.location.as_deref() == Some(location)
+                    && !c.snapshot.buffering
+                    && c.snapshot.cast_server.is_none()
+            })
+            .ok_or_else(|| invalid("No active device cast"))?;
+        if quality == kinora_cast::Quality::Original {
+            return Err(invalid(
+                "Choose Automatic to keep your audio track and timing.",
+            ));
+        }
+        cast.tx
+            .try_send(Control::Quality(quality))
+            .map_err(|_| invalid("Chromecast is busy"))
+    }
+
     pub fn cast_subtitle(&self, id: Option<i64>) -> CommandResult<()> {
         let inner = self.lock();
         let cast = inner
@@ -449,6 +604,43 @@ impl PlaybackService {
         Some(kind)
     }
 
+    pub async fn cast_preview(
+        &self,
+        app: &AppHandle,
+        location: &str,
+        quality: kinora_cast::Quality,
+        destination: Option<&str>,
+        receiver: kinora_cast::Receiver,
+    ) -> CommandResult<&'static str> {
+        let input = {
+            let inner = self.lock();
+            let snapshot = inner
+                .player
+                .as_ref()
+                .ok_or_else(|| invalid("Nothing is playing"))?
+                .snapshot();
+            cast_input(
+                &inner,
+                &snapshot,
+                app,
+                location,
+                quality,
+                destination,
+                receiver,
+            )?
+        };
+        if destination.is_some()
+            || (library_stream(location) && can_relay(&input.movie, &input.media))
+        {
+            return Ok("server");
+        }
+        input
+            .movie
+            .preview(&input.media)
+            .await
+            .map_err(|e| invalid(&e.to_string()))
+    }
+
     pub async fn cast(
         &self,
         app: AppHandle,
@@ -462,7 +654,10 @@ impl PlaybackService {
             kinora_cast::Receiver,
         ),
     ) -> CommandResult<()> {
-        let (quality, autoplay, choice, mut receiver) = options;
+        if !kinora_cast::local(address) {
+            return Err(invalid("Enter the Chromecast's local IPv4 address"));
+        }
+        let (quality, autoplay, choice, receiver) = options;
         let (tx, mut rx) = mpsc::channel(32);
         let token = tx.downgrade();
         let (cancel_load, mut cancelled) = tokio::sync::watch::channel(false);
@@ -476,93 +671,22 @@ impl PlaybackService {
                 .as_ref()
                 .ok_or_else(|| invalid("Nothing is playing"))?;
             let mut snapshot = player.snapshot();
-            if snapshot.checking_resume || snapshot.resume_review.is_some() {
-                return Err(invalid("Confirm the resume position before casting"));
-            }
-            let stream = inner
-                .source
-                .as_ref()
-                .filter(|(key, _)| *key == location && snapshot.location.as_ref() == Some(key))
-                .map(|(_, source)| source.clone())
-                .ok_or_else(|| invalid("The movie changed"))?;
-            let source = stream.url().to_owned();
-            if !snapshot.has_video || snapshot.idle {
-                return Err(invalid("No video is playing"));
-            }
-            let selected = |kind, id| {
-                snapshot
-                    .tracks
-                    .iter()
-                    .find(|t| t.kind == kind && Some(t.id) == id)
-            };
-            let video = selected(TrackKind::Video, snapshot.video_track);
-            let audio = selected(TrackKind::Audio, snapshot.audio_track);
-            let media = kinora_cast::Media {
+            let CastInput {
+                mut movie,
+                media,
+                stream,
+                audio_language,
+                burn_in,
+            } = cast_input(
+                &inner,
+                &snapshot,
+                &app,
+                &location,
                 quality,
-                video: video
-                    .and_then(|t| t.codec.clone())
-                    .or_else(|| snapshot.video_codec.clone())
-                    .unwrap_or_default(),
-                pixel_format: snapshot.pixel_format.clone(),
-                width: snapshot.width.unwrap_or_default(),
-                height: snapshot.height.unwrap_or_default(),
-                video_index: video.and_then(|t| t.ff_index),
-                audio_index: cast_audio_index(
-                    inner.transcoded.is_some(),
-                    choice.as_ref().map(|server| server.kind.as_str()),
-                    audio.and_then(|t| t.ff_index),
-                )?,
-                audio_delay: snapshot.audio_delay,
-                audio: audio.and_then(|t| t.codec.clone()),
-                channels: audio.and_then(|t| t.channels),
-                alternate_audio: audio.is_some_and(|t| {
-                    snapshot
-                        .tracks
-                        .iter()
-                        .find(|x| x.kind == TrackKind::Audio)
-                        .is_some_and(|a| a.id != t.id)
-                }),
-                duration: snapshot.duration,
-                cache: app.state::<AppState>().paths.root().join("cache/cast"),
-                copy_only: false,
-                extra_reserve: false,
-            };
-            if media.alternate_audio && media.audio_index.is_none() {
-                return Err(invalid("Cannot identify the selected audio track"));
-            }
-            if media.quality == kinora_cast::Quality::Original
-                && (media.alternate_audio || media.audio_delay != 0.)
-            {
-                return Err(invalid(
-                    "Choose Automatic to keep your audio track and timing.",
-                ));
-            }
-            let audio_language = audio.and_then(|t| t.language.clone());
-            let burn_in = picture_track(&snapshot);
-            if burn_in
-                && (choice.is_none()
-                    || selected(TrackKind::Subtitle, snapshot.subtitle_track)
-                        .is_some_and(|t| t.external)
-                    || snapshot.subtitle_delay.abs() > 10.)
-            {
-                return Err(invalid(
-                    "Picture subtitles require an embedded track, Kinora Server and a delay of at most 10 seconds.",
-                ));
-            }
-            receiver.tracks = track_menu(&snapshot);
-            let movie = Movie {
-                receiver: receiver.validated(snapshot.duration),
-                subtitles: selected_subtitles(&snapshot, &source)?,
-                source,
-                title: inner
-                    .queue
-                    .current()
-                    .and_then(|e| e.given_title())
-                    .or_else(|| snapshot.media_title.clone().filter(|t| !is_url(t)))
-                    .unwrap_or_else(|| "Kinora".into()),
-                position: snapshot.position,
-                paused: snapshot.paused && !autoplay,
-            };
+                choice.as_ref().map(|server| server.kind.as_str()),
+                receiver,
+            )?;
+            movie.paused &= !autoplay;
             player.pause().map_err(|e| invalid(&e.to_string()))?;
             snapshot.cast_device = Some(name.clone());
             snapshot.buffering = true;
@@ -672,11 +796,11 @@ impl PlaybackService {
                 return Err(error);
             }
         };
+        publish_route(&app, address, &session, media.quality);
         self.cast_status(&app, &token, session.status, grant.as_ref());
         tauri::async_runtime::spawn(async move {
             let service = app.state::<PlaybackService>();
             let mut session = session;
-            let mut retried = false;
             let error = loop {
                 let retry_format =
                     media.quality == kinora_cast::Quality::Auto && session.can_retry_format();
@@ -692,7 +816,17 @@ impl PlaybackService {
                         async {
                             let _ = cancelled.changed().await;
                         },
-                        |s| service.cast_status(&app, &token, s, grant.as_ref()),
+                        |s| {
+                            if let Some((route, effective)) = s.route_change {
+                                let actual = if route == "direct" {
+                                    media.quality
+                                } else {
+                                    effective
+                                };
+                                let _ = app.emit("cast-route", (address, route, actual));
+                            }
+                            service.cast_status(&app, &token, s, grant.as_ref());
+                        },
                     )
                     .await;
                 if offloaded {
@@ -713,7 +847,7 @@ impl PlaybackService {
                             cast.finished = Some(CastTarget {
                                 address,
                                 name,
-                                quality,
+                                quality: media.quality,
                                 stream_server: origin.choice.clone(),
                             });
                             cast.snapshot.position =
@@ -724,9 +858,10 @@ impl PlaybackService {
                             }
                             break None;
                         }
+                        Ok(SessionEnd::Quality(value)) => Some(Switch::Quality(value)),
                         Ok(SessionEnd::Subtitle(id)) => Some(Switch::Text(id)),
                         Ok(SessionEnd::Audio(id)) => Some(Switch::Audio(id)),
-                        Err(_) if grant.is_some() => {
+                        Err(e) if grant.is_some() && e.is::<kinora_cast::LoadRejected>() => {
                             // Fall back once at the last confirmed TV position.
                             grant.take();
                             None
@@ -735,14 +870,8 @@ impl PlaybackService {
                             media.quality = kinora_cast::Quality::Mobile;
                             None
                         }
-                        Err(e)
-                            if !retried
-                                && (e.is::<std::io::Error>()
-                                    || e.to_string().contains("stopped responding")) =>
-                        {
-                            retried = true;
-                            None
-                        }
+                        // The protocol already attempted to rejoin the existing
+                        // session. Losing the remote does not prove video stopped.
                         Err(e) => break Some(e.to_string()),
                     };
                 let snapshot = {
@@ -762,6 +891,9 @@ impl PlaybackService {
                 movie.paused = snapshot.paused;
                 let restore = selection.map(|_| (movie.clone(), media.clone()));
                 let mut next = snapshot.clone();
+                if let Some(Switch::Quality(value)) = selection {
+                    media.quality = value;
+                }
                 if let Some(Switch::Audio(id)) = selection
                     && let Err(e) = switch_audio(&mut next, &mut media, id)
                 {
@@ -791,8 +923,13 @@ impl PlaybackService {
                         // Only a rejected format warrants another LOAD. Do
                         // not take over someone else's TV after a disconnect.
                         (movie, media) = restore.unwrap();
+                        let event = if matches!(selection, Some(Switch::Quality(_))) {
+                            "cast-quality-rejected"
+                        } else {
+                            "cast-track-rejected"
+                        };
                         selection = None;
-                        let _ = app.emit("cast-track-rejected", ());
+                        let _ = app.emit(event, ());
                         tokio::select! {
                             result = start_delivery(&app, &origin, &movie, &media, address, try_server) => match result {
                                 Ok(s) => s,
@@ -816,11 +953,13 @@ impl PlaybackService {
                     cast.snapshot.subtitle_track = next.subtitle_track;
                     if let Some(p) = &inner.player {
                         let _ = match change {
+                            Switch::Quality(_) => Ok(()),
                             Switch::Audio(id) => p.set_audio_track(Some(id)),
                             Switch::Text(id) => p.set_subtitle_track(id),
                         };
                     }
                 }
+                publish_route(&app, address, &session, media.quality);
                 service.cast_status(&app, &token, session.status, grant.as_ref());
             };
             if service.end_cast(&app, &token, false)
@@ -881,7 +1020,7 @@ impl PlaybackService {
             s.clone()
         };
         if status.recovering {
-            let _ = app.emit("cast-retrying", ());
+            let _ = app.emit("cast-retrying", status.reconnecting);
         }
         if status.subtitle_warning {
             let _ = app.emit("cast-subtitles-missing", ());

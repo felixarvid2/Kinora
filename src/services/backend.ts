@@ -468,7 +468,11 @@ export const backend = {
   playDownload: (id: number, startPaused?: boolean) => call<OpenResult>("play_download", { id, startPaused }),
 
   playerOpen: (location: string, resume = true) => call<OpenResult>("player_open", { location, resume }),
-  castDevices: () => call<{ name: string; address: string }[]>("cast_devices"),
+  castQuality: (location: string, quality: import("./castDelivery").CastQuality) =>
+    call<void>("cast_quality", { location, quality }),
+  castPreview: (location: string, quality: import("./castDelivery").CastQuality, destination?: string) =>
+    call<import("./castDelivery").Delivery>("cast_preview", { location, quality, destination }),
+  castDevices: () => call<{ name: string; address: string; id?: string }[]>("cast_devices"),
   tvSessions: (id: number) => call<import("@/types/api").TvSession[]>("tv_remote", { id }),
   tvControl: (id: number, session: string, command: {action: "play" | "pause" | "stop" | "stopAfterCurrent" | "revokeDebrid"} |
     {action: "track"; audio: boolean; id: number | null; revision: number} |

@@ -1,5 +1,7 @@
+import { useNavigate } from "react-router";
 import { useEffect, useState } from "react";
 import { Cast, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { deliveryLabel } from "@/services/castDelivery";
 import { backend, on } from "@/services/backend";
 import { formatTime } from "@/lib/format";
 import { languageName } from "@/lib/languages";
@@ -10,7 +12,7 @@ import type { RemoteServer, TvSession } from "@/types/api";
 import { endHealth, observeHealth, serverAttempt } from "@/services/playbackHealth";
 import { FailureAdvice, PlaybackHealth } from "./PlaybackHealth";
 import { Dialog } from "./Dialog";
-import { Button, IconButton, Select } from "./ui";
+import { Button, IconButton, Select, Toggle } from "./ui";
 
 function sameLogin(a: RemoteServer, b: RemoteServer) {
   return a.id === b.id && a.username === b.username && a.url === b.url && a.createdAt === b.createdAt;
@@ -29,6 +31,10 @@ export function ServerRemote() {
   const [refresh, setRefresh] = useState(0);
   const [follow, setFollow] = useState<{ server: number; session: string }>();
   const [handoff, setHandoff] = useState<{ session: string; server: number; active: () => boolean }>();
+  const navigate = useNavigate();
+  const [checked, setChecked] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  useEffect(() => setChecked(false), [open]);
   const choose = useOpenHistory({ chooseSource: true });
 
   useEffect(() => {
@@ -92,7 +98,7 @@ export function ServerRemote() {
     if (remote?.phase === "playing") {
       observeHealth({ ...remoteState(remote), position: remote.positionMs / 1000, idle: false });
     } else if (remote?.phase === "failed" || remote?.phase === "needs_phone") {
-      endHealth(remote.encoder?.busy ? "encoderBusy" : remote.encoder?.failed ? "conversionFailed"
+      endHealth(remote.reconnecting ? "receiverLost" : remote.encoder?.busy ? "encoderBusy" : remote.encoder?.failed ? "conversionFailed"
         : remote.phase === "needs_phone" ? "sourceUnavailable" : "failed");
     }
   }, [handoff, sessions]);
@@ -102,6 +108,17 @@ export function ServerRemote() {
   useEffect(() => {
     if (open && !selected) setOpen(undefined);
   }, [open, selected]);
+  const resumeLibrary = async () => {
+    if (!selected || !s || s.item == null || !checked || resuming || s.phase !== "failed") return;
+    setResuming(true);
+    try {
+      // The server saves the last confirmed picture before publishing failure.
+      await backend.playRemote(selected.server.id, [s.item], 0, [s.title]);
+      setOpen(undefined);
+      navigate("/player");
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setResuming(false); }
+  };
   const control = async (command: Action) => {
     if (!selected) return;
     try {
@@ -136,9 +153,11 @@ export function ServerRemote() {
                 send={positionMs => void control({action: "seek", positionMs})} />
               {formatTime(s.durationMs / 1000)}
             </div>
+            {s.delivery && <p className="text-sm text-muted">{deliveryLabel(s.delivery, true)}</p>}
             <PlaybackHealth s={remoteState(s)} compact={false}
               showTimeline={handoff?.session === s.id && handoff.server === selected.server.id && handoff.active()} />
-            {s.buffering && <p role="status">{t("Buffering")}</p>}
+            {s.reconnecting ? <p role="status">{t("Reconnecting the remote. Video may still be playing on TV.")}</p>
+              : s.buffering && <p role="status">{t("Buffering")}</p>}
             {s.jumps?.filter(j => s.positionMs >= j.start * 1000 && s.positionMs < j.end * 1000).map(j =>
               <Button key={j.kind} onClick={() => void control({action: "seek", positionMs: Math.round(j.end * 1000)})}>
                 {j.kind === "intro" ? t("Skip intro") : t("Skip credits")}
@@ -168,11 +187,16 @@ export function ServerRemote() {
                 send={volume => void control({action: "volume", volume})} />
             </div>
           </> : <>
-            {s.encoder?.busy || s.encoder?.failed
+            {s.reconnecting ? <FailureAdvice error="Chromecast stopped responding" />
+              : s.encoder?.busy || s.encoder?.failed
               ? <FailureAdvice error={s.encoder.busy ? "Encoder busy" : "Video conversion failed"} />
               : <p role="alert">{s.phase === "needs_phone"
               ? t("Select a fresh RD+ source on this device to continue at {time}.", {time: formatTime(s.positionMs / 1000)})
               : t("Server playback stopped at {time}. Check the server and the TV connection.", {time: formatTime(s.positionMs / 1000)})}</p>}
+            {s.item != null && s.phase === "failed" && <>
+              <Toggle label={t("I’ve checked that the TV has stopped")} checked={checked} onChange={setChecked} />
+              <Button disabled={!checked || resuming} onClick={() => void resumeLibrary()}>{t("Continue on this device")}</Button>
+            </>}
             {s.location && <Button onClick={() => { setOpen(undefined); void choose(s.location!, s.title, s.positionMs); }}>
               {t("Choose another source")}</Button>}
           </>}

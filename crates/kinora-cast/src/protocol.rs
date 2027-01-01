@@ -320,6 +320,7 @@ pub enum Command {
     Mute(bool),
     Subtitle(Option<i64>),
     Audio(i64),
+    Quality(crate::Quality),
     Stop,
 }
 
@@ -327,6 +328,7 @@ pub enum Command {
 pub enum SessionEnd {
     Stopped,
     Finished,
+    Quality(crate::Quality),
     Subtitle(Option<i64>),
     Audio(i64),
 }
@@ -389,7 +391,8 @@ fn rejoin_id(state: &Value, current: u64, url: &str) -> Option<u64> {
 
 fn idle_end(state: &Value, position: f64, duration: Option<f64>) -> Result<SessionEnd> {
     match state["idleReason"].as_str() {
-        Some("ERROR") | None => Err(LoadRejected::from_status(state).into()),
+        Some("ERROR") => Err(LoadRejected::from_status(state).into()),
+        None => bail!("The TV stopped without reporting a reason. Your position is saved."),
         // A truncated input can produce a valid ENDLIST and a FINISHED
         // response minutes before the actual end. Preserve the checkpoint.
         Some("FINISHED") if duration.is_some_and(|end| end - position > 10.) => {
@@ -409,6 +412,9 @@ pub struct Status {
     /// Playable media on this sender beyond the last confirmed picture.
     pub ready_seconds: Option<f64>,
     pub recovering: bool,
+    /// Rebinding the control socket leaves the running video untouched.
+    pub reconnecting: bool,
+    pub route_change: Option<(&'static str, crate::Quality)>,
     pub volume: f64,
     pub muted: bool,
     /// One notification per load when the receiver ignores selected text.
@@ -533,6 +539,9 @@ impl Conversion {
                 fmp4: false,
             };
             if let Ok(Ok(job)) = timeout(Duration::from_secs(6), self.prepare(offset)).await {
+                if !job.copy {
+                    self.media.quality = crate::Quality::Mobile;
+                }
                 return Ok(job);
             }
             self.plan = previous;
@@ -578,6 +587,23 @@ pub struct Session {
 }
 
 impl Session {
+    /// Actual route after negotiation and any initial format fallback.
+    pub fn route(&self) -> &'static str {
+        match &self.relay.job {
+            Some(job) if job.copy => "remux",
+            Some(_) => "encode",
+            None if self.relay.is_server_backed() => "server",
+            None => "direct",
+        }
+    }
+
+    pub fn effective_quality(&self, requested: crate::Quality) -> crate::Quality {
+        match &self.delivery {
+            Delivery::Segmented(c) => c.media.quality,
+            Delivery::Direct(_) => requested,
+        }
+    }
+
     /// Only try the compatibility rendition once, including errors reported
     /// after a few frames or when resuming an initially paused session.
     pub fn can_retry_format(&self) -> bool {
@@ -1066,40 +1092,56 @@ impl Session {
     // Keep the last frame on screen while the owner opens another track.
     // Acknowledge the final position, preserving the user's play intent.
     async fn pause_for_switch(&mut self) -> Result<()> {
-        self.media(json!({"type":"PAUSE"})).await?;
         let intent = self.status.paused;
-        let _ = timeout(Duration::from_millis(750), async {
-            while let Ok(frame) = self.channel.read().await {
-                let media = frame.namespace == MEDIA && frame.source == self.transport;
-                let Ok(data) = self.channel.receive(frame).await else {
-                    break;
-                };
-                if media
-                    && data["type"] == "MEDIA_STATUS"
-                    && data["requestId"] == self.channel.request
-                    && let Some(s) = data["status"].as_array().and_then(|list| {
-                        list.iter().find(|s| {
-                            s["mediaSessionId"] == self.id
-                                && s["playerState"] == "PAUSED"
-                                && s["media"]["contentId"]
-                                    .as_str()
-                                    .is_none_or(|url| url == self.relay.movie)
-                        })
-                    })
-                {
-                    if s["currentTime"]
-                        .as_f64()
-                        .is_some_and(|t| (self.offset + t - self.status.position).abs() <= 3.)
-                    {
-                        self.update(s);
-                        self.status.paused = intent;
-                    }
-                    break;
-                }
+        let checkpoint = self.status.position;
+        // Never start a replacement LOAD on the strength of a timed-out
+        // PAUSE. The receiver may have switched to someone else's media.
+        match timeout(Duration::from_secs(2), self.confirm_pause()).await {
+            Ok(Ok(())) => (),
+            Ok(Err(e)) if !e.is::<std::io::Error>() && !e.is::<native_tls::Error>() => {
+                return Err(e);
             }
-        })
-        .await;
+            _ => {
+                let current = timeout(Duration::from_secs(8), self.rejoin()).await;
+                ensure!(
+                    matches!(current, Ok(Ok(None))) && self.status.paused && !self.status.buffering,
+                    "The TV did not confirm the pause. Check the TV before continuing on this device."
+                );
+            }
+        }
+        if (self.status.position - checkpoint).abs() > 3. {
+            self.status.position = checkpoint;
+        }
+        self.status.paused = intent;
         Ok(())
+    }
+
+    async fn confirm_pause(&mut self) -> Result<()> {
+        self.media(json!({"type":"PAUSE"})).await?;
+        loop {
+            let frame = self.channel.read().await?;
+            let media = frame.namespace == MEDIA && frame.source == self.transport;
+            let data = self.channel.receive(frame).await?;
+            if !media || data["requestId"] != self.channel.request {
+                continue;
+            }
+            let state = data["status"]
+                .as_array()
+                .and_then(|list| {
+                    list.iter().find(|s| {
+                        s["mediaSessionId"] == self.id
+                            && s["media"]["contentId"]
+                                .as_str()
+                                .is_none_or(|url| url == self.relay.movie)
+                    })
+                })
+                .context("The TV is no longer playing this video")?;
+            ensure!(state["playerState"] != "IDLE", "Playback stopped on the TV");
+            if state["playerState"] == "PAUSED" {
+                self.update(state);
+                return Ok(());
+            }
+        }
     }
 
     // Closing a TCP socket with unread status messages can send a reset
@@ -1229,6 +1271,40 @@ impl Session {
         }
     }
 
+    // Only the matching receiver's own clock or an explicit media error
+    // can trigger a restart. Missing control messages use rejoin() instead.
+    async fn restart_confirmed(&mut self, report: &mut impl FnMut(Status)) -> Result<()> {
+        let position = self.status.position;
+        let reduce = match (&self.delivery, &self.relay.job) {
+            (Delivery::Segmented(c), Some(job)) => reduce_on_stall(
+                c.media.quality,
+                c.plan.height,
+                job.copy,
+                job.ready_until - (position - self.offset),
+            ),
+            _ => false,
+        };
+        if matches!(&self.delivery, Delivery::Segmented(c) if c.media.copy_only) {
+            // Return to the owner, which can reopen its
+            // encoded playlist at this absolute playhead.
+            return Err(LoadRejected(None)).context("Original video stalled");
+        }
+        self.status.buffering = true;
+        self.status.ready_seconds = None;
+        report(Status {
+            recovering: true,
+            ..self.status
+        });
+        timeout(Duration::from_secs(60), self.reload_at(position, reduce))
+            .await
+            .context("Chromecast could not restart at the saved position")??;
+        report(Status {
+            route_change: Some((self.route(), self.effective_quality(crate::Quality::Auto))),
+            ..self.status
+        });
+        Ok(())
+    }
+
     async fn playback(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
@@ -1291,10 +1367,14 @@ impl Session {
             }
             let event = match event {
                 Ok(event) => event,
-                Err(error) if rejoins.len() < 3 && error.is::<std::io::Error>() => {
+                Err(error)
+                    if rejoins.len() < 3
+                        && (error.is::<std::io::Error>() || error.is::<native_tls::Error>()) =>
+                {
                     report(Status {
                         buffering: true,
                         recovering: true,
+                        reconnecting: true,
                         ..self.status
                     });
                     match timeout(Duration::from_secs(8), self.rejoin()).await {
@@ -1307,8 +1387,12 @@ impl Session {
                         }
                         Ok(Ok(Some(end))) => return Ok(end),
                         Ok(Err(e)) if e.is::<LoadRejected>() => return Err(e),
-                        _ => return Err(error),
+                        _ => return Err(error).context("Chromecast stopped responding. Check the TV before continuing on this device."),
                     }
+                }
+                Err(error) if error.is::<std::io::Error>() || error.is::<native_tls::Error>() => {
+                    return Err(error)
+                        .context("Chromecast stopped responding after repeated connection loss");
                 }
                 Err(error) => return Err(error),
             };
@@ -1368,6 +1452,11 @@ impl Session {
                             report(self.status);
                             return Ok(SessionEnd::Subtitle(track));
                         }
+                        Some(Command::Quality(quality)) => {
+                            self.pause_for_switch().await?;
+                            report(self.status);
+                            return Ok(SessionEnd::Quality(quality));
+                        }
                         Some(Command::Audio(track)) => {
                             self.pause_for_switch().await?;
                             report(self.status);
@@ -1396,40 +1485,21 @@ impl Session {
                         recovered_at = None;
                     }
                     if frozen >= Duration::from_secs(8) && recovered_at.is_none() {
-                        let position = self.status.position;
-                        recovered_at = Some(position);
-                        let reduce = match (&self.delivery, &self.relay.job) {
-                            (Delivery::Segmented(c), Some(job)) => reduce_on_stall(
-                                c.media.quality,
-                                c.plan.height,
-                                job.copy,
-                                job.ready_until - (position - self.offset),
-                            ),
-                            _ => false,
-                        };
-                        if matches!(&self.delivery, Delivery::Segmented(c) if c.media.copy_only) {
-                            // Return to the owner, which can reopen its
-                            // encoded playlist at this absolute playhead.
-                            return Err(LoadRejected(None)).context("Original video stalled");
-                        }
-                        self.status.buffering = true;
-                        self.status.ready_seconds = None;
-                        report(Status {
-                            recovering: true,
-                            ..self.status
-                        });
-                        timeout(Duration::from_secs(60), self.reload_at(position, reduce))
-                            .await
-                            .context("Chromecast could not restart at the saved position")??;
+                        recovered_at = Some(self.status.position);
+                        self.restart_confirmed(&mut report).await?;
                         last_status = Instant::now();
                         waiting = 0;
-                        report(self.status);
                         clock = PlaybackClock::new(self.status.position);
                         continue;
                     }
                     if frozen >= Duration::from_secs(12) {
-                        let _ = self.media(json!({"type":"STOP"})).await;
-                        return Err(LoadRejected(None)).context("The TV stopped playing again after reconnecting. Your position is saved.");
+                        let _ = self.stop_receiver().await;
+                        // The bounded restart was already consumed. Do not
+                        // let the owner mistake a second stall for a new
+                        // codec rejection and launch yet another LOAD.
+                        bail!(
+                            "The TV stopped playing again after reconnecting. Your position is saved."
+                        );
                     }
                     if !self.relay.is_server_backed()
                         && waiting < 15
@@ -1487,7 +1557,25 @@ impl Session {
                         return Ok(SessionEnd::Stopped);
                     }
                     if state["playerState"] == "IDLE" {
-                        return idle_end(state, self.status.position, self.duration);
+                        let outcome = idle_end(state, self.status.position, self.duration);
+                        if outcome.is_ok()
+                            || !matches!(state["idleReason"].as_str(), Some("ERROR" | "FINISHED"))
+                        {
+                            return outcome;
+                        }
+                        // A TV can drop straight from BUFFERING to IDLE with
+                        // currentTime=0. Keep the last confirmed picture.
+                        if recovered_at.is_some_and(|at| self.status.position < at + 60.) {
+                            bail!(
+                                "The TV stopped playing again after reconnecting. Your position is saved."
+                            );
+                        }
+                        recovered_at = Some(self.status.position);
+                        self.restart_confirmed(&mut report).await?;
+                        last_status = Instant::now();
+                        waiting = 0;
+                        clock = PlaybackClock::new(self.status.position);
+                        continue;
                     }
                     last_status = Instant::now();
                     if state["playerState"] == "BUFFERING"
@@ -1665,13 +1753,16 @@ mod tests {
                 .unwrap_err()
                 .is::<LoadRejected>()
         );
-        for state in [json!({"idleReason":"FINISHED"}), json!({})] {
-            assert!(
-                idle_end(&state, 60., Some(3600.))
-                    .unwrap_err()
-                    .is::<LoadRejected>()
-            );
-        }
+        assert!(
+            idle_end(&json!({"idleReason":"FINISHED"}), 60., Some(3600.))
+                .unwrap_err()
+                .is::<LoadRejected>()
+        );
+        assert!(
+            !idle_end(&json!({}), 60., Some(3600.))
+                .unwrap_err()
+                .is::<LoadRejected>()
+        );
         assert_eq!(
             idle_end(&json!({"idleReason":"FINISHED"}), 3598., Some(3600.)).unwrap(),
             SessionEnd::Finished

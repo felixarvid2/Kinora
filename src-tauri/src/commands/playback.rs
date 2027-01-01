@@ -34,6 +34,44 @@ pub async fn cast_stream_kind(
 }
 
 #[tauri::command]
+pub async fn cast_quality(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    quality: kinora_cast::Quality,
+) -> CommandResult<()> {
+    // Preserve the running session if this device cannot encode the request.
+    playback
+        .cast_preview(&app, &location, quality, None, Default::default())
+        .await?;
+    playback.cast_quality(&location, quality)
+}
+
+#[tauri::command]
+pub async fn cast_preview(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    quality: kinora_cast::Quality,
+    destination: Option<String>,
+) -> CommandResult<&'static str> {
+    let receiver = kinora_cast::Receiver {
+        app_id: app
+            .state::<AppState>()
+            .settings
+            .read()
+            .await
+            .playback
+            .cast_receiver_id
+            .clone(),
+        ..Default::default()
+    };
+    playback
+        .cast_preview(&app, &location, quality, destination.as_deref(), receiver)
+        .await
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn cast_start(
     app: AppHandle,

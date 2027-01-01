@@ -1272,6 +1272,72 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires KINORA_CAST_CLOCK"]
+    async fn server_scene_matrix() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, session, target, url, _) = metered_movie(&dir, false).await;
+        let grant = register(
+            &state,
+            session,
+            target,
+            Input::TestReader(url),
+            720,
+            Some("sv".into()),
+            None,
+        )
+        .unwrap();
+        let key = grant.0["key"].as_str().unwrap();
+        let get = async |name: String| {
+            let response = media(
+                State(state.clone()),
+                ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+                UrlPath((key.to_owned(), name)),
+            )
+            .await
+            .unwrap();
+            axum::body::to_bytes(response.into_body(), 12 * 1024 * 1024)
+                .await
+                .unwrap()
+        };
+        for (index, expected) in [(0, 96u8), (180, 160), (435, 255)] {
+            let cue = get(format!("text-{index}.vtt")).await;
+            assert!(
+                String::from_utf8_lossy(&cue).contains(&format!("Svenska {:02}:00", index / 15))
+            );
+            for quality in ["high", "low"] {
+                let video = get(format!("{quality}-{index}.ts")).await;
+                let path = dir.path().join("first.ts");
+                std::fs::write(&path, video).unwrap();
+                // Scale the crop to the same coordinates for both variants.
+                let frame = tokio::process::Command::new(state.transcoder.ffmpeg())
+                    .args(["-nostdin", "-v", "error", "-i"])
+                    .arg(path)
+                    .args([
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        "scale=1280:720,crop=16:16:16:24",
+                        "-pix_fmt",
+                        "gray",
+                        "-f",
+                        "rawvideo",
+                        "-",
+                    ])
+                    .output()
+                    .await
+                    .unwrap();
+                assert!(
+                    frame.status.success()
+                        && frame.stdout.len() == 256
+                        && frame.stdout.iter().all(|v| v.abs_diff(expected) <= 12),
+                    "wrong first picture for {quality} at {index}: {:?}",
+                    frame.stdout.first()
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     #[ignore = "900 FFmpeg segments with the generated 720p clock"]
     async fn server_episode() {
         let dir = tempfile::tempdir().unwrap();
@@ -1356,7 +1422,7 @@ mod tests {
             }
             let mut elapsed = before.elapsed().as_secs_f64()
                 + 8. * (video.len() + cue.len()) as f64 / capacity as f64;
-            if i == 435 {
+            if matches!(i, 15 | 435 | 632) {
                 // Model five seconds offline and an identical retry. No
                 // wall time is spent on the viewer's two-minute pause.
                 assert_eq!(get(&file).await, video);

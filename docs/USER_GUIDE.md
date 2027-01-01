@@ -278,7 +278,27 @@ suspends the stall check. An error stays visible if recovery fails.
 **Preparing more video…** means the phone needs more playable data.
 **Waiting for the TV** shows how much video is ready on the sender.
 
-**Cast quality** is saved on this device. **Automatic** can send compatible
+Opening Cast checks the video, audio and selected subtitles. For local
+video conversion, Kinora also checks whether FFmpeg lists an H.264 encoder.
+The dialog shows the planned method and which device will do the work.
+The player then shows the actual method, including any fallback at startup.
+
+You can change **Cast quality** during playback from this device. The TV
+may reload at the current scene. Paused playback stays paused. Kinora
+Server adjusts quality automatically. If remote control disconnects,
+Kinora tries to rejoin the current video first. If recovery fails, check
+that playback has stopped on the TV before choosing **Continue on this
+device**. For a stream that needs a fresh link, choose another source at
+the saved position.
+
+Kinora remembers working quality choices per TV in your local profile.
+Discovered receivers use their Cast ID when available. Manual connections
+use the IP address. An explicit quality selection overrides the saved
+choice. **Use saved TV choices** applies the stored quality when compatible
+with this film. **Reset saved TV choices** clears the profile's choices. This
+preference never grants permission to transfer a source to a server.
+
+**Automatic** can send compatible
 MP4 or WebM directly without embedded subtitles. When resuming H.264 in
 MP4, it can also repackage the video to start near the saved scene. For
 other files Kinora can repackage H.264, convert audio to stereo AAC,

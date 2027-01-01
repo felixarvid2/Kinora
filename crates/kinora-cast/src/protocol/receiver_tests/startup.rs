@@ -176,6 +176,28 @@ async fn trial(
 }
 
 #[tokio::test]
+#[ignore = "requires KINORA_CAST_CLOCK"]
+async fn cast_scene_matrix() -> Result<()> {
+    let fixture = std::env::var("KINORA_CAST_CLOCK")?;
+    let ip = Ipv4Addr::LOCALHOST.into();
+    let source = Relay::start(ip, ip, fixture, "video/x-matroska", None).await?;
+    let tls = test_tls().await?;
+    for quality in [Quality::Auto, Quality::Mobile] {
+        for minute in [0, 12, 29] {
+            for paused in [false, true] {
+                let elapsed = timeout(
+                    Duration::from_secs(40),
+                    trial(&tls, &source.movie, minute, paused, quality),
+                )
+                .await??;
+                println!("{quality:?} minute={minute} paused={paused} {elapsed:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "240 real FFmpeg starts, see docs/CAST.md"]
 async fn cast_startup_matrix() -> Result<()> {
     let fixture = std::env::var("KINORA_CAST_CLOCK").context("generate the 720p fixture first")?;
@@ -392,6 +414,15 @@ async fn sender_episode() -> Result<()> {
         // HTTP retry alone does not establish that the receiver can decode.
         if (1728..1740).contains(&second) {
             recovered.extend_from_slice(&bytes);
+        }
+        if matches!(second, 60 | 2528) {
+            drop(client);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            client = Client::builder().no_proxy().build()?;
+            ensure!(
+                get(&client, &url, &path).await? == bytes,
+                "changed video after outage at {second}"
+            );
         }
         if second == 1740 {
             tokio::time::sleep(Duration::from_secs(5)).await;

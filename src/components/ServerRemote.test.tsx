@@ -93,3 +93,17 @@ it("follows the exact handed-off session when two TVs are playing", async () => 
   act(() => emit("cast-remote", [server.id, "second"]));
   expect(await screen.findByRole("dialog")).toHaveTextContent("Another title");
 });
+
+it("only resumes a failed library cast after explicit confirmation", async () => {
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
+  vi.spyOn(backend, "tvSessions").mockResolvedValue([{ ...session, phase: "failed", reconnecting: true }]);
+  const resume = vi.spyOn(backend, "playRemote").mockResolvedValue({ start: 1740 } as Awaited<ReturnType<typeof backend.playRemote>>);
+  render(<MemoryRouter><ServerRemote /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: /TV remote/ }));
+  const button = screen.getByRole("button", { name: "Continue on this device" });
+  expect(button).toBeDisabled();
+  expect(resume).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("switch", { name: /TV has stopped/ }));
+  fireEvent.click(button);
+  await waitFor(() => expect(resume).toHaveBeenCalledWith(5, [12], 0, ["Test episode"]));
+});

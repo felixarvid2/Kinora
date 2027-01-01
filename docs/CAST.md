@@ -6,6 +6,24 @@ session. For sender delivery we also require a video GET. Only the server
 can observe that GET during direct server delivery. An intentional paused
 load can stay paused. The phone stays paused on failure.
 
+## Playback recovery in 4.1.1
+
+The sender previews delivery from the current stream metadata before
+pausing local playback. The actual route can differ if the receiver rejects
+the first format. Only an accepted sender session records a TV preference.
+Discovery uses the Cast video capability when advertised. The mDNS ID is
+a preference hint, never a credential.
+
+A lost control channel first triggers a status request for the same
+content. Up to three successful reconnects are allowed per minute, with
+an eight-second budget per reconnect. A matching media error or a frozen
+clock can trigger a reload at the last confirmed picture. The same
+session cannot repeatedly reload without 60 seconds of progress. A missing
+pause acknowledgement during a track or quality switch requires confirmation
+of the same paused media before proceeding. The local player remains paused.
+
+See the [4.1.1 automated checks and optional TV checks](V4_1_1_VALIDATION.sv.md).
+
 ## Kinora Web Receiver
 
 The [optional receiver](../cast-receiver/) uses the [Cast Application
