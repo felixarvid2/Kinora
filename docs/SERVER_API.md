@@ -31,7 +31,8 @@ pointing a name it controls at the server).
 
 Limits that apply to every request:
 
-- The body limit is 64 KiB by default. The limits are 192 KiB for
+- The body limit is 64 KiB by default. The limits are 4 KiB for
+  `POST /api/me/handoff`, 192 KiB for
   `POST /api/me/catalogue/exchange`, 8 MiB for the profile exchange,
   6 MiB for `POST /api/cast/streams` and 16 MiB for `POST /api/me/cast`.
   Larger requests get `413 Payload Too Large`.
@@ -138,6 +139,7 @@ Every `GET` route also answers `HEAD` (with the same headers and no body).
 | `GET` | `/api/me/catalogue/changes/{revision}` | account |
 | `POST` | `/api/me/catalogue/exchange` | account |
 | `POST` | `/api/me/catalogue/profile` | account |
+| `POST` | `/api/me/handoff` | account |
 | `GET` | `/api/me/cast` | account |
 | `POST` | `/api/me/cast` | account |
 | `POST` | `/api/me/cast/{id}` | account |
@@ -304,6 +306,24 @@ Manual watched and unwatched actions advance the progress generation
 (`mark`). An earlier offline checkpoint cannot undo them. Independent
 playhead edits in the same generation still require a choice. Profile
 entries and progress are applied in a single transaction on each end.
+
+### `POST /api/me/handoff`
+
+A signed-in device can transfer playback to another session of the same
+account. Requests use the shared [handoff format](../crates/kinora-db/src/handoff.rs).
+Send `{"action":"poll","device":"androidTv","available":true,"catalogue":true}`
+to announce availability and receive `screens` and `incoming`. Presence expires
+after 18 seconds. The server keeps this state in memory.
+
+The sender uses `offer` with the target ticket and a `media` object identifying
+one server item or portable catalogue key, the edition, position, duration,
+pause state and track preferences. Keep file paths, source links, credentials
+and local track numbers on the originating device. The recipient prepares its
+own source and sends `ready`. The sender can check `status` and then `commit`
+the final `positionMs` and `paused` flag. Only the recipient's successful
+`take` grants permission to start, once. It then sends `finish`. Both sides can
+`cancel` before the take. These actions use the transfer `id`. Offers expire
+after 90 seconds and a committed transfer has 20 seconds to complete.
 
 ### Server-owned Cast playback
 
@@ -684,6 +704,7 @@ Every field is optional.
 | `minYear`, `maxYear` | number | Year range, inclusive. |
 | `minHeight` | number | Only items with a file at least this tall. |
 | `search` | string | Words to match in the title, original title and overview. |
+| `includeSeries` | boolean | Also match episodes when `search` matches their series. Defaults to false. The other filters still apply to each episode. |
 | `ids` | array of numbers | Only these items (collections, playlists). |
 | `personId` | number | Only items this person is credited on. |
 | `limit` | number | Page size; see each route for the default and the cap. |
