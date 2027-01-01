@@ -56,7 +56,7 @@ export function playingLanguage(s: PlaybackSnapshot) {
 }
 
 export type AudioRole = "main" | "description" | "commentary";
-export function audioRole(track: Track): AudioRole {
+export function audioRole(track: Pick<Track, "title" | "visualImpaired">): AudioRole {
   const title = track.title ?? "";
   if (/commentary|kommentarspår|regissörskommentar/i.test(title)) return "commentary";
   if (track.visualImpaired || /audio[ ._-]?description|descriptive audio|syntolkning|\bAD\b/i.test(title)) return "description";

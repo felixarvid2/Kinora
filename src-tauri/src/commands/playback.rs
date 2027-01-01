@@ -395,8 +395,11 @@ pub async fn playback_sample(
     location: String,
     request: crate::playback::sample::Request,
 ) -> CommandResult<tauri::ipc::Response> {
-    if matches!(request, crate::playback::sample::Request::Scene { .. })
-        && !state.settings.read().await.library.generate_thumbnails
+    if matches!(
+        request,
+        crate::playback::sample::Request::Scene { .. }
+            | crate::playback::sample::Request::Seek { .. }
+    ) && !state.settings.read().await.library.generate_thumbnails
     {
         return Ok(tauri::ipc::Response::new(Vec::new()));
     }

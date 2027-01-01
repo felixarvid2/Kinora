@@ -47,6 +47,24 @@ internal class TvOutput(context: Context) : DisplayManager.DisplayListener, Audi
   override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = refresh()
 
   companion object {
+    fun formats(context: Context): JSONObject {
+      val result = capabilities(context)
+      val list = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+      for (decoder in list.codecInfos.filterNot { it.isEncoder }) {
+        for (mime in decoder.supportedTypes.filter { it.startsWith("video/") }) {
+          runCatching {
+            val video = decoder.getCapabilitiesForType(mime).videoCapabilities ?: return@runCatching
+            for (height in listOf(720, 1080, 2160)) {
+              if (height > result.optInt(mime) && video.areSizeAndRateSupported(height * 16 / 9, height, 30.0)) {
+                result.put(mime, height)
+              }
+            }
+          }
+        }
+      }
+      return result
+    }
+
     fun frameRate(surface: Surface?, millihertz: Int) {
       if (Build.VERSION.SDK_INT < 30 || surface == null || !surface.isValid) return
       val rate = millihertz / 1000f

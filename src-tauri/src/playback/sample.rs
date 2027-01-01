@@ -9,6 +9,7 @@ use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum Request {
     Scene { review: u32, seconds: f64 },
+    Seek { seconds: f64 },
     Audio { id: i64 },
     Subtitle { id: i64 },
 }
@@ -39,6 +40,13 @@ fn target(inner: &Inner, location: &str, request: Request) -> Option<(String, Sa
             .ff_index
     };
     let (sample, at) = match request {
+        Request::Seek { seconds }
+            if s.has_video
+                && s.resume_review.is_none()
+                && (0.0..s.duration?).contains(&seconds) =>
+        {
+            (Sample::Scene, seconds)
+        }
         Request::Scene { review, seconds } => {
             let r = s.resume_review?;
             if review != r.id || !(0.0..r.duration).contains(&seconds) {

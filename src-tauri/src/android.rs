@@ -369,6 +369,13 @@ pub fn app_update(action: String, version: Option<String>) -> CommandResult<Valu
     )
 }
 
+pub fn charging() -> bool {
+    call("charging", json!({}))
+        .ok()
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
 pub fn wifi_connected() -> bool {
     call("wifi_connected", json!({}))
         .ok()

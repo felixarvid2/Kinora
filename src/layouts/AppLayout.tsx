@@ -1,5 +1,6 @@
 import { IncomingScreen } from "@/components/IncomingScreen";
 import { SyncConflicts } from "@/components/ScreenHandoff";
+import { useTravelQueue } from "@/services/travel";
 import { useCatalogueSync } from "@/services/catalogueSync";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
@@ -59,6 +60,7 @@ export function AppLayout() {
   useRemote();
   useSeriesRefresh();
   useCatalogueSync();
+  useTravelQueue();
   const phone = usePhone() && !isTv();
   const previews = useSettings(s => isTv() && s.settings?.interface.tv_previews);
   const page = useRef<HTMLDivElement>(null);

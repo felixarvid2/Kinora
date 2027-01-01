@@ -196,6 +196,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
       on<{ reason: string; location: string; cast?: CastTarget }>(PLAYER_ENDED_EVENT, ({ reason, location, cast }) => {
         intros.ended(location);
         libraryLanguages.clear();
+        if (reason === "eof" && location.startsWith("kinora-stream://")) window.dispatchEvent(new Event("kinora:episode-ended"));
         if (offline?.location === location) {
           const { id } = offline;
           offline = undefined;

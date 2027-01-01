@@ -618,9 +618,50 @@ subtitles. Press **Queue next episodes** on an HTTPS or BitTorrent source.
 The queue skips watched episodes and existing copies and uses durable
 links only. The entire file is saved. Language choices apply when present.
 **Downloads** shows free space. Interrupted jobs with reusable sources
-resume after restart. Manually paused jobs stay paused. Enable **Remove
-finished offline episodes** to remove a copy when offline playback reaches
-the end. The profile keeps its watch history.
+resume after restart. Manually paused jobs stay paused.
+
+### Travel mode
+
+1. In **Streams**, open the episode to start from. Choose 1–3 episodes,
+   audio and subtitles, then **Keep the next 3 episodes available** beside
+   an eligible source. The button reflects the selected count.
+2. Open **Downloads → Travel mode** to check languages and estimated size
+   or adjust the storage limit (initially 10 GiB). On Android you can require
+   charging for travel copies and Wi-Fi for all downloads.
+3. Select **Check before travelling**. Kinora opens each completed video
+   locally and checks the first frame and selected tracks. Download damaged
+   travel copies again. Choose another version for missing languages.
+   Check again after changes. Start offline playback from **Downloads**.
+
+The queue refills while Kinora is open. It skips watched episodes and counts
+existing copies. It uses durable HTTPS or BitTorrent sources from Open Streams,
+keeping the selected transport. RD+, private add-on links and temporary links
+are excluded. Storage checks may block automatic transfers of unknown size.
+
+**Stop refilling** leaves existing downloads alone. **Remove finished travel
+episodes** applies only to automatic copies when offline playback reaches
+the end. Manual downloads and history stay intact. If sync is enabled,
+the profile exchanges changes when reconnected. You can resolve conflicting
+positions from simultaneous viewing.
+
+### Find something to watch
+
+Open **Find something to watch** from Home, search results or Streams. Try a
+series name. On Android TV, press OK in the search field to open the keyboard.
+Combine **Swedish audio**, **Swedish subtitles**, **Under 45 minutes**,
+**Available offline** and **Works on my TV**. Choose **Save filter** to reuse
+the combination in this profile.
+
+Each version must qualify independently. Check **Missing information** for
+uncertain results. Streams relies on provider metadata. Open an episode in
+Streams to refresh its sources. Run the travel check for track information
+on downloads. The TV filter estimates compatibility from Android TV decoders,
+display capabilities and file metadata. Open a card and choose a version
+and source. Servers use their preferred version. Streams fetches fresh links.
+
+With thumbnails enabled, seeking with the remote or hovering over the timeline
+can show a preview. The time stays visible if no image is available.
+Use Back to return to the same card with the filters intact.
 
 ## Collections, playlists and the queue
 

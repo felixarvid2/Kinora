@@ -13,6 +13,7 @@ import { automaticSources, type Choice } from "@/services/automaticSource";
 import { playPreferences } from "@/services/playPreferences";
 import { consumeQuickPlay } from "@/services/streamLibrary";
 import { nextEpisode } from "@/services/streamEpisodes";
+import { changePlan, refill } from "@/services/travel";
 import { downloadTracks, queueFollowing, saveOfflineTracks } from "@/services/offlineEpisodes";
 import { episodeRank, orderedSources, recommendation, savedOrder, saveOrder, type SourceOrder } from "@/services/sourceOrder";
 import { useSettings } from "@/stores/settings";
@@ -37,6 +38,7 @@ import { parseStreamTitle, streamLocation, type CloudFailure, type StreamResume 
 import { useStreamSearch } from "@/hooks/useStreamSearch";
 import { StreamSearchResults } from "@/components/StreamSearchResults";
 import { MorePages } from "@/components/MorePages";
+import { rememberSources, match, type Filter } from "@/services/discover";
 import { BrowseSearch } from "@/components/BrowseSearch";
 import { StreamGrid } from "@/components/StreamGrid";
 import { StreamPoster } from "@/components/StreamPoster";
@@ -480,7 +482,7 @@ export function StreamsPage() {
   };
 
   const closeDetail = () => {
-    if (linked) { navigate(-1); return; }
+    if (linked || route.state?.discover) { navigate(-1); return; }
     setSelected(null);
     setResume(null);
   };
@@ -739,6 +741,7 @@ export function StreamsPage() {
     <>
       <PageHeader
         title={t("Streams")}
+        actions={!selected && <Button onClick={() => navigate("/discover")}>{t("Find something to watch")}</Button>}
         subtitle={t("Public-domain and openly licensed films and series from the Internet Archive, streamed over BitTorrent or HTTPS.")}
       />
 
@@ -1219,9 +1222,13 @@ function StreamDetail({
   }, [castFilter, castSources, streams, quality, rdFilter, cachedSource, selectedVideo, recovery, excluded, order, ranking]);
 
   const title = meta?.name ?? item.name;
+  const discovery = useLocation().state?.discover as {location:string;active:Filter[];label?:string} | undefined;
   const description = meta?.description ?? item.description;
   const poster = meta?.poster ?? item.poster;
   const fullTitle = selectedVideo ? `${title} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : title;
+  useEffect(() => {
+    if (streams && (item.type === "movie" || selectedVideo)) rememberSources(location,fullTitle,streams);
+  },[location,streams,fullTitle,item.type,selectedVideo]);
   const year = Number((meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0]) || null;
   const info = useMemo(() => streamShow({ location: titleLocation, title, year, poster: poster ?? null }),
     [titleLocation, title, year, poster]);
@@ -1262,11 +1269,20 @@ function StreamDetail({
   const bookmark = prior?.bookmark;
   // A renewed signed URL may now be far down the provider's source list.
   const filteredStreams = useMemo(() => {
+    if (discovery?.location === location) {
+      const language = discovery.active.filter(f => f === "text" || f === "spoken");
+      const rank = (s: AddonStream) => {
+        const verdict = match({audio:s.audioLanguages, text:s.subtitleLanguages}, language, null);
+        const label = [s.kind === "torrent" ? "BitTorrent" : "HTTPS", s.quality].filter(Boolean).join(" · ");
+        return (verdict === "yes" ? 4 : verdict === "unknown" ? 2 : 0) + Number(label === discovery.label);
+      };
+      return [...ordered].sort((a,b) => rank(b) - rank(a));
+    }
     if (!resuming || !bookmark) return ordered;
     const index = ordered.findIndex((stream) => sameSource(bookmark, stream));
     if (index <= 0) return ordered;
     return [ordered[index]!, ...ordered.slice(0, index), ...ordered.slice(index + 1)];
-  }, [ordered, resuming, bookmark]);
+  }, [ordered, resuming, bookmark, discovery, location]);
 
   const downloads = useDownloads();
   const copy = downloads.data?.find((d) => d.streamLocation === location);
@@ -1478,7 +1494,7 @@ function StreamDetail({
     queueAbort.current = null;
     setSaving(false);
   }, [location]);
-  const enqueueFollowing = async (stream: AddonStream) => {
+  const enqueueFollowing = async (stream: AddonStream, travel = false) => {
     if (!selectedVideo || !meta) return;
     const controller = new AbortController();
     queueAbort.current = controller;
@@ -1488,6 +1504,17 @@ function StreamDetail({
       if (queueAudio) tracks.audio = { language: queueAudio, forced: false, sdh: false };
       if (queueSubtitle) tracks.subtitle = queueSubtitle === "off" ? null
         : { language: queueSubtitle, forced: false, sdh: false };
+      if (travel) {
+        if (tracks.audio === undefined && ranking.language) tracks.audio = {language:ranking.language, forced:false, sdh:false};
+        if (tracks.subtitle === undefined && textLanguage) tracks.subtitle = {language:textLanguage, forced:false, sdh:false};
+        const plan = { location, title, count:Number(queueLength), kind:stream.kind, quality:stream.quality, estimate:stream.size, tracks };
+        changePlan(location, plan);
+        remember();
+        toast.success(t("Travel queue saved in Downloads."));
+        await refill(plan, meta);
+        void downloads.reload();
+        return;
+      }
       const count = await queueFollowing({
         ...stream, year, meta, baseUrl, location, torrent: stream.kind === "torrent" && !!(pluginId || stream.addonId),
         audioLanguage: ranking.language,
@@ -1968,6 +1995,12 @@ function StreamDetail({
                     {following && queueSupported(stream) && (
                       <Button disabled={saving} icon={Download} onClick={() => void enqueueFollowing(stream)}>
                         {t("Queue next episodes")} · {stream.kind === "torrent" ? "BitTorrent" : "HTTPS"}
+                      </Button>
+                    )}
+                    {following && queueSupported(stream) && !stream.addonId && provider === "org.kinora.open-streams" && (
+                      <Button disabled={saving} onClick={() => void enqueueFollowing(stream, true)}>
+                        {t("Keep the next {n} episodes available", { n: queueLength })}
+                        {stream.size ? " · ≈ " + formatBytes(stream.size * Number(queueLength)) : ""}
                       </Button>
                     )}
                     <div className={clsx("flex items-center gap-2", stream.stremio?.cached && "flex-wrap")}>

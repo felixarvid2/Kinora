@@ -645,6 +645,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       if (!current) throw new Error("Nothing is playing.");
       return r({ title: current.title, year: null, season: null, episode: null, fileName: null, languages: db.settings.subtitles.languages });
     }
+    case "travel_policy": return r(args.policy ?? { gib: 10, charging: false });
+    case "travel_check": return r(null);
     case "screen_exchange":
       return r(null);
     case "player_state":

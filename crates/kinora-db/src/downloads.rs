@@ -7,6 +7,7 @@ use crate::{Database, DbError, DbResult, SavedStream, now};
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Download {
+    pub travel: bool,
     pub id: i64,
     /// Zero for a catalogue stream.
     pub server_id: i64,
@@ -49,7 +50,7 @@ pub struct NewDownload<'a> {
     pub max_height: Option<i64>,
 }
 
-const COLUMNS: &str = "id, COALESCE(server_id, 0) as server_id, stream_location, stream_kind, stream_source, stream_filename, item_id, title, subtitle, kind, poster, path, size_bytes, \
+const COLUMNS: &str = "travel, id, COALESCE(server_id, 0) as server_id, stream_location, stream_kind, stream_source, stream_filename, item_id, title, subtitle, kind, poster, path, size_bytes, \
     received_bytes, status, error, created_at, completed_at, max_height, progress";
 
 impl Database {
@@ -87,6 +88,14 @@ impl Database {
     /// Save a bookmark and queue the offline copy together. The destination
     /// is generated locally, never taken from a provider's filename.
     pub async fn add_stream_download(&self, stream: &SavedStream) -> DbResult<Download> {
+        self.queue_stream_copy(stream, false).await
+    }
+
+    pub async fn queue_stream_copy(
+        &self,
+        stream: &SavedStream,
+        travel: bool,
+    ) -> DbResult<Download> {
         let ext = stream
             .filename
             .rsplit_once('.')
@@ -106,16 +115,26 @@ impl Database {
             "movie"
         };
         let mut tx = self.write_tx().await?;
-        self.save_stream_in(stream, &mut tx).await?;
+        if travel {
+            if kind != "episode"
+                || !crate::portable_catalogue_key(&stream.location)
+                || !matches!(stream.kind.as_str(), "direct" | "torrent")
+                || stream.source.is_none()
+            {
+                return Err(DbError::Invalid("invalid travel episode".into()));
+            }
+        } else {
+            self.save_stream_in(stream, &mut tx).await?;
+        }
         let id: Option<i64> = sqlx::query_scalar(
             "INSERT INTO downloads (user_id, item_id, title, subtitle, kind, path, status, created_at,
-               stream_location, stream_source, stream_filename, stream_kind)
+               stream_location, stream_source, stream_filename, stream_kind, travel)
              VALUES (?, 0, ?, ?, ?, 'downloads/streams/' || lower(hex(randomblob(16))) || '.' || ?,
-               'queued', ?, ?, ?, ?, ?)
+               'queued', ?, ?, ?, ?, ?, ?)
              ON CONFLICT(user_id, stream_location) DO NOTHING RETURNING id",
         )
         .bind(self.user_id).bind(&stream.title).bind(&stream.quality).bind(kind).bind(ext).bind(now())
-        .bind(&stream.location).bind(&stream.source).bind(&stream.filename).bind(&stream.kind)
+        .bind(&stream.location).bind(&stream.source).bind(&stream.filename).bind(&stream.kind).bind(travel)
         .fetch_optional(&mut *tx).await?;
         let id = id.ok_or_else(|| DbError::Invalid("This title is already in Downloads".into()))?;
         tx.commit().await?;
@@ -265,6 +284,7 @@ mod tests {
         };
         let d = db.add_stream_download(&stream).await.unwrap();
         assert_eq!(d.kind, "episode");
+        assert!(!d.travel);
         assert_eq!(d.stream_source, stream.source);
         assert!(
             d.path.starts_with("downloads/streams/")
@@ -283,5 +303,11 @@ mod tests {
         assert_eq!(db.list_downloads().await.unwrap().len(), 1);
         db.remove_download(d.id).await.unwrap();
         assert!(db.list_downloads().await.unwrap().is_empty());
+        stream.location = "kinora-stream://v1/org.kinora.open-streams/series/tt1234567/2/2".into();
+        let travel = db.queue_stream_copy(&stream, true).await.unwrap();
+        assert!(travel.travel);
+        assert!(db.for_user(2).remove_download(travel.id).await.is_err());
+        assert!(db.get_download(travel.id).await.unwrap().travel);
+        assert!(db.saved_streams(None).await.unwrap().is_empty());
     }
 }

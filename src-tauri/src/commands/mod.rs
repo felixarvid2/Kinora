@@ -24,6 +24,7 @@ fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         app::app_info,
         tv::tv_voice_search,
+        tv::tv_formats,
         tv::tv_watch_next,
         tv::tv_pending_watch,
         tv::phone::tv_invite_phone,
@@ -183,6 +184,8 @@ fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         remote::remote_item,
         remote::play_remote,
         crate::downloads::wifi_downloads,
+        crate::downloads::travel::travel_policy,
+        crate::downloads::travel::travel_check,
         crate::downloads::download_space,
         crate::downloads::preload_wifi,
         remote::downloads,

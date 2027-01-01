@@ -357,6 +357,7 @@ export const backend = {
     call<import("./screenTransfer").Reply>("screen_exchange", { id: server.id, createdAt: server.createdAt, request }),
   screenStage: (location: string, action: "prepare" | "frame" | "inspect" | "check" | "hold" | "accept" | "discard" | "complete" | "release", transfer = "", seconds?: number) =>
     call<number>("screen_stage", { location, action, transfer, seconds }),
+  tvFormats: () => call<Record<string, number | boolean> | null>("tv_formats"),
   remoteServers: () => call<RemoteServer[]>("remote_servers"),
   addRemoteServer: (name: string, address: string, username: string, password: string) =>
     call<RemoteServer>("add_remote_server", { name, address, username, password }),
@@ -468,12 +469,15 @@ export const backend = {
   remoteLibraries: (id: number) => call<RemoteLibrary[]>("remote_libraries", { id }),
   remoteResumeRow: (id: number, next: boolean) => call<ItemSummary[]>("remote_resume_row", { id, next }),
   remoteItems: (id: number, query: ItemQuery) => call<RemoteListing>("remote_items", { id, query }),
-  remoteItem: (id: number, item: number) => call<ItemSummary>("remote_item", { id, item }),
+  remoteItem: (id: number, item: number) => call<ItemSummary & Partial<ItemDetail>>("remote_item", { id, item }),
   playRemote: (id: number, items: number[], start = 0, titles?: string[], startPaused?: boolean) => call<OpenResult>("play_remote", { id, items, start, titles, startPaused }),
   /** Offline copies of server items. */
   downloads: () => call<Download[]>("downloads"),
   /** `maxHeight` asks the server for a smaller copy; `null` keeps the original file. */
-  downloadStream: (stream: SavedStream, url: string) => call<Download>("download_stream", { stream, url }),
+  travelPolicy: (policy?: { gib: number; charging: boolean }) => call<{gib: number; charging: boolean}>("travel_policy", { policy }),
+  travelCheck: (id: number, audio?: string, text?: import("./seriesTracks").TrackPreferences["subtitle"]) =>
+    call<PlaybackSnapshot | null>("travel_check", { id, audio, text }),
+  downloadStream: (stream: SavedStream, url: string, travel?: boolean) => call<Download>("download_stream", { stream, url, travel }),
   downloadItem: (id: number, item: number, maxHeight: number | null = null) => call<Download>("download_item", { id, item, maxHeight }),
   pauseDownload: (id: number) => call<Download>("pause_download", { id }),
   resumeDownload: (id: number) => call<Download>("resume_download", { id }),
@@ -501,7 +505,7 @@ export const backend = {
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
   resumeThumbnail: (location: string, cachedFilename?: string) => call<string | null>("resume_thumbnail", { location, cachedFilename }),
-  playbackSample: (location: string, request: { kind: "scene"; review: number; seconds: number }
+  playbackSample: (location: string, request: { kind: "scene"; review: number; seconds: number } | { kind: "seek"; seconds: number }
     | { kind: "audio" | "subtitle"; id: number }) =>
     call<ArrayBuffer>("playback_sample", { location, request }),
   previewFrames: (itemId: number) => call<ArrayBuffer | null>("preview_frames", { itemId }),

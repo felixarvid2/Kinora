@@ -185,6 +185,7 @@ pub async fn download_stream(
     state: State<'_, AppState>,
     downloads: State<'_, DownloadService>,
     stream: kinora_db::SavedStream,
+    travel: Option<bool>,
     url: String,
 ) -> CommandResult<Download> {
     let valid = url.starts_with("https://")
@@ -202,7 +203,17 @@ pub async fn download_stream(
     {
         return Err(CommandError::Invalid("wrong_episode".into()));
     }
-    let d = state.db.add_stream_download(&stream).await?;
+    let automatic = travel.unwrap_or_default();
+    if automatic {
+        let durable = url.starts_with("https://") && !url.contains(['?', '#', '@'])
+            || stream.kind == "torrent"
+                && url.starts_with("magnet:?xt=urn:btih:")
+                && !url.contains('&');
+        if !durable || stream.source.as_ref() != Some(&url) {
+            return Err(CommandError::Invalid("temporary travel source".into()));
+        }
+    }
+    let d = state.db.queue_stream_copy(&stream, automatic).await?;
     downloads
         .resume_stream(&state.db, &state.paths, d, Some(url))
         .await

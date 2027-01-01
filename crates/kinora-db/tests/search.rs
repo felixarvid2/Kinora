@@ -89,6 +89,19 @@ async fn finds_items_of_every_kind_with_title_matches_first() {
     )
     .await;
 
+    let mut discovery = kinora_db::ItemQuery {
+        kinds: vec!["episode".into()],
+        search: Some("Harbour Watch".into()),
+        ..Default::default()
+    };
+    assert!(db.list_items(&discovery).await.unwrap().is_empty());
+    discovery.include_series = true;
+    let episodes = db.list_items(&discovery).await.unwrap();
+    assert_eq!(episodes.len(), 1);
+    assert_eq!(episodes[0].title, "Pilot");
+    discovery.library_id = Some(movies);
+    assert!(db.list_items(&discovery).await.unwrap().is_empty());
+
     let found = shown(&db, "harb", 10).await;
     let titles: Vec<(&str, &str)> = found
         .iter()

@@ -17,6 +17,7 @@ const CASES: [string, string][] = [
   ["/", "continue_watching"],
   ["/", "playback_history"],
   ["/", "list_libraries"],
+  ["/discover", "list_items"],
   ["/player", "player_state"],
   ["/movies", "list_libraries"],
   ["/movies", "list_items"],

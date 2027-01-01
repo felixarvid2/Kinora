@@ -130,6 +130,7 @@ export function SearchPage() {
   return (
     <>
       <PageHeader
+        actions={<Button onClick={() => navigate("/discover?q=" + encodeURIComponent(q))}>{t("Find something to watch")}</Button>}
         title={q ? t("Results for “{q}”", { q }) : t("Search")}
         subtitle={current ? tn(total, "{n} match across your libraries", "{n} matches across your libraries") : undefined}
       />

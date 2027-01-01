@@ -644,9 +644,52 @@ hela filer och använder språkvalen när spåren finns. Tillfälliga länkar
 och privata tilläggslänkar kan inte köas för senare användning.
 
 **Nedladdningar** visar ledigt utrymme. När du startar om appen fortsätter
-kön med varaktiga källor. Manuellt pausade hämtningar väntar. Om du aktiverar
-**Ta bort färdigtittade avsnitt automatiskt** raderas den nedladdade kopian
-när uppspelningen av den når slutet. Tittarstatus finns kvar i profilen.
+kön med varaktiga källor. Manuellt pausade hämtningar väntar.
+
+### Reseläge
+
+1. Öppna en serie i **Strömmar** och välj avsnittet du utgår från. Välj
+   antal (1–3), ljud och text. Tryck på **Håll nästa 3 avsnitt tillgängliga**
+   vid en källa som får sparas. Knappen följer ditt val av antal.
+2. Öppna **Nedladdningar → Reseläge** för att se språk, uppskattad storlek
+   och ändra lagringstaket (10 GiB från början). På Android kan du kräva
+   laddning för reseläget och välja wifi för alla nedladdningar.
+3. Välj **Kontrollera inför resan**. Kinora öppnar varje färdig videokopia
+   lokalt och kontrollerar första bilden och valda spår. Hämta skadade
+   resekopior igen. Saknas språket behöver du välja en annan version.
+   Kontrollera igen efter ändringar. Öppna kopian i **Nedladdningar**
+   när du saknar nät.
+
+Kön fylls på medan Kinora är öppet. Den hoppar över sedda avsnitt och
+räknar med kopior som redan finns. Automatiken använder beständiga HTTPS-
+eller BitTorrent-källor från Open Streams och behåller överföringssättet.
+RD+, privata tilläggslänkar och tillfälliga adresser ingår inte. En okänd
+filstorlek kan stoppa en automatisk hämtning vid lagringskontrollen.
+
+**Sluta fylla på** lämnar befintliga hämtningar kvar. **Ta bort färdigtittade
+reseavsnitt** gäller bara automatiska kopior när uppspelningen av kopian
+når slutet. Manuella nedladdningar och historik finns kvar. Vid aktiverad
+synkronisering hämtar och skickar profilen ändringar när nätet återkommer.
+Du får välja vilken position du vill behålla om två enheter har tittat samtidigt.
+
+### Hitta något att se
+
+Öppna **Hitta något att se** från Hem, sökresultaten eller Strömmar. Sök på
+exempelvis seriens namn. På Android TV öppnas tangentbordet när du trycker
+på OK i sökrutan. Kombinera **Svenskt tal**, **Svensk text**, **Under 45
+minuter**, **Tillgänglig offline** och **Fungerar på min tv**. Tryck på
+**Spara filter** för att återanvända kombinationen i profilen.
+
+Varje version bedöms för sig. **Uppgifter saknas** visar osäkra träffar.
+Språk i Strömmar bygger på källans uppgifter. Öppna avsnittet i Strömmar
+för att läsa in de senaste källorna. För nedladdningar fyller resekontrollen
+i spårinformationen. Tv-filtret uppskattar stöd utifrån Android TV:s avkodare,
+skärm och kända filuppgifter. Välj ett kort och sedan version och källa.
+Servern använder sin förvalda version. Strömmar hämtar aktuella länkar.
+
+Med miniatyrbilder aktiverade kan Kinora visa en bild vid spolning med
+fjärrkontrollen eller över tidslinjen. När en bild saknas visas tiden.
+Använd Tillbaka för att återgå till samma kort med filtren kvar.
 
 ## Samlingar, spellistor och kön
 

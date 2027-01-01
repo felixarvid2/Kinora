@@ -394,6 +394,7 @@ export interface RemoteLibrary {
 
 /** An offline copy of a catalogue stream or Kinora server item. */
 export interface Download {
+  travel?: boolean;
   streamLocation?: string | null;
   streamKind?: "torrent" | "direct" | null;
   streamFilename?: string | null;
@@ -497,6 +498,7 @@ export interface ItemQuery {
   maxYear?: number;
   minHeight?: number;
   search?: string;
+  includeSeries?: boolean;
   /** Only these items. */
   ids?: number[];
   /** Only items this person is credited on. */

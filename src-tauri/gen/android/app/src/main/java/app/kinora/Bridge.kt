@@ -122,10 +122,12 @@ object Bridge {
         "tv_voice" -> onMain { activity.get()?.voiceSearch() }
         "tv_lan" -> activity.get()?.phoneNetwork()
         "tv_phone_key" -> onMain { activity.get()?.phoneKey(args.getString("key")) }
+        "tv_formats" -> TvOutput.formats(context)
         "tv_output" -> TvOutput.capabilities(context)
         "tv_rate" -> onMain { activity.get()?.updateTvRate(args.getInt("millihertz")) }
         "tv_pending_watch" -> WatchNext.take()
         "tv_watch_next" -> isTv(context) && WatchNext.sync(context, args.getJSONArray("programs"))
+        "charging" -> context.getSystemService(android.os.BatteryManager::class.java).isCharging
         "wifi_connected" -> {
           val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
           val net = cm.activeNetwork
