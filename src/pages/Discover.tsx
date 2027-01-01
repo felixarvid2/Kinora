@@ -5,13 +5,13 @@ import { Dialog } from "@/components/Dialog";
 import { Button, Chip, PageHeader, ErrorState } from "@/components/ui";
 import { useStreamSearch } from "@/hooks/useStreamSearch";
 import { t } from "@/i18n";
-import { isTv } from "@/lib/device";
+import { isAndroid, isTv } from "@/lib/device";
 import { formatTime, languageName } from "@/lib/format";
 import { profileKey } from "@/lib/profile";
-import { backend } from "@/services/backend";
+import { artUrl, backend } from "@/services/backend";
 import { collect, filters, grouped, match, streamKey, type Filter, type Formats, type Version } from "@/services/discover";
 import { parseStreamLocation, streamLocation } from "@/services/streamResume";
-import { playDownloaded } from "@/stores/player";
+import { isActive, playDownloaded, usePlayer } from "@/stores/player";
 import { toast } from "@/stores/toasts";
 
 const presets = profileKey("kinora.discover.filters");
@@ -52,11 +52,18 @@ export function DiscoverPage() {
   const [limit, setLimit] = useState(restore.current?.limit ?? pageSize);
   const [saved, setSaved] = useState(savedFilters);
   const [active, setActive] = useState<Filter[]>(restore.current?.active ?? []);
-  const [formats,setFormats] = useState<Formats>(null);
+  const [formats,setFormats] = useState<Formats>();
+  const firstVersion = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
   const [retry, setRetry] = useState(0);
   const [partial,setPartial] = useState<Version[]>([]);
   const [result,setResult] = useState<Result>();
-  const [chosen,setChosen] = useState<string>();
+  // Freeze the open picker. A late server response must not shift the
+  // version under the remote while the viewer is deciding.
+  const [current,setCurrent] = useState<ReturnType<typeof grouped>[number]>();
+  useEffect(() => {
+    if (current && isTv()) firstVersion.current?.focus({preventScroll:true});
+  }, [current]);
   const [busy,setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const live = useStreamSearch(navigator.onLine ? q : "");
@@ -64,7 +71,13 @@ export function DiscoverPage() {
     offline:t("Available offline"),tv:t("Works on my TV")};
   const tv = active.includes("tv");
   useEffect(() => {
-    if (tv && isTv()) void backend.tvFormats().then(setFormats).catch(() => setFormats(null));
+    if (!tv || !isTv()) return;
+    let active = true;
+    setFormats(undefined);
+    void backend.tvFormats().catch(() => null).then(value => {
+      if (active) setFormats(value);
+    });
+    return () => {active = false;};
   }, [tv]);
   useEffect(() => {
     const timer = setTimeout(() => setQ(query.trim()),250);
@@ -85,15 +98,29 @@ export function DiscoverPage() {
   for (const meta of [...live.movie,...live.series]) {
     const location = streamLocation(live.provider,meta,null);
     if (!known.has(location)) rows.push({key:streamKey(location,meta.imdbId),title:meta.name,
-      source:{kind:"streams",location},audio:meta.audioLanguages,offline:false});
+      source:{kind:"streams",location},audio:meta.audioLanguages,overview:meta.description,offline:false});
   }
-  const groups = grouped(rows,active,formats);
-  const current = groups.find(g => g.key === chosen);
-  const loading = !result || live.pending > 0 || q !== query.trim();
+  const groups = grouped(rows,active,formats ?? null);
+  const poster = artUrl(current?.versions.find(v => v.poster)?.poster);
+  const overview = current?.versions.find(v => v.overview)?.overview;
+  const checkingTv = tv && isTv() && formats === undefined;
+  const loading = !result || live.pending > 0 || q !== query.trim() || checkingTv;
+  useEffect(() => {
+    if (!restore.current) return;
+    // Once the user starts moving, never pull focus back on a late reply.
+    const cancel = () => {restore.current = undefined;};
+    window.addEventListener("keydown", cancel, true);
+    window.addEventListener("pointerdown", cancel, true);
+    return () => {
+      window.removeEventListener("keydown", cancel, true);
+      window.removeEventListener("pointerdown", cancel, true);
+    };
+  }, []);
   useEffect(() => {
     const view = restore.current;
     if (!view || loading) return;
     const frame = requestAnimationFrame(() => {
+      if (restore.current !== view) return;
       const card = Array.from(root.current?.querySelectorAll<HTMLButtonElement>("[data-title-key]") ?? [])
         .find(el => el.dataset.titleKey === view.key);
       const main = card?.closest("main");
@@ -118,9 +145,15 @@ export function DiscoverPage() {
         navigate("/streams",{state:{...state,discover:{location:source.location,active,label:version.label}}});
         return;
       }
+      const before = usePlayer.getState().snapshot;
       if (source.kind === "download") await playDownloaded(source.copy.id,source.copy.streamLocation);
       else if (source.kind === "local") await backend.playVersion(source.item,source.file,true);
       else await backend.playRemote(source.server.id,[source.item],0,[version.title]);
+      // AppLayout already navigates for a newly active Android video. A
+      // second push would put the player between Back and the result card.
+      const after = usePlayer.getState().snapshot;
+      if (isAndroid() && isActive(after) && after.hasVideo &&
+          !(isActive(before) && before.hasVideo && before.location === after.location)) return;
       navigate("/player");
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusy(false); }
@@ -149,7 +182,7 @@ export function DiscoverPage() {
         {p.map(f => labels[f]).join(" + ")}
       </Chip>)}
     </div>}
-    {tv && <p className="mt-3 text-sm text-muted">{formats ? t("Estimated from the TV decoder, display and file metadata.") : t("Open this filter on Android TV to check decoder support.")}</p>}
+    {tv && <p className="mt-3 text-sm text-muted">{checkingTv ? t("Checking…") : formats ? t("Estimated from the TV decoder, display and file metadata.") : t("Open this filter on Android TV to check decoder support.")}</p>}
     {loading && <p className="my-4" role="status">{t("Searching…")}</p>}
     {result?.error ? <ErrorState error={result.error} onRetry={() => setRetry(n => n+1)} /> :
       (result?.failed || live.failed) && <div className="my-4 flex items-center gap-3" role="status">
@@ -167,12 +200,13 @@ export function DiscoverPage() {
         <h2 className="mb-3 text-lg font-semibold">{yes ? t("Matches") : t("Missing information")} · {section.length}</h2>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {section.map(g => {
-            const v = g.versions.find(v => match(v,active,formats) === "yes") ?? g.versions[0]!;
+            const v = g.versions[0]!;
             return <button key={g.key} type="button" className="min-w-0 rounded-xl border border-line bg-surface p-4 text-left hover:bg-surface-2"
               data-tv-link={g.key} data-title-key={g.key} onClick={event => {
                 if (positions.size >= 24) positions.delete(positions.keys().next().value!);
                 positions.set(key,{key:g.key,offset:event.currentTarget.getBoundingClientRect().top,q,active,limit});
-                setChosen(g.key);
+                opener.current = event.currentTarget;
+                setCurrent(g);
               }}>
               <span className="block truncate font-semibold">{v.title}</span>
               <span className="mt-1 block truncate text-sm text-accent">{[v.year,...new Set(g.versions.map(sourceName))].filter(Boolean).join(" · ")}</span>
@@ -183,14 +217,25 @@ export function DiscoverPage() {
       </section>;
     })}
     {result?.more && <Button onClick={() => setLimit(n => n+pageSize)}>{t("Show more")}</Button>}
-    {current && <Dialog open title={current.versions[0]!.title} onClose={() => setChosen(undefined)}>
+    {current && <Dialog open title={current.versions[0]!.title} onClose={() => {
+      setCurrent(undefined);
+      const card = opener.current;
+      requestAnimationFrame(() => { if (card?.isConnected) card.focus({preventScroll:true}); });
+    }}>
+      {(poster || overview) && <div className="mb-4 flex gap-4">
+        {poster && <img className="h-32 w-24 rounded-lg object-cover" alt="" src={poster} />}
+        {overview && <p className="line-clamp-5 text-sm leading-relaxed text-muted">{overview}</p>}
+      </div>}
       <h3 className="mb-3 text-sm text-muted">{t("Choose version and source")}</h3>
-      {current.versions.map((v,i) => <button key={i} disabled={busy} onClick={() => void open(v)}
-        className="mb-3 block w-full rounded-xl border border-line bg-surface-2 p-4 text-left">
+      {current.versions.map((v,i) => <button key={i} ref={i === 0 ? firstVersion : undefined}
+        disabled={busy} onClick={() => void open(v)}
+        className="mb-3 block w-full rounded-xl border border-line bg-surface-2 p-4 text-left focus-visible:border-accent">
         <span className="font-semibold">{v.source.kind === "streams" ? t("Choose a source") : t("Play")} · {sourceName(v)}</span>
         {v.label && <span className="block break-all text-sm">{v.label}</span>}
         <span className="block text-xs text-muted">{details(v)}</span>
-        {match(v,active,formats) === "unknown" && <span className="text-sm text-accent">{t("Missing information")}</span>}
+        {match(v,active,formats ?? null) === "unknown" && <span className="text-sm text-accent">
+          {t("Missing information")} · {active.filter(f => match(v,[f],formats ?? null) === "unknown").map(f => labels[f]).join(", ")}
+        </span>}
       </button>)}
     </Dialog>}
   </div>;

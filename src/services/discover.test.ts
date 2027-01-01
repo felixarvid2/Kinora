@@ -25,6 +25,14 @@ it("separates speech, subtitles, unknown data and exact running time", () => {
   expect(match(facts,["tv"],{"video/avc":720})).toBe("no");
   expect(match({...facts,video:{...facts.video,hdr:"hdr10"} as StreamRecord},["tv"],formats)).toBe("no");
 });
+it("puts verified audio before uncertain versions without mutating the source order", () => {
+  const unknown = {key:"same",text:["sv"]} as Version;
+  const verified = {key:"same",audio:["swe"]} as Version;
+  const rows = [unknown,verified];
+  expect(grouped(rows,["spoken"],null)[0]?.versions).toEqual([verified,unknown]);
+  expect(rows).toEqual([unknown,verified]);
+});
+
 it("never satisfies a filter across different files of one title", () => {
   const rows = [{key:"same",audio:["sv"],text:[]},{key:"same",audio:["en"],text:["sv"]}] as Version[];
   expect(grouped(rows,["spoken","text"],null)).toEqual([]);

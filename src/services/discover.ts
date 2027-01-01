@@ -18,7 +18,7 @@ type Source =
   | { kind: "server"; item: number; server: RemoteServer }
   | { kind: "download"; copy: Download }
   | { kind: "streams"; location: string };
-export type Version = Facts & { key: string; title: string; source: Source; label?: string; year?: number | null };
+export type Version = Facts & { key: string; title: string; source: Source; label?: string; year?: number | null; overview?: string | null; poster?: string | null };
 
 function swedish(list?: Languages) {
   if (list?.some(l => l && sameAudioLanguage(l, "sv"))) return true;
@@ -62,6 +62,13 @@ export function grouped(versions: Version[], active: Filter[], formats: Formats)
     group.versions.push(v);
     group.matched ||= verdict === "yes";
     groups.set(v.key, group);
+  }
+  // A single OK on the first version must never choose a less certain
+  // source just because it happened to respond before the matching one.
+  for (const group of groups.values()) {
+    if (!group.matched || group.versions.length < 2) continue;
+    const rank = (v: Version) => Number(match(v, active, formats) !== "yes");
+    group.versions.sort((a,b) => rank(a) - rank(b));
   }
   return [...groups.values()];
 }
@@ -124,7 +131,7 @@ function versions(d: Detail, server?: RemoteServer, seriesId?:string): Version[]
   const key = seriesId && d.seasonNumber != null && d.episodeNumber != null && !d.episodeNumberEnd
     ? ["episode",seriesId,d.seasonNumber,d.episodeNumber].join(":")
     : imdb && d.kind === "movie" ? "movie:" + imdb : (server?.id ?? "local") + ":" + d.id;
-  const base = {key, title, year:d.year};
+  const base = {key, title, year:d.year, overview:d.overview, poster:d.poster};
   if (server) {
     // The remote API plays the server's preferred file, then height and size.
     const file = files[0];
@@ -189,7 +196,7 @@ export async function collect(q:string, limit:number, signal:AbortSignal, onLoca
     if (d.status !== "done" || d.kind === "track" || !includes(d.title)) continue;
     const facts = known.get(copyId(d))?.versions[0];
     const key = d.streamLocation ? streamKey(d.streamLocation) : d.serverId + ":" + d.itemId;
-    rows.push({key,title:d.title,source:{kind:"download",copy:d},offline:true,...facts});
+    rows.push({key,title:d.title,poster:d.poster,source:{kind:"download",copy:d},offline:true,...facts});
   }
   const history = new Map(activity.playback.map(p => [p.location,p]));
   const links = new Map([...titles,...saved,...activity.catalogue].map(t => [t.location,t.title]));

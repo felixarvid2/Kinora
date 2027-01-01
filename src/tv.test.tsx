@@ -9,6 +9,7 @@ import { routes } from "./App";
 import { settleRoute } from "./test/app";
 import { goBack } from "@/lib/back";
 import { choices, distance, next } from "@/lib/remote";
+import * as discover from "./services/discover";
 import { backend } from "@/services/backend";
 import { emit, mockCall, resetMock } from "@/services/mock";
 import { useSettings } from "@/stores/settings";
@@ -81,6 +82,42 @@ describe("a page", () => {
   beforeEach(async () => {
     const library = (await mockCall("create_library", { name: "Movies", kind: "movies" })) as { id: number };
     await mockCall("add_library_folder", { libraryId: library.id, path: "/media/movies" });
+  });
+
+  it("finds Swedish speech, plays, seeks and returns to the episode with the D-pad", async () => {
+    const user = userEvent.setup();
+    const [item] = await backend.listItems({kinds:["movie"]});
+    const version = {key:"pilot",title:"Test · S01E01",source:{kind:"local" as const,item:item!.id,file:1}};
+    vi.spyOn(discover,"collect").mockResolvedValue({more:false,failed:false,rows:[
+      {...version,text:["sv"],source:{...version.source,file:2}},
+      {...version,audio:["en"],text:["sv"],source:{...version.source,file:3}},
+      {...version,audio:["swe"]},
+    ]});
+    const play = vi.spyOn(backend,"playVersion");
+    await start("/discover");
+    const downTo = (target:HTMLElement) => {
+      for (let i=0; i<16 && document.activeElement !== target; i++) press("ArrowDown");
+      expect(target).toHaveFocus();
+    };
+    const audio = await screen.findByRole("button",{name:"Swedish audio"});
+    await waitFor(() => expect(screen.getByRole("main")).toContainElement(document.activeElement as HTMLElement));
+    downTo(audio);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await user.keyboard("{Enter}");
+    downTo(screen.getByText(version.title).closest("button")!);
+    await user.keyboard("{Enter}");
+    expect(document.activeElement?.textContent).toContain("Swedish");
+    await user.keyboard("{Enter}");
+    await screen.findByRole("button",{name:"Pause"});
+    expect(play).toHaveBeenCalledExactlyOnceWith(item!.id,1,true);
+    const before = usePlayer.getState().snapshot!.position;
+    act(() => { expect(goBack()).toBe(true); });
+    press("ArrowRight");
+    await waitFor(() => expect(usePlayer.getState().snapshot!.position).toBeGreaterThanOrEqual(before+10));
+    act(() => { if (!goBack()) void router.navigate(-1); });
+    await waitFor(() => expect(at()).toBe("/discover"));
+    await waitFor(() => expect(screen.getByText(version.title).closest("button")).toHaveFocus());
+    expect(screen.getByRole("button",{name:"Swedish audio"})).toHaveAttribute("aria-pressed","true");
   });
 
   it("starts with something in focus, and the arrows move it", async () => {

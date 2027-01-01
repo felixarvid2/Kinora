@@ -43,7 +43,7 @@ it("keeps TV search inactive, plays the matching version and restores card, filt
   card.focus();
   await user.keyboard("{Enter}");
   const choice = screen.getByRole("button",{name:/Play · Library/});
-  choice.focus();
+  expect(choice).toHaveFocus();
   await user.keyboard("{Enter}");
   expect(play).toHaveBeenCalledExactlyOnceWith(1,2,true);
   main.scrollTop = 500;
