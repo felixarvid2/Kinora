@@ -1,3 +1,4 @@
+import { IncomingScreen } from "@/components/IncomingScreen";
 import { SyncConflicts } from "@/components/ScreenHandoff";
 import { useCatalogueSync } from "@/services/catalogueSync";
 import { lazy, Suspense, useEffect, useRef } from "react";
@@ -108,6 +109,7 @@ export function AppLayout() {
       <DevicePicker />
       <Toasts />
       {castFailed && <Suspense fallback={null}><CastFailure /></Suspense>}
+      <IncomingScreen active={active} />
       <SyncConflicts />
       <ResumeDialog />
       <AudioChoiceDialog />

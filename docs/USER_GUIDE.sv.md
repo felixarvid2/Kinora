@@ -793,14 +793,33 @@ Synkronisering av Strömmar är avstängd från början. Varje profil kan välja
 ett konto. Uppdatera servern och båda apparna. Aktivera synkronisering på
 båda enheterna enligt stegen ovan.
 
-1. Pausa en film eller ett avsnitt i Open Streams, eller välj **Fortsätt på
-   en annan skärm** i spelaren. Knappen pausar och inväntar svar från servern.
-2. Öppna Kinora på den andra enheten och välj samma titel. Du kan behöva
-   välja en källa. Vid behov väljer du **Synkronisera nu** under **Enheter
-   och synkronisering**.
-3. Har båda enheterna ändrat positionen sedan förra synkroniseringen får
-   du välja mellan **Den här enheten** och **Server**. Stänger du frågan
-   ligger båda valen kvar till nästa manuella synkronisering.
+**Direktbyte från 4.1.4** kräver samma konto på Kinora Server och två
+uppdaterade appar. För serverns egna filmer och avsnitt behövs ingen
+synkronisering av Strömmar.
+
+1. Öppna Kinora i förgrunden på den andra enheten, lås upp rätt profil och
+   stoppa eventuell uppspelning. Under **Enheter och synkronisering → Den här
+   skärmen** kan du välja exempelvis **Vardagsrums-tv** eller **Min mobil**.
+   Där kan du också stänga av mottagning.
+2. Välj **Fortsätt på en annan skärm** i spelaren och välj mottagaren.
+   Om listan är tom, vänta några sekunder och välj **Uppdatera**.
+3. Kontrollera konto, titel och avsnitt på mottagaren och välj **Fortsätt
+   här** eller **Avböj**. Mottagaren använder en egen tillgänglig källa och
+   förbereder videon pausad. När bilden och spåren är klara pausar den första
+   enheten och skickar den sista tiden. En pausad film förblir pausad.
+
+Servern förmedlar enhetsval, titel-id, avsnitt, utgåvemarkörer, tidsuppgifter,
+pausläge, språkval och fördröjningar. Varje enhet behåller sina egna privata
+länkar och nycklar. Om rätt utgåva eller spår saknas kan du fortsätta på
+den första enheten. Försvinner kontakten precis när uppspelningen tas över
+bör du kontrollera den andra skärmen innan du trycker på Spela igen.
+
+**Skicka bara positionen** finns kvar för manuellt byte. Vid Cast och med
+en äldre server används det manuella bytet direkt. Öppna då samma titel på
+den andra enheten och välj vid behov en källa. Under **Enheter och
+synkronisering** kan du välja **Synkronisera nu**. Om båda enheterna har
+ändrat positionen får du välja **Den här enheten** eller **Server**.
+Du kan stänga frågan och välja senare.
 
 Kinora jämför upp till 150 aktuella filmer och avsnitt när appen får fokus,
 nätet återkommer och ungefär en gång i minuten. Från version 4.0 meddelar

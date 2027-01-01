@@ -214,8 +214,8 @@ export const backend = {
   removeLibraryFolder: (folderId: number) => call<void>("remove_library_folder", { folderId }),
 
   catalogueVersions: (location: string) => call<import("@/types/api").CatalogueVersion[]>("catalogue_versions", { location }),
-  playCatalogueVersion: (location: string, fileId: number, title: string) =>
-    call<OpenResult>("play_catalogue_version", { location, fileId, title }),
+  playCatalogueVersion: (location: string, fileId: number, title: string, startPaused?: boolean) =>
+    call<OpenResult>("play_catalogue_version", { location, fileId, title, startPaused }),
   profileEntries: () => call<import("@/types/api").ProfileEntry[]>("profile_entries"),
   saveProfileValues: (values: import("@/types/api").ProfileValue[]) => call<void>("save_profile_values", { values }),
   streamActivity: () => call<StreamActivity>("stream_activity"),
@@ -353,6 +353,10 @@ export const backend = {
     call<import("./catalogueSync").SyncResult>("device_action",{id,action:"profile",decision}),
   syncCatalogue: (id:number, decision?: import("./catalogueSync").Decision) =>
     call<import("./catalogueSync").SyncResult>("device_action",{id,action:"sync",decision}),
+  screenExchange: (server: RemoteServer, request: import("./screenTransfer").Request) =>
+    call<import("./screenTransfer").Reply>("screen_exchange", { id: server.id, createdAt: server.createdAt, request }),
+  screenStage: (location: string, action: "prepare" | "frame" | "inspect" | "check" | "hold" | "accept" | "discard" | "complete" | "release", transfer = "", seconds?: number) =>
+    call<number>("screen_stage", { location, action, transfer, seconds }),
   remoteServers: () => call<RemoteServer[]>("remote_servers"),
   addRemoteServer: (name: string, address: string, username: string, password: string) =>
     call<RemoteServer>("add_remote_server", { name, address, username, password }),
@@ -465,7 +469,7 @@ export const backend = {
   remoteResumeRow: (id: number, next: boolean) => call<ItemSummary[]>("remote_resume_row", { id, next }),
   remoteItems: (id: number, query: ItemQuery) => call<RemoteListing>("remote_items", { id, query }),
   remoteItem: (id: number, item: number) => call<ItemSummary>("remote_item", { id, item }),
-  playRemote: (id: number, items: number[], start = 0, titles?: string[]) => call<OpenResult>("play_remote", { id, items, start, titles }),
+  playRemote: (id: number, items: number[], start = 0, titles?: string[], startPaused?: boolean) => call<OpenResult>("play_remote", { id, items, start, titles, startPaused }),
   /** Offline copies of server items. */
   downloads: () => call<Download[]>("downloads"),
   /** `maxHeight` asks the server for a smaller copy; `null` keeps the original file. */

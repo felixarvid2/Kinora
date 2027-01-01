@@ -4,7 +4,7 @@ use super::{LoadOptions, StreamReplay, StreamSource};
 
 #[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Layout {
-    edition: u16,
+    pub edition: u16,
     pub chapters: Vec<f64>,
 }
 

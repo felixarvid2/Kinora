@@ -36,6 +36,8 @@ fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         crate::profiles::switch_profile,
         remote::paired_login,
         remote::device_action,
+        remote::screen_exchange,
+        remote::screen_stage,
         remote::tv_remote,
         remote::send_server_position,
         crate::device::app_update,

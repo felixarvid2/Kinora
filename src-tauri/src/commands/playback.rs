@@ -85,6 +85,11 @@ pub async fn cast_start(
     presentation: Option<kinora_cast::Receiver>,
 ) -> CommandResult<()> {
     use tauri::Manager;
+    if playback.screen_pending() {
+        return Err(crate::CommandError::Invalid(
+            "screen transfer pending".into(),
+        ));
+    }
     let mut receiver = presentation.unwrap_or_default();
     {
         let state = app.state::<AppState>();
@@ -170,6 +175,23 @@ pub async fn player_command(
     command: PlayerCommand,
 ) -> CommandResult<()> {
     use PlayerCommand as C;
+    if playback.screen_pending()
+        && (playback.screen_held()
+            || !matches!(
+                command,
+                C::Pause
+                    | C::SeekTo { .. }
+                    | C::SetAudioTrack { .. }
+                    | C::SetSubtitleTrack { .. }
+                    | C::SetSecondarySubtitleTrack { .. }
+                    | C::SetAudioDelay { .. }
+                    | C::SetSubtitleDelay { .. }
+            ))
+    {
+        return Err(crate::CommandError::Invalid(
+            "screen transfer pending".into(),
+        ));
+    }
     if let Some(s) = playback.snapshot().filter(|s| s.cast_device.is_some()) {
         use kinora_cast::Control;
         return playback.cast_control(match command {

@@ -1345,3 +1345,74 @@ fn same_runtime_with_a_different_chapter_layout_waits_without_starting_history()
         )
     });
 }
+
+/// Both decoders are real libmpv instances. Exercise the pause/seek/play
+/// sequence independently of the simulated platform clients in the HTTP test.
+#[test]
+fn transfer_between_two_paused_start_players() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let loc = clip.to_str().unwrap();
+    let devices = [player(dir.path()), player(dir.path())];
+    for i in 0..40 {
+        let (origin, a) = &devices[i % 2];
+        let (target, b) = &devices[1 - i % 2];
+        let start = 1. + (i % 5) as f64 * 0.4;
+        origin
+            .load(
+                loc,
+                LoadOptions {
+                    start: Some(start),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        wait_event(a, "origin loaded", |e| {
+            matches!(e, PlayerEvent::FileLoaded { .. })
+        });
+        wait_state(a, "playing", |s| {
+            !s.idle && !s.paused && s.position >= start
+        });
+        target
+            .load(
+                loc,
+                LoadOptions {
+                    start: Some(0.5),
+                    paused: true,
+                    audio_track: Some(Some(2)),
+                    subtitle_track: Some(Some(1)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        wait_event(b, "target loaded", |e| {
+            matches!(e, PlayerEvent::FileLoaded { .. })
+        });
+        wait_state(b, "silent preview", |s| {
+            s.paused
+                && s.audio_track == Some(2)
+                && s.subtitle_track == Some(1)
+                && (s.position - 0.5).abs() < 0.1
+        });
+        origin.pause().unwrap();
+        let final_state = wait_state(a, "origin stopped advancing", |s| {
+            s.paused && !s.idle && s.position >= start
+        });
+        target.seek_to(final_state.position).unwrap();
+        let aligned = wait_state(b, "aligned", |s| {
+            s.paused && (s.position - final_state.position).abs() < 0.25
+        });
+        assert_eq!(aligned.audio_track, Some(2));
+        assert_eq!(aligned.subtitle_track, Some(1));
+        assert!(origin.snapshot().paused);
+        target.play().unwrap();
+        let started = wait_state(b, "receiver playing", |s| !s.idle && !s.paused);
+        assert!((started.position - final_state.position).abs() <= 1.);
+        assert!(origin.snapshot().paused);
+        for (p, rx) in &devices {
+            p.stop().unwrap();
+            wait_event(rx, "stopped", |e| matches!(e, PlayerEvent::Ended { .. }));
+            wait_state(rx, "idle", |s| s.idle);
+        }
+    }
+}

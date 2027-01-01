@@ -255,6 +255,9 @@ fn handle(app: &AppHandle, name: &str, value: &str) {
             let (name, value) = (name.to_string(), value.to_string());
             tauri::async_runtime::spawn(async move {
                 let playback = app.state::<PlaybackService>();
+                if playback.screen_pending() {
+                    return;
+                }
                 if let Some(s) = playback.snapshot().filter(|s| s.cast_device.is_some()) {
                     use kinora_cast::Control;
                     let command = match (name.as_str(), value.as_str()) {

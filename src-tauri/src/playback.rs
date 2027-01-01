@@ -7,6 +7,7 @@
 mod cast;
 mod layout;
 pub(crate) mod sample;
+mod screen;
 use layout::Layout;
 pub(crate) mod subtitles;
 
@@ -236,6 +237,8 @@ impl WriteTurn {
 
 #[derive(Default)]
 struct Inner {
+    screen: Option<screen::Stage>,
+    discarded_preview: Option<String>,
     checkpoints: Checkpoints,
     player: Option<Player>,
     session: Option<Session>,
@@ -696,6 +699,24 @@ impl PlaybackService {
             .into_iter()
             .filter(|p| std::path::Path::new(p).is_file())
             .collect();
+        let stage_id = {
+            let inner = self.lock();
+            if let Some(stage) = &inner.screen {
+                if stage.location != location
+                    || stage.start.is_none()
+                    || !options.paused && !matches!(mode, OpenMode::Stream(_, true))
+                {
+                    return Err(CommandError::Playback("screen transfer pending".into()));
+                }
+                if !matches!(mode, OpenMode::Seek(_)) {
+                    options.start = stage.start;
+                    options.resume_duration = None;
+                }
+                Some(stage.id.clone())
+            } else {
+                None
+            }
+        };
         let stream = match mode {
             OpenMode::Stream(source, paused) => {
                 // A cast handoff needs mpv's tracks without briefly playing
@@ -740,6 +761,9 @@ impl PlaybackService {
 
         let (dead, replaced) = {
             let mut inner = self.lock();
+            if inner.screen.as_ref().map(|s| &s.id) != stage_id.as_ref() {
+                return Err(CommandError::Playback("screen transfer changed".into()));
+            }
             let dead = inner.player.take_if(|p| !p.is_alive());
             if inner.player.is_none() {
                 inner.player =
@@ -758,6 +782,11 @@ impl PlaybackService {
             player
                 .load(&location, options)
                 .map_err(|e| CommandError::Playback(e.to_string()))?;
+            inner.discarded_preview = None;
+            if let Some(stage) = &mut inner.screen {
+                stage.opened = true;
+                stage.frame = false;
+            }
             let replaced = inner.source.as_ref().and_then(|(key, old)| {
                 let url = old.url();
                 (key.starts_with("kinora-stream://")
@@ -920,10 +949,10 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
         PlayerEvent::State(snapshot) => {
             {
                 let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                if snapshot.resume_review.is_some()
+                if (snapshot.resume_review.is_some() || guard.screen.is_some())
                     && !snapshot.paused
                     && let Some(player) = &guard.player
-                    && player.snapshot().resume_review.is_some()
+                    && (player.snapshot().resume_review.is_some() || guard.screen.is_some())
                 {
                     let _ = player.pause();
                 }
@@ -939,10 +968,27 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             }
             publish(app, inner, snapshot);
         }
-        PlayerEvent::FirstFrame { .. } => {
+        PlayerEvent::FirstFrame { location } => {
+            if let Some(stage) = &mut inner.lock().unwrap_or_else(|e| e.into_inner()).screen
+                && stage.start.is_some()
+                && stage.location == location
+            {
+                stage.frame = true;
+            }
             let _ = app.emit("player://first-frame", ());
         }
         PlayerEvent::FileLoaded { location } => {
+            {
+                let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.discarded_preview.as_ref() == Some(&location)
+                    || guard
+                        .screen
+                        .as_ref()
+                        .is_some_and(|stage| stage.start.is_some() && stage.location == location)
+                {
+                    return;
+                }
+            }
             let _ = app.emit("player://file-loaded", ());
             // Install the session before dispatching the DB write. A pause or
             // stop can arrive while the history row is still being inserted.
@@ -1157,7 +1203,9 @@ async fn finish(
         .playback
         .watched_threshold_percent;
     // A replacement that failed before FileLoaded has no progress of its own.
-    if session.is_none() && location.starts_with("kinora-stream://") {
+    if session.is_none()
+        && (location.starts_with("kinora-stream://") || location.ends_with("/stream"))
+    {
         return;
     }
     let stream_error = reason == EndReason::Error && location.starts_with("kinora-stream://");

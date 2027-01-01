@@ -754,20 +754,38 @@ enable it. Library backups and profile sync omit the PIN.
 Streams sync is off by default. Each profile can select one account. Update
 both apps and the server, then enable sync on both devices as described above.
 
-1. Pause a supported Open Streams movie or episode, or choose **Continue on
-   another screen** in the player to pause and wait for server confirmation.
-2. Open Kinora on the second device and select the same title. You may need
-   to pick a source. Use **Devices and sync → Sync now** to refresh manually.
-3. If both sides changed since the last exchange, choose **This device** or
-   **Server** to keep one position. Dismiss the dialog to decide later with
-   **Sync now**.
+**Direct transfer in 4.1.4** requires two updated apps and the same account
+on an updated Kinora Server. Server library titles work with Streams sync off.
+
+1. Open Kinora in the foreground on the receiving device. Unlock the intended
+   profile and stop any playback. Under **Devices and sync → This screen**,
+   choose a label such as **Living room TV** or **My phone**. You can also
+   disable incoming transfers here.
+2. Choose **Continue on another screen** in the player and select a device.
+   If the list is empty, wait a few seconds and choose **Refresh**.
+3. Check the account, title and episode on the receiving device. Choose
+   **Continue here** or **Decline**. The receiver prepares its own source
+   while paused. Once the picture and tracks are ready the first device
+   pauses and sends the final position. A paused film stays paused.
+
+The server relays a device label, title ID, episode, edition markers, timing,
+pause state, track preferences and offsets. Private playback links and
+credentials stay on each device. If the edition or tracks are unavailable,
+you can continue on the first device. If contact is lost during the final
+confirmation, check the other screen before pressing Play again.
+
+Choose **Send position only** for a manual switch. Casting and older servers
+use this option directly. Open the same title on the second device and pick
+a source if needed. Use **Devices and sync → Sync now** to refresh manually.
+If both sides changed since the last exchange, choose **This device** or
+**Server** to keep one position. Dismiss the dialog to decide later.
 
 Kinora compares up to 150 recent supported movies and episodes when the app
 regains focus, when connectivity returns and about once a minute. Starting
 with 4.0, the server also notifies other connected devices on the same
 account when progress changes. Pause before turning off the TV and wait
-for your phone to show the same position so the last second is saved. Only
-catalogue identifiers, timing and completion are exchanged. Playback URLs
+for your phone to show the same position so the last second is saved. Regular progress sync
+exchanges catalogue identifiers, timing and completion. Playback URLs
 and provider credentials remain local. Items opened from a server library
 save their position to that account independently of Streams sync.
 

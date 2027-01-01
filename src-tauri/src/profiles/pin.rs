@@ -205,6 +205,8 @@ mod tests {
         for c in [
             "get_settings",
             "player_open",
+            "screen_exchange",
+            "screen_stage",
             "app_info",
             "change_profile_pin",
             "list_libraries",

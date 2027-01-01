@@ -21,6 +21,7 @@ mod backups;
 mod cast;
 mod console;
 mod devices;
+mod handoff;
 pub mod hwenc;
 pub mod libraries;
 mod range;
@@ -77,6 +78,7 @@ pub struct AppState {
     /// What each signed-in device is playing, by session (token hash), from
     /// its progress reports.
     playing: std::sync::Mutex<HashMap<Vec<u8>, NowPlaying>>,
+    screens: handoff::Screens,
     invitations: devices::Invitations,
     changes: devices::Changes,
     casts: cast::Grants,
@@ -138,6 +140,7 @@ impl AppState {
             allowed_hosts: Vec::new(),
             max_transcode_height: None,
             playing: std::sync::Mutex::new(HashMap::new()),
+            screens: Default::default(),
             invitations: Default::default(),
             changes: Default::default(),
             casts: Default::default(),
@@ -1104,6 +1107,10 @@ pub fn router(state: Shared) -> Router {
             get(cast::owned::rd::access::permissions)
                 .put(cast::owned::rd::access::configure)
                 .delete(cast::owned::rd::access::revoke),
+        )
+        .route(
+            "/api/me/handoff",
+            post(handoff::exchange).layer(DefaultBodyLimit::max(4096)),
         )
         .route("/api/me/devices", get(devices::list))
         .route("/api/me/devices/{id}", delete(devices::revoke))
