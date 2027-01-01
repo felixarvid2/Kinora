@@ -27,8 +27,10 @@ async function identify(location: string, queue: QueueView): Promise<TrackKey | 
  * without the Streams page. A late server reply never overrides a manual
  * selection or affects a replacement movie. */
 export function libraryTracks() {
-  let active: { location: string; key: Promise<TrackKey | undefined>; manual: boolean } | undefined;
+  let active: { location: string; key: Promise<TrackKey | undefined>; manual: boolean; resolved?: TrackKey } | undefined;
   return {
+    resolved(location: string) { return active?.location === location ? active.resolved : undefined; },
+    keyFor(location: string) { return active?.location === location ? active.key : undefined; },
     clear() { active = undefined; },
     observe({ snapshot: s, queue }: State) {
       const location = s?.location;
@@ -41,13 +43,15 @@ export function libraryTracks() {
       const owner = { location, key: identify(location, queue).catch(() => undefined), manual: false };
       active = owner;
       void owner.key.then(async key => {
-        if (!key || active !== owner || owner.manual) return;
+        if (!key || active !== owner) return;
+        active.resolved = key;
+        if (owner.manual) return;
         const saved = preferences(location, key);
-        if (!Object.keys(saved).length) return;
+        if (!saved.override && !Object.keys(saved.defaults ?? {}).length) return;
         // A file checkpoint wins over defaults chosen on another episode.
         const resume = s.position > 1;
-        const wanted = resume ? { secondary: saved.secondary } : saved;
-        for (const command of seriesTracks(s, resume ? s.position : 0, undefined, wanted)) {
+        if (resume && !saved.override && saved.secondary === undefined) return;
+        for (const command of seriesTracks(s, resume ? s.position : 0, undefined, undefined, key)) {
           if (active !== owner || owner.manual) return;
           await backend.player(command);
         }

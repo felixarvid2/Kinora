@@ -150,6 +150,7 @@ export interface Track {
   default: boolean;
   forced: boolean;
   hearingImpaired?: boolean;
+  visualImpaired?: boolean;
   external: boolean;
   selected: boolean;
   channels: number | null;
@@ -173,6 +174,8 @@ export interface ResumeReview {
   previousDuration: number;
   duration: number;
   suggested: number;
+  editionChanged?: boolean;
+  chaptersChanged?: boolean;
 }
 
 export interface PlaybackSnapshot {
@@ -332,6 +335,9 @@ export interface MediaServerListing {
 
 /** A Kinora server the app is signed in to (the token is in the keychain). */
 export interface TvSession {
+  delivery?: "remux" | "encode" | null;
+  reconnecting?: boolean;
+  encoder?: { busy: boolean; failed: boolean; firstMs: number | null };
   id: string;
   title: string;
   item: number | null;
@@ -388,6 +394,7 @@ export interface RemoteLibrary {
 
 /** An offline copy of a catalogue stream or Kinora server item. */
 export interface Download {
+  travel?: boolean;
   streamLocation?: string | null;
   streamKind?: "torrent" | "direct" | null;
   streamFilename?: string | null;
@@ -491,6 +498,7 @@ export interface ItemQuery {
   maxYear?: number;
   minHeight?: number;
   search?: string;
+  includeSeries?: boolean;
   /** Only these items. */
   ids?: number[];
   /** Only items this person is credited on. */

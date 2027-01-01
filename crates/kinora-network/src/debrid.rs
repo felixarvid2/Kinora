@@ -3,7 +3,12 @@
 mod availability;
 pub use availability::Availability;
 mod stream;
-use std::time::Duration;
+use std::{
+    collections::{HashMap, hash_map::RandomState},
+    hash::BuildHasher,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant, SystemTime},
+};
 pub use stream::{CastIdentity, CastRenewal, DebridStream};
 
 use reqwest::{Client, Method, StatusCode, header};
@@ -14,6 +19,28 @@ const AGENT: &str = concat!("Kinora/", env!("CARGO_PKG_VERSION"));
 const API: &str = "https://api.real-debrid.com/rest/1.0/";
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub type Result<T> = std::result::Result<T, &'static str>;
+
+// Shared by the player and preloader even when they create new clients.
+// Never retain a credential in the throttle table.
+static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+static COOLDOWNS: LazyLock<Mutex<HashMap<u64, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn retry_delay(headers: &header::HeaderMap) -> Duration {
+    headers
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| {
+            s.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
+                httpdate::parse_http_date(s)
+                    .ok()?
+                    .duration_since(SystemTime::now())
+                    .ok()
+            })
+        })
+        .unwrap_or(Duration::from_secs(60))
+        .clamp(Duration::from_secs(1), Duration::from_secs(86400))
+}
 
 #[derive(Clone)]
 pub struct Debrid {
@@ -86,12 +113,39 @@ fn error(status: StatusCode, body: &[u8]) -> &'static str {
         (StatusCode::TOO_MANY_REQUESTS, _) | (_, Some(5)) => "rd_limit",
         (_, Some(22)) => "rd_access",
         (_, Some(19 | 23 | 24 | 28)) => "rd_premium",
+        (StatusCode::FORBIDDEN, _) => "rd_access",
         (StatusCode::NOT_FOUND, _) | (_, Some(16 | 17 | 34 | 35)) => "rd_file",
         _ => "rd_request",
     }
 }
 
+/// Playback looks at most three pages deep. Never prefetch the next
+/// page: dropping the caller during the delay cancels further requests.
+pub struct TransferPages<'a> {
+    api: &'a Debrid,
+    page: u32,
+}
+
+impl TransferPages<'_> {
+    pub async fn next(&mut self) -> Result<Option<Vec<Torrent>>> {
+        if self.page > 3 {
+            return Ok(None);
+        }
+        if self.page > 1 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let mut items = self.api.torrents(self.page).await?;
+        items.truncate(50);
+        self.page = if items.len() < 50 { 4 } else { self.page + 1 };
+        Ok(Some(items))
+    }
+}
+
 impl Debrid {
+    pub fn transfer_pages(&self) -> TransferPages<'_> {
+        TransferPages { api: self, page: 1 }
+    }
+
     pub fn new(key: &str) -> Result<Self> {
         let key = key.trim();
         if key.is_empty() || key.len() > 1024 || key.contains(char::is_whitespace) {
@@ -122,6 +176,15 @@ impl Debrid {
         path: &str,
         field: Option<(&str, &str)>,
     ) -> Result<T> {
+        let account = SALT.hash_one((self.origin, self.token.as_bytes()));
+        if COOLDOWNS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&account)
+            .is_some_and(|until| *until > Instant::now())
+        {
+            return Err("rd_limit");
+        }
         let method = if field.is_some() {
             Method::POST
         } else {
@@ -141,6 +204,21 @@ impl Debrid {
         }
         let mut response = req.send().await.map_err(|_| "rd_request")?;
         let status = response.status();
+        let delay = retry_delay(response.headers());
+        let limit = || {
+            let now = Instant::now();
+            let mut limits = COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner());
+            limits.retain(|_, until| *until > now);
+            let until = now + delay;
+            limits
+                .entry(account)
+                .and_modify(|old| *old = (*old).max(until))
+                .or_insert(until);
+        };
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            limit();
+            return Err("rd_limit");
+        }
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| "rd_request")? {
             if body.len() + chunk.len() > MAX_RESPONSE {
@@ -149,7 +227,11 @@ impl Debrid {
             body.extend_from_slice(&chunk);
         }
         if !status.is_success() {
-            return Err(error(status, &body));
+            let code = error(status, &body);
+            if code == "rd_limit" {
+                limit();
+            }
+            return Err(code);
         }
         let data = if status == StatusCode::NO_CONTENT {
             b"null".as_slice()
@@ -224,19 +306,30 @@ impl Debrid {
         if hash.len() != 40 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Ok(None);
         }
-        // Bound both the listing and any duplicate transfers we inspect.
-        for torrent in self
-            .torrents(1)
-            .await?
-            .into_iter()
-            .filter(|t| t.status == "downloaded" && t.hash.eq_ignore_ascii_case(hash))
-            .take(3)
-        {
-            let info = self.info(&torrent.id).await?;
-            if let Some(id) = pick(&info)
-                && info.can_play(id)
-            {
-                return Ok(Some((torrent.id, id, info)));
+        let mut seen = std::collections::HashSet::new();
+        let mut pages = self.transfer_pages();
+        while let Some(page) = pages.next().await? {
+            for torrent in page {
+                if torrent.status != "downloaded"
+                    || !torrent.hash.eq_ignore_ascii_case(hash)
+                    || !seen.insert(torrent.id.clone())
+                {
+                    continue;
+                }
+                let info = match self.info(&torrent.id).await {
+                    Ok(info) => Some(info),
+                    Err("rd_file") => None, // removed between listing and inspection
+                    Err(e) => return Err(e),
+                };
+                if let Some(info) = info
+                    && let Some(id) = pick(&info)
+                    && info.can_play(id)
+                {
+                    return Ok(Some((torrent.id, id, info)));
+                }
+                if seen.len() == 4 {
+                    return Ok(None);
+                }
             }
         }
         Ok(None)
@@ -476,5 +569,114 @@ mod tests {
         );
         assert_eq!(api.verify().await, Err("rd_request"));
         task.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+    use serde_json::json;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    // Local account fixture. No mutations or unrestrict calls are allowed.
+    async fn account(
+        replies: Vec<(&'static str, &'static str, String)>,
+    ) -> (Debrid, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = Debrid::new("fixture").unwrap();
+        api.origin =
+            Box::leak(format!("http://{}/", listener.local_addr().unwrap()).into_boxed_str());
+        api.client = Client::builder().no_proxy().build().unwrap();
+        let server = tokio::spawn(async move {
+            for (path, status, body) in replies {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = vec![];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut buf = [0; 1024];
+                    let count = socket.read(&mut buf).await.unwrap();
+                    assert!(count > 0);
+                    request.extend_from_slice(&buf[..count]);
+                }
+                assert!(String::from_utf8_lossy(&request).starts_with(&format!("GET /{path} ")));
+                socket.write_all(format!("HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        (api, server)
+    }
+    const FIRST: &str = "torrents?page=1&limit=50";
+    const SECOND: &str = "torrents?page=2&limit=50";
+    fn full_page() -> String {
+        serde_json::Value::Array((1..=50).map(|id| json!({"hash":"b".repeat(40),"id":id.to_string(),"filename":"other","progress":100,"status":"downloaded"})).collect()).to_string()
+    }
+    #[tokio::test]
+    async fn finds_transfer_51_only_if_the_requested_file_is_selected() {
+        let (api,server)=account(vec![
+            (FIRST,"200 OK",full_page()),
+            (SECOND,"200 OK",json!([{"hash":"A".repeat(40),"id":"51","filename":"pack","progress":100,"status":"downloaded"}]).to_string()),
+            ("torrents/info/51","200 OK",json!({"status":"downloaded","progress":100,"files":[{"id":7,"path":"S01E02.mkv","selected":1,"bytes":700000}],"links":["ok"]}).to_string())
+        ]).await;
+        let (id, file, _) = api
+            .ready_transfer(&"a".repeat(40), |info| {
+                info.files
+                    .iter()
+                    .find(|f| f.path == "S01E02.mkv")
+                    .map(|f| f.id)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((id.as_str(), file), ("51", 7));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn paging_stops_on_denial_throttle_and_requested_budget() {
+        let hash = "a".repeat(40);
+        let (api, server) = account(vec![
+            (FIRST, "200 OK", full_page()),
+            (SECOND, "403 Forbidden", String::new()),
+        ])
+        .await;
+        assert!(matches!(
+            api.ready_transfer(&hash, |_| None).await,
+            Err("rd_access")
+        ));
+        server.await.unwrap();
+        let (api, server) = account(vec![(
+            FIRST,
+            "429 Too Many Requests\r\nRetry-After: 30",
+            String::new(),
+        )])
+        .await;
+        assert!(matches!(
+            api.ready_transfer(&hash, |_| None).await,
+            Err("rd_limit")
+        ));
+        server.await.unwrap();
+        assert!(matches!(api.clone().info("x").await, Err("rd_limit")));
+        let (api, server) = account(vec![
+            (FIRST, "200 OK", full_page()),
+            (SECOND, "200 OK", full_page()),
+            ("torrents?page=3&limit=50", "200 OK", full_page()),
+        ])
+        .await;
+        assert!(api.ready_transfer(&hash, |_| None).await.unwrap().is_none());
+        server.await.unwrap();
+    }
+    #[tokio::test]
+    async fn cancelling_lookup_never_starts_another_page() {
+        let (api, server) = account(vec![(FIRST, "200 OK", full_page())]).await;
+        let mut pages = api.transfer_pages();
+        assert_eq!(pages.next().await.unwrap().unwrap().len(), 50);
+        server.await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), pages.next())
+                .await
+                .is_err()
+        );
+        assert_eq!(pages.page, 2);
     }
 }

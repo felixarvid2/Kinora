@@ -27,6 +27,14 @@ fn native(name: &str, args: Value) -> CommandResult<Value> {
     Ok(Value::Null)
 }
 
+/// Query the connected output and decoders only when a viewer requests the TV filter.
+#[tauri::command]
+pub async fn tv_formats() -> CommandResult<Value> {
+    tauri::async_runtime::spawn_blocking(|| native("tv_formats", json!({})))
+        .await
+        .map_err(|e| crate::CommandError::Internal(e.to_string()))?
+}
+
 async fn sync(state: &AppState) -> CommandResult<bool> {
     let _guard = SYNC.lock().await;
     let programs = programs::current(state).await?;

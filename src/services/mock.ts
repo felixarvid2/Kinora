@@ -628,11 +628,14 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r({ type: "skipped", reason: "the browser preview has no network lookups" });
     case "running_scans":
       return r([]);
+    case "cast_preview":
+      return r(args.destination ? "server" : ["720p", "1080p"].includes(String(args.quality)) ? "encode" : "direct");
     case "cast_stream_kind":
       return r(null);
     case "tv_remote":
     case "cast_devices":
       return r([]);
+    case "cast_quality":
     case "cast_start":
       return Promise.reject(new Error("Chromecast requires the Kinora app."));
     case "subtitle_tool":
@@ -642,6 +645,10 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       if (!current) throw new Error("Nothing is playing.");
       return r({ title: current.title, year: null, season: null, episode: null, fileName: null, languages: db.settings.subtitles.languages });
     }
+    case "travel_policy": return r(args.policy ?? { gib: 10, charging: false });
+    case "travel_check": return r(null);
+    case "screen_exchange":
+      return r(null);
     case "player_state":
       return r(db.snapshot);
     case "player_command":
@@ -651,6 +658,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r("(browser preview)/screenshots/kinora.png");
     case "playback_history":
       return r(db.history.slice(0, Number(args.limit ?? 50)));
+    case "playback_sample":
+      return r(new ArrayBuffer(0));
     case "preview_frames":
     case "resume_thumbnail":
       return r(null);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MonitorSmartphone } from "lucide-react";
 import { Dialog } from "./Dialog";
 import { Button, IconButton } from "./ui";
@@ -10,11 +10,15 @@ import { toast } from "@/stores/toasts";
 import { formatTime } from "@/lib/format";
 import { parseStreamLocation } from "@/services/streamResume";
 import { episodeCode } from "@/services/openStreams";
-import type { PlaybackSnapshot } from "@/types/api";
+import { deviceName, identity, poll, sendScreen, type Screen } from "@/services/screenTransfer";
+import type { PlaybackSnapshot, RemoteServer } from "@/types/api";
 
 export function ScreenHandoff({ s }: { s: PlaybackSnapshot }) {
   const enabled = useSyncStatus(state => state.enabled);
   const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState<{ account: RemoteServer; screens: Screen[] }>();
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => { pending.current?.abort(); }, [s.location]);
   const location = s.location;
   const server = /^https?:\/\/.+\/api\/items\/\d+\/stream$/.test(location ?? "");
   const stream = location && parseStreamLocation(location);
@@ -39,7 +43,54 @@ export function ScreenHandoff({ s }: { s: PlaybackSnapshot }) {
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusy(false); }
   };
-  return <IconButton icon={MonitorSmartphone} disabled={busy || s.position < 1} label={t("Continue on another screen")} onClick={() => void handoff()} />;
+  const discover = async () => {
+    if (s.castDevice) return handoff();
+    setBusy(true);
+    try {
+      const account = (await backend.remoteServers()).find(a => identity(a, location));
+      const list = account && await poll(account, false);
+      if (!account || !list) return await handoff();
+      setPicker({ account, screens: list.screens.filter(d => server || d.catalogue).sort((a,b) => a.ticket.localeCompare(b.ticket)) });
+    } catch { toast.error(t("Check your server connection.")); }
+    finally { setBusy(false); }
+  };
+  const cancel = () => { pending.current?.abort(); setPicker(undefined); };
+  const send = async (target: Screen) => {
+    if (!picker || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    try {
+      // The chooser may have been open longer than the presence lease.
+      const current = await poll(picker.account, false);
+      if (!current?.screens.some(d => d.ticket === target.ticket)) throw new Error("expired");
+      await sendScreen(picker.account, location, target.ticket, controller.signal);
+      toast.success(t("Playback transferred."));
+    } catch (e) {
+      const reason = (e as Error).message;
+      if (reason === "uncertain") toast.error(t("Check the other screen before resuming here."));
+      else if (!controller.signal.aborted) toast.error(reason === "language" ? t("A selected track has no language. Send the position instead.") : t("The other screen did not accept the transfer."));
+    } finally { pending.current = null; setBusy(false); setPicker(undefined); }
+  };
+  return <>
+    <IconButton icon={MonitorSmartphone} disabled={busy || s.position < 1} label={t("Continue on another screen")} onClick={() => void discover()} />
+    {picker && <Dialog open title={t("Continue on another screen")} onClose={cancel}>
+      <div className="grid gap-3">
+        {pending.current ? <>
+          <p role="status">{t("Waiting for the other screen to accept and prepare playback…")}</p>
+          <Button onClick={cancel}>{t("Cancel")}</Button>
+        </> : <>
+          <p className="text-sm text-muted">{picker.account.name} · {picker.account.username}</p>
+          {!picker.screens.length && <p>{t("Open Kinora on an idle device using the same account, then refresh.")}</p>}
+          {picker.screens.map(d => <Button key={d.ticket} disabled={busy} onClick={() => void send(d)}>
+            {deviceName(d.device)}{picker.screens.some(other => other !== d && other.device === d.device) && " · " + d.ticket.slice(-4)}
+          </Button>)}
+          <Button disabled={busy} onClick={() => void discover()}>{t("Refresh")}</Button>
+          <Button disabled={busy} onClick={() => { setPicker(undefined); void handoff(); }}>{t("Send position only")}</Button>
+        </>}
+      </div>
+    </Dialog>}
+  </>;
 }
 
 function progress(p: Conflict["local"]) {

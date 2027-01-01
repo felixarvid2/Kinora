@@ -1,3 +1,4 @@
+import { playTimestamp } from "@/services/playbackHealth";
 import type { PlaybackSnapshot, StreamActivity, StreamProgress, StreamTitle } from "@/types/api";
 import { backend } from "./backend";
 import { episodeOrder, type SeriesVideo } from "./openStreams";
@@ -9,6 +10,7 @@ export interface LibraryStream extends StreamTitle {
   automatic?: boolean;
   localId?: number;
   quick?: number;
+  clickedAt?: number;
   resume?: StreamProgress;
   episode?: { season: number; episode: number };
   watchedWithoutCatalogue?: string[];
@@ -133,9 +135,9 @@ export function combineLibrary<T extends Pick<import("@/types/api").ItemSummary,
 // entry, refreshing the webview or returning from Player must not replay it.
 let quickRequest: { location: string; id: number } | undefined;
 let serial = 0;
-export function quickPlay(item: LibraryStream) {
+export function quickPlay(item: LibraryStream, clickedAt = playTimestamp()) {
   quickRequest = { location: item.location, id: ++serial };
-  return { ...item, quick: serial };
+  return { ...item, quick: serial, clickedAt };
 }
 export function consumeQuickPlay(item?: LibraryStream) {
   if (!quickRequest || item?.quick !== quickRequest.id || item.location !== quickRequest.location) return false;

@@ -22,12 +22,16 @@ import { useBack } from "@/lib/back";
 import { SeekBar } from "@/components/SeekBar";
 import { SkipSegment } from "@/components/SkipSegment";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
+import { TrackScope } from "@/components/TrackOptions";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
+import { TorrentWait } from "@/components/TorrentWait";
+import { PlaybackHealth } from "@/components/PlaybackHealth";
 import { ScreenHandoff } from "@/components/ScreenHandoff";
-import { CastButton } from "@/components/CastButton";
+import { CastButton, CastQualityControl } from "@/components/CastButton";
 import { WatchScreen } from "@/components/WatchScreen";
 import { parseStreamLocation, streamResume } from "@/services/streamResume";
+import { deliveryLabel } from "@/services/castDelivery";
 import { backend } from "@/services/backend";
 import { isAndroid } from "@/lib/device";
 import { cancelAutoplay, isActive, usePlayer } from "@/stores/player";
@@ -55,7 +59,7 @@ function ChangeStreamSource({ location, title }: { location: string; title: stri
     const { snapshot, send, cloudFailure } = usePlayer.getState();
     const active = isActive(snapshot) && snapshot.location === location;
     if (active && !snapshot.paused) await send({ type: "pause" });
-    const positionMs = active && snapshot.position > 0
+    const positionMs = active && !snapshot.checkingResume && snapshot.position > 0
       ? Math.round(snapshot.position * 1000)
       : (await backend.playbackPosition(location).catch(() => null))?.positionMs ?? 0;
     const resume = await streamResume(location, positionMs, title);
@@ -88,7 +92,8 @@ export function PlayerPage() {
     if (current && parseStreamLocation(current.location)) {
       return (
         <EmptyState page icon={Film} title={current.title}
-          action={<ChangeStreamSource location={current.location} title={current.title} />}>
+          action={<><TorrentWait key={current.location} location={current.location} />
+            <ChangeStreamSource location={current.location} title={current.title} /><PlaybackHealth /></>}>
           {t("Your saved position follows you when you change sources.")}
         </EmptyState>
       );
@@ -111,6 +116,7 @@ export function PlayerPage() {
 }
 
 function NowPlaying({ s }: { s: PlaybackSnapshot }) {
+  const route = usePlayer(p => p.castRoute);
   const send = usePlayer((p) => p.send);
   const surface = useSettings((x) => x.settings?.playback.video_surface ?? "window");
   const embeddable = useVideoAreaAvailable();
@@ -141,6 +147,7 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
           <p className="max-w-full break-words text-center text-accent">{t("Casting to {device}", { device: s.castDevice })}
             {s.castServer && <span className="block text-sm text-muted">{t("Video from {server}", { server: s.castServer })}</span>}
           </p>
+          {route && <p className="text-sm text-muted">{deliveryLabel(route)}</p>}
           <h1 className="max-w-full truncate text-2xl font-semibold">{title}</h1>
           {sub && <p className="text-sm text-muted">{t("Subtitles on TV · {track}", { track: trackLabel(sub) })}</p>}
           {s.buffering && (
@@ -167,6 +174,8 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             <SubtitleMenu s={s} />
           </div>
           {s.location && parseStreamLocation(s.location) && <ChangeStreamSource location={s.location} title={title} />}
+          <CastQualityControl s={s} />
+          <PlaybackHealth s={s} compact={false} />
           <ScreenHandoff s={s} /><Button icon={Cast} onClick={() => void send({ type: "stop" })}>{t("Stop casting")}</Button>
         </div>
       </Card>
@@ -174,7 +183,10 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
   }
   if (isAndroid() && s.hasVideo) {
     return <WatchScreen s={s} title={title} subtitle={fromQueue?.subtitle}
-      stallAction={s.location && parseStreamLocation(s.location) ? <ChangeStreamSource location={s.location} title={title} /> : null}
+      stallAction={s.location && parseStreamLocation(s.location) ? <>
+        <TorrentWait key={s.location} location={s.location} />
+        <ChangeStreamSource location={s.location} title={title} />
+      </> : null}
     >{panels}</WatchScreen>;
   }
 
@@ -188,10 +200,15 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             {s.hasVideo ? <Film size={56} strokeWidth={1.5} /> : <Music2 size={56} strokeWidth={1.5} />}
           </div>
           <div className="min-w-0 flex-1">
-            {s.hasVideo && <div className="float-right"><ScreenHandoff s={s} /><CastButton key={s.location} s={s} /></div>}
+            <div className="float-right">
+              <PlaybackHealth s={s} />
+              {s.hasVideo && <><ScreenHandoff s={s} /><CastButton key={s.location} s={s} /></>}
+            </div>
             <div className="mb-1 text-xs font-semibold tracking-[0.1em] text-accent uppercase">
               {s.buffering ? t("Buffering") : s.paused ? t("Paused") : t("Now playing")}
             </div>
+            {s.location && parseStreamLocation(s.location) && (s.buffering || s.checkingResume) &&
+              <TorrentWait key={s.location} location={s.location} />}
             <h1 className="truncate font-display text-3xl font-semibold tracking-tight phone:text-xl" title={title}>{title}</h1>
             {fromQueue?.subtitle && <p className="mt-1 truncate text-base text-muted">{fromQueue.subtitle}</p>}
             {!parseStreamLocation(s.location!) && <p className="mt-1 truncate text-sm text-faint" title={s.location!}>{s.location}</p>}
@@ -337,6 +354,7 @@ function SyncPanel({ s }: { s: PlaybackSnapshot }) {
   return (
     <Card>
       <PanelTitle icon={SlidersHorizontal}>{t("Synchronisation and aspect")}</PanelTitle>
+      <TrackScope s={s} />
       <DelayControl label={t("Subtitle delay")} value={s.subtitleDelay} onChange={(v) => send({ type: "set_subtitle_delay", seconds: v })} />
       <DelayControl label={t("Audio delay")} value={s.audioDelay} onChange={(v) => send({ type: "set_audio_delay", seconds: v })} />
       <div className="flex items-center justify-between py-2 phone:flex-wrap phone:gap-2">

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { orderedSources, savedOrder, saveOrder } from "./sourceOrder";
+import { orderedSources, safeEpisodeFile, savedOrder, saveOrder } from "./sourceOrder";
 import type { AddonStream } from "./openStreams";
 
 beforeEach(() => localStorage.clear());
@@ -47,4 +47,14 @@ it("prefers declared spoken audio over names and never promotes Swedish subtitle
   ] as AddonStream[];
   expect(orderedSources(files, "default", () => false, { language: "sv" }))
     .toEqual([files[2], files[1], files[0]]);
+});
+
+it("rejects conflicting and ambiguous markers during ordinary autoplay and retries", () => {
+  const episode = { season: 2, episode: 3 };
+  for (const bad of ["Show.S02E03E04", "Show.S02E03-05", "Season 2 Episode 4", "S02E03.S01E03", "Show_1x03"]) {
+    expect(safeEpisodeFile("S02E03", "https://example.test/" + encodeURIComponent(bad), "", episode)).toBe(false);
+    expect(safeEpisodeFile(bad, "", "S02E03", episode)).toBe(false);
+    expect(safeEpisodeFile("S02E03", "", bad, episode)).toBe(false);
+  }
+  expect(safeEpisodeFile("Show.S02E03.x265-1080p", "https://example.test/play?token=S01E01", "2x03", episode)).toBe(true);
 });

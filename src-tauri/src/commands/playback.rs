@@ -34,6 +34,44 @@ pub async fn cast_stream_kind(
 }
 
 #[tauri::command]
+pub async fn cast_quality(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    quality: kinora_cast::Quality,
+) -> CommandResult<()> {
+    // Preserve the running session if this device cannot encode the request.
+    playback
+        .cast_preview(&app, &location, quality, None, Default::default())
+        .await?;
+    playback.cast_quality(&location, quality)
+}
+
+#[tauri::command]
+pub async fn cast_preview(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    quality: kinora_cast::Quality,
+    destination: Option<String>,
+) -> CommandResult<&'static str> {
+    let receiver = kinora_cast::Receiver {
+        app_id: app
+            .state::<AppState>()
+            .settings
+            .read()
+            .await
+            .playback
+            .cast_receiver_id
+            .clone(),
+        ..Default::default()
+    };
+    playback
+        .cast_preview(&app, &location, quality, destination.as_deref(), receiver)
+        .await
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn cast_start(
     app: AppHandle,
@@ -47,6 +85,11 @@ pub async fn cast_start(
     presentation: Option<kinora_cast::Receiver>,
 ) -> CommandResult<()> {
     use tauri::Manager;
+    if playback.screen_pending() {
+        return Err(crate::CommandError::Invalid(
+            "screen transfer pending".into(),
+        ));
+    }
     let mut receiver = presentation.unwrap_or_default();
     {
         let state = app.state::<AppState>();
@@ -132,6 +175,23 @@ pub async fn player_command(
     command: PlayerCommand,
 ) -> CommandResult<()> {
     use PlayerCommand as C;
+    if playback.screen_pending()
+        && (playback.screen_held()
+            || !matches!(
+                command,
+                C::Pause
+                    | C::SeekTo { .. }
+                    | C::SetAudioTrack { .. }
+                    | C::SetSubtitleTrack { .. }
+                    | C::SetSecondarySubtitleTrack { .. }
+                    | C::SetAudioDelay { .. }
+                    | C::SetSubtitleDelay { .. }
+            ))
+    {
+        return Err(crate::CommandError::Invalid(
+            "screen transfer pending".into(),
+        ));
+    }
     if let Some(s) = playback.snapshot().filter(|s| s.cast_device.is_some()) {
         use kinora_cast::Control;
         return playback.cast_control(match command {
@@ -326,6 +386,29 @@ pub async fn preview_frames(
         return Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()));
     }
     Ok(tauri::ipc::Response::new(Vec::new()))
+}
+
+#[tauri::command]
+pub async fn playback_sample(
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    request: crate::playback::sample::Request,
+) -> CommandResult<tauri::ipc::Response> {
+    if matches!(
+        request,
+        crate::playback::sample::Request::Scene { .. }
+            | crate::playback::sample::Request::Seek { .. }
+    ) && !state.settings.read().await.library.generate_thumbnails
+    {
+        return Ok(tauri::ipc::Response::new(Vec::new()));
+    }
+    Ok(tauri::ipc::Response::new(
+        playback
+            .sample(&location, request)
+            .await
+            .unwrap_or_default(),
+    ))
 }
 
 /// Extensions for the "Open file" dialog filter.

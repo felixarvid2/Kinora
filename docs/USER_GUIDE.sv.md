@@ -138,8 +138,34 @@ Om Kinora känner till båda speltiderna och de skiljer sig med minst
 sparade tid ligger vid eller efter slutet på den nya videon. Förslaget
 utgår från hur stor del du sett. Om du sett 29 minuter av en timme blir
 förslaget 24:10 i en 50 minuter lång version. Scenerna kan ha flyttats.
-Justera med reglaget eller knapparna för tio sekunder. **Avbryt** behåller
-din tidigare position.
+Kinora frågar också om filnamnet tyder på en annan utgåva, till exempel
+*Extended*, eller om filerna har olika antal kapitel eller kapitelstarter
+som skiljer mer än fem sekunder. Kapitel går att jämföra när båda filerna
+har dem och den tidigare positionen sparades med kapiteltider.
+
+Tryck på **Förhandsvisa scen** för att se en bild vid den föreslagna
+tiden. Justera med reglaget eller knapparna för tio sekunder. Bilden
+uppdateras när du släpper reglaget. Du kan välja den sparade tiden om den
+ryms i filmen. Bekräfta först när du hittat rätt scen. **Avbryt** behåller
+din tidigare position. Bilden kräver att miniatyrbilder är aktiverade och
+att källan tillåter en separat läsning.
+
+### Välj spår för serien eller bara ett avsnitt
+
+I spelarens ljud- eller textmeny ser du språket och typen av spår, till
+exempel **Svenska · Dubbning** eller **Engelska · Hörselskadade**.
+Kinora matchar språk och typ när spårnumren ändras. Om flera inbäddade
+spår saknar språk kan du jämföra textprov eller pausa och lyssna på sex
+sekunder av ett ljudspår. Du väljer sedan spåret separat. Förhandsvisning
+gäller uppspelning i appen och kräver en källa som går att söka i.
+Bildbaserade undertexter kan sakna textprov.
+
+Ändringar gäller normalt serien. Slå på **Spara ändringar bara för det
+här avsnittet** innan du ändrar ljud, första eller andra textspår eller
+fördröjning. Det går också att välja **Av**. Undantagen sparas i profilen
+på enheten och gäller även om du öppnar avsnittet igen. Stäng av reglaget
+för att rensa dem. Om en ny källa saknar den önskade textvarianten kan
+du välja ett annat spår för uppspelningen utan att ändra seriens val.
 
 Om en RD+-källa i Strömmar har gått ut hämtar Kinora nya träffar för
 samma film eller avsnitt. Vid automatiskt källval kan Kinora också byta
@@ -178,6 +204,19 @@ vara den du använde sist, ha svenska som angivet ljudspråk eller ha ett
 filnamn som tyder på 1080p. Uppgifter från filnamn är uppskattningar.
 **Välj källa** öppnar listan för manuellt val.
 
+I källistan kan du se vem som rapporterat en RD+-träff. **Uppspelning
+bekräftad nu** gäller den aktiva videon. Ett kontrollerat filnamn betyder
+att Kinora har läst torrentens fillista. Upplösning och filtyp som härletts
+ur namnet visas som uppskattningar. Du kan välja en användbar träff även
+om ett annat tillägg fortfarande söker.
+
+När en manuellt vald torrent buffrar ser du hur många delar vid scenen
+som är verifierade. Kinora utgår från din sparade position tills spelaren
+begär rätt del av filen. Väntetiden uppskattas från saknade delar och
+aktuell hastighet. Utan mätbar hastighet visas **Väntar på data**.
+Tryck på **Välj en annan källa** om delarna uteblir. Kinora startar ingen
+fildelning för att sortera träffar.
+
 På Android TV får spelknappen fokus när ett förslag är klart. Tryck
 **OK** för att spela eller gå åt höger och tryck **OK** för att välja
 källa. Har du redan flyttat fokus låter Kinora det ligga kvar.
@@ -198,13 +237,15 @@ nätfel avbryter källbytet. Du kan stänga av **Prova en annan passande källa*
 
 Automatiskt källval startar ingen lokal fildelning och lägger inte till
 nya överföringar i ditt RD-konto. För en magnetlänk med RD+-träff söker
-Kinora efter en färdig fil bland de 50 senaste överföringarna. Ett
+Kinora först bland de 50 senaste överföringarna. Vid behov kontrolleras
+ytterligare två sidor med 50 överföringar per sida. Ett
 Stremio-tillägg kan i stället ge en direkt spelbar RD+-länk. Om ingen
 källa passar kan du välja själv. Vill du starta en torrent väljer du den
 manuellt. En redan sparad torrent kan fortfarande öppnas direkt via
 **Fortsätt titta**.
 
-Se även [prov och mätningar för v3.1 och v3.2](V3_1_3_2_VALIDATION.sv.md).
+Se även [prov och mätningar för v3.1 och v3.2](V3_1_3_2_VALIDATION.sv.md)
+och [kontroller av källval i v4.1.2](V4_1_2_VALIDATION.sv.md).
 
 ### Casta till Chromecast (experimentellt)
 
@@ -292,7 +333,28 @@ felmeddelandet kvar tills du stänger det. **Förbereder mer video…** betyder
 att telefonen behöver mer spelbar video. Vid **Väntar på tv:n** ser du hur
 många sekunder som är klara att spela.
 
-Kinora sparar **Cast-kvalitet** på enheten. **Automatisk** kan skicka
+När du öppnar Cast kontrollerar Kinora videon, ljudspåret och undertexten.
+Om enheten behöver koda om bilden kontrollerar Kinora också att FFmpeg
+har en H.264-kodare. Du ser hur uppspelningen är tänkt att fungera och
+om din enhet eller Kinora Server ska göra jobbet. Under uppspelningen ser
+du vilken metod som används, även om Kinora behövde byta vid starten.
+
+**Cast-kvalitet** kan ändras även under uppspelning från den här enheten.
+Tv:n kan behöva ladda om vid samma scen. En pausad film förblir pausad.
+Kinora Server anpassar kvaliteten automatiskt. Om Kinora tappar kontakten
+med tv:n försöker den först återansluta till den pågående filmen. Om
+försöken tar slut kan du bekräfta att tv:n har stannat och välja **Fortsätt
+på den här enheten**. För en ström som behöver en ny länk väljer du en
+annan källa vid den sparade positionen.
+
+Kinora kommer ihåg fungerande kvalitet per tv i den lokala profilen.
+Tv-apparater som upptäcks i nätverket känns igen via sitt Cast-id när det
+finns. Vid manuell anslutning används IP-adressen. Ett eget kvalitetsval
+går före det sparade. Med **Använd sparade tv-val** väljer Kinora den
+sparade kvaliteten när den passar filmen. Välj **Återställ sparade tv-val** för att rensa
+profilens val. Behörigheter för serveruppspelning sparas aldrig här.
+
+**Automatisk** kan skicka
 kompatibla MP4- och WebM-filer direkt utan inbyggda undertexter. När du
 återupptar en MP4-fil med H.264 kan Kinora packa om videon från den sparade
 scenen. Vid behov kan Kinora koda om ljudet till AAC i stereo eller videon
@@ -582,9 +644,52 @@ hela filer och använder språkvalen när spåren finns. Tillfälliga länkar
 och privata tilläggslänkar kan inte köas för senare användning.
 
 **Nedladdningar** visar ledigt utrymme. När du startar om appen fortsätter
-kön med varaktiga källor. Manuellt pausade hämtningar väntar. Om du aktiverar
-**Ta bort färdigtittade avsnitt automatiskt** raderas den nedladdade kopian
-när uppspelningen av den når slutet. Tittarstatus finns kvar i profilen.
+kön med varaktiga källor. Manuellt pausade hämtningar väntar.
+
+### Reseläge
+
+1. Öppna en serie i **Strömmar** och välj avsnittet du utgår från. Välj
+   antal (1–3), ljud och text. Tryck på **Håll nästa 3 avsnitt tillgängliga**
+   vid en källa som får sparas. Knappen följer ditt val av antal.
+2. Öppna **Nedladdningar → Reseläge** för att se språk, uppskattad storlek
+   och ändra lagringstaket (10 GiB från början). På Android kan du kräva
+   laddning för reseläget och välja wifi för alla nedladdningar.
+3. Välj **Kontrollera inför resan**. Kinora öppnar varje färdig videokopia
+   lokalt och kontrollerar första bilden och valda spår. Hämta skadade
+   resekopior igen. Saknas språket behöver du välja en annan version.
+   Kontrollera igen efter ändringar. Öppna kopian i **Nedladdningar**
+   när du saknar nät.
+
+Kön fylls på medan Kinora är öppet. Den hoppar över sedda avsnitt och
+räknar med kopior som redan finns. Automatiken använder beständiga HTTPS-
+eller BitTorrent-källor från Open Streams och behåller överföringssättet.
+RD+, privata tilläggslänkar och tillfälliga adresser ingår inte. En okänd
+filstorlek kan stoppa en automatisk hämtning vid lagringskontrollen.
+
+**Sluta fylla på** lämnar befintliga hämtningar kvar. **Ta bort färdigtittade
+reseavsnitt** gäller bara automatiska kopior när uppspelningen av kopian
+når slutet. Manuella nedladdningar och historik finns kvar. Vid aktiverad
+synkronisering hämtar och skickar profilen ändringar när nätet återkommer.
+Du får välja vilken position du vill behålla om två enheter har tittat samtidigt.
+
+### Hitta något att se
+
+Öppna **Hitta något att se** från Hem, sökresultaten eller Strömmar. Sök på
+exempelvis seriens namn. På Android TV öppnas tangentbordet när du trycker
+på OK i sökrutan. Kombinera **Svenskt tal**, **Svensk text**, **Under 45
+minuter**, **Tillgänglig offline** och **Fungerar på min tv**. Tryck på
+**Spara filter** för att återanvända kombinationen i profilen.
+
+Varje version bedöms för sig. **Uppgifter saknas** visar osäkra träffar.
+Språk i Strömmar bygger på källans uppgifter. Öppna avsnittet i Strömmar
+för att läsa in de senaste källorna. För nedladdningar fyller resekontrollen
+i spårinformationen. Tv-filtret uppskattar stöd utifrån Android TV:s avkodare,
+skärm och kända filuppgifter. Välj ett kort och sedan version och källa.
+Servern använder sin förvalda version. Strömmar hämtar aktuella länkar.
+
+Med miniatyrbilder aktiverade kan Kinora visa en bild vid spolning med
+fjärrkontrollen eller över tidslinjen. När en bild saknas visas tiden.
+Använd Tillbaka för att återgå till samma kort med filtren kvar.
 
 ## Samlingar, spellistor och kön
 
@@ -731,14 +836,33 @@ Synkronisering av Strömmar är avstängd från början. Varje profil kan välja
 ett konto. Uppdatera servern och båda apparna. Aktivera synkronisering på
 båda enheterna enligt stegen ovan.
 
-1. Pausa en film eller ett avsnitt i Open Streams, eller välj **Fortsätt på
-   en annan skärm** i spelaren. Knappen pausar och inväntar svar från servern.
-2. Öppna Kinora på den andra enheten och välj samma titel. Du kan behöva
-   välja en källa. Vid behov väljer du **Synkronisera nu** under **Enheter
-   och synkronisering**.
-3. Har båda enheterna ändrat positionen sedan förra synkroniseringen får
-   du välja mellan **Den här enheten** och **Server**. Stänger du frågan
-   ligger båda valen kvar till nästa manuella synkronisering.
+**Direktbyte från 4.1.4** kräver samma konto på Kinora Server och två
+uppdaterade appar. För serverns egna filmer och avsnitt behövs ingen
+synkronisering av Strömmar.
+
+1. Öppna Kinora i förgrunden på den andra enheten, lås upp rätt profil och
+   stoppa eventuell uppspelning. Under **Enheter och synkronisering → Den här
+   skärmen** kan du välja exempelvis **Vardagsrums-tv** eller **Min mobil**.
+   Där kan du också stänga av mottagning.
+2. Välj **Fortsätt på en annan skärm** i spelaren och välj mottagaren.
+   Om listan är tom, vänta några sekunder och välj **Uppdatera**.
+3. Kontrollera konto, titel och avsnitt på mottagaren och välj **Fortsätt
+   här** eller **Avböj**. Mottagaren använder en egen tillgänglig källa och
+   förbereder videon pausad. När bilden och spåren är klara pausar den första
+   enheten och skickar den sista tiden. En pausad film förblir pausad.
+
+Servern förmedlar enhetsval, titel-id, avsnitt, utgåvemarkörer, tidsuppgifter,
+pausläge, språkval och fördröjningar. Varje enhet behåller sina egna privata
+länkar och nycklar. Om rätt utgåva eller spår saknas kan du fortsätta på
+den första enheten. Försvinner kontakten precis när uppspelningen tas över
+bör du kontrollera den andra skärmen innan du trycker på Spela igen.
+
+**Skicka bara positionen** finns kvar för manuellt byte. Vid Cast och med
+en äldre server används det manuella bytet direkt. Öppna då samma titel på
+den andra enheten och välj vid behov en källa. Under **Enheter och
+synkronisering** kan du välja **Synkronisera nu**. Om båda enheterna har
+ändrat positionen får du välja **Den här enheten** eller **Server**.
+Du kan stänga frågan och välja senare.
 
 Kinora jämför upp till 150 aktuella filmer och avsnitt när appen får fokus,
 nätet återkommer och ungefär en gång i minuten. Från version 4.0 meddelar
@@ -943,9 +1067,12 @@ från DMM till StremThru. Nycklarna sparas i enhetens nyckelring.
 Välj **RD+** under **Källor → Kvalitet**. Du kan också välja en upplösning.
 För DMM och StremThru gäller märket hela torrenten. En träff kan vara inaktuell eller sakna just ditt
 avsnitt. En källa utan träff kan fortfarande fungera. Kontrollen lägger inte
-till något på kontot. **Spela via Real-Debrid** söker först bland de 50 senaste
-överföringarna. Finns rätt fil med en egen länk återanvänder Kinora den.
-Annars lägger Kinora till magnetlänken och väljer filen för uppspelning.
+till något på kontot. **Spela via Real-Debrid** söker bland högst 150
+överföringar och granskar högst fyra matchande överföringar i detalj.
+Finns rätt fil med en egen länk återanvänder Kinora den. Om sökningen
+slutförs utan träff kan ett manuellt val lägga till magnetlänken på kontot.
+Om tjänsten nekar åtkomst eller begränsar anrop avbryts försöket.
+När du byter titel avbryts den pågående sökningen.
 Vid automatisk uppspelning via Real-Debrid prioriteras cacheträffar bland
 källor som matchar ljudspråket lika bra. Kinora väljer högst en magnetlänk
 per avsnitt via Real-Debrid.
@@ -1075,10 +1202,25 @@ eller tv:n att ta emot begäran. Buffringen kan fortsätta efteråt. Bara de
 senaste 20 lyckade mätningarna finns i minnet. De rensas när du stänger av
 mätningen eller avslutar appen.
 
-Vid casting ser du även hur snart mottagaren rapporterar att tiden går
-framåt, hur ofta videon buffrar, väntetid och återanslutningar. Tv:n kan
-visa första bilden vid en annan tidpunkt. **Kopiera anonyma mätvärden**
-kopierar tider, antal fel och uppspelningssätt till urklipp. Med **Spara
+Öppna **Vad händer med uppspelningen?** med pulssymbolen i spelaren
+eller i Cast-vyn. Vid buffring ser du vad Kinora kan avgöra och får ett
+råd även om mätningen är avstängd. Om uppgifter saknas kan Kinora inte
+alltid avgöra om det är källan, kodaren eller tv:n som dröjer.
+
+När mätningen är på visas en tidslinje för det senaste försöket, med
+högst 32 händelser. För video i appen räknas tiden från trycket på
+**Spela** till den första avkodade bilden. Vid automatiskt källval ingår
+väntan på leverantören. Vid casting börjar en ny tidslinje när du väljer
+mottagare. Anslutning och förberedelse av video kan pågå samtidigt.
+Tv:n rapporterar när uppspelningspositionen börjar röra sig. Exakt när
+första bilden syns på tv:n går inte att mäta. Vid serverstyrd casting kan
+Kinora Server 4.1 även visa om kodaren är upptagen och hur lång tid det
+tog att koda det första videosegmentet.
+
+Välj **Granska anonym felsökningsrapport…** under **Inställningar → Om**.
+Rapporten är en ögonblicksbild. Öppna den igen för att ta med senare
+händelser. **Kopiera anonyma mätvärden** kopierar tidslinjen, tider,
+antal fel och uppspelningssätt till urklipp. Med **Spara
 anonym felsökningsrapport…** skapar du en JSON-fil med samma uppgifter
 samt appversion, operativsystem och processorarkitektur. Välj ett ledigt
 filnamn. Båda rapporterna utelämnar titlar, sökvägar, adresser, nycklar,

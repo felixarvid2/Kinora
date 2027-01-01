@@ -29,6 +29,7 @@ const CASES: Case[] = [
   { path: "/", title: "Build your library", text: "Point Kinora at your movie, TV and music folders. Everything stays on your machine." },
   { path: "/", title: "No playback history yet", text: "Open a file to get started." },
   { path: "/", title: "Nothing in progress", text: "Files you stop part-way through appear here, and resume where you left off." },
+  { path: "/discover", title: "No matches", text: "Search for a title or remove a filter." },
   { path: "/player", title: "Nothing is playing", text: "Open a file or a stream URL. Kinora plays anything mpv and FFmpeg understand." },
   { path: "/movies", title: "No movie library yet", text: "Add a folder with your movie files and Kinora will organise it." },
   { path: "/tv", title: "No TV library yet", text: "Add a folder with your TV files and Kinora will organise it." },

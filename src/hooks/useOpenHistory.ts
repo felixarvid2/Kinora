@@ -1,3 +1,4 @@
+import { playTimestamp } from "@/services/playbackHealth";
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { cloudFile, debridError, playCloudFile } from "@/services/debrid";
@@ -26,6 +27,7 @@ export function useOpenHistory({ chooseSource = false } = {}) {
   const opening = useRef<AbortController | null>(null);
   useEffect(() => () => opening.current?.abort(), []);
   return async (location: string, title?: string | null, positionMs?: number, choose = chooseSource) => {
+    const clickedAt = playTimestamp();
     opening.current?.abort();
     const request = new AbortController();
     opening.current = request;
@@ -83,6 +85,7 @@ export function useOpenHistory({ chooseSource = false } = {}) {
           // Probe stored web links before the player adopts the queue entry.
           // A torrent the user explicitly chose to resume stays a torrent.
           selection.automatic = !!history.value && history.value.kind !== "torrent";
+          selection.clickedAt = clickedAt;
           if (await playCatalogueStream(selection, signal)) showPlayer();
           return;
         }
@@ -110,7 +113,7 @@ export function useOpenHistory({ chooseSource = false } = {}) {
       const streamTitle = retry ? quickPlay({
         location: resume.episode ? location.replace(/\/\d+\/\d+$/, "") : location,
         title: resume.title, episode: resume.episode, poster: null, year: null,
-      }) : undefined;
+      }, clickedAt) : undefined;
       navigate("/streams", { state: { resume, streamTitle } });
     } else if (await usePlayer.getState().open(location)) {
       showPlayer();

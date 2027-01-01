@@ -76,6 +76,8 @@ pub struct ItemQuery {
     pub max_year: Option<i64>,
     pub min_height: Option<i64>,
     pub search: Option<String>,
+    /// Include playable episodes of matching series in the discovery view.
+    pub include_series: bool,
     /// Only these items (collections, playlists).
     pub ids: Vec<i64>,
     /// Only items this person is credited on.
@@ -229,8 +231,18 @@ fn push_filters(b: &mut QueryBuilder<Sqlite>, q: &ItemQuery) {
     }
     if let Some(fts) = q.search.as_deref().and_then(fts_query) {
         b.push(" AND i.id IN (SELECT rowid FROM media_items_fts WHERE media_items_fts MATCH ")
-            .push_bind(fts)
-            .push(")");
+            .push_bind(fts.clone());
+        if q.include_series {
+            // Expand only matching shows. The outer query still applies library
+            // visibility, media kind and pagination to each episode.
+            b.push(" UNION ALL SELECT ep.id FROM media_items ep
+                     JOIN media_items season ON ep.parent_id=season.id
+                     WHERE ep.kind='episode' AND season.kind='season'
+                     AND season.parent_id IN (SELECT rowid FROM media_items_fts WHERE media_items_fts MATCH ")
+                .push_bind(fts)
+                .push(")");
+        }
+        b.push(")");
     }
     if !q.library_ids.is_empty() {
         b.push(" AND i.library_id IN (");

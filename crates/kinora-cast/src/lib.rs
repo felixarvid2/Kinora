@@ -69,11 +69,19 @@ pub fn bitmap_subtitle(codec: &str) -> bool {
 
 #[derive(serde::Serialize)]
 pub struct Device {
+    /// An untrusted mDNS hint for quality preferences only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     pub address: Ipv4Addr,
 }
 
-fn local(ip: Ipv4Addr) -> bool {
+fn receiver_id(raw: &str) -> Option<String> {
+    let id = raw.replace('-', "");
+    (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| id.to_ascii_lowercase())
+}
+
+pub fn local(ip: Ipv4Addr) -> bool {
     ip.is_private() || ip.is_link_local()
 }
 
@@ -86,6 +94,10 @@ pub fn discover() -> Result<Vec<Device>> {
     while let Ok(event) = events.recv_timeout(until.saturating_duration_since(Instant::now())) {
         if let ServiceEvent::ServiceResolved(info) = event
             && info.get_port() == 8009
+            // Cast capability bit 0 is VIDEO_OUT. Older receivers may
+            // omit the field. Keep those, but skip audio-only speakers.
+            && info.get_property_val_str("ca").and_then(|v| v.parse::<u32>().ok())
+                .is_none_or(|caps| caps & 1 != 0)
         {
             for address in info.get_addresses_v4().into_iter().filter(|ip| local(*ip)) {
                 let name = info
@@ -94,6 +106,7 @@ pub fn discover() -> Result<Vec<Device>> {
                 found.insert(
                     address,
                     Device {
+                        id: info.get_property_val_str("id").and_then(receiver_id),
                         name: name.to_string(),
                         address,
                     },
@@ -213,6 +226,25 @@ impl Movie {
         } else {
             mime
         })
+    }
+
+    /// Plan using the same container, selected streams and resume rules
+    /// as LOAD. This never opens the file or reads torrent pieces.
+    pub async fn preview(&self, media: &Media) -> Result<&'static str> {
+        match self.plan(media) {
+            None => Ok("direct"),
+            Some(p) if p.height.is_none() => Ok("remux"),
+            Some(_) => {
+                let available = timeout(Duration::from_secs(2), transcode::encoder_available())
+                    .await
+                    .context("Timed out checking the video encoder")?;
+                ensure!(
+                    available,
+                    "H.264 encoding unavailable. Choose a compatible source or use Kinora Server."
+                );
+                Ok("encode")
+            }
+        }
     }
 
     pub async fn cast(&self, address: Ipv4Addr) -> Result<Session> {
@@ -397,10 +429,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn receiver_preference_id_accepts_only_uuid_values() {
+        assert_eq!(
+            receiver_id("ABCDEF12-3456-7890-1234-ABCDEF123456").as_deref(),
+            Some("abcdef12345678901234abcdef123456")
+        );
+        assert!(receiver_id("a TV name").is_none());
+        assert!(receiver_id("https://example.test/secret/token").is_none());
+    }
+
+    #[test]
     fn only_a_local_receiver_can_be_selected() {
         assert!(local(Ipv4Addr::new(192, 168, 0, 100)));
         assert!(!local(Ipv4Addr::LOCALHOST));
         assert!(!local(Ipv4Addr::new(8, 8, 8, 8)));
+    }
+
+    #[tokio::test]
+    async fn preview_uses_the_resume_and_selected_track_rules_without_fetching_media() {
+        let mut movie = Movie {
+            receiver: Default::default(),
+            source: "https://example.invalid/test.mp4".into(),
+            title: "Test".into(),
+            position: 0.,
+            paused: true,
+            subtitles: None,
+        };
+        let mut media = Media {
+            video: "h264".into(),
+            width: 1280,
+            height: 720,
+            audio: Some("aac".into()),
+            duration: Some(3600.),
+            ..Default::default()
+        };
+        assert_eq!(movie.preview(&media).await.unwrap(), "direct");
+        movie.position = 720.;
+        assert_eq!(movie.preview(&media).await.unwrap(), "remux");
+        movie.position = 0.;
+        media.alternate_audio = true;
+        assert_eq!(movie.preview(&media).await.unwrap(), "remux");
+        media.alternate_audio = false;
+        movie.subtitles = Some(Subtitles {
+            source: movie.source.clone(),
+            index: Some(3),
+            language: "sv".into(),
+            delay: 0.,
+        });
+        assert_eq!(movie.preview(&media).await.unwrap(), "remux");
+        media.quality = Quality::Mobile;
+        assert_eq!(movie.preview(&media).await.unwrap(), "encode");
     }
 
     #[tokio::test]

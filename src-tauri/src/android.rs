@@ -255,6 +255,9 @@ fn handle(app: &AppHandle, name: &str, value: &str) {
             let (name, value) = (name.to_string(), value.to_string());
             tauri::async_runtime::spawn(async move {
                 let playback = app.state::<PlaybackService>();
+                if playback.screen_pending() {
+                    return;
+                }
                 if let Some(s) = playback.snapshot().filter(|s| s.cast_device.is_some()) {
                     use kinora_cast::Control;
                     let command = match (name.as_str(), value.as_str()) {
@@ -364,6 +367,13 @@ pub fn app_update(action: String, version: Option<String>) -> CommandResult<Valu
         "app_update",
         json!({ "action": action, "version": version, "arch": std::env::consts::ARCH }),
     )
+}
+
+pub fn charging() -> bool {
+    call("charging", json!({}))
+        .ok()
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
 }
 
 pub fn wifi_connected() -> bool {

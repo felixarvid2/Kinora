@@ -94,6 +94,10 @@ export interface AddonMeta {
 export type StreamKind = "torrent" | "direct";
 
 export interface AddonStream {
+  /** Metadata inspection verifies the selected filename, not its decodability. */
+  inspectedFile?: boolean;
+  reportedQuality?: boolean;
+  reportedContainer?: boolean;
   audioLanguages?: string[];
   subtitleLanguages?: string[];
   stremio?: import("@/types/api").StremioReplay;
@@ -431,7 +435,7 @@ export function torrentRequest(stream: AddonStream, episode: SeriesVideo | null)
 }
 
 export function withTorrentFile(stream: AddonStream, filename: string): AddonStream {
-  return { ...stream, filename, container: containerFromName(filename) };
+  return { ...stream, filename, container: containerFromName(filename), inspectedFile: true, reportedContainer: false };
 }
 
 // Kinora relays the original file (see Movie::mime in kinora-cast). A
@@ -530,6 +534,8 @@ export function parseStreams(rawStreams: unknown[]): StreamsResponse {
       ...subtitleLanguages({ ...hints, ...x, ...item }),
       url: raw.url,
       kind,
+      ...(typeof x?.quality === "string" && x.quality ? { reportedQuality: true } : {}),
+      ...(typeof x?.container === "string" && x.container ? { reportedContainer: true } : {}),
       quality,
       filename,
       size,

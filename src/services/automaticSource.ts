@@ -4,7 +4,7 @@ import { sameAudioLanguage } from "./episodeAudio";
 import { chromecastSupport, type AddonStream, type SeriesVideo } from "./openStreams";
 import { learnedFormats, videoHeight, type PlayPreferences } from "./playPreferences";
 import { cloudSourceKey, edition, sameSource } from "./savedStreams";
-import { episodeRank, languageRank } from "./sourceOrder";
+import { episodeRank, languageRank, safeEpisodeLabels } from "./sourceOrder";
 
 type Context = {
   episode: Pick<SeriesVideo, "season" | "episode"> | null;
@@ -48,12 +48,7 @@ function eligible(s: AddonStream, labels: string, context: Context, cloud: boole
   if (s.stremio && s.stremio.video !== context.imdbVideo) return false;
   if (episodeRank(s, context.episode) < 0) return false;
   if (/\b(?:trailer|featurette|bonus[ .-]features|sample\.(?:mp4|mkv|avi|webm))\b/i.test(labels)) return false;
-  // Ambiguous multi-episode releases may need a manual file/scene choice.
-  if (/\b(?:s\d+[ .-]*e|\d{1,2}x)\d+(?:[ .-]?[ex]\d+|-\d{1,2})\b/i.test(labels)) return false;
-  for (const m of labels.matchAll(/\b(?:s(\d{1,3})[ .-]*e|(\d{1,2})x)(\d{1,4})(?!\d)/gi)) {
-    if (!context.episode || Number(m[1] ?? m[2]) !== context.episode.season
-        || Number(m[3]) !== context.episode.episode) return false;
-  }
+  if (!safeEpisodeLabels(labels, context.episode)) return false;
   // An add-on key resolves to HTTPS natively. Only a reported magnet can
   // be checked against existing cloud files, never opened on the local peer.
   if (s.kind === "torrent") return cloud && !!cloudSourceKey(s) && !s.stremio;

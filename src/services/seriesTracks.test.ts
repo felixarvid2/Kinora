@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import type { PlaybackSnapshot, Track } from "@/types/api";
-import { rememberPlayedAudio, rememberTrack, seriesTracks } from "./seriesTracks";
+import { nextTracks, preferenceKeys, preferences, setEpisodeScope, rememberPlayedAudio, rememberTrack, seriesTracks } from "./seriesTracks";
 
 const episode = (n: number) => "kinora-stream://v1/demo/series/123/1/" + n;
 function state(n: number) {
@@ -154,4 +154,62 @@ it("restores both languages by identity, including on resume, without duplicates
   expect(seriesTracks({ ...next, tracks: next.tracks.slice(0, 2) }, 0)).toEqual(both.slice(0, 1));
   rememberTrack(first, { type: "set_subtitle_track", id: null });
   expect(seriesTracks(next, 0)).toEqual([{type: "set_subtitle_track", id: null}]);
+});
+
+it("keeps a dubbed audio exception, forced text and delays on one episode only", () => {
+  const first = state(1);
+  rememberTrack(first, { type: "set_audio_track", id: 2 });
+  rememberTrack(first, { type: "set_subtitle_track", id: null });
+  rememberTrack(first, { type: "set_audio_delay", seconds: -0.5 });
+  const special = state(2);
+  const scope = preferenceKeys(special.location)!;
+  setEpisodeScope(scope, true);
+  special.tracks.push(...[
+    { kind: "audio", id: 1, title: "Svenskt tal · Dubbning" },
+    { kind: "subtitle", id: 1, language: "sv", title: "Forced" },
+  ] as Track[]);
+  rememberTrack(special, { type: "set_audio_track", id: 1 });
+  rememberTrack(special, { type: "set_subtitle_track", id: 1 });
+  rememberTrack(special, { type: "set_audio_delay", seconds: 0 });
+  rememberTrack(special, { type: "set_subtitle_delay", seconds: 1.25 });
+  const replacement = { ...special, audioDelay: 3, subtitleDelay: 4, tracks: [
+    { ...special.tracks[0]!, kind: "audio", id: 1, language: "sv" },
+    { kind: "audio", id: 4, language: "sv", title: "Commentary" },
+    { kind: "audio", id: 5, language: "sv", title: "Dubbed", visualImpaired: true },
+    { kind: "audio", id: 9, language: "swe", title: "Dubbed" },
+    { kind: "subtitle", id: 1, language: "sv" },
+    { kind: "subtitle", id: 7, language: "swe", forced: true },
+  ] as Track[] };
+  for (const at of [0, 1740]) expect(seriesTracks(replacement, at, "en", { subtitle: null })).toEqual([
+    { type: "set_audio_track", id: 9 }, { type: "set_audio_delay", seconds: 0 },
+    { type: "set_subtitle_delay", seconds: 1.25 }, { type: "set_subtitle_track", id: 7 },
+  ]);
+  const carry = nextTracks({ ...special, subtitleDelay: 1.25 });
+  expect(carry.audio?.language).toBe("en");
+  expect(carry.subtitle).toBeNull();
+  expect(carry.audioDelay).toBe(-0.5);
+  expect(carry.subtitleDelay).toBeUndefined();
+  expect(preferences(episode(3)).override).toBeUndefined();
+  setEpisodeScope(scope, false);
+  expect(preferences(episode(2)).audio?.language).toBe("en");
+  expect(preferences(episode(2)).override).toBeUndefined();
+});
+
+it("remembers subtitle off as an exception even with two incoming subtitle tracks", () => {
+  rememberTrack(state(1), { type: "set_subtitle_track", id: 3 });
+  setEpisodeScope(preferenceKeys(episode(2))!, true);
+  rememberTrack(state(2), { type: "set_subtitle_track", id: null });
+  expect(seriesTracks(state(2), 300, undefined, preferences(episode(1))))
+    .toEqual([{ type: "set_subtitle_track", id: null }]);
+  expect(seriesTracks(state(3), 0)).toEqual([{ type: "set_subtitle_track", id: 3 }]);
+});
+
+it("rematches live subtitles on a same-episode switch but keeps the next episode's own checkpoint", () => {
+  const prior = { ...state(1), subtitleTrack: 3 };
+  const next = state(1);
+  next.tracks[1]!.id = 7;
+  const carry = nextTracks(prior);
+  expect(seriesTracks(next, 720, undefined, { ...carry, sameEpisode: true }))
+    .toContainEqual({ type: "set_subtitle_track", id: 7 });
+  expect(seriesTracks({ ...next, location: episode(2) }, 720, undefined, carry)).toEqual([]);
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Cloud, LoaderCircle } from "lucide-react";
 import type { DebridConnection } from "@/hooks/useDebridConnection";
 import { t } from "@/i18n";
@@ -59,26 +59,35 @@ export function RDPlusSettings({ provider, onChange, busy, setBusy }: {
   );
 }
 
-export function useRDPlus(streams: AddonStream[] | null, connection: DebridConnection) {
+export function useRDPlus(streams: AddonStream[] | null, connection: DebridConnection, location: string) {
+  // A second wave for this episode shares outstanding hash lookups.
+  // Leaving the title cancels them at the native HTTP boundary.
+  const lookup = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    lookup.current = controller;
+    return () => controller.abort();
+  }, [location, connection]);
   const provider = connection?.provider;
   const hashes = useMemo(() => streams ? sourceHashes(streams) : [], [streams]);
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<{
-    hashes: string[]; connection: DebridConnection; attempt: number; hits?: Set<string>; error?: string;
+    location: string; hashes: string[]; connection: DebridConnection; attempt: number; hits?: Set<string>; error?: string;
   }>();
   const enabled = !!provider && provider !== "off" && hashes.length > 0;
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    availability(connection, hashes).then((hits) => {
-      if (active) setResult({ hashes, connection, attempt, hits });
+    availability(connection, hashes, lookup.current?.signal).then((hits) => {
+      if (active) setResult({ location, hashes, connection, attempt, hits });
     }).catch((e) => {
-      if (active) setResult({ hashes, connection, attempt, error: lookupError(e, provider) });
+      if (active) setResult({ location, hashes, connection, attempt, error: lookupError(e, provider) });
     });
     return () => { active = false; };
-  }, [enabled, hashes, provider, attempt, connection]);
-  const current = enabled && result?.hashes === hashes && result.connection === connection && result.attempt === attempt ? result : null;
+  }, [enabled, hashes, provider, attempt, connection, location]);
+  const previous = enabled && result?.location === location && result.connection === connection && result.attempt === attempt ? result : null;
+  const current = previous?.hashes === hashes ? previous : null;
   const cached = useCallback((stream: AddonStream) =>
-    current?.hits?.has(torrentHash(stream) ?? "") ?? false, [current]);
+    previous?.hits?.has(torrentHash(stream) ?? "") ?? false, [previous]);
   return { enabled, cached, loading: enabled && !current, error: current?.error, retry: () => retry((n) => n + 1) };
 }

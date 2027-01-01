@@ -133,8 +133,33 @@ When Kinora knows both runtimes and they differ by at least 30 seconds,
 you can choose where to resume. This also happens if your saved time is
 at or beyond the new ending. The suggestion uses the percentage watched.
 For example, 29 minutes into an hour becomes 24:10 in a 50-minute cut.
-Scenes can move between cuts. Use the slider or ten-second buttons to
-adjust the time. **Cancel** keeps your previous position.
+Kinora also asks when the filename suggests a different edition, such as
+*Extended*, or when the chapter count changes or a chapter moves by more
+than five seconds. Chapter checks require both files to have chapters and
+a previous checkpoint that includes chapter times.
+
+Select **Preview scene** for a still at the proposed time. Adjust the
+slider or use the ten-second buttons to see nearby scenes. You can also
+return to the saved time if it fits in this cut. Confirm when you find
+the right scene. **Cancel** keeps your previous position. Previews require
+thumbnails to be enabled and a source that supports a separate read.
+
+### Choose tracks for a series or a single episode
+
+Open the audio or subtitle menu to see the language and role, such as
+**Swedish · Dubbed** or **English · Hearing impaired**. Kinora matches
+these details when track numbers change. When several embedded tracks
+lack language tags, compare subtitle samples or pause and listen to six
+seconds of audio before choosing a track. Samples require local playback
+and a seekable source. Image-based subtitles may have no text sample.
+
+Changes normally apply to the series. Turn on **Save changes for this
+episode only** before changing audio, primary or secondary subtitles,
+or timing. You can also select **Off**. These exceptions stay with your
+profile on this device when you reopen the episode. Turn the switch off
+to clear them. If a replacement lacks the requested subtitle variant, you
+can choose a substitute for this playback without changing the series
+preference.
 
 When an RD+ source in Streams expires, Kinora looks for fresh results
 for the same film or episode. With automatic selection, Kinora can also
@@ -171,6 +196,18 @@ The line below the button explains the choice. You might see the last
 source, a language listed by the provider or an estimated resolution.
 Filename hints are estimates. **Choose source** opens the manual list.
 
+The source list names the provider reporting each RD+ hit. **Playback
+verified now** applies to the active video. A checked filename means that
+Kinora read the torrent file list. The estimated format can still be wrong.
+You can choose an available result while other add-ons are searching.
+
+When a manually selected torrent buffers, Kinora shows how many pieces
+near the scene are verified. It starts with the saved position and follows
+the player's actual requests once it seeks. The wait estimate uses the
+missing pieces and current download speed. **Waiting for data** means
+there is no measurable speed yet. Select **Choose another source** if the
+pieces do not arrive. Ranking never starts a local torrent.
+
 On Android TV, the play button gets focus when a suggestion is ready.
 Press **OK** to play or move right and press **OK** to choose a source.
 If you have already moved the focus, Kinora leaves it in place.
@@ -190,7 +227,8 @@ turn off **Try another matching source**.
 
 Automatic selection never starts local file sharing or adds a transfer to
 your RD account. For a reported RD+ magnet, Kinora looks for a ready file
-among your 50 most recent transfers. Stremio add-ons can supply a playable
+among your 50 most recent transfers and checks up to two more pages of
+50 if necessary. Stremio add-ons can supply a playable
 RD+ link directly. When no source qualifies, choose one yourself. Select
 a torrent manually to start it. **Continue watching** can still reopen a
 torrent you played previously.
@@ -278,7 +316,27 @@ suspends the stall check. An error stays visible if recovery fails.
 **Preparing more video…** means the phone needs more playable data.
 **Waiting for the TV** shows how much video is ready on the sender.
 
-**Cast quality** is saved on this device. **Automatic** can send compatible
+Opening Cast checks the video, audio and selected subtitles. For local
+video conversion, Kinora also checks whether FFmpeg lists an H.264 encoder.
+The dialog shows the planned method and which device will do the work.
+The player then shows the actual method, including any fallback at startup.
+
+You can change **Cast quality** during playback from this device. The TV
+may reload at the current scene. Paused playback stays paused. Kinora
+Server adjusts quality automatically. If remote control disconnects,
+Kinora tries to rejoin the current video first. If recovery fails, check
+that playback has stopped on the TV before choosing **Continue on this
+device**. For a stream that needs a fresh link, choose another source at
+the saved position.
+
+Kinora remembers working quality choices per TV in your local profile.
+Discovered receivers use their Cast ID when available. Manual connections
+use the IP address. An explicit quality selection overrides the saved
+choice. **Use saved TV choices** applies the stored quality when compatible
+with this film. **Reset saved TV choices** clears the profile's choices. This
+preference never grants permission to transfer a source to a server.
+
+**Automatic** can send compatible
 MP4 or WebM directly without embedded subtitles. When resuming H.264 in
 MP4, it can also repackage the video to start near the saved scene. For
 other files Kinora can repackage H.264, convert audio to stereo AAC,
@@ -560,9 +618,50 @@ subtitles. Press **Queue next episodes** on an HTTPS or BitTorrent source.
 The queue skips watched episodes and existing copies and uses durable
 links only. The entire file is saved. Language choices apply when present.
 **Downloads** shows free space. Interrupted jobs with reusable sources
-resume after restart. Manually paused jobs stay paused. Enable **Remove
-finished offline episodes** to remove a copy when offline playback reaches
-the end. The profile keeps its watch history.
+resume after restart. Manually paused jobs stay paused.
+
+### Travel mode
+
+1. In **Streams**, open the episode to start from. Choose 1–3 episodes,
+   audio and subtitles, then **Keep the next 3 episodes available** beside
+   an eligible source. The button reflects the selected count.
+2. Open **Downloads → Travel mode** to check languages and estimated size
+   or adjust the storage limit (initially 10 GiB). On Android you can require
+   charging for travel copies and Wi-Fi for all downloads.
+3. Select **Check before travelling**. Kinora opens each completed video
+   locally and checks the first frame and selected tracks. Download damaged
+   travel copies again. Choose another version for missing languages.
+   Check again after changes. Start offline playback from **Downloads**.
+
+The queue refills while Kinora is open. It skips watched episodes and counts
+existing copies. It uses durable HTTPS or BitTorrent sources from Open Streams,
+keeping the selected transport. RD+, private add-on links and temporary links
+are excluded. Storage checks may block automatic transfers of unknown size.
+
+**Stop refilling** leaves existing downloads alone. **Remove finished travel
+episodes** applies only to automatic copies when offline playback reaches
+the end. Manual downloads and history stay intact. If sync is enabled,
+the profile exchanges changes when reconnected. You can resolve conflicting
+positions from simultaneous viewing.
+
+### Find something to watch
+
+Open **Find something to watch** from Home, search results or Streams. Try a
+series name. On Android TV, press OK in the search field to open the keyboard.
+Combine **Swedish audio**, **Swedish subtitles**, **Under 45 minutes**,
+**Available offline** and **Works on my TV**. Choose **Save filter** to reuse
+the combination in this profile.
+
+Each version must qualify independently. Check **Missing information** for
+uncertain results. Streams relies on provider metadata. Open an episode in
+Streams to refresh its sources. Run the travel check for track information
+on downloads. The TV filter estimates compatibility from Android TV decoders,
+display capabilities and file metadata. Open a card and choose a version
+and source. Servers use their preferred version. Streams fetches fresh links.
+
+With thumbnails enabled, seeking with the remote or hovering over the timeline
+can show a preview. The time stays visible if no image is available.
+Use Back to return to the same card with the filters intact.
 
 ## Collections, playlists and the queue
 
@@ -696,20 +795,38 @@ enable it. Library backups and profile sync omit the PIN.
 Streams sync is off by default. Each profile can select one account. Update
 both apps and the server, then enable sync on both devices as described above.
 
-1. Pause a supported Open Streams movie or episode, or choose **Continue on
-   another screen** in the player to pause and wait for server confirmation.
-2. Open Kinora on the second device and select the same title. You may need
-   to pick a source. Use **Devices and sync → Sync now** to refresh manually.
-3. If both sides changed since the last exchange, choose **This device** or
-   **Server** to keep one position. Dismiss the dialog to decide later with
-   **Sync now**.
+**Direct transfer in 4.1.4** requires two updated apps and the same account
+on an updated Kinora Server. Server library titles work with Streams sync off.
+
+1. Open Kinora in the foreground on the receiving device. Unlock the intended
+   profile and stop any playback. Under **Devices and sync → This screen**,
+   choose a label such as **Living room TV** or **My phone**. You can also
+   disable incoming transfers here.
+2. Choose **Continue on another screen** in the player and select a device.
+   If the list is empty, wait a few seconds and choose **Refresh**.
+3. Check the account, title and episode on the receiving device. Choose
+   **Continue here** or **Decline**. The receiver prepares its own source
+   while paused. Once the picture and tracks are ready the first device
+   pauses and sends the final position. A paused film stays paused.
+
+The server relays a device label, title ID, episode, edition markers, timing,
+pause state, track preferences and offsets. Private playback links and
+credentials stay on each device. If the edition or tracks are unavailable,
+you can continue on the first device. If contact is lost during the final
+confirmation, check the other screen before pressing Play again.
+
+Choose **Send position only** for a manual switch. Casting and older servers
+use this option directly. Open the same title on the second device and pick
+a source if needed. Use **Devices and sync → Sync now** to refresh manually.
+If both sides changed since the last exchange, choose **This device** or
+**Server** to keep one position. Dismiss the dialog to decide later.
 
 Kinora compares up to 150 recent supported movies and episodes when the app
 regains focus, when connectivity returns and about once a minute. Starting
 with 4.0, the server also notifies other connected devices on the same
 account when progress changes. Pause before turning off the TV and wait
-for your phone to show the same position so the last second is saved. Only
-catalogue identifiers, timing and completion are exchanged. Playback URLs
+for your phone to show the same position so the last second is saved. Regular progress sync
+exchanges catalogue identifiers, timing and completion. Playback URLs
 and provider credentials remain local. Items opened from a server library
 save their position to that account independently of Streams sync.
 
@@ -900,9 +1017,11 @@ device keychain. **Disable RD+** removes the setting and any DMM key.
 Choose **RD+** under **Sources → Quality**. You can combine it with a resolution.
 For DMM and StremThru the badge applies to a whole torrent. A report can be stale or omit your
 episode. Unmarked sources may still work. Checking leaves your account unchanged.
-**Play via Real-Debrid** checks the 50 most recent transfers and reuses a
-matching file with its own link. Otherwise Kinora adds the magnet to your
-account and selects the file for playback. Real-Debrid autoplay
+**Play via Real-Debrid** checks up to 150 recent transfers and inspects
+at most four matching transfers in detail. It reuses the requested file
+when it has its own link. A manual selection can add a magnet if the search
+completes without a match. Access errors and rate limits stop the attempt.
+Changing titles cancels the lookup. Real-Debrid autoplay
 prioritizes reported hits among equally good audio language matches and
 tries at most one magnet per episode.
 
@@ -1029,10 +1148,23 @@ for the player or TV to accept the request. Buffering can continue afterward.
 Only the last 20 successful measurements are held in memory. Turning the
 option off or closing the app clears them.
 
-Cast measurements include time to the first reported playback progress,
-buffering count and duration, and reconnect attempts. The TV can display
-its first frame at a different time. **Copy anonymous timings** copies
-timings, failure counts and delivery methods to the clipboard. **Save
+Open **What’s happening with playback?** using the pulse icon in the
+player or Cast controls. Buffering advice is available even with timing
+turned off. Kinora shows a general message when there is too little
+information to identify which step is waiting.
+
+With measurement enabled, the most recent attempt has a timeline of up
+to 32 events. For video in the app, timing starts at **Play** and ends
+at the first decoded frame. Automatic source selection includes provider
+lookup. Selecting a Cast receiver starts a new timeline. Connecting and
+preparing video may overlap. The TV reports position changes, so the first
+reported progress can differ from the first visible frame. For server-owned
+Cast, Kinora Server 4.1 can also report a busy encoder and the time it took
+to encode the first video segment.
+
+Choose **Review anonymous diagnostics…** in **Settings → About**. Reopen
+the preview to include subsequent events. **Copy anonymous timings** copies
+the timeline, timings, failure counts and delivery methods to the clipboard. **Save
 anonymous diagnostics…** writes a new JSON file with these measurements,
 the app version, operating system and CPU architecture. Choose an unused
 filename. Neither report includes titles, file paths, URLs, keys, raw

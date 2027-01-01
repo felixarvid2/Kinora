@@ -1,4 +1,6 @@
-import { useRef, useState } from "react";
+import { backend } from "@/services/backend";
+import { usePlayer } from "@/stores/player";
+import { useEffect, useRef, useState } from "react";
 import { formatTime } from "@/lib/format";
 import { t } from "@/i18n";
 import type { Chapter } from "@/types/api";
@@ -6,6 +8,7 @@ import type { Chapter } from "@/types/api";
 /** Seek bar with chapter ticks, A-B loop range and a hover time preview. */
 export function SeekBar({
   position,
+  preview,
   duration,
   chapters = [],
   loopA,
@@ -13,6 +16,7 @@ export function SeekBar({
   onSeek,
 }: {
   position: number;
+  preview?: number | null;
   duration: number | null;
   chapters?: Chapter[];
   loopA?: number | null;
@@ -24,6 +28,7 @@ export function SeekBar({
   const [drag, setDrag] = useState<number | null>(null);
   const total = duration && duration > 0 ? duration : 0;
   const shown = drag ?? position;
+  const time = drag ?? hover ?? (preview != null ? Math.min(preview, total) : null);
   const pct = (time: number) => (total ? `${Math.min(100, Math.max(0, (time / total) * 100))}%` : "0%");
 
   const timeAt = (clientX: number) => {
@@ -82,13 +87,14 @@ export function SeekBar({
           className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 scale-0 rounded-full bg-white shadow transition-transform group-hover:scale-100 touch:scale-100"
           style={{ left: pct(shown) }}
         />
-        {hover !== null && total > 0 && (
+        {time !== null && total > 0 && (
           <div
-            className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-md bg-surface-3 px-2 py-0.5 text-[11px] text-fg"
-            style={{ left: pct(hover) }}
+            className="pointer-events-none absolute bottom-full -translate-x-1/2 rounded-md bg-surface-3 px-2 py-0.5 text-[11px] text-fg"
+            style={{ left: "clamp(36px, " + pct(time) + ", 100% - 36px)" }}
           >
-            {formatTime(hover)}
-            {chapterAt(chapters, hover) && <span className="ml-1.5 text-muted">{chapterAt(chapters, hover)}</span>}
+            <SeekFrame seconds={Math.floor(time)} />
+            {formatTime(time)}
+            {chapterAt(chapters, time) && <span className="ml-1.5 text-muted">{chapterAt(chapters, time)}</span>}
           </div>
         )}
       </div>
@@ -101,4 +107,34 @@ function chapterAt(chapters: Chapter[], time: number): string | null {
   let current: Chapter | undefined;
   for (const c of chapters) if (c.time <= time) current = c;
   return current?.title ?? null;
+}
+
+export function SeekFrame({ seconds }: { seconds: number }) {
+  const location = usePlayer(s => s.snapshot?.location);
+  const [url, setUrl] = useState<string>();
+  const pending = useRef<ReturnType<typeof backend.playbackSample> | null>(null);
+  useEffect(() => {
+    setUrl(undefined);
+    if (!location) return;
+    let active = true;
+    let image: string | undefined;
+    const timer = setTimeout(async () => {
+      try {
+        await pending.current?.catch(() => undefined);
+        if (!active) return;
+        pending.current = backend.playbackSample(location, {kind:"seek", seconds});
+        const bytes = await pending.current;
+        if (active && bytes?.byteLength) {
+          image = URL.createObjectURL(new Blob([bytes], {type:"image/jpeg"}));
+          setUrl(image);
+        }
+      } catch { /* The timestamp is still available. */ }
+    }, 220);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      if (image) URL.revokeObjectURL(image);
+    };
+  }, [location, seconds]);
+  return url ? <img alt="" className="my-1 w-36 max-w-none rounded" src={url} /> : null;
 }

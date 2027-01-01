@@ -1403,3 +1403,127 @@ async fn room_clock_only_accepts_current_host_and_in_order_updates() {
         );
     }
 }
+
+#[tokio::test]
+async fn screen_transfer_is_private_single_use_and_bidirectional() {
+    let f = start().await;
+    let a = f.token("Ada", "ada password").await;
+    let b = f.token("Ada", "ada password").await;
+    let other = f.token("Bea", "bea password").await;
+    let send =
+        |token: &str, action| f.send(reqwest::Method::POST, token, "/api/me/handoff", action);
+    let poll = |device| json!({"action":"poll","device":device,"catalogue":true,"available":true});
+    let media = json!({"catalogue":"kinora-stream://v1/org.kinora.open-streams/series/tt1234567/2/3","edition":1,"durationMs":3600000,"positionMs":1740000,"paused":false,
+       "audio":{"language":"sv","role":"main","dubbed":true,"forced":false,"sdh":false},"subtitle":{"language":"en","forced":false,"sdh":true},
+       "audioDelayMs":0,"subtitleDelayMs":-150});
+    let call = |token: &str, action| {
+        let request = send(token, action);
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    call(&b, poll("linux")).await;
+    for n in 0..41 {
+        let (from, to, src, dst) = if n == 40 {
+            (&a, &b, "android", "androidTv")
+        } else if n % 2 == 0 {
+            (&a, &b, "android", "linux")
+        } else {
+            (&b, &a, "linux", "android")
+        };
+        call(to, poll(dst)).await;
+        let list = call(from, poll(src)).await;
+        assert_eq!(list["screens"][0]["device"], dst);
+        let offer = json!({"action":"offer","target":list["screens"][0]["ticket"],"media":media});
+        if n == 0 {
+            for field in ["url", "filename", "token", "catalogue"] {
+                let mut invalid = offer.clone();
+                invalid["media"][field] = json!("https://example.test/secret");
+                assert!(
+                    send(from, invalid)
+                        .send()
+                        .await
+                        .unwrap()
+                        .status()
+                        .is_client_error()
+                );
+            }
+        }
+        let receipt = call(from, offer.clone()).await;
+        let id = &receipt["id"];
+        let step = |action| json!({"action":action,"id":id});
+        assert_eq!(
+            call(to, poll(dst)).await["incoming"]["media"]["catalogue"],
+            media["catalogue"]
+        );
+        assert!(
+            send(from, step("ready"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .is_client_error()
+        );
+        assert!(
+            send(to, step("take"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .is_client_error()
+        );
+        if n == 0 {
+            assert_eq!(call(&other, poll("linux")).await["screens"], json!([]));
+            assert_eq!(
+                send(&other, step("status")).send().await.unwrap().status(),
+                StatusCode::NOT_FOUND
+            );
+        }
+        call(to, step("ready")).await;
+        let at = 1740256 + n;
+        call(
+            from,
+            json!({"action":"commit","id":id,"positionMs":at,"paused":n%3==0}),
+        )
+        .await;
+        let taken = call(to, step("take")).await;
+        assert_eq!(taken["media"]["positionMs"], at);
+        assert_eq!(taken["media"]["paused"], n % 3 == 0);
+        assert_eq!(taken["media"]["audio"]["language"], "sv");
+        assert_eq!(taken["media"]["subtitle"]["sdh"], true);
+        assert!(
+            send(from, step("cancel"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .is_client_error()
+        );
+        assert!(
+            send(to, step("take"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .is_client_error()
+        );
+        call(to, step("finish")).await;
+        assert_eq!(call(from, step("status")).await["phase"], "finished");
+        assert!(
+            send(from, offer)
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .is_client_error()
+        );
+    }
+}

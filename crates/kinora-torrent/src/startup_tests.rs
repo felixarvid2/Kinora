@@ -740,3 +740,32 @@ async fn switching_at_29_minutes_releases_a_missing_piece() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn readiness_checks_the_resume_window_and_forgets_retired_urls() {
+    use std::io::{Seek, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let service = TorrentService::new(dir.path().into());
+    let size = 16 * 1024 * 1024;
+    let mut file = std::fs::File::create(dir.path().join("test.mp4")).unwrap();
+    file.set_len(size).unwrap();
+    file.seek(std::io::SeekFrom::Start(size / 2)).unwrap();
+    file.write_all(&[1]).unwrap(); // Just the scene piece fails verification.
+    drop(file);
+    let (request, calls) = fixture(256).await;
+    let stream = service
+        .open_at(&request, Some((1_740_000, 3_480_000)))
+        .await
+        .unwrap();
+    let inner = service.inner().await.unwrap();
+    let handle = inner
+        .session
+        .with_torrents(|items| items.next().unwrap().1.clone());
+    handle.wait_until_initialized().await.unwrap();
+    let status = service.readiness(&stream.url).await.unwrap();
+    assert_eq!((status.ready, status.total, status.seconds), (31, 32, None));
+    service.retire(&stream.url).await;
+    assert!(service.readiness(&stream.url).await.is_none());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    inner.session.stop().await;
+}

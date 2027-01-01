@@ -49,11 +49,14 @@ it("never queues another series or switches from cloud to peers", async () => {
 
 it("removes a finished matching episode only after opt-in", async () => {
   const remove = vi.spyOn(backend, "removeDownload").mockResolvedValue();
-  vi.spyOn(backend, "downloads").mockResolvedValue([{ id: 8, streamLocation: base + 4, status: "done" } as Download]);
+  vi.spyOn(backend, "downloads").mockResolvedValue([{ id: 8, streamLocation: base + 4, travel: true, status: "done" } as Download]);
   await cleanupFinished(8, base + 4);
   setCleanup(true);
   await cleanupFinished(8, base + 1);
   expect(remove).not.toHaveBeenCalled();
   await cleanupFinished(8, base + 4);
   expect(remove).toHaveBeenCalledExactlyOnceWith(8);
+  vi.mocked(backend.downloads).mockResolvedValue([{id:9, streamLocation:base + 5, status:"done", travel:false} as Download]);
+  await cleanupFinished(9, base + 5);
+  expect(remove).toHaveBeenCalledTimes(1);
 });

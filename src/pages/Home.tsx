@@ -174,6 +174,7 @@ export function HomePage() {
         subtitle={t("Play anything, straight from disk or the network.")}
         actions={
           <>
+            <Button onClick={() => navigate("/discover")}>{t("Find something to watch")}</Button>
             <CalendarButton compact />
             <Button icon={Globe} onClick={() => navigate("/network")}>{t("Open URL")}</Button>
             <Button icon={FolderOpen} variant="primary" onClick={() => void openFileDialog().then(() => navigate("/player"))}>

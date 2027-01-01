@@ -6,12 +6,16 @@ import { PairPhone } from "@/components/PairPhone";
 import { Profiles } from "@/components/Profiles";
 import { WatchAccounts } from "@/components/WatchAccounts";
 import { PlayPreferencesPanel } from "@/components/PlayPreferences";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, useParams } from "react-router";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, FolderPlus, HardDrive, Plus, RefreshCw, Server, Square, Trash2, X } from "lucide-react";
 import { Button, Card, EmptyState, ErrorState, Field, IconButton, PageHeader, Select, TextInput, Toggle } from "@/components/ui";
-import { castHistory, type CastStage, diagnosticSnapshot, setMeasuring, startupTimes, timingReport } from "@/services/startupTimes";
+import { castHistory, type CastStage, diagnosticSnapshot, setMeasuring, startupTimes } from "@/services/startupTimes";
+import { healthRevision, subscribeHealth } from "@/services/playbackHealth";
+import { Timeline } from "@/components/PlaybackHealth";
+import { Dialog } from "@/components/Dialog";
+import type { AppInfo } from "@/types/api";
 import { UpdateSettings } from "@/components/AppUpdates";
 import { SubtitleLanguages } from "@/components/SubtitleLanguages";
 import { AudioMode } from "@/components/AudioMode";
@@ -754,24 +758,22 @@ function RestoreField() {
   );
 }
 
-function SessionTimings() {
-  const [timings, setTimings] = useState(startupTimes);
+function SessionTimings({ info }: { info: AppInfo | null }) {
+  useSyncExternalStore(subscribeHealth, healthRevision);
+  const timings = startupTimes();
+  const [preview, setPreview] = useState<ReturnType<typeof diagnosticSnapshot> | null>(null);
   const [saving, setSaving] = useState(false);
   async function saveReport() {
+    if (!preview) return;
     setSaving(true);
     try {
       const destination = await pickDiagnosticsDestination();
       if (!destination || !startupTimes().active) return;
-      await backend.exportDiagnostics(destination, diagnosticSnapshot());
+      await backend.exportDiagnostics(destination, preview);
       toast.success(t("Diagnostics saved"));
     } catch { toast.error(t("Choose a new JSON file in a writable folder.")); }
     finally { setSaving(false); }
   }
-  useEffect(() => {
-    if (!timings.active) return;
-    const id = setInterval(() => setTimings(startupTimes()), 1000);
-    return () => clearInterval(id);
-  }, [timings.active]);
   const labels: Record<CastStage, string> = {
     connect: t("Connecting"),
     receiver: t("Opening receiver"),
@@ -783,20 +785,29 @@ function SessionTimings() {
   return (
     <div className="mb-5">
       <Toggle label={t("Measure stream and Cast startup")}
-        description={t("Keep the last 20 successful requests in memory, from Play to player or TV acceptance. First frame may come later. Turning this off clears all times.")}
-        checked={timings.active} onChange={(on) => { setMeasuring(on); setTimings(startupTimes()); }} />
+        description={t("Keep the latest playback timeline and up to 20 successful startup times in memory. Turning this off clears all measurements.")}
+        checked={timings.active} onChange={(on) => { setPreview(null); setMeasuring(on); }} />
       {timings.active && (
         <>
           <p className="mt-2 text-sm text-muted">{t("The report contains timings and error counts. The JSON file also includes the app version and platform. Nothing is sent.")}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button disabled={saving} onClick={() => void saveReport()}>{t("Save anonymous diagnostics…")}</Button>
-            <Button onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(timingReport());
-                toast.success(t("Timings copied"));
-              } catch { toast.error(t("Could not copy timings")); }
-            }}>{t("Copy anonymous timings")}</Button>
+          <div className="mt-3">
+            <Button onClick={() => setPreview(diagnosticSnapshot())}>{t("Review anonymous diagnostics…")}</Button>
           </div>
+          {preview && <Dialog open title={t("Review anonymous diagnostics…")} onClose={() => setPreview(null)}>
+            <Timeline points={preview.timeline ?? []} />
+            <pre className="my-3 max-h-56 overflow-auto rounded-lg bg-black/20 p-3 text-xs" tabIndex={0}>
+              {JSON.stringify({ version: info?.version, os: info?.os, arch: info?.arch, measurements: preview }, null, 2)}
+            </pre>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={saving} onClick={() => void saveReport()}>{t("Save anonymous diagnostics…")}</Button>
+              <Button onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(JSON.stringify(preview, null, 2));
+                  toast.success(t("Timings copied"));
+                } catch { toast.error(t("Could not copy timings")); }
+              }}>{t("Copy anonymous timings")}</Button>
+            </div>
+          </Dialog>}
           <ol className="mt-2 max-h-56 overflow-y-auto text-sm tabular-nums">
             {castHistory().map((entry, i) => (
               <li className="border-t border-line py-2" key={`cast-${i}`}>
@@ -842,7 +853,7 @@ function AboutTab() {
         </div>
       </div>
       {hasAppUpdates() && <UpdateSettings />}
-      <SessionTimings />
+      <SessionTimings info={info} />
       <p className="text-sm leading-relaxed text-muted">
         {t("A local-first media center. Playback by libmpv, media analysis by FFmpeg. Licensed under the GNU GPL v3 or later.")}
       </p>

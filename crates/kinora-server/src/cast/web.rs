@@ -293,6 +293,7 @@ pub(crate) async fn open(
                 height,
                 last: Instant::now(),
                 slot: Default::default(),
+                encoder: Default::default(),
             },
             mime,
             secret: auth::token_hash(&secret),

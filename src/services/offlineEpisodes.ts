@@ -48,7 +48,7 @@ export async function removeCopy(id: number) {
 export async function cleanupFinished(id: number, location: string) {
   if (!cleanupEnabled() || !parseStreamLocation(location)?.episode) return;
   const copy = (await backend.downloads()).find((d) => d.id === id && d.streamLocation === location);
-  if (!copy || copy.status !== "done" || !cleanupEnabled()) return;
+  if (!copy?.travel || copy.status !== "done" || !cleanupEnabled()) return;
   await removeCopy(id);
 }
 

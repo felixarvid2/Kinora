@@ -44,6 +44,7 @@ export function audioHints(filename: string): string[] {
 }
 
 export function audioLanguage(track: Track): string | undefined {
+  if (!tag(track.language) && /svenskt tal/i.test(track.title ?? "")) return "sv";
   return tag(track.language) ?? names.get(track.title?.trim().toLowerCase() ?? "")
     ?? audioHints(track.title ?? "")[0];
 }
@@ -55,10 +56,10 @@ export function playingLanguage(s: PlaybackSnapshot) {
 }
 
 export type AudioRole = "main" | "description" | "commentary";
-export function audioRole(track: Track): AudioRole {
+export function audioRole(track: Pick<Track, "title" | "visualImpaired">): AudioRole {
   const title = track.title ?? "";
   if (/commentary|kommentarspår|regissörskommentar/i.test(title)) return "commentary";
-  if (/audio[ ._-]?description|descriptive audio|syntolkning|\bAD\b/i.test(title)) return "description";
+  if (track.visualImpaired || /audio[ ._-]?description|descriptive audio|syntolkning|\bAD\b/i.test(title)) return "description";
   return "main";
 }
 
@@ -68,11 +69,16 @@ export function compatibleTrackLanguage(a: string, b: string) {
   return a === b || (sameAudioLanguage(a, b) && (!a.includes("-") || !b.includes("-")));
 }
 
-export function matchingAudio(s: PlaybackSnapshot, wanted: string, role: AudioRole = "main") {
+export function dubbed(track: Track) {
+  return /\b(?:dub|dubbed|dubbing|dubbad|dubbning|svenskt tal)\b/i.test(track.title ?? "");
+}
+
+export function matchingAudio(s: PlaybackSnapshot, wanted: string, role: AudioRole = "main", preferDub?: boolean) {
   const matches = s.tracks.filter((track) => track.kind === "audio"
     && compatibleTrackLanguage(audioLanguage(track) ?? "", wanted) && audioRole(track) === role);
   function rank(track: Track) {
-    return (audioLanguage(track) === wanted ? 4 : 0)
+    return (preferDub !== undefined && dubbed(track) === preferDub ? 8 : 0)
+      + (audioLanguage(track) === wanted ? 4 : 0)
       + (track.id === s.audioTrack ? 2 : 0) + (track.default ? 1 : 0);
   }
   return matches.sort((a, b) => rank(b) - rank(a))[0];

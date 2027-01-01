@@ -69,8 +69,34 @@ pub(super) struct Target {
     #[serde(skip)]
     external: Option<Arc<Vec<u8>>>,
 }
+// The receiver fetches segments directly. Share just the encoder state
+// with its own remote so a 503 isn't mistaken for a missing source.
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct EncoderState {
+    busy: bool,
+    failed: bool,
+    first_ms: Option<u64>,
+}
+
+#[derive(Default, Clone)]
+struct EncoderStatus(Arc<Mutex<EncoderState>>);
+
+impl EncoderStatus {
+    fn lock(&self) -> std::sync::MutexGuard<'_, EncoderState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Serialize for EncoderStatus {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.lock().serialize(serializer)
+    }
+}
+
 #[derive(Clone)]
 struct Grant {
+    encoder: EncoderStatus,
     target: Target,
     owner: Vec<u8>,
     input: Arc<Input>,
@@ -512,6 +538,7 @@ fn register(
             height,
             last: Instant::now(),
             slot: Default::default(),
+            encoder: Default::default(),
         },
     );
     Ok(Json(json!({"key":key})))
@@ -834,12 +861,27 @@ async fn render(
         let bytes = text_segment(index, g.target.delay_ms, output);
         return Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response());
     }
-    let _slot = state
-        .transcoder
-        .reserve_cast(user_id)
-        .ok_or_else(|| ApiError::Busy("Encoder busy".into()))?;
-    let output = tokio::time::timeout(Duration::from_secs(20), encode_part(&mut command, stop_ms))
-        .await
+    let slot = state.transcoder.reserve_cast(user_id);
+    let video = !captions && window.is_none();
+    if video {
+        let mut status = g.encoder.lock();
+        status.busy = slot.is_none();
+        status.failed = false;
+    }
+    let _slot = slot.ok_or_else(|| ApiError::Busy("Encoder busy".into()))?;
+    let started = Instant::now();
+    let result =
+        tokio::time::timeout(Duration::from_secs(20), encode_part(&mut command, stop_ms)).await;
+    if video {
+        let mut status = g.encoder.lock();
+        status.failed = !matches!(&result, Ok(Ok(_)));
+        if !status.failed {
+            status
+                .first_ms
+                .get_or_insert(started.elapsed().as_millis() as u64);
+        }
+    }
+    let output = result
         .map_err(|_| ApiError::Busy("Encoder timeout".into()))?
         .map_err(|_| missing())?;
     if !active() || state.db.session_user(&g.owner).await?.is_none() {
@@ -1031,10 +1073,22 @@ mod tests {
         }
         let busy = state.transcoder.reserve_cast(session_user_id).unwrap();
         let empty = String::from_utf8(get("text-6.vtt").await.to_vec()).unwrap();
+        let encoder = state.casts.lock()[&auth::token_hash(key)].encoder.clone();
+        let response = media(
+            State(state.clone()),
+            ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+            UrlPath((key.to_owned(), "low-4.ts".to_owned())),
+        )
+        .await;
+        assert!(matches!(response, Err(ApiError::Busy(_))));
+        assert_eq!(json!(encoder)["busy"], true);
+        assert!(json!(encoder)["firstMs"].is_null());
         drop(busy);
         assert!(empty.starts_with("WEBVTT") && !empty.contains("-->"));
         let ts = dir.path().join("check.ts");
         std::fs::write(&ts, get("low-4.ts").await).unwrap();
+        assert_eq!(json!(encoder)["busy"], false);
+        assert!(json!(encoder)["firstMs"].is_number());
         // An identical retry must work even when no encoder slot is free.
         {
             let _busy = state.transcoder.reserve_cast(session_user_id).unwrap();
@@ -1188,6 +1242,7 @@ mod tests {
             height: 720,
             last: Instant::now(),
             slot: Default::default(),
+            encoder: Default::default(),
         };
         let before = Instant::now();
         let response = render(
@@ -1214,6 +1269,72 @@ mod tests {
             before.elapsed()
         );
         assert!(read < 32 * 1024 * 1024);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires KINORA_CAST_CLOCK"]
+    async fn server_scene_matrix() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, session, target, url, _) = metered_movie(&dir, false).await;
+        let grant = register(
+            &state,
+            session,
+            target,
+            Input::TestReader(url),
+            720,
+            Some("sv".into()),
+            None,
+        )
+        .unwrap();
+        let key = grant.0["key"].as_str().unwrap();
+        let get = async |name: String| {
+            let response = media(
+                State(state.clone()),
+                ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+                UrlPath((key.to_owned(), name)),
+            )
+            .await
+            .unwrap();
+            axum::body::to_bytes(response.into_body(), 12 * 1024 * 1024)
+                .await
+                .unwrap()
+        };
+        for (index, expected) in [(0, 96u8), (180, 160), (435, 255)] {
+            let cue = get(format!("text-{index}.vtt")).await;
+            assert!(
+                String::from_utf8_lossy(&cue).contains(&format!("Svenska {:02}:00", index / 15))
+            );
+            for quality in ["high", "low"] {
+                let video = get(format!("{quality}-{index}.ts")).await;
+                let path = dir.path().join("first.ts");
+                std::fs::write(&path, video).unwrap();
+                // Scale the crop to the same coordinates for both variants.
+                let frame = tokio::process::Command::new(state.transcoder.ffmpeg())
+                    .args(["-nostdin", "-v", "error", "-i"])
+                    .arg(path)
+                    .args([
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        "scale=1280:720,crop=16:16:16:24",
+                        "-pix_fmt",
+                        "gray",
+                        "-f",
+                        "rawvideo",
+                        "-",
+                    ])
+                    .output()
+                    .await
+                    .unwrap();
+                assert!(
+                    frame.status.success()
+                        && frame.stdout.len() == 256
+                        && frame.stdout.iter().all(|v| v.abs_diff(expected) <= 12),
+                    "wrong first picture for {quality} at {index}: {:?}",
+                    frame.stdout.first()
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -1301,7 +1422,7 @@ mod tests {
             }
             let mut elapsed = before.elapsed().as_secs_f64()
                 + 8. * (video.len() + cue.len()) as f64 / capacity as f64;
-            if i == 435 {
+            if matches!(i, 15 | 435 | 632) {
                 // Model five seconds offline and an identical retry. No
                 // wall time is spent on the viewer's two-minute pause.
                 assert_eq!(get(&file).await, video);

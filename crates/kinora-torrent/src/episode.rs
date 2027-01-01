@@ -26,7 +26,7 @@ impl Episode {
     pub fn matches_filename(self, name: &str) -> Option<bool> {
         static MARKER: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
-                r"(?i)(?:^|[^a-z0-9])(?:s([0-9]{1,3})[ ._-]*e|([0-9]{1,2})x)",
+                r"(?i)(?:^|[^a-z0-9])(?:s(?:eason)?[ ._-]*([0-9]{1,3})[ ._-]*e(?:pisode)?[ ._-]*|([0-9]{1,2})x)",
                 r"([0-9]{1,4})((?:e[0-9]{1,4})*)(?:-e?([0-9]{1,4}))?(?:[^a-z0-9]|$)"
             ))
             .unwrap()
@@ -76,6 +76,7 @@ mod tests {
         for name in [
             "pack.S01E01/Show.S1E2.mkv",
             "Show.1x02.mkv",
+            "Show Season 1 Episode 02.mkv",
             "Show.S01E01E02.mp4",
             "S01E01-E03.mkv",
             "S01E01-02.mkv",
@@ -86,6 +87,7 @@ mod tests {
             "S01E020.mkv",
             "S01E01.2160p.mp4",
             "Show.s02e02.mkv",
+            "Show.Season.2.Episode.02.mkv",
             "S01E01-1080p.mkv",
             "Show_1x03.mp4",
             "S01E01E03.mkv",

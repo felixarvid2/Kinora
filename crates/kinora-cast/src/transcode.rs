@@ -52,7 +52,7 @@ pub(crate) struct Plan {
 }
 
 // Cache the installed codec list, never the transient availability of a hardware slot.
-async fn encoder_available() -> bool {
+pub(crate) async fn encoder_available() -> bool {
     static AVAILABLE: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
     *AVAILABLE
         .get_or_init(|| async {

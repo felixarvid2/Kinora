@@ -24,7 +24,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import type { PlaybackSnapshot } from "@/types/api";
-import { trackLabel } from "@/lib/format";
+import { TrackName, TrackSamples, TrackScope, trackSummary } from "./TrackOptions";
 import { locale, t } from "@/i18n";
 import { rememberExternal, usePlayer } from "@/stores/player";
 import { pickSubtitleFile } from "@/services/backend";
@@ -96,9 +96,11 @@ export function AudioMenu({ s }: { s: PlaybackSnapshot }) {
       {(close) => (
         <>
           <MenuLabel>{t("Audio")}</MenuLabel>
+          <TrackScope s={s} />
+          <TrackSamples s={s} kind="audio" />
           {tracks.map((track) => (
             <MenuItem key={track.id} selected={s.audioTrack === track.id} onClick={() => { void send({ type: "set_audio_track", id: track.id }); close(); }}>
-              {trackLabel(track)}
+              <TrackName track={track} />
             </MenuItem>
           ))}
           {!s.castDevice && <>
@@ -134,6 +136,8 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
       {(close) => (
         <>
           <MenuLabel>{t("Subtitles")}</MenuLabel>
+          <TrackScope s={s} />
+          <TrackSamples s={s} kind="subtitle" />
           {tracks.some((track) => track.hearingImpaired || /\b(SDH|CC)\b/i.test(track.title ?? "")) &&
             <p className="px-3 pb-2 text-xs text-muted">{t("SDH and CC include sounds and speaker names.")}</p>}
           <MenuItem selected={s.subtitleTrack === null} onClick={() => { void send({ type: "set_subtitle_track", id: null }); close(); }}>
@@ -141,7 +145,7 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
           </MenuItem>
           {tracks.map((track) => (
             <MenuItem key={track.id} selected={s.subtitleTrack === track.id} onClick={() => { void send({ type: "set_subtitle_track", id: track.id }); close(); }}>
-              {trackLabel(track)}
+              <TrackName track={track} />
             </MenuItem>
           ))}
           {!s.castDevice && <>
@@ -155,7 +159,7 @@ export function SubtitleMenu({ s }: { s: PlaybackSnapshot }) {
               <Select label={t("Second subtitle")} value={String(s.secondarySubtitleTrack ?? "")}
                 onChange={v => { void send({ type: "set_secondary_subtitle_track", id: v ? Number(v) : null }); close(); }}
                 options={[{ value: "", label: t("Off") }, ...tracks.filter(track => track.id !== s.subtitleTrack)
-                  .map(track => ({ value: String(track.id), label: trackLabel(track) }))]} />
+                  .map(track => ({ value: String(track.id), label: trackSummary(track) + " · #" + track.id }))]} />
             </div>
           </>}
           <MenuItem

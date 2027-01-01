@@ -78,6 +78,7 @@ pub async fn play_catalogue_version(
     location: String,
     file_id: i64,
     title: String,
+    start_paused: Option<bool>,
 ) -> CommandResult<OpenResult> {
     let path = state.db.catalogue_version_file(&location, file_id).await?;
     if !tokio::fs::metadata(&path).await.is_ok_and(|f| f.is_file()) {
@@ -90,7 +91,12 @@ pub async fn play_catalogue_version(
     entry.title = title;
     entry.named = true;
     playback
-        .play_stream(&app, entry, StreamSource::Direct(path, replay), false)
+        .play_stream(
+            &app,
+            entry,
+            StreamSource::Direct(path, replay),
+            start_paused.unwrap_or(false),
+        )
         .await
 }
 

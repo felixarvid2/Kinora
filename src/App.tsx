@@ -9,6 +9,7 @@ import { setLanguage } from "@/i18n";
 
 // Keep tab changes and the phone's Back stack synchronous. Only the
 // contents of a tab suspend while its code loads on the first visit.
+const DiscoverPage = lazy(async () => ({ default: (await import("@/pages/Discover")).DiscoverPage }));
 const LibraryPage = lazy(async () => ({ default: (await import("@/pages/Library")).LibraryPage }));
 const StreamsPage = lazy(async () => ({ default: (await import("@/pages/Streams")).StreamsPage }));
 const PlayerPage = lazy(async () => ({ default: (await import("@/pages/Player")).PlayerPage }));
@@ -28,6 +29,7 @@ export const routes = [
       { path: "tv", element: tab(<LibraryPage section="tv" />) },
       { path: "music", element: tab(<LibraryPage section="music" />) },
       { path: "item/:id", lazy: async () => ({ Component: (await import("@/pages/ItemDetail")).ItemDetailPage }) },
+      { path: "discover", element: tab(<DiscoverPage />) },
       { path: "search", element: <SearchPage /> },
       { path: "person/:id", lazy: async () => ({ Component: (await import("@/pages/Person")).PersonPage }) },
       { path: "collections", lazy: async () => ({ Component: (await import("@/pages/Collections")).CollectionsPage }) },

@@ -13,6 +13,7 @@ impl TorrentService {
     pub async fn download<F, R>(
         request: &TorrentRequest,
         folder: &Path,
+        max_bytes: Option<u64>,
         progress: impl Fn(u64, u64) -> F,
     ) -> Result<PathBuf, TorrentError>
     where
@@ -27,6 +28,9 @@ impl TorrentService {
             .map_err(|_| failed())?;
         let _cancel = session.cancellation_token().clone().drop_guard();
         let (listed, (index, filename, size)) = Self::list(&session, request, None).await?;
+        if max_bytes.is_some_and(|max| size > max) {
+            return Err(TorrentError::Stream("travel storage limit".into()));
+        }
         let path = Path::new(&filename);
         if !path.components().all(|c| matches!(c, Component::Normal(_))) {
             return Err(TorrentError::Invalid);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { Button, Toggle } from "./ui";
+import { screenLabels, screenLabel, saveScreenLabel, deviceName } from "@/services/screenTransfer";
+import { Button, Select, Toggle } from "./ui";
 import { Dialog } from "./Dialog";
 import { backend } from "@/services/backend";
 import { chooseSync, chooseProfile, profileEnabled, enabledFor, syncNow, useSyncStatus } from "@/services/catalogueSync";
@@ -12,6 +13,7 @@ import type { RemoteServer } from "@/types/api";
 export function ServerDevices({ server, close }: { server: RemoteServer; close: () => void }) {
   const { id } = server;
   const { data, error, reload } = useLoad(() => backend.serverDevices(id), [id]);
+  const [label, setLabel] = useState(() => screenLabel(server));
   const [code, setCode] = useState("");
   const [extra, setExtra] = useState(() => profileEnabled(server));
   const [sync, setSync] = useState(() => enabledFor(server));
@@ -46,6 +48,12 @@ export function ServerDevices({ server, close }: { server: RemoteServer; close: 
   return <Dialog open title={t("Devices and sync")} onClose={close}>
     <div className="space-y-4">
       <p className="break-all text-sm">{server.username} · {server.url}</p>
+      <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        {t("This screen")}
+        <Select label={t("This screen")} value={label}
+          options={screenLabels.map(value => ({ value, label: deviceName(value) }))}
+          onChange={value => { saveScreenLabel(server, value); setLabel(value); }} />
+      </label>
       <Toggle label={t("Sync Streams progress")} checked={sync}
         description={t("Share the last 150 supported catalogue positions with this account only. Choose which position to keep when changes conflict. Playback links and credentials stay on this device.")}
         onChange={v => { chooseSync(server, v); setSync(v); if (!v) setExtra(false); if (v) void synchronise(); }} />

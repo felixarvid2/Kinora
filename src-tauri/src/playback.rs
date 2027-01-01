@@ -5,6 +5,10 @@
 //! forwarding player state to the frontend as Tauri events.
 
 mod cast;
+mod layout;
+pub(crate) mod sample;
+mod screen;
+use layout::Layout;
 pub(crate) mod subtitles;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -75,6 +79,7 @@ impl StreamSource {
 /// What is being played, for history and resume points.
 #[derive(Debug)]
 struct Session {
+    layout: Layout,
     /// Invalidate outstanding subtitle work even on reopening the same URL.
     identity: Arc<()>,
     handed_off: bool,
@@ -91,6 +96,18 @@ struct Session {
 impl Session {
     fn checkpoint_due(&mut self, snapshot: &PlaybackSnapshot) -> bool {
         let stream = self.location.starts_with("kinora-stream://");
+        if stream
+            && !snapshot.idle
+            && !snapshot.chapters.is_empty()
+            && self.layout.chapters.is_empty()
+        {
+            self.layout.chapters = snapshot
+                .chapters
+                .iter()
+                .take(1024)
+                .map(|c| c.time)
+                .collect();
+        }
         let mut changed = false;
         // Don't interpret disappearing tracks during shutdown as an explicit Off.
         if stream
@@ -220,6 +237,8 @@ impl WriteTurn {
 
 #[derive(Default)]
 struct Inner {
+    screen: Option<screen::Stage>,
+    discarded_preview: Option<String>,
     checkpoints: Checkpoints,
     player: Option<Player>,
     session: Option<Session>,
@@ -328,6 +347,15 @@ impl PlaybackService {
     /// point and history), if something is playing.
     pub fn session_location(&self) -> Option<String> {
         self.lock().session.as_ref().map(|s| s.location.clone())
+    }
+
+    pub fn active_stream_url(&self, location: &str) -> Option<String> {
+        let inner = self.lock();
+        inner
+            .source
+            .as_ref()
+            .filter(|(key, _)| key == location)
+            .map(|(_, source)| source.url().to_owned())
     }
 
     pub fn snapshot(&self) -> Option<PlaybackSnapshot> {
@@ -571,12 +599,12 @@ impl PlaybackService {
         let (saved, subtitles) = tokio::try_join!(
             async {
                 wait_for_checkpoint(pending).await;
-                state.db.resume_checkpoint(&location).await
+                state.db.resume_with_layout(&location).await
             },
             state.db.downloaded_subtitles(&location),
         )?;
         let mut options = LoadOptions::default();
-        if let Some((p, previous, choice)) = saved.as_ref().filter(|_| resume) {
+        if let Some((p, previous, choice, layout)) = saved.as_ref().filter(|_| resume) {
             let position = p.position_ms as f64 / 1000.0;
             let percent = p
                 .duration_ms
@@ -588,7 +616,10 @@ impl PlaybackService {
             });
             if (catalog_stream || resumable) && position > 0.0 {
                 options.start = Some(position);
-                if catalog_stream && matches!(&mode, OpenMode::Stream(..)) {
+                if catalog_stream && let OpenMode::Stream(source, _) = &mode {
+                    if let Some(layout) = Layout::previous(layout.as_deref(), previous.as_ref()) {
+                        layout.compare(source, &mut options);
+                    }
                     options.resume_duration =
                         p.duration_ms.filter(|d| *d > 0).map(|d| d as f64 / 1000.);
                 }
@@ -633,6 +664,14 @@ impl PlaybackService {
         {
             options.start = Some(s.position);
             options.resume_duration = s.duration.filter(|d| *d > 0.).or(options.resume_duration);
+            if let Some(session) = self
+                .lock()
+                .session
+                .as_ref()
+                .filter(|session| session.location == location)
+            {
+                session.layout.compare(source, &mut options);
+            }
             options.audio_delay = s.audio_delay;
             options.subtitle_delay = s.subtitle_delay;
             if let Some(subtitle) = SubtitleState::capture(&s) {
@@ -660,6 +699,24 @@ impl PlaybackService {
             .into_iter()
             .filter(|p| std::path::Path::new(p).is_file())
             .collect();
+        let stage_id = {
+            let inner = self.lock();
+            if let Some(stage) = &inner.screen {
+                if stage.location != location
+                    || stage.start.is_none()
+                    || !options.paused && !matches!(mode, OpenMode::Stream(_, true))
+                {
+                    return Err(CommandError::Playback("screen transfer pending".into()));
+                }
+                if !matches!(mode, OpenMode::Seek(_)) {
+                    options.start = stage.start;
+                    options.resume_duration = None;
+                }
+                Some(stage.id.clone())
+            } else {
+                None
+            }
+        };
         let stream = match mode {
             OpenMode::Stream(source, paused) => {
                 // A cast handoff needs mpv's tracks without briefly playing
@@ -704,6 +761,9 @@ impl PlaybackService {
 
         let (dead, replaced) = {
             let mut inner = self.lock();
+            if inner.screen.as_ref().map(|s| &s.id) != stage_id.as_ref() {
+                return Err(CommandError::Playback("screen transfer changed".into()));
+            }
             let dead = inner.player.take_if(|p| !p.is_alive());
             if inner.player.is_none() {
                 inner.player =
@@ -722,6 +782,11 @@ impl PlaybackService {
             player
                 .load(&location, options)
                 .map_err(|e| CommandError::Playback(e.to_string()))?;
+            inner.discarded_preview = None;
+            if let Some(stage) = &mut inner.screen {
+                stage.opened = true;
+                stage.frame = false;
+            }
             let replaced = inner.source.as_ref().and_then(|(key, old)| {
                 let url = old.url();
                 (key.starts_with("kinora-stream://")
@@ -851,6 +916,7 @@ fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapsho
                     (
                         s.replay.clone(),
                         s.subtitle.clone(),
+                        s.layout.clone(),
                         checkpoints.enqueue(&s.location),
                     )
                 })
@@ -858,7 +924,7 @@ fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapsho
             _ => None,
         }
     };
-    if let Some((replay, subtitle, turn)) = checkpoint
+    if let Some((replay, subtitle, layout, turn)) = checkpoint
         && let Some(location) = snapshot.location.clone()
     {
         let app = app.clone();
@@ -870,6 +936,7 @@ fn publish(app: &AppHandle, inner: &Arc<Mutex<Inner>>, snapshot: PlaybackSnapsho
                 &snapshot,
                 replay.as_ref(),
                 subtitle.as_ref(),
+                &layout,
                 done,
             )
             .await;
@@ -882,10 +949,10 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
         PlayerEvent::State(snapshot) => {
             {
                 let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                if snapshot.resume_review.is_some()
+                if (snapshot.resume_review.is_some() || guard.screen.is_some())
                     && !snapshot.paused
                     && let Some(player) = &guard.player
-                    && player.snapshot().resume_review.is_some()
+                    && (player.snapshot().resume_review.is_some() || guard.screen.is_some())
                 {
                     let _ = player.pause();
                 }
@@ -901,7 +968,28 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
             }
             publish(app, inner, snapshot);
         }
+        PlayerEvent::FirstFrame { location } => {
+            if let Some(stage) = &mut inner.lock().unwrap_or_else(|e| e.into_inner()).screen
+                && stage.start.is_some()
+                && stage.location == location
+            {
+                stage.frame = true;
+            }
+            let _ = app.emit("player://first-frame", ());
+        }
         PlayerEvent::FileLoaded { location } => {
+            {
+                let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.discarded_preview.as_ref() == Some(&location)
+                    || guard
+                        .screen
+                        .as_ref()
+                        .is_some_and(|stage| stage.start.is_some() && stage.location == location)
+                {
+                    return;
+                }
+            }
+            let _ = app.emit("player://file-loaded", ());
             // Install the session before dispatching the DB write. A pause or
             // stop can arrive while the history row is still being inserted.
             let (tx, history_id) = tokio::sync::oneshot::channel();
@@ -925,7 +1013,14 @@ fn handle_event(app: &AppHandle, inner: &Arc<Mutex<Inner>>, event: PlayerEvent) 
                 if restarted {
                     return;
                 }
+                let layout = guard
+                    .source
+                    .as_ref()
+                    .filter(|(key, _)| key == &location)
+                    .map(|(_, source)| Layout::from_source(source))
+                    .unwrap_or_default();
                 guard.session = Some(Session {
+                    layout,
                     identity: Arc::new(()),
                     handed_off: false,
                     replay,
@@ -1108,7 +1203,9 @@ async fn finish(
         .playback
         .watched_threshold_percent;
     // A replacement that failed before FileLoaded has no progress of its own.
-    if session.is_none() && location.starts_with("kinora-stream://") {
+    if session.is_none()
+        && (location.starts_with("kinora-stream://") || location.ends_with("/stream"))
+    {
         return;
     }
     let stream_error = reason == EndReason::Error && location.starts_with("kinora-stream://");
@@ -1132,6 +1229,7 @@ async fn finish(
             &snap,
             session.as_ref().and_then(|s| s.replay.as_ref()),
             session.as_ref().and_then(|s| s.subtitle.as_ref()),
+            session.as_ref().map(|s| &s.layout),
         )
         .await
     } else {
@@ -1181,10 +1279,20 @@ async fn save_position(
     snapshot: &PlaybackSnapshot,
     replay: Option<&StreamReplay>,
     subtitle: Option<&SubtitleState>,
+    layout: &Layout,
     done: watch::Sender<()>,
 ) {
     let state = app.state::<AppState>();
-    if let Err(e) = save_position_with(&state.db, location, snapshot, replay, subtitle).await {
+    if let Err(e) = save_position_with(
+        &state.db,
+        location,
+        snapshot,
+        replay,
+        subtitle,
+        Some(layout),
+    )
+    .await
+    {
         tracing::warn!(error = %e, "could not save resume point");
     } else if snapshot.paused && location.starts_with("kinora-stream://") {
         let _ = app.emit("player://paused-checkpoint", location);
@@ -1216,12 +1324,17 @@ async fn save_position_with(
     s: &PlaybackSnapshot,
     replay: Option<&StreamReplay>,
     subtitle: Option<&SubtitleState>,
+    layout: Option<&Layout>,
 ) -> kinora_db::DbResult<()> {
     let choice = subtitle
         .and_then(|sub| sub.choice.as_ref())
         .map(serde_json::to_string)
         .transpose()?;
-    db.save_checkpoint(
+    let layout = layout
+        .filter(|_| location.starts_with("kinora-stream://"))
+        .map(serde_json::to_string)
+        .transpose()?;
+    db.save_checkpoint_with_layout(
         &PositionUpdate {
             location,
             file_id: None,
@@ -1242,6 +1355,7 @@ async fn save_position_with(
         },
         replay,
         choice.as_deref(),
+        layout.as_deref(),
     )
     .await
 }
@@ -1344,6 +1458,7 @@ mod tests {
             default: false,
             forced: false,
             hearing_impaired: false,
+            visual_impaired: false,
             external: false,
             external_filename: None,
             ff_index: None,
@@ -1355,6 +1470,7 @@ mod tests {
         let db = Database::open_in_memory().await.unwrap();
         let key = "kinora-stream://v1/test/series/title/1/1";
         let mut session = Session {
+            layout: Layout::default(),
             identity: Arc::new(()),
             handed_off: false,
             location: key.into(),
@@ -1379,6 +1495,10 @@ mod tests {
         };
         assert!(session.checkpoint_due(&snap));
         assert!(!session.checkpoint_due(&snap));
+        snap.chapters = vec![kinora_playback::Chapter {
+            title: Some("Secret".into()),
+            time: 23.,
+        }];
         snap.subtitle_track = Some(2);
         assert!(session.checkpoint_due(&snap));
         snap.subtitle_delay = -0.25;
@@ -1387,6 +1507,7 @@ mod tests {
         assert!(session.checkpoint_due(&snap));
         assert!(!session.checkpoint_due(&snap));
         // mpv can clear the tracks just before emitting the stop event.
+        snap.chapters.clear();
         snap.tracks.clear();
         snap.subtitle_track = None;
         assert!(!session.checkpoint_due(&snap));
@@ -1396,10 +1517,17 @@ mod tests {
             &snap,
             session.replay.as_ref(),
             session.subtitle.as_ref(),
+            Some(&session.layout),
         )
         .await
         .unwrap();
-        let (p, source, choice) = db.resume_checkpoint(key).await.unwrap().unwrap();
+        let (p, source, choice, layout) = db.resume_with_layout(key).await.unwrap().unwrap();
+        let layout = layout.unwrap();
+        assert!(!layout.contains("Secret"));
+        assert_eq!(
+            Layout::previous(Some(&layout), None).unwrap().chapters,
+            vec![23.]
+        );
         assert_eq!(p.position_ms, 1_740_000);
         assert_eq!(p.audio_delay_ms, 700);
         assert_eq!(source, session.replay);

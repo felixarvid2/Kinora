@@ -306,6 +306,35 @@ impl RemoteService {
             .ok_or_else(|| CommandError::Invalid("Invalid TV session".into()))
     }
 
+    pub async fn screen_exchange(
+        &self,
+        db: &Database,
+        id: i64,
+        created_at: i64,
+        request: kinora_db::handoff::Action,
+    ) -> CommandResult<Value> {
+        let server = db.get_remote_server(id).await?;
+        if server.created_at != created_at || !request.valid() {
+            return Err(CommandError::Invalid("invalid screen request".into()));
+        }
+        let token = self.token(&server)?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            self.client
+                .post(&server.url, &token, "/api/me/handoff", &json!(&request)),
+        )
+        .await
+        .map_err(|_| CommandError::Invalid("screen request timed out".into()))?;
+        match result {
+            Err(NetworkError::NotFound(_))
+                if matches!(request, kinora_db::handoff::Action::Poll { .. }) =>
+            {
+                Ok(Value::Null)
+            }
+            other => other.map_err(|e| self.failed(&server, e)),
+        }
+    }
+
     pub async fn device_action(
         &self,
         db: &Database,

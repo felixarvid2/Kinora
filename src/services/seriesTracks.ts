@@ -1,14 +1,16 @@
-import { audioLanguage, audioRole, type AudioRole, compatibleTrackLanguage, matchingAudio } from "./episodeAudio";
+import { audioLanguage, audioRole, dubbed, type AudioRole, compatibleTrackLanguage, matchingAudio } from "./episodeAudio";
 import { profileKeyFor, saveProfile } from "./profileQueue";
 import type { ProfileEntry } from "@/types/api";
 import { profileKey } from "@/lib/profile";
 import type { PlaybackSnapshot, PlayerCommand, Track } from "@/types/api";
 import { parseStreamLocation } from "./streamResume";
 
-type Choice = { language: string; role?: AudioRole; forced: boolean; sdh: boolean };
+type Choice = { language: string; role?: AudioRole; dubbed?: boolean; forced: boolean; sdh: boolean };
 export type TrackPreferences = {
   /** Explicit choice for this open only, including a resumed title. */
   requestedAudio?: string;
+  /** A replacement for the same playing file, not a different episode. */
+  sameEpisode?: boolean;
   audio?: Choice | null;
   subtitle?: Choice | null;
   secondary?: Choice | null;
@@ -16,11 +18,12 @@ export type TrackPreferences = {
   subtitleDelay?: number;
 };
 type Preferences = TrackPreferences & {
+  overrides?: Record<string, TrackPreferences>;
   byEpisode?: Record<string, Choice | null>;
 };
 
 export type TrackKey = { series: string; episode: string };
-function preferenceKeys(location: string | null): TrackKey | undefined {
+export function preferenceKeys(location: string | null): TrackKey | undefined {
   const item = location && parseStreamLocation(location);
   if (!item) return;
   if (!item.episode) return {
@@ -33,11 +36,12 @@ function preferenceKeys(location: string | null): TrackKey | undefined {
   };
 }
 
-function choice(track: Track): Choice | undefined {
+export function choice(track: Track): Choice | undefined {
   const language = audioLanguage(track) ?? "";
   if (!/^[a-z]{2,3}(-[a-z0-9]+)*$/.test(language) || ["und", "unk", "mul", "zxx"].includes(language)) return;
   return {
     language,
+    ...(track.kind === "audio" && audioRole(track) === "main" ? { dubbed: dubbed(track) } : {}),
     role: track.kind === "audio" ? audioRole(track) : undefined,
     forced: !!track.forced || /\b(forced|signs (?:&|and) songs|foreign parts only)\b/i.test(track.title ?? ""),
     sdh: !!track.hearingImpaired || /\b(sdh|cc|hearing[ ._-]impaired|closed captions|hörselskadade)\b/i.test(track.title ?? ""),
@@ -51,29 +55,36 @@ export function rememberTrack(s: PlaybackSnapshot, command: PlayerCommand, key =
     && command.type !== "set_secondary_subtitle_track" && command.type !== "set_audio_delay" && command.type !== "set_subtitle_delay") return;
   if (!key) return;
   try {
-    const saved: Preferences = JSON.parse(localStorage.getItem(key.series) || "{}") ?? {};
+    const root: Preferences = JSON.parse(localStorage.getItem(key.series) || "{}") ?? {};
+    const saved = root.overrides?.[key.episode] ?? root;
     if (command.type === "set_audio_delay" || command.type === "set_subtitle_delay") {
       if (!Number.isFinite(command.seconds)) return;
       saved[command.type === "set_audio_delay" ? "audioDelay" : "subtitleDelay"] = command.seconds;
     } else if (command.type === "set_secondary_subtitle_track") {
       const track = s.tracks.find(t => t.kind === "subtitle" && t.id === command.id);
-      saved.secondary = command.id == null ? null : track && choice(track);
+      const selected = track && choice(track);
+      if (command.id != null && !selected) return;
+      saved.secondary = command.id == null ? null : selected;
     } else {
       const kind = command.type === "set_audio_track" ? "audio" : "subtitle";
       const track = s.tracks.find((t) => t.kind === kind && t.id === command.id);
-      saved[kind] = command.id == null ? null : track && choice(track);
+      const selected = track && choice(track);
+      if (command.id != null && !selected) return;
+      saved[kind] = command.id == null ? null : selected;
       if (kind === "subtitle" && (command.id == null || command.id === s.secondarySubtitleTrack)) saved.secondary = null;
       const location = profileKeyFor(s.location);
-      if (location && saved[kind] !== undefined) {
-        void saveProfile([{kind, location, choice: saved[kind]}]).catch(() => {});
+      if (saved === root && location && saved[kind] !== undefined) {
+        // Keep the existing server profile schema. Dub hints stay on this device.
+        const item = saved[kind];
+        const synced = item && { language: item.language, role: item.role, forced: item.forced, sdh: item.sdh };
+        void saveProfile([{kind, location, choice: synced}]).catch(() => {});
       }
-      if (kind === "audio") {
-        saved.byEpisode ??= {};
-        if (saved.audio === undefined) delete saved.byEpisode[key.episode];
-        else saved.byEpisode[key.episode] = saved.audio;
+      if (saved === root && kind === "audio") {
+        root.byEpisode ??= {};
+        root.byEpisode[key.episode] = saved.audio ?? null;
       }
     }
-    localStorage.setItem(key.series, JSON.stringify(saved));
+    localStorage.setItem(key.series, JSON.stringify(root));
   } catch { /* Playback is independent of WebView storage. */ }
 }
 
@@ -86,18 +97,40 @@ export function rememberPlayedAudio(s: PlaybackSnapshot) {
   if (!audio) return;
   try {
     const saved: Preferences = JSON.parse(localStorage.getItem(key.series) || "{}") ?? {};
-    if (saved.byEpisode?.[key.episode] !== undefined) return;
+    if (saved.overrides?.[key.episode] || saved.byEpisode?.[key.episode] !== undefined) return;
     saved.byEpisode ??= {};
     saved.byEpisode[key.episode] = audio;
     localStorage.setItem(key.series, JSON.stringify(saved));
   } catch { /* Playback is independent of WebView storage. */ }
 }
 
-export function preferences(location: string, key = preferenceKeys(location)): TrackPreferences & { specific?: Choice | null } {
+// An empty exception means the viewer chose episode scope before editing.
+// Only edited fields shadow the series. These must never be synced as defaults.
+export function setEpisodeScope(key: TrackKey, enabled: boolean) {
+  if (key.episode === "movie") return false;
+  try {
+    const saved: Preferences = JSON.parse(localStorage.getItem(key.series) || "{}") ?? {};
+    saved.overrides ??= {};
+    if (enabled) saved.overrides[key.episode] ??= {};
+    else {
+      delete saved.overrides[key.episode];
+      if (saved.byEpisode) delete saved.byEpisode[key.episode];
+    }
+    localStorage.setItem(key.series, JSON.stringify(saved));
+    return true;
+  } catch { return false; }
+}
+
+export function preferences(location: string, key = preferenceKeys(location)): TrackPreferences & {
+  specific?: Choice | null; override?: TrackPreferences; defaults?: TrackPreferences;
+} {
   if (!key) return {};
   try {
     const saved: Preferences = JSON.parse(localStorage.getItem(key.series) || "{}") ?? {};
-    return { ...saved, specific: saved.byEpisode?.[key.episode] };
+    const { overrides, byEpisode, ...defaults } = saved;
+    const override = overrides?.[key.episode];
+    return { ...defaults, ...override, defaults, override,
+      specific: override?.audio !== undefined ? override.audio : byEpisode?.[key.episode] };
   } catch { return {}; }
 }
 
@@ -108,15 +141,18 @@ export function restoreProfileTracks(entries: ProfileEntry[]) {
     if (!key) continue;
     try {
       const current: Preferences = JSON.parse(localStorage.getItem(key.series) || "{}") ?? {};
-      current[value.kind] = value.choice;
+      const old = current[value.kind];
+      current[value.kind] = value.kind === "audio" && old && value.choice
+        && old.language === value.choice.language && old.role === value.choice.role
+        ? { ...value.choice, dubbed: old.dubbed } : value.choice;
       localStorage.setItem(key.series, JSON.stringify(current));
     } catch { /* A WebView storage failure must not block other titles. */ }
   }
 }
 
-export function needsAudioCheck(location: string) {
-  const { audio, specific } = preferences(location);
-  return !!(audio || specific);
+export function needsTrackCheck(location: string) {
+  const { audio, specific, subtitle } = preferences(location);
+  return !!(audio || specific || subtitle);
 }
 
 // Carry the last actual tracks across EOF, including automatic choices and
@@ -134,22 +170,41 @@ export function playingTracks(s: PlaybackSnapshot): TrackPreferences {
   };
 }
 
-export function preferredAudio(location: string, start: number, previousAudio?: string, carry?: TrackPreferences) {
-  const { audio, specific } = preferences(location);
+export function nextTracks(s: PlaybackSnapshot, key = preferenceKeys(s.location)): TrackPreferences {
+  const actual = playingTracks(s);
+  const { override, defaults } = preferences(s.location ?? "", key);
+  if (!override) return actual;
+  for (const field of ["audio", "subtitle", "secondary", "audioDelay", "subtitleDelay"] as const) {
+    if (field in override) Object.assign(actual, { [field]: defaults?.[field] });
+  }
+  return actual;
+}
+
+export function preferredAudio(location: string, start: number, previousAudio?: string, carry?: TrackPreferences, key?: TrackKey) {
+  const { audio, specific, override } = preferences(location, key);
   if (carry?.requestedAudio) return { language: carry.requestedAudio, role: "main" as const };
+  if (override?.audio !== undefined) return override.audio;
+  if (start > 0 && key && !location.startsWith("kinora-stream://")) return;
   if (start > 0 && specific !== undefined) return specific;
   if (carry?.audio !== undefined) return carry.audio;
   if (previousAudio && previousAudio !== audio?.language) return { language: previousAudio, role: "main" as const };
   return audio;
 }
 
-export function seriesTracks(s: PlaybackSnapshot, start: number, previousAudio?: string, carry?: TrackPreferences): PlayerCommand[] {
-  if (!s.location || (!carry && !preferenceKeys(s.location))) return [];
-  const saved = preferences(s.location);
+export function preferredSubtitle(saved: ReturnType<typeof preferences>, start: number, carry?: TrackPreferences) {
+  if (saved.override?.subtitle !== undefined) return saved.override.subtitle;
+  if (start > 0) return carry?.sameEpisode ? carry.subtitle : undefined;
+  return carry?.subtitle === undefined ? saved.subtitle : carry.subtitle;
+}
+
+export function seriesTracks(s: PlaybackSnapshot, start: number, previousAudio?: string, carry?: TrackPreferences, key = preferenceKeys(s.location)): PlayerCommand[] {
+  if (!s.location || (!carry && !key)) return [];
+  const saved = preferences(s.location, key);
+  const local = saved.override;
   const commands: PlayerCommand[] = [];
-  const audio = preferredAudio(s.location, start, previousAudio, carry);
+  const audio = preferredAudio(s.location, start, previousAudio, carry, key);
   if (typeof audio?.language === "string") {
-    const track = matchingAudio(s, audio.language, audio.role);
+    const track = matchingAudio(s, audio.language, audio.role, "dubbed" in audio ? audio.dubbed : undefined);
     if (track && track.id !== s.audioTrack) commands.push({ type: "set_audio_track", id: track.id });
   } else if (audio === null && s.audioTrack != null) {
     commands.push({ type: "set_audio_track", id: null });
@@ -157,16 +212,16 @@ export function seriesTracks(s: PlaybackSnapshot, start: number, previousAudio?:
   // The native checkpoint knows the primary language and both delays.
   // The secondary language is always rematched against this file's tracks.
   let primary = s.subtitleTrack;
-  if (start <= 0) {
-    const audioDelay = carry?.audioDelay ?? saved.audioDelay;
-    const subtitleDelay = carry?.subtitleDelay ?? saved.subtitleDelay;
+  if (start <= 0 || local || carry?.sameEpisode) {
+    const audioDelay = local?.audioDelay ?? (start <= 0 ? carry?.audioDelay ?? saved.audioDelay : undefined);
+    const subtitleDelay = local?.subtitleDelay ?? (start <= 0 ? carry?.subtitleDelay ?? saved.subtitleDelay : undefined);
     if (typeof audioDelay === "number" && Number.isFinite(audioDelay) && audioDelay !== s.audioDelay) {
       commands.push({ type: "set_audio_delay", seconds: audioDelay });
     }
     if (typeof subtitleDelay === "number" && Number.isFinite(subtitleDelay) && subtitleDelay !== s.subtitleDelay) {
       commands.push({ type: "set_subtitle_delay", seconds: subtitleDelay });
     }
-    const wanted = carry?.subtitle === undefined ? saved.subtitle : carry.subtitle;
+    const wanted = preferredSubtitle(saved, start, carry);
     if (wanted !== undefined) {
       const id = matchSubtitle(s, wanted);
       const selected = s.tracks.some(t => t.kind === "subtitle" && t.id === primary);
@@ -176,7 +231,7 @@ export function seriesTracks(s: PlaybackSnapshot, start: number, previousAudio?:
       }
     }
   }
-  const second = carry?.secondary === undefined ? saved.secondary : carry.secondary;
+  const second = local?.secondary !== undefined || carry?.secondary === undefined ? saved.secondary : carry.secondary;
   if (second !== undefined && primary != null && !s.castDevice) {
     const id = matchSubtitle(s, second, primary);
     if (id !== (s.secondarySubtitleTrack ?? null)) commands.push({ type: "set_secondary_subtitle_track", id });

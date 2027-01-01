@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router";
+import * as bridge from "@/services/backend";
+import { IncomingScreen } from "./IncomingScreen";
 import { backend } from "@/services/backend";
 import { emit } from "@/services/mock";
 import { chooseSync, useSyncStatus } from "@/services/catalogueSync";
@@ -42,7 +45,7 @@ it("keeps private playback out of sync and retries an already paused server item
   const url = server.url + "/api/items/1/stream";
   rerender(<ScreenHandoff s={{ ...snapshot, location: url, paused: true }} />);
   fireEvent.click(screen.getByLabelText("Continue on another screen"));
-  expect(send).toHaveBeenCalledWith(url);
+  await waitFor(() => expect(send).toHaveBeenCalledWith(url));
 });
 
 it.each([true, false])("shows the two positions and sends the exact decision (local %s)", async keep_local => {
@@ -60,4 +63,42 @@ it.each([true, false])("shows the two positions and sends the exact decision (lo
   fireEvent.click(screen.getByText(keep_local ? /12:00/ : /29:00/));
   await waitFor(() => expect(sync).toHaveBeenCalledWith(server.id, { conflict, keep_local }));
   expect(useSyncStatus.getState().conflicts).toEqual([]);
+});
+
+it("lists only compatible screens and leaves playback alone when the picker closes", async () => {
+  chooseSync(server, true);
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
+  const control = vi.spyOn(backend, "player");
+  vi.spyOn(backend, "screenExchange").mockResolvedValue({ incoming: null, screens: [
+    { ticket: "one", device: "livingRoomTv", catalogue: true },
+    { ticket: "two", device: "linux", catalogue: false },
+  ] });
+  render(<ScreenHandoff s={snapshot} />);
+  fireEvent.click(screen.getByLabelText("Continue on another screen"));
+  expect(await screen.findByText("Living room TV")).toBeInTheDocument();
+  expect(screen.queryByText("Linux computer")).toBeNull();
+  expect(screen.getByText("Send position only")).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Close"));
+  expect(control).not.toHaveBeenCalled();
+});
+
+it("shows the account and episode and never opens a source on decline", async () => {
+  chooseSync(server, true);
+  vi.spyOn(bridge, "inTauri").mockReturnValue(true);
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
+  vi.spyOn(backend, "streamActivity").mockResolvedValue({
+    catalogue: [{ location: root, title: "Test show", year: null, poster: null, episodes: [] }], playback: [],
+  });
+  const stage = vi.spyOn(backend, "screenStage");
+  const request = vi.spyOn(backend, "screenExchange").mockResolvedValue({
+    screens: [], incoming: { id: "request", phase: "offered", device: "androidTv",
+      media: { catalogue: location, edition: 0, paused: false, positionMs: 720000, durationMs: 3000000,
+        audio: null, subtitle: null, secondary: null, audioDelayMs: 0, subtitleDelayMs: 0 } },
+  });
+  render(<MemoryRouter><IncomingScreen active={false} /></MemoryRouter>);
+  expect(await screen.findByText(/Test show.*S01E02.*12:00/)).toBeInTheDocument();
+  expect(screen.getByText(/Android TV.*Home.*Ada/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Decline"));
+  expect(request).toHaveBeenLastCalledWith(server, { action: "cancel", id: "request" });
+  expect(stage).not.toHaveBeenCalled();
 });

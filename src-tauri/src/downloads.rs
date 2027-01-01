@@ -2,6 +2,7 @@
 //! HTTP downloads resume by byte range. Native torrents recheck the pieces
 //! in a private staging folder. Only complete files move into place.
 
+pub(crate) mod travel;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -26,6 +27,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub struct DownloadService {
+    policy: Arc<Mutex<travel::Policy>>,
     slot: Arc<tokio::sync::Mutex<()>>,
     wifi_only: Arc<AtomicBool>,
     running: Arc<Mutex<HashMap<i64, JoinHandle<()>>>>,
@@ -165,6 +167,7 @@ impl DownloadService {
         let saved =
             std::fs::read_to_string(paths.root().join("wifi-downloads")).is_ok_and(|s| s == "1");
         Self {
+            policy: Arc::new(Mutex::new(travel::Policy::load(paths))),
             wifi_only: Arc::new(AtomicBool::new(saved)),
             ..Self::default()
         }
@@ -296,6 +299,7 @@ impl DownloadService {
                 "This temporary link expired. Remove the partial download and select a fresh source.".into()
             ))?
         };
+        let policy = self.policy.clone();
         let torrent = d.stream_kind.as_deref() == Some("torrent");
         let file = paths.root().join(&d.path);
         let database = db.clone();
@@ -304,7 +308,21 @@ impl DownloadService {
             let (database, source, file) = (database.clone(), source.clone(), file.clone());
             let location = d.stream_location.clone();
             let filename = d.stream_filename.clone();
+            let policy = policy.clone();
             async move {
+                // All jobs share a single transfer slot. Check the real size
+                // after acquiring it, so another completed file counts too.
+                let budget = if d.travel {
+                    let copies = database.list_downloads().await.map_err(|e| e.to_string())?;
+                    Some(
+                        policy
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remaining(&copies, id),
+                    )
+                } else {
+                    None
+                };
                 // Use the same episode identity as online playback on every retry.
                 let episode = location
                     .as_deref()
@@ -317,11 +335,19 @@ impl DownloadService {
                         episode: episode.map(|e| e.number),
                     };
                     let part = part_of(&file);
-                    let ready = TorrentService::download(&request, &part, |received, size| {
-                        database.set_download_progress(id, received as i64, Some(size as i64))
-                    })
-                    .await
-                    .map_err(|_| "Could not download the torrent".to_owned())?;
+                    let ready =
+                        TorrentService::download(&request, &part, budget, |received, size| {
+                            database.set_download_progress(id, received as i64, Some(size as i64))
+                        })
+                        .await
+                        .map_err(|e| match e {
+                            kinora_torrent::TorrentError::Stream(msg)
+                                if msg == "travel storage limit" =>
+                            {
+                                msg
+                            }
+                            _ => "Could not download the torrent".to_owned(),
+                        })?;
                     tokio::fs::rename(ready, file)
                         .await
                         .map_err(|e| e.to_string())?;
@@ -337,6 +363,11 @@ impl DownloadService {
                 let transfer = ServerClient::stream_transfer(&source, have, torrent)
                     .await
                     .map_err(|e| e.to_string())?;
+                if let Some(max) = budget
+                    && transfer.total.is_none_or(|n| n > max)
+                {
+                    return Err("travel storage limit".into());
+                }
                 write_transfer(&database, id, &file, have, transfer).await
             }
         });
@@ -362,6 +393,7 @@ impl DownloadService {
         let db = db.clone();
         let slot = self.slot.clone();
         let wifi_only = self.wifi_only.clone();
+        let policy = self.policy.clone();
         let temporary = self.temporary.clone();
         let running = self.running.clone();
         // Hold the lock while spawning, so the task cannot finish and
@@ -372,16 +404,18 @@ impl DownloadService {
                 return;
             }
             let handle = tokio::spawn(async move {
-                let _permit = match slot.try_lock() {
-                    Ok(permit) => permit,
-                    Err(_) => {
-                        let _ = db.set_download_status(id, "queued", None).await;
-                        let permit = slot.lock().await;
-                        let _ = db.set_download_status(id, "downloading", None).await;
-                        permit
-                    }
+                let Ok(copy) = db.get_download(id).await else {
+                    running
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&id);
+                    return;
                 };
-                let wait = || wifi_only.load(Ordering::Relaxed) && !connected();
+                let wait = || {
+                    (wifi_only.load(Ordering::Relaxed) && !connected())
+                        || (copy.travel
+                            && policy.lock().unwrap_or_else(|e| e.into_inner()).waiting())
+                };
                 let result = loop {
                     if wait() {
                         let _ = db.set_download_status(id, "queued", None).await;
@@ -389,6 +423,18 @@ impl DownloadService {
                             tokio::time::sleep(Duration::from_secs(3)).await;
                         }
                         let _ = db.set_download_status(id, "downloading", None).await;
+                    }
+                    let _permit = match slot.try_lock() {
+                        Ok(permit) => permit,
+                        Err(_) => {
+                            let _ = db.set_download_status(id, "queued", None).await;
+                            let permit = slot.lock().await;
+                            let _ = db.set_download_status(id, "downloading", None).await;
+                            permit
+                        }
+                    };
+                    if wait() {
+                        continue;
                     }
                     // Dropping a transfer leaves its partial file intact. The
                     // next attempt reopens it at the actual byte offset.

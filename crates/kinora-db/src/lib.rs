@@ -11,6 +11,7 @@ mod catalogue_versions;
 pub use catalogue_versions::CatalogueVersion;
 mod downloads;
 mod error;
+pub mod handoff;
 mod libraries;
 mod lists;
 mod media;

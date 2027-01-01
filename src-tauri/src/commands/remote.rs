@@ -129,7 +129,22 @@ pub async fn play_remote(
     items: Vec<i64>,
     start: Option<usize>,
     titles: Option<Vec<String>>,
+    start_paused: Option<bool>,
 ) -> CommandResult<OpenResult> {
+    if start_paused == Some(true)
+        && let [item] = items.as_slice()
+    {
+        let server = app.state::<AppState>().db.get_remote_server(id).await?;
+        let location = format!("{}/api/items/{item}/stream", server.url);
+        let mut entry = kinora_playback::QueueEntry::for_location(&location);
+        if let Some(title) = titles.and_then(|v| v.into_iter().next()) {
+            entry.title = title.chars().take(500).collect();
+            entry.named = true;
+        }
+        return playback
+            .play_queue_with_pause(&app, vec![entry], 0, false, true)
+            .await;
+    }
     if items.len() > 500 {
         return Err(CommandError::Invalid(
             "at most 500 items can be queued".into(),
@@ -170,6 +185,7 @@ pub async fn download_stream(
     state: State<'_, AppState>,
     downloads: State<'_, DownloadService>,
     stream: kinora_db::SavedStream,
+    travel: Option<bool>,
     url: String,
 ) -> CommandResult<Download> {
     let valid = url.starts_with("https://")
@@ -187,7 +203,17 @@ pub async fn download_stream(
     {
         return Err(CommandError::Invalid("wrong_episode".into()));
     }
-    let d = state.db.add_stream_download(&stream).await?;
+    let automatic = travel.unwrap_or_default();
+    if automatic {
+        let durable = url.starts_with("https://") && !url.contains(['?', '#', '@'])
+            || stream.kind == "torrent"
+                && url.starts_with("magnet:?xt=urn:btih:")
+                && !url.contains('&');
+        if !durable || stream.source.as_ref() != Some(&url) {
+            return Err(CommandError::Invalid("temporary travel source".into()));
+        }
+    }
+    let d = state.db.queue_stream_copy(&stream, automatic).await?;
     downloads
         .resume_stream(&state.db, &state.paths, d, Some(url))
         .await
@@ -290,6 +316,31 @@ pub async fn tv_remote(
     remote
         .tv_remote(&state.db, id, session.as_deref(), command.as_ref())
         .await
+}
+
+#[tauri::command]
+pub async fn screen_exchange(
+    state: State<'_, AppState>,
+    remote: State<'_, RemoteService>,
+    id: i64,
+    created_at: i64,
+    request: kinora_db::handoff::Action,
+) -> CommandResult<Value> {
+    remote
+        .screen_exchange(&state.db, id, created_at, request)
+        .await
+}
+
+#[tauri::command]
+pub fn screen_stage(
+    app: AppHandle,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    action: String,
+    transfer: String,
+    seconds: Option<f64>,
+) -> CommandResult<u16> {
+    playback.screen_stage(&app, location, &action, transfer, seconds)
 }
 
 #[tauri::command]

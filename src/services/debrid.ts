@@ -1,4 +1,5 @@
 import { t } from "@/i18n";
+import { beginHealth } from "./playbackHealth";
 import { backend } from "./backend";
 import { rememberArtwork, streamCard } from "./resumeArtwork";
 import { rememberStream } from "./subtitleMatch";
@@ -15,9 +16,17 @@ export function cloudFile(location: string) {
 
 export async function playCloudFile(id: string, fileId: number, name?: string | null, signal?: AbortSignal) {
   const location = cloudLocation(id, fileId);
-  const title = name || (await streamCard(location))?.title || "Real-Debrid";
-  await backend.debridPlay(id, fileId, location, title, undefined, signal);
-  signal?.throwIfAborted();
+  const health = beginHealth("stream");
+  let title: string;
+  try {
+    title = name || (await streamCard(location))?.title || "Real-Debrid";
+    await backend.debridPlay(id, fileId, location, title, undefined, signal);
+    signal?.throwIfAborted();
+  } catch (error) {
+    if (signal?.aborted) health?.cancel();
+    else health?.fail(error);
+    throw error;
+  }
   rememberStream({ location, filename: title, title });
   await rememberArtwork(location, title, []);
 }

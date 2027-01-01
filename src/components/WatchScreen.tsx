@@ -7,10 +7,12 @@ import { takeScreenshot } from "@/hooks/usePlayerShortcuts";
 import type { PlaybackSnapshot } from "@/types/api";
 import { t } from "@/i18n";
 import { AudioMenu, QueueMenu, SpeedMenu, SubtitleMenu } from "./PlayerControls";
+import { PlaybackHealth } from "@/components/PlaybackHealth";
 import { ScreenHandoff } from "@/components/ScreenHandoff";
 import { CastButton } from "./CastButton";
 import { Dialog } from "./Dialog";
-import { SeekBar } from "./SeekBar";
+import { formatTime } from "@/lib/format";
+import { SeekBar, SeekFrame } from "./SeekBar";
 import { SkipSegment } from "./SkipSegment";
 import { IconButton } from "./ui";
 import { useBack } from "@/lib/back";
@@ -35,7 +37,7 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
   const first = useLocation().key === "default";
   const [shown, setShown] = useState(true);
   const [panel, setPanel] = useState(false);
-  const stalled = !!stallAction && s.buffering && !s.paused;
+  const stalled = !!stallAction && (s.checkingResume || (s.buffering && !s.paused));
   const [showAction, setShowAction] = useState(false);
   useEffect(() => {
     setShowAction(false);
@@ -76,6 +78,12 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
     return () => clearTimeout(gone);
   }, [skipped]);
 
+  const [preview, setPreview] = useState<number | null>(null);
+  useEffect(() => {
+    if (preview === null) return;
+    const timer = setTimeout(() => setPreview(null), 2200);
+    return () => clearTimeout(timer);
+  }, [preview]);
   const skip = useCallback((step: -10 | 10) => {
     const side = step < 0 ? "left" : "right";
     void send({ type: "seek_by", seconds: step });
@@ -116,19 +124,23 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
           return true;
         }
         if (key === "Enter" && document.activeElement?.hasAttribute("data-cancel-autoplay")) return false;
-        if (step) skip(step);
+        if (step) {
+          setPreview(Math.max(0, s.position + step));
+          skip(step);
+        }
         else setShown(true);
         if (key === "Enter") void send({ type: "toggle_pause" });
         return true;
       }
       if (!s.paused) hideLater();
       if (step && document.activeElement?.getAttribute("role") === "slider") {
+        setPreview(Math.max(0, s.position + step));
         skip(step);
         return true;
       }
       return false;
     });
-  }, [tv, shown, s.paused, send, skip, hideLater, skipButton]);
+  }, [tv, shown, s.paused, s.position, send, skip, hideLater, skipButton]);
   useEffect(() => {
     if (!tv || !shown || !playButton.current || openPanel()) return;
     if (isLost(root.current ?? document) || document.activeElement === playButton.current) {
@@ -149,13 +161,19 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
         className="absolute inset-0 size-full cursor-default outline-none"
         onClick={onTap}
       />
+      {!shown && preview !== null && (
+        <div className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 rounded-lg bg-black/70 p-2 text-center">
+          <SeekFrame seconds={Math.floor(preview)} />
+          {formatTime(preview)}
+        </div>
+      )}
       {skipped && (
         <div className={clsx("pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-black/55 px-5 py-3 text-base font-semibold tabular-nums", skipped.side === "left" ? "left-[12%]" : "right-[12%]")}>
           {skipped.side === "left" ? "−" : "+"}{skipped.seconds} s
         </div>
       )}
       {stalled && showAction && !panel && (
-        <div className="absolute left-1/2 top-1/2 z-10 mt-12 -translate-x-1/2 whitespace-nowrap">{stallAction}</div>
+        <div className="absolute left-1/2 top-1/2 z-10 mt-7 w-max max-w-[90%] -translate-x-1/2 text-center">{stallAction}</div>
       )}
       {s.buffering && (
         <LoaderCircle size={44} aria-label={t("Buffering")} className={clsx("pointer-events-none absolute top-1/2 left-1/2 -mt-[22px] -ml-[22px] animate-spin", shown && "hidden")} />
@@ -168,7 +186,7 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
               <h1 className="truncate text-base font-semibold">{title}</h1>
               {subtitle && <p className="truncate text-xs text-white/75">{subtitle}</p>}
             </div>
-            <ScreenHandoff s={s} /><CastButton key={s.location} s={s} />
+            <PlaybackHealth s={s} /><ScreenHandoff s={s} /><CastButton key={s.location} s={s} />
           </div>
           <div className="flex items-center justify-center gap-4">
             {inQueue && <IconButton icon={SkipBack} size={24} className={round} label={t("Previous")} onClick={() => void usePlayer.getState().previous()} />}
@@ -186,7 +204,7 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
             {inQueue && <IconButton icon={SkipForward} size={24} className={round} label={t("Next")} disabled={!queue?.hasNext} onClick={() => void usePlayer.getState().queueCommand({ type: "next" })} />}
           </div>
           <div className="bg-gradient-to-t from-black/80 to-transparent px-3 pt-10 pb-2">
-            <SeekBar position={s.position} duration={s.duration} chapters={s.chapters} loopA={s.abLoopA} loopB={s.abLoopB} onSeek={(seconds) => send({ type: "seek_to", seconds })} />
+            <SeekBar preview={preview} position={s.position} duration={s.duration} chapters={s.chapters} loopA={s.abLoopA} loopB={s.abLoopB} onSeek={(seconds) => send({ type: "seek_to", seconds })} />
             <div className="flex items-center justify-end gap-1 [&>div>button]:text-white [&>button]:text-white">
               <QueueMenu />
               <SpeedMenu s={s} />

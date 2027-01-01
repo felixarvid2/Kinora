@@ -1,0 +1,17 @@
+export default {
+  "The TV rejected this quality. Restoring the previous setting…": "Tv:n avvisade den här kvaliteten. Återställer föregående inställning…",
+  "Direct playback from this device": "Direktuppspelning från den här enheten",
+  "Server repackages the original video": "Servern packar om videon utan att koda om bilden",
+  "This device repackages the original video": "Den här enheten packar om videon utan att koda om bilden",
+  "Server converts the video": "Servern kodar om videon",
+  "This device converts the video": "Den här enheten kodar om videon",
+  "Adaptive video from Kinora Server": "Anpassningsbar videokvalitet från Kinora Server",
+  "Planned playback · {route}": "Planerad uppspelning · {route}",
+  "Checking video, sound and subtitles…": "Kontrollerar video, ljud och undertexter…",
+  "Saved quality · {quality}": "Sparad kvalitet · {quality}",
+  "Use saved TV choices": "Använd sparade tv-val",
+  "Reset saved TV choices": "Återställ sparade tv-val",
+  "I’ve checked that the TV has stopped": "Jag har kontrollerat att uppspelningen på tv:n har stannat",
+  "Continue on this device": "Fortsätt på den här enheten",
+  "Reconnecting the remote. Video may still be playing on TV.": "Återansluter fjärrkontrollen. Videon kan fortfarande spelas på tv:n.",
+};

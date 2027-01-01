@@ -34,6 +34,26 @@ export function languageRank(stream: Pick<AddonStream, "filename" | "codecs"> & 
   return hints.length ? -1 : 0;
 }
 
+// Apply the same guard to one-tap play, retries and ordinary autoplay.
+// A provider ID never overrules a conflicting filename or URL.
+export function safeEpisodeLabels(labels: string, episode?: Episode | null) {
+  const text = labels.replaceAll("_", " ");
+  const markers = /\b(?:s(?:eason)?[ .-]*(\d{1,3})[ .-]*e(?:pisode)?[ .-]*|(\d{1,2})x)(\d{1,4})(?!\d)/gi;
+  for (const match of text.matchAll(markers)) {
+    if (!episode || Number(match[1] ?? match[2]) !== episode.season || Number(match[3]) !== episode.episode) return false;
+    const tail = text.slice(match.index + match[0].length);
+    if (/^(?:[ .+&-]*e\d+|x\d+|[ .+&-]+x\d{1,2}|[-+&]\d{1,2})(?!\d)/i.test(tail)) return false;
+  }
+  return true;
+}
+
+export function safeEpisodeFile(filename: string, source: string, title: string | undefined, episode: Episode) {
+  const path = /^https?:/i.test(source) ? source.split(/[?#]/, 1)[0]?.split("/").pop() ?? "" : "";
+  let file = path;
+  try { file = decodeURIComponent(path); } catch { /* use the literal name */ }
+  return safeEpisodeLabels([filename, file, title].join(" "), episode);
+}
+
 // Leave unlabelled files and season packs to the native file selector.
 export function episodeRank(source: Pick<AddonStream, "filename" | "stremio">, episode?: Episode | null) {
   if (!episode) return 0;

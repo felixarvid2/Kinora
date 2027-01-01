@@ -28,7 +28,7 @@ it("prioritizes reported hits without changing the similarity order within group
   vi.spyOn(backend, "debridProvider").mockResolvedValue("stremthru");
   const cached = vi.spyOn(backend, "debridCached").mockResolvedValue([c, b]);
   const result = await preferCached(streams, new AbortController().signal);
-  expect(cached).toHaveBeenCalledWith("stremthru", [a, b, c]);
+  expect(cached).toHaveBeenCalledWith("stremthru", [a, b, c], expect.any(AbortSignal));
   expect(result).toEqual([streams[1], streams[2], streams[0]]);
 });
 
@@ -40,7 +40,7 @@ it("skips disabled lookups and never sends an RD token to compensate for a DMM f
   expect(cached).not.toHaveBeenCalled();
   expect(await preferCached(streams, signal)).toBe(streams);
   expect(cached).toHaveBeenCalledOnce();
-  expect(cached).toHaveBeenCalledWith("dmm", [a, b, c]);
+  expect(cached).toHaveBeenCalledWith("dmm", [a, b, c], expect.any(AbortSignal));
 });
 
 it("starts RD+ checks immediately and shares overlapping requests only on the same connection", async () => {
@@ -71,4 +71,21 @@ it("expires negative reports early and permits retry after errors", async () => 
   time.mockReturnValue(90000);
   await availability(connection, [a, b]);
   expect(lookup).toHaveBeenLastCalledWith("stremthru", [a, b]);
+});
+
+it("never reuses an aborted title lookup even if the new episode has the same pack hash", async () => {
+  const connection = { provider: "dmm" as const };
+  const old = new AbortController();
+  const next = new AbortController();
+  const lookup = vi.spyOn(backend, "debridCached").mockImplementationOnce(async (_, __, signal) =>
+    new Promise(resolve => signal!.addEventListener("abort", () => resolve([a]), {once: true})))
+    .mockResolvedValueOnce([]);
+  const first = availability(connection, [a], old.signal);
+  old.abort();
+  const second = availability(connection, [a], next.signal);
+  await expect(first).rejects.toMatchObject({name: "AbortError"});
+  expect(await second).toEqual(new Set());
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(await availability(connection, [a], next.signal)).toEqual(new Set());
+  expect(lookup).toHaveBeenCalledTimes(2);
 });

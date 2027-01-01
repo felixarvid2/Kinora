@@ -155,20 +155,31 @@ impl Database {
         source: Option<&StreamReplay>,
         subtitle_choice: Option<&str>,
     ) -> DbResult<()> {
+        self.save_checkpoint_with_layout(u, source, subtitle_choice, None)
+            .await
+    }
+
+    pub async fn save_checkpoint_with_layout(
+        &self,
+        u: &PositionUpdate<'_>,
+        source: Option<&StreamReplay>,
+        subtitle_choice: Option<&str>,
+        layout: Option<&str>,
+    ) -> DbResult<()> {
         let replay = source
             .filter(|s| u.location.starts_with("kinora-stream://v1/") && s.valid())
             .map(serde_json::to_string)
             .transpose()?;
         sqlx::query(
             "INSERT INTO playback_positions (user_id, location, file_id, position_ms, duration_ms, audio_track,
-                 subtitle_track, subtitle_delay_ms, audio_delay_ms, updated_at, stream_replay, subtitle_choice)
-             VALUES (?1, ?2, COALESCE(?3, (SELECT id FROM media_files WHERE path = ?2)), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 subtitle_track, subtitle_delay_ms, audio_delay_ms, updated_at, stream_replay, subtitle_choice, resume_layout)
+             VALUES (?1, ?2, COALESCE(?3, (SELECT id FROM media_files WHERE path = ?2)), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(user_id, location) DO UPDATE SET
                  file_id = excluded.file_id, position_ms = excluded.position_ms, duration_ms = excluded.duration_ms,
                  audio_track = excluded.audio_track, subtitle_track = excluded.subtitle_track,
                  subtitle_delay_ms = excluded.subtitle_delay_ms, audio_delay_ms = excluded.audio_delay_ms,
                  updated_at = excluded.updated_at, stream_replay = excluded.stream_replay,
-                 subtitle_choice = excluded.subtitle_choice",
+                 subtitle_choice = excluded.subtitle_choice, resume_layout = excluded.resume_layout",
         )
         .bind(self.user_id)
         .bind(u.location)
@@ -182,6 +193,7 @@ impl Database {
         .bind(now())
         .bind(replay)
         .bind(subtitle_choice)
+        .bind(layout)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -192,10 +204,28 @@ impl Database {
         &self,
         location: &str,
     ) -> DbResult<Option<(PlaybackPosition, Option<StreamReplay>, Option<String>)>> {
+        Ok(self
+            .resume_with_layout(location)
+            .await?
+            .map(|(p, s, c, _)| (p, s, c)))
+    }
+
+    pub async fn resume_with_layout(
+        &self,
+        location: &str,
+    ) -> DbResult<
+        Option<(
+            PlaybackPosition,
+            Option<StreamReplay>,
+            Option<String>,
+            Option<String>,
+        )>,
+    > {
         #[derive(sqlx::FromRow)]
         struct Row {
             #[sqlx(flatten)]
             position: PlaybackPosition,
+            resume_layout: Option<String>,
             stream_replay: Option<String>,
             subtitle_choice: Option<String>,
         }
@@ -211,7 +241,7 @@ impl Database {
                 .as_deref()
                 .and_then(|s| serde_json::from_str(s).ok())
                 .filter(StreamReplay::valid);
-            (row.position, source, row.subtitle_choice)
+            (row.position, source, row.subtitle_choice, row.resume_layout)
         }))
     }
 

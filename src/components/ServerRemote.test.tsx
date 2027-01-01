@@ -71,3 +71,39 @@ it("switches real tracks on a rejoined session and preserves the exact skip targ
   expect(post).toHaveBeenCalledWith(5, session.id, {action:"seek",positionMs:1775125});
   await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
 });
+
+it("shows encoder contention on the server and the first video segment timing", async () => {
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
+  vi.spyOn(backend, "tvSessions").mockResolvedValue([{ ...session, buffering: true,
+    encoder: { busy: true, failed: false, firstMs: 1250 } }]);
+  render(<MemoryRouter><ServerRemote /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: /TV remote/ }));
+  fireEvent.click(screen.getByRole("button", { name: /happening with playback/ }));
+  expect(screen.getByText("The video encoder is busy")).toBeVisible();
+  expect(screen.getByText(/first video segment encoded on the server in 1250 ms/i)).toBeVisible();
+});
+
+it("follows the exact handed-off session when two TVs are playing", async () => {
+  const { emit } = await import("@/services/mock");
+  const { act } = await import("@testing-library/react");
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
+  vi.spyOn(backend, "tvSessions").mockResolvedValue([session, { ...session, id: "second", title: "Another title" }]);
+  render(<MemoryRouter><ServerRemote /></MemoryRouter>);
+  await screen.findByRole("button", { name: /TV remote.*Another title/ });
+  act(() => emit("cast-remote", [server.id, "second"]));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Another title");
+});
+
+it("only resumes a failed library cast after explicit confirmation", async () => {
+  vi.spyOn(backend, "remoteServers").mockResolvedValue([server]);
+  vi.spyOn(backend, "tvSessions").mockResolvedValue([{ ...session, phase: "failed", reconnecting: true }]);
+  const resume = vi.spyOn(backend, "playRemote").mockResolvedValue({ start: 1740 } as Awaited<ReturnType<typeof backend.playRemote>>);
+  render(<MemoryRouter><ServerRemote /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: /TV remote/ }));
+  const button = screen.getByRole("button", { name: "Continue on this device" });
+  expect(button).toBeDisabled();
+  expect(resume).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("switch", { name: /TV has stopped/ }));
+  fireEvent.click(button);
+  await waitFor(() => expect(resume).toHaveBeenCalledWith(5, [12], 0, ["Test episode"]));
+});

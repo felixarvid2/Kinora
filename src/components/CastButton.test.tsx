@@ -9,6 +9,7 @@ const location = "http://127.0.0.1:39100/t/secret/1/0/Archive.mp4";
 
 beforeEach(async () => {
   localStorage.removeItem("kinora.cast.quality");
+  localStorage.removeItem("kinora.cast.receivers");
   resetStores();
   await mockCall("player_open", { location, resume: false });
   await mockCall("player_command", { command: { type: "pause" } });
@@ -31,7 +32,7 @@ it("shows the selected track and sends the current movie and receiver to Kinora"
   fireEvent.click(button);
   expect(await screen.findByText(/Subtitles on TV · .*SUBRIP/)).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: /Living room/ }));
-  expect(start).toHaveBeenCalledWith(tv, location, "auto");
+  await waitFor(() => expect(start).toHaveBeenCalledWith(tv, location, "auto"));
   await waitFor(() => expect(screen.queryByText("Living room")).toBeNull());
 });
 
@@ -168,7 +169,7 @@ it("shows the chosen audio and prevents Original quality silently dropping its t
   expect(start).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("Cast quality"), { target: { value: "auto" } });
   fireEvent.click(screen.getByRole("button", { name: /Living room/ }));
-  expect(start).toHaveBeenCalledWith(tv, location, "auto");
+  await waitFor(() => expect(start).toHaveBeenCalledWith(tv, location, "auto"));
   await waitForCastDialogToClose();
 });
 
@@ -210,7 +211,7 @@ it.each(["hdmv_pgs_subtitle", "dvd_subtitle", "dvbsub"])("only renders %s with a
   fireEvent.change(select, { target: { value: "8" } });
   expect(screen.getByText(/burn this subtitle into the picture/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /Den/ }));
-  expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind: "torrent" } }, location, "auto");
+  await waitFor(() => expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...identity, kind: "torrent" } }, location, "auto"));
   await waitForCastDialogToClose();
 });
 
@@ -240,4 +241,81 @@ it("asks again for RD+ actions after changing the selected server", async () => 
   fireEvent.click(await screen.findByRole("button", { name: /Den/ }));
   expect(start).toHaveBeenCalledWith({ ...tv, streamServer: { ...id, kind:"rd",autoNext:true } }, episode, "auto");
   await waitForCastDialogToClose();
+});
+
+it("shows the native plan, learns only the working TV profile and resets it", async () => {
+  const tv = {name: "Family", address: "192.168.0.8"};
+  const id = "0123456789abcdef0123456789abcdef";
+  const moved = { ...tv, address: "192.168.0.9" };
+  vi.spyOn(backend, "castDevices")
+    .mockResolvedValueOnce([{ ...tv, id }])
+    .mockResolvedValue([{ ...moved, id }, {name: "Den", address: tv.address}]);
+  const start = vi.spyOn(backend, "castStart").mockImplementation(async ({ address }) => {
+    emit("cast-route", [address, "encode", "720p"]);
+  });
+  const preview = vi.spyOn(backend, "castPreview").mockResolvedValue("remux");
+  renderApp("/player");
+  const open = await screen.findByRole("button", { name: "Cast to Chromecast" });
+  fireEvent.click(open);
+  expect(await screen.findByText(/Planned playback.*repackages/)).toBeVisible();
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", {name: /Family/}));
+  await waitForCastDialogToClose();
+  fireEvent.click(open);
+  expect(await screen.findByRole("button", {name: /Family.*720p/})).toBeVisible();
+  expect(screen.getByRole("button", {name: /Den/})).not.toHaveTextContent("720p");
+  const picker = screen.getByLabelText("Cast quality");
+  expect(picker).toHaveValue("saved");
+  fireEvent.change(picker, {target: {value: "auto"}});
+  expect(screen.queryByText(/Saved quality/)).toBeNull();
+  fireEvent.change(picker, {target: {value: "saved"}});
+  expect(screen.getByRole("button", {name: /Family.*720p/})).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: /Family/}));
+  await waitForCastDialogToClose();
+  expect(preview).toHaveBeenCalledWith(location, "720p", undefined);
+  expect(start).toHaveBeenLastCalledWith(moved, location, "720p");
+  expect(JSON.parse(localStorage.getItem("kinora.cast.receivers")!)).toEqual([{receiver: id, quality: "720p"}]);
+  fireEvent.click(open);
+  fireEvent.click(await screen.findByRole("button", {name: "Reset saved TV choices"}));
+  expect(screen.queryByText(/Saved quality/)).toBeNull();
+  expect(localStorage.getItem("kinora.cast.receivers")).toBeNull();
+});
+
+it("blocks a failed encoder check before pausing the phone", async () => {
+  vi.spyOn(backend, "castPreview").mockRejectedValue(new Error("H.264 encoding unavailable"));
+  vi.spyOn(backend, "castDevices").mockResolvedValue([{name: "Family", address: "192.168.0.8"}]);
+  const start = vi.spyOn(backend, "castStart");
+  const player = vi.spyOn(backend, "player");
+  renderApp("/player");
+  fireEvent.click(await screen.findByRole("button", { name: "Cast to Chromecast" }));
+  await screen.findByText("H.264 encoding unavailable");
+  fireEvent.click(await screen.findByRole("button", {name: /Family/}));
+  expect(start).not.toHaveBeenCalled();
+  expect(player).not.toHaveBeenCalled();
+});
+
+it("requires confirmation before local playback and keeps a remote reconnect distinct", async () => {
+  const local = (await backend.playerState())!;
+  const player = vi.spyOn(backend, "player").mockResolvedValue();
+  const quality = vi.spyOn(backend, "castQuality").mockResolvedValue();
+  renderApp("/player");
+  await screen.findByRole("button", {name: "Cast to Chromecast"});
+  act(() => {
+    emit("cast-route", ["192.168.0.8", "direct", "auto"]);
+    emit("player://state", { ...local, castDevice: "Family", paused: false, buffering: false });
+    emit("cast-retrying", true);
+  });
+  expect(await screen.findByText(/Reconnecting the remote/)).toBeVisible();
+  fireEvent.change(screen.getByRole("combobox", { name: "Cast quality" }), {target:{value:"720p"}});
+  await waitFor(() => expect(quality).toHaveBeenCalledWith(location, "720p"));
+  act(() => {
+    emit("player://state", { ...local, paused: true, position: 720 });
+    emit("cast-failed", "Chromecast stopped responding");
+  });
+  const resume = await screen.findByRole("button", {name: "Continue on this device"});
+  expect(resume).toBeDisabled();
+  expect(player).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("switch", {name: /TV has stopped/}));
+  fireEvent.click(resume);
+  await waitFor(() => expect(player).toHaveBeenCalledWith({type: "play"}));
 });

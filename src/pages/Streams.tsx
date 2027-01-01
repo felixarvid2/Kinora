@@ -1,3 +1,5 @@
+import { PlaybackAdvice } from "@/components/PlaybackHealth";
+import { classifyFailure, playTimestamp, type Problem } from "@/services/playbackHealth";
 import { useLanguageOptions } from "@/components/SubtitleLanguages";
 import { Dialog } from "@/components/Dialog";
 // Streams: browse the catalogs of Open Streams, public-domain and openly
@@ -11,6 +13,7 @@ import { automaticSources, type Choice } from "@/services/automaticSource";
 import { playPreferences } from "@/services/playPreferences";
 import { consumeQuickPlay } from "@/services/streamLibrary";
 import { nextEpisode } from "@/services/streamEpisodes";
+import { changePlan, refill } from "@/services/travel";
 import { downloadTracks, queueFollowing, saveOfflineTracks } from "@/services/offlineEpisodes";
 import { episodeRank, orderedSources, recommendation, savedOrder, saveOrder, type SourceOrder } from "@/services/sourceOrder";
 import { useSettings } from "@/stores/settings";
@@ -35,6 +38,7 @@ import { parseStreamTitle, streamLocation, type CloudFailure, type StreamResume 
 import { useStreamSearch } from "@/hooks/useStreamSearch";
 import { StreamSearchResults } from "@/components/StreamSearchResults";
 import { MorePages } from "@/components/MorePages";
+import { rememberSources, match, type Filter } from "@/services/discover";
 import { BrowseSearch } from "@/components/BrowseSearch";
 import { StreamGrid } from "@/components/StreamGrid";
 import { StreamPoster } from "@/components/StreamPoster";
@@ -100,6 +104,7 @@ import { rememberCatalogue, type LibraryStream } from "@/services/streamLibrary"
 import type { BundledPlugin, StreamPluginInfo } from "@/types/api";
 import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { toast } from "@/stores/toasts";
+import { SourceEvidence } from "@/components/SourceEvidence";
 import { locale, t, tn } from "@/i18n";
 
 const CHROMECAST = "Chromecast";
@@ -477,7 +482,7 @@ export function StreamsPage() {
   };
 
   const closeDetail = () => {
-    if (linked) { navigate(-1); return; }
+    if (linked || route.state?.discover) { navigate(-1); return; }
     setSelected(null);
     setResume(null);
   };
@@ -736,6 +741,7 @@ export function StreamsPage() {
     <>
       <PageHeader
         title={t("Streams")}
+        actions={!selected && <Button onClick={() => navigate("/discover")}>{t("Find something to watch")}</Button>}
         subtitle={t("Public-domain and openly licensed films and series from the Internet Archive, streamed over BitTorrent or HTTPS.")}
       />
 
@@ -1023,6 +1029,7 @@ function StreamDetail({
   const [prefs] = useState(playPreferences);
   const [primaryResult, setPrimary] = useState<{ key: string; streams?: AddonStream[]; error?: Error }>();
   const [quality, setQuality] = useState<string | null>(null);
+  const [playProblem, setPlayProblem] = useState<{ location: string; problem: Problem }>();
   const [starting, setStarting] = useState<{ url: string; viaDebrid: boolean; reason?: string; retry?: boolean } | null>(null);
   const [run, setRun] = useState(0);
 
@@ -1187,7 +1194,7 @@ function StreamDetail({
   // Scope reports to this retry rather than reusing the failed lookup's cache.
   const rdConnection = useMemo(() => recovery && debrid ? { ...debrid } : debrid,
     [debrid, recovery, retry]);
-  const rd = useRDPlus(streams, rdConnection ?? null);
+  const rd = useRDPlus(streams, rdConnection ?? null, location);
   const [order, setOrder] = useState<SourceOrder>(savedOrder);
   const [onlyCached, setOnlyCached] = useState(false);
   const hasAddonHits = !!extra?.some((s) => s.stremio?.cached);
@@ -1215,9 +1222,13 @@ function StreamDetail({
   }, [castFilter, castSources, streams, quality, rdFilter, cachedSource, selectedVideo, recovery, excluded, order, ranking]);
 
   const title = meta?.name ?? item.name;
+  const discovery = useLocation().state?.discover as {location:string;active:Filter[];label?:string} | undefined;
   const description = meta?.description ?? item.description;
   const poster = meta?.poster ?? item.poster;
   const fullTitle = selectedVideo ? `${title} · ${episodeCode(selectedVideo.season, selectedVideo.episode)} · ${selectedVideo.title}` : title;
+  useEffect(() => {
+    if (streams && (item.type === "movie" || selectedVideo)) rememberSources(location,fullTitle,streams);
+  },[location,streams,fullTitle,item.type,selectedVideo]);
   const year = Number((meta?.releaseInfo ?? item.releaseInfo)?.match(/\d{4}/)?.[0]) || null;
   const info = useMemo(() => streamShow({ location: titleLocation, title, year, poster: poster ?? null }),
     [titleLocation, title, year, poster]);
@@ -1258,11 +1269,20 @@ function StreamDetail({
   const bookmark = prior?.bookmark;
   // A renewed signed URL may now be far down the provider's source list.
   const filteredStreams = useMemo(() => {
+    if (discovery?.location === location) {
+      const language = discovery.active.filter(f => f === "text" || f === "spoken");
+      const rank = (s: AddonStream) => {
+        const verdict = match({audio:s.audioLanguages, text:s.subtitleLanguages}, language, null);
+        const label = [s.kind === "torrent" ? "BitTorrent" : "HTTPS", s.quality].filter(Boolean).join(" · ");
+        return (verdict === "yes" ? 4 : verdict === "unknown" ? 2 : 0) + Number(label === discovery.label);
+      };
+      return [...ordered].sort((a,b) => rank(b) - rank(a));
+    }
     if (!resuming || !bookmark) return ordered;
     const index = ordered.findIndex((stream) => sameSource(bookmark, stream));
     if (index <= 0) return ordered;
     return [ordered[index]!, ...ordered.slice(0, index), ...ordered.slice(index + 1)];
-  }, [ordered, resuming, bookmark]);
+  }, [ordered, resuming, bookmark, discovery, location]);
 
   const downloads = useDownloads();
   const copy = downloads.data?.find((d) => d.streamLocation === location);
@@ -1366,6 +1386,8 @@ function StreamDetail({
   };
 
   const start = async (attempts: Pick<Choice, "stream" | "viaDebrid" | "reason">[], automatic: boolean) => {
+    setPlayProblem(undefined);
+    const clickedAt = quick.current ? fromLibrary?.clickedAt : playTimestamp();
     quick.current = false;
     const previous = usePlayer.getState().snapshot;
     const request = new AbortController();
@@ -1383,7 +1405,7 @@ function StreamDetail({
       }
       // Freeze the permitted list at Play. A late provider cannot extend it.
       const selections = attempts.map(({ stream, viaDebrid }) => ({
-        location, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
+        location, clickedAt, title: fullTitle, year, images: [selectedVideo?.thumbnail, meta?.background, item.background, meta?.poster, item.poster],
         kind: stream.kind, quality: stream.quality, container: stream.container, codecs: stream.codecs,
         stremio: stream.stremio, addonId: stream.addonId, automatic,
         viaDebrid, baseUrl, meta: meta ?? undefined, filename: stream.filename, source: stream.url,
@@ -1420,7 +1442,11 @@ function StreamDetail({
       if (automatic) toast.info(t("No matching source could start. Choose a source manually."));
       showSources();
     } catch (e) {
-      if (!request.signal.aborted) toast.error(errorText(e));
+      if (!request.signal.aborted) {
+        const problem = classifyFailure(e);
+        if (problem !== "failed") setPlayProblem({ location, problem });
+        toast.error(errorText(e));
+      }
     } finally {
       if (opening.current === request) {
         opening.current = null;
@@ -1446,7 +1472,7 @@ function StreamDetail({
     if (pending && (bookmark || prior?.replay || prefersOther) && !suggestion.preferred) {
       // Share a single deadline across waves of results. An exact match
       // can start immediately, even when another provider is still busy.
-      waitUntil.current ||= performance.now() + 1200;
+      waitUntil.current ||= performance.now() + 300;
       const timer = setTimeout(() => { if (quick.current) void start(choices, true); }, Math.max(0, waitUntil.current - performance.now()));
       return () => clearTimeout(timer);
     }
@@ -1468,7 +1494,7 @@ function StreamDetail({
     queueAbort.current = null;
     setSaving(false);
   }, [location]);
-  const enqueueFollowing = async (stream: AddonStream) => {
+  const enqueueFollowing = async (stream: AddonStream, travel = false) => {
     if (!selectedVideo || !meta) return;
     const controller = new AbortController();
     queueAbort.current = controller;
@@ -1478,6 +1504,17 @@ function StreamDetail({
       if (queueAudio) tracks.audio = { language: queueAudio, forced: false, sdh: false };
       if (queueSubtitle) tracks.subtitle = queueSubtitle === "off" ? null
         : { language: queueSubtitle, forced: false, sdh: false };
+      if (travel) {
+        if (tracks.audio === undefined && ranking.language) tracks.audio = {language:ranking.language, forced:false, sdh:false};
+        if (tracks.subtitle === undefined && textLanguage) tracks.subtitle = {language:textLanguage, forced:false, sdh:false};
+        const plan = { location, title, count:Number(queueLength), kind:stream.kind, quality:stream.quality, estimate:stream.size, tracks };
+        changePlan(location, plan);
+        remember();
+        toast.success(t("Travel queue saved in Downloads."));
+        await refill(plan, meta);
+        void downloads.reload();
+        return;
+      }
       const count = await queueFollowing({
         ...stream, year, meta, baseUrl, location, torrent: stream.kind === "torrent" && !!(pluginId || stream.addonId),
         audioLanguage: ranking.language,
@@ -1718,6 +1755,7 @@ function StreamDetail({
           )}
         </div>
 
+        {playProblem?.location === location && <PlaybackAdvice problem={playProblem.problem} />}
         {selectedVideo && (!hideSpoilers || progress.get(location)?.watched) && (selectedVideo.overview || validImage(selectedVideo.thumbnail)) && (
           <div className="mb-4 flex flex-wrap items-start gap-3 text-sm leading-relaxed text-muted">
             {validImage(selectedVideo.thumbnail) && <img alt="" className="aspect-video w-48 max-w-full rounded-lg object-cover"
@@ -1916,7 +1954,10 @@ function StreamDetail({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold">{stream.kind === "torrent" && !stream.addonId ? t("BitTorrent") : stream.sourceLabel}</span>
-                        {(cached || verified) && <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-xs font-semibold text-emerald-400">{verified ? t("RD+ · Verified") : t("RD+ · Reported")}</span>}
+                        {(cached || verified) && <span className={clsx("rounded-full px-2 py-0.5 text-xs font-semibold",
+                          verified ? "bg-emerald-400/15 text-emerald-400" : "bg-surface-2 text-muted")}>
+                          {verified ? t("RD+ · Verified") : t("RD+ · Reported")}
+                        </span>}
                         {stream.quality && (
                           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">{stream.quality}</span>
                         )}
@@ -1931,16 +1972,18 @@ function StreamDetail({
                       <div className="mt-1 truncate text-sm text-fg/90" title={stream.filename}>
                         {stream.filename}
                       </div>
+                      <SourceEvidence stream={stream} verified={verified}
+                        report={stream.stremio?.cached ? stream.sourceLabel : cached && debrid ? providerName(debrid.provider) : undefined} />
                       <div className="mt-1 flex items-center gap-1.5 text-xs text-faint">
                         {stream.kind === "torrent" ? (
                           <>
                             <Clock size={12} aria-hidden />
-                            {rdFilter ? t("Reported cached on Real-Debrid") : t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
+                            {rdFilter ? "Real-Debrid" : t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
                           </>
                         ) : (
                           <>
                             <Link2 size={12} aria-hidden />
-                            {stream.stremio?.cached ? t("Reported cached on Real-Debrid") : /^https?:\/\/archive\.org\//i.test(stream.url)
+                            {stream.stremio?.cached ? "Real-Debrid" : /^https?:\/\/archive\.org\//i.test(stream.url)
                               ? t("Direct HTTPS from the Internet Archive.")
                               : t("Direct link from {host}.", { host: stream.sourceLabel })}
                           </>
@@ -1952,6 +1995,12 @@ function StreamDetail({
                     {following && queueSupported(stream) && (
                       <Button disabled={saving} icon={Download} onClick={() => void enqueueFollowing(stream)}>
                         {t("Queue next episodes")} · {stream.kind === "torrent" ? "BitTorrent" : "HTTPS"}
+                      </Button>
+                    )}
+                    {following && queueSupported(stream) && !stream.addonId && provider === "org.kinora.open-streams" && (
+                      <Button disabled={saving} onClick={() => void enqueueFollowing(stream, true)}>
+                        {t("Keep the next {n} episodes available", { n: queueLength })}
+                        {stream.size ? " · ≈ " + formatBytes(stream.size * Number(queueLength)) : ""}
                       </Button>
                     )}
                     <div className={clsx("flex items-center gap-2", stream.stremio?.cached && "flex-wrap")}>

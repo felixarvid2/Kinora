@@ -53,3 +53,28 @@ it("Android back dismisses the choice and keeps the file paused", async () => {
   expect(usePlayer.getState().snapshot?.paused).toBe(true);
   expect(player).not.toHaveBeenCalledWith({ type: "play" });
 });
+
+it("waits for a decision if a replacement lacks the requested forced subtitle", async () => {
+  resetStores();
+  await backend.playStream(location, "https://example.test/first.mp4", "Film");
+  const original = (await backend.playerState())!;
+  const sub = original.tracks.find(track => track.kind === "subtitle")!;
+  rememberTrack({ ...original, tracks: [{ ...sub, language: "sv", forced: true }] },
+    { type: "set_subtitle_track", id: sub.id });
+  await backend.player({ type: "stop" });
+  renderApp("/player");
+  await waitFor(() => expect(usePlayer.getState().queue).not.toBeNull());
+  const player = vi.spyOn(backend, "player");
+  await act(async () => {
+    await playCatalogueStream({
+      location, source: "https://example.test/other.mp4", title: "Film", images: [],
+      filename: "other.mp4", quality: "1080p", kind: "direct", torrent: false, year: null,
+    }, new AbortController().signal);
+  });
+  const dialog = await screen.findByRole("dialog", { name: "Choose a subtitle track" });
+  expect(dialog).toHaveTextContent("No matching Swedish subtitle variant");
+  expect(player).not.toHaveBeenCalledWith({ type: "play" });
+  fireEvent.click(screen.getByRole("button", { name: "Off" }));
+  await waitFor(() => expect(player).toHaveBeenLastCalledWith({ type: "play" }));
+  expect(player).toHaveBeenCalledWith({ type: "set_subtitle_track", id: null });
+});
