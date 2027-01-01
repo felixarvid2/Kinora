@@ -59,3 +59,16 @@ it("discards edits when a different load arrives and permits retry after a seek 
   fireEvent.click(screen.getByText("Cancel"));
   await waitFor(() => expect(player).toHaveBeenLastCalledWith({ type: "resolve_resume", id: 9, seconds: null }));
 });
+
+it("compares nearby scenes without changing the saved time or moving playback", async () => {
+  const sample = vi.spyOn(backend, "playbackSample").mockResolvedValue(new Uint8Array([255, 216]).buffer);
+  const { player } = await show({ ...review, duration: 3600, suggested: 1740, editionChanged: true });
+  expect(screen.getByText("This file is a different edition.")).toBeVisible();
+  expect(sample).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Preview scene"));
+  fireEvent.click(screen.getByText("+10 s"));
+  await waitFor(() => expect(sample).toHaveBeenCalledWith(expect.any(String), { kind: "scene", review: 8, seconds: 1750 }));
+  expect(player).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(player).toHaveBeenCalledExactlyOnceWith({ type: "resolve_resume", id: 8, seconds: null });
+});

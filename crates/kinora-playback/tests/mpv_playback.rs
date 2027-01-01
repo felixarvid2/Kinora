@@ -1031,13 +1031,14 @@ fn different_cut_waits_for_confirmation_before_starting_history() {
     let (clip, _) = fixture(dir.path());
     let (p, rx) = player(dir.path());
     let location = "kinora-stream://v1/demo/series/123/1/1";
-    let open = |start, previous, paused| {
+    let open = |start, previous, paused, edition_changed| {
         p.load(
             location,
             LoadOptions {
                 stream_url: Some(clip.display().to_string()),
                 start: Some(start),
                 resume_duration: Some(previous),
+                edition_changed,
                 paused,
                 ..Default::default()
             },
@@ -1061,7 +1062,7 @@ fn different_cut_waits_for_confirmation_before_starting_history() {
         }
     };
     // The old timestamp is past the end of the shorter replacement.
-    open(29., 60., false);
+    open(29., 60., false, false);
     let first = review();
     assert_eq!(first.saved, 29.);
     assert_eq!(first.suggested, 3.);
@@ -1077,8 +1078,9 @@ fn different_cut_waits_for_confirmation_before_starting_history() {
             }
         )
     });
-    open(2., 60., false);
+    open(2., 6., false, true);
     let second = review();
+    assert!(second.edition_changed);
     assert!(p.resolve_resume(first.id, Some(3.)).is_err());
     p.resolve_resume(second.id, Some(3.5)).unwrap();
     wait_event(&rx, "accepted resume", |e| {
@@ -1087,7 +1089,7 @@ fn different_cut_waits_for_confirmation_before_starting_history() {
     wait_state(&rx, "playing from adjusted point", |s| {
         !s.paused && s.resume_review.is_none() && (3.4..4.5).contains(&s.position)
     });
-    open(1., 6., false);
+    open(1., 6., false, false);
     wait_event(&rx, "same duration", |e| {
         matches!(e, PlayerEvent::FileLoaded { .. })
     });
@@ -1308,4 +1310,38 @@ fn tv_reads_real_hdr_tags_and_switches_output_without_reloading() {
         assert_eq!(Video::from(&state).millihertz, 23976);
         assert!(state.position < 3.5);
     }
+}
+
+#[test]
+fn same_runtime_with_a_different_chapter_layout_waits_without_starting_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clip, _) = fixture(dir.path());
+    let (p, rx) = player(dir.path());
+    p.load(
+        "kinora-stream://v1/demo/movie/film",
+        LoadOptions {
+            stream_url: Some(clip.display().to_string()),
+            start: Some(2.),
+            resume_duration: Some(6.),
+            resume_chapters: vec![0., 2., 4.],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let s = wait_state(&rx, "chapter review", |s| {
+        s.paused && s.resume_review.is_some()
+    });
+    let r = s.resume_review.unwrap();
+    assert!(r.chapters_changed && !r.edition_changed);
+    p.resolve_resume(r.id, None).unwrap();
+    wait_event(&rx, "cancel chapter review", |event| {
+        assert!(!matches!(event, PlayerEvent::FileLoaded { .. }));
+        matches!(
+            event,
+            PlayerEvent::Ended {
+                reason: EndReason::Stopped,
+                ..
+            }
+        )
+    });
 }

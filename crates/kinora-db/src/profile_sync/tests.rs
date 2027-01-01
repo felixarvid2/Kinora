@@ -241,7 +241,12 @@ async fn upgrade_v25_and_restore_both_backup_generations() {
         user_id: crate::LOCAL_USER_ID,
         cache_bytes: Default::default(),
     };
-    position(&old_db, 1740000).await;
+    // Seed v22 using its original columns.
+    sqlx::query("INSERT INTO playback_positions(user_id,location,position_ms,duration_ms,stream_replay,updated_at)
+        VALUES (?, ?, 1740000, 3600000, ?, ?)")
+        .bind(old_db.user_id).bind(KEY)
+        .bind(serde_json::to_string(&StreamReplay::Torrent { hash: "a".repeat(40), filename: "local-file-name.mkv".into() }).unwrap())
+        .bind(crate::now()).execute(&old_db.pool).await.unwrap();
     let old_backup = dir.path().join("old.db");
     old_db.backup_to(&old_backup).await.unwrap();
     old_db.close().await;

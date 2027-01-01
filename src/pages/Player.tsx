@@ -22,6 +22,7 @@ import { useBack } from "@/lib/back";
 import { SeekBar } from "@/components/SeekBar";
 import { SkipSegment } from "@/components/SkipSegment";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
+import { TrackScope } from "@/components/TrackOptions";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
 import { TorrentWait } from "@/components/TorrentWait";
@@ -353,6 +354,7 @@ function SyncPanel({ s }: { s: PlaybackSnapshot }) {
   return (
     <Card>
       <PanelTitle icon={SlidersHorizontal}>{t("Synchronisation and aspect")}</PanelTitle>
+      <TrackScope s={s} />
       <DelayControl label={t("Subtitle delay")} value={s.subtitleDelay} onChange={(v) => send({ type: "set_subtitle_delay", seconds: v })} />
       <DelayControl label={t("Audio delay")} value={s.audioDelay} onChange={(v) => send({ type: "set_audio_delay", seconds: v })} />
       <div className="flex items-center justify-between py-2 phone:flex-wrap phone:gap-2">

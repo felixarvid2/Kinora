@@ -366,6 +366,26 @@ pub async fn preview_frames(
     Ok(tauri::ipc::Response::new(Vec::new()))
 }
 
+#[tauri::command]
+pub async fn playback_sample(
+    state: State<'_, AppState>,
+    playback: State<'_, PlaybackService>,
+    location: String,
+    request: crate::playback::sample::Request,
+) -> CommandResult<tauri::ipc::Response> {
+    if matches!(request, crate::playback::sample::Request::Scene { .. })
+        && !state.settings.read().await.library.generate_thumbnails
+    {
+        return Ok(tauri::ipc::Response::new(Vec::new()));
+    }
+    Ok(tauri::ipc::Response::new(
+        playback
+            .sample(&location, request)
+            .await
+            .unwrap_or_default(),
+    ))
+}
+
 /// Extensions for the "Open file" dialog filter.
 #[tauri::command]
 pub fn playable_extensions() -> Vec<&'static str> {

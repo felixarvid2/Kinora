@@ -654,6 +654,8 @@ export async function mockCall<T>(command_: string, args: Record<string, unknown
       return r("(browser preview)/screenshots/kinora.png");
     case "playback_history":
       return r(db.history.slice(0, Number(args.limit ?? 50)));
+    case "playback_sample":
+      return r(new ArrayBuffer(0));
     case "preview_frames":
     case "resume_thumbnail":
       return r(null);

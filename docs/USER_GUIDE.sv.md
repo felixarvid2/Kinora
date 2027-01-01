@@ -138,8 +138,34 @@ Om Kinora känner till båda speltiderna och de skiljer sig med minst
 sparade tid ligger vid eller efter slutet på den nya videon. Förslaget
 utgår från hur stor del du sett. Om du sett 29 minuter av en timme blir
 förslaget 24:10 i en 50 minuter lång version. Scenerna kan ha flyttats.
-Justera med reglaget eller knapparna för tio sekunder. **Avbryt** behåller
-din tidigare position.
+Kinora frågar också om filnamnet tyder på en annan utgåva, till exempel
+*Extended*, eller om filerna har olika antal kapitel eller kapitelstarter
+som skiljer mer än fem sekunder. Kapitel går att jämföra när båda filerna
+har dem och den tidigare positionen sparades med kapiteltider.
+
+Tryck på **Förhandsvisa scen** för att se en bild vid den föreslagna
+tiden. Justera med reglaget eller knapparna för tio sekunder. Bilden
+uppdateras när du släpper reglaget. Du kan välja den sparade tiden om den
+ryms i filmen. Bekräfta först när du hittat rätt scen. **Avbryt** behåller
+din tidigare position. Bilden kräver att miniatyrbilder är aktiverade och
+att källan tillåter en separat läsning.
+
+### Välj spår för serien eller bara ett avsnitt
+
+I spelarens ljud- eller textmeny ser du språket och typen av spår, till
+exempel **Svenska · Dubbning** eller **Engelska · Hörselskadade**.
+Kinora matchar språk och typ när spårnumren ändras. Om flera inbäddade
+spår saknar språk kan du jämföra textprov eller pausa och lyssna på sex
+sekunder av ett ljudspår. Du väljer sedan spåret separat. Förhandsvisning
+gäller uppspelning i appen och kräver en källa som går att söka i.
+Bildbaserade undertexter kan sakna textprov.
+
+Ändringar gäller normalt serien. Slå på **Spara ändringar bara för det
+här avsnittet** innan du ändrar ljud, första eller andra textspår eller
+fördröjning. Det går också att välja **Av**. Undantagen sparas i profilen
+på enheten och gäller även om du öppnar avsnittet igen. Stäng av reglaget
+för att rensa dem. Om en ny källa saknar den önskade textvarianten kan
+du välja ett annat spår för uppspelningen utan att ändra seriens val.
 
 Om en RD+-källa i Strömmar har gått ut hämtar Kinora nya träffar för
 samma film eller avsnitt. Vid automatiskt källval kan Kinora också byta

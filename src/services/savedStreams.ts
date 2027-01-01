@@ -6,6 +6,7 @@ import { addonError } from "./stremio";
 import { debridError } from "./debrid";
 import { backend } from "./backend";
 import type { AddonMeta, AddonStream } from "./openStreams";
+import { safeEpisodeFile } from "./sourceOrder";
 import { torrentHash } from "./rdPlus";
 import { beginHealth } from "./playbackHealth";
 import { measureStartup, trackAttempt } from "./startupTimes";
@@ -56,6 +57,7 @@ export interface Selection {
   clickedAt?: number;
   edition?: string;
   automatic?: boolean;
+  autoplay?: boolean;
   spokenLanguage?: string;
   stremio?: import("@/types/api").StremioReplay;
   addonId?: string;
@@ -137,6 +139,11 @@ async function startStream(selection: Selection, signal: AbortSignal, previous: 
   const key = parseStreamLocation(location);
   if (!key) throw new Error(t("Invalid stream"));
   let { source, filename } = selection;
+  const unexpected = (name: string, url: string) => (selection.autoplay || selection.automatic)
+    && key.episode && !safeEpisodeFile(name, url, title, key.episode);
+  if (unexpected(filename, source)) {
+    throw new Error(t("This file is for a different episode. Choose another source."));
+  }
   let size: number | undefined;
   const file = selection.debridFile;
   let result: OpenResult;
@@ -184,9 +191,10 @@ async function startStream(selection: Selection, signal: AbortSignal, previous: 
     }
     if (torrent) {
       const opened = await backend.streamPluginTorrent({ source, filename, ...key.episode }, location);
-      if (signal.aborted) {
+      if (signal.aborted || unexpected(opened.filename, opened.url)) {
         void backend.retireStreamTorrent(opened.url).catch(() => {});
-        return;
+        if (signal.aborted) return;
+        throw new Error(t("This file is for a different episode. Choose another source."));
       }
       source = opened.url;
       filename = opened.filename;

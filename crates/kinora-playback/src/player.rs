@@ -29,6 +29,8 @@ pub struct LoadOptions {
     pub start: Option<f64>,
     /// Compare the actual runtime against the original before allowing playback.
     pub resume_duration: Option<f64>,
+    pub resume_chapters: Vec<f64>,
+    pub edition_changed: bool,
     pub paused: bool,
     /// mpv track ids to select; `Some(None)` turns the track type off.
     pub audio_track: Option<Option<i64>>,
@@ -876,6 +878,16 @@ fn event_loop(mpv: &Mpv, shared: &Shared, sink: &dyn Fn(PlayerEvent)) {
                                         previous,
                                         duration,
                                         options.paused,
+                                        options.edition_changed,
+                                        !options.resume_chapters.is_empty()
+                                            && mpv
+                                                .get_property::<String>("chapter-list")
+                                                .is_ok_and(|list| {
+                                                    crate::resume::chapters_changed(
+                                                        &options.resume_chapters,
+                                                        &parse_chapters(&list),
+                                                    )
+                                                }),
                                     )
                                 });
                         deferred_load = review.is_some();

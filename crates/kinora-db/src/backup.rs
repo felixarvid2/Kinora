@@ -308,17 +308,10 @@ mod tests {
         )
         .await
         .unwrap();
-        let point = crate::PositionUpdate {
-            location: &episode,
-            file_id: None,
-            position_ms: 1740000,
-            duration_ms: Some(3600000),
-            audio_track: Some(1),
-            subtitle_track: Some(3),
-            subtitle_delay_ms: 120,
-            audio_delay_ms: 0,
-        };
-        db.save_checkpoint(&point, None, Some("sv")).await.unwrap();
+        // Seed the historical schema without relying on today's checkpoint columns.
+        sqlx::query("INSERT INTO playback_positions(user_id,location,position_ms,duration_ms,audio_track,subtitle_track,subtitle_delay_ms,audio_delay_ms,subtitle_choice,updated_at)
+            VALUES (?, ?, 1740000, 3600000, 1, 3, 120, 0, 'sv', ?)")
+            .bind(db.user_id).bind(&episode).bind(crate::now()).execute(&db.pool).await.unwrap();
         db.start_history(&episode, Some("Episode 2")).await.unwrap();
         let mut settings = db.load_settings().await.unwrap();
         settings.subtitles.languages = vec!["sv".into()];

@@ -214,6 +214,7 @@ fn dispatch() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         playback::playback_position,
         playback::resume_thumbnail,
         playback::preview_frames,
+        playback::playback_sample,
         playback::playable_extensions,
         playback::set_video_area,
         playback::video_area_available,

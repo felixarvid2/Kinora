@@ -67,3 +67,16 @@ it.each(["tt1234567:1:3", "tt1234567:2:2", "tt1234567", "tt7654321:1:2"])(
     expect(play).not.toHaveBeenCalled();
   },
 );
+
+it("retires the resolved torrent before autoplay if its actual file contradicts the hint", async () => {
+  const url = "http://127.0.0.1:8080/t/one/1/0/clip.mkv";
+  vi.spyOn(backend, "streamPluginTorrent").mockResolvedValue({ url, filename: "Show.S01E03.mkv", size: 100000 });
+  const play = vi.spyOn(backend, "playStream");
+  const retire = vi.spyOn(backend, "retireStreamTorrent").mockResolvedValue();
+  await expect(openCatalogueStream({
+    location: "kinora-stream://v1/demo/series/123/1/2", autoplay: true, source: "magnet:?xt=urn:btih:" + "a".repeat(40),
+    filename: "Show.S01E02.mkv", title: "Series", year: null, images: [], kind: "torrent", torrent: true, quality: "720p",
+  }, new AbortController().signal)).rejects.toThrow(/different episode/);
+  expect(play).not.toHaveBeenCalled();
+  expect(retire).toHaveBeenCalledWith(url);
+});

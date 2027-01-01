@@ -133,8 +133,33 @@ When Kinora knows both runtimes and they differ by at least 30 seconds,
 you can choose where to resume. This also happens if your saved time is
 at or beyond the new ending. The suggestion uses the percentage watched.
 For example, 29 minutes into an hour becomes 24:10 in a 50-minute cut.
-Scenes can move between cuts. Use the slider or ten-second buttons to
-adjust the time. **Cancel** keeps your previous position.
+Kinora also asks when the filename suggests a different edition, such as
+*Extended*, or when the chapter count changes or a chapter moves by more
+than five seconds. Chapter checks require both files to have chapters and
+a previous checkpoint that includes chapter times.
+
+Select **Preview scene** for a still at the proposed time. Adjust the
+slider or use the ten-second buttons to see nearby scenes. You can also
+return to the saved time if it fits in this cut. Confirm when you find
+the right scene. **Cancel** keeps your previous position. Previews require
+thumbnails to be enabled and a source that supports a separate read.
+
+### Choose tracks for a series or a single episode
+
+Open the audio or subtitle menu to see the language and role, such as
+**Swedish · Dubbed** or **English · Hearing impaired**. Kinora matches
+these details when track numbers change. When several embedded tracks
+lack language tags, compare subtitle samples or pause and listen to six
+seconds of audio before choosing a track. Samples require local playback
+and a seekable source. Image-based subtitles may have no text sample.
+
+Changes normally apply to the series. Turn on **Save changes for this
+episode only** before changing audio, primary or secondary subtitles,
+or timing. You can also select **Off**. These exceptions stay with your
+profile on this device when you reopen the episode. Turn the switch off
+to clear them. If a replacement lacks the requested subtitle variant, you
+can choose a substitute for this playback without changing the series
+preference.
 
 When an RD+ source in Streams expires, Kinora looks for fresh results
 for the same film or episode. With automatic selection, Kinora can also

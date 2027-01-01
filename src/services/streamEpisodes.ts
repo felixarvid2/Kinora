@@ -3,7 +3,7 @@ import {
   parseAddonMeta, parseAddonStreams, PLUGIN_ADDON_URL, storedAddonUrl,
   type AddonStream, type SeriesVideo,
 } from "./openStreams";
-import { languageRank, orderedSources, savedOrder } from "./sourceOrder";
+import { languageRank, orderedSources, safeEpisodeFile, savedOrder } from "./sourceOrder";
 import { audioHints } from "./episodeAudio";
 import { backend } from "./backend";
 import { addonSources, videoIdFor } from "./stremio";
@@ -53,6 +53,12 @@ export function episodeLanguage(previous: Hints) {
   if (previous.audioLanguage) return previous.audioLanguage;
   const hints = audioHints(previous.filename);
   return hints.length === 1 ? hints[0] : undefined;
+}
+
+export function nextAudioLanguage(current: EpisodeContext, location: string) {
+  const { override, defaults } = preferences(current.location);
+  return preferences(location).override?.audio?.language
+    ?? (override?.audio !== undefined ? defaults?.audio?.language : episodeLanguage(current));
 }
 
 export function similarSources(previous: Hints, streams: AddonStream[]) {
@@ -123,6 +129,12 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
   if (!video) return null;
   const title = [meta.name, episodeCode(video.season, video.episode), video.title].filter(Boolean).join(" · ");
   const location = streamLocation(key.provider, { id: key.itemId, type: "series", name: meta.name }, video);
+  const preferredAudio = nextAudioLanguage(current, location);
+  // Do not infer the same exception again from the old episode's filename.
+  if (preferences(current.location).override?.audio !== undefined && !preferredAudio) {
+    current = { ...current, filename: "", audioLanguage: undefined };
+  } else if (preferredAudio) current = { ...current, audioLanguage: preferredAudio };
+  const safe = (s: AddonStream) => safeEpisodeFile(s.filename, s.url, s.title, video);
   const images = [video.thumbnail, meta.background, meta.poster];
   if (current.addonId) {
     // Stay on the same add-on and transport. A cloud episode must never
@@ -135,7 +147,7 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
     signal.throwIfAborted();
     const results = await addonSources(addon, next, false, signal);
     signal.throwIfAborted();
-    const matching = similarSources(current, results.filter((s) => s.kind === current.kind
+    const matching = similarSources(current, results.filter((s) => safe(s) && s.kind === current.kind
       && (!current.stremio?.cached || s.stremio?.cached)));
     const ordered = orderedSources(matching, savedOrder(), (s) => !!s.stremio?.cached,
       { episode: video, language: episodeLanguage(current) });
@@ -155,7 +167,7 @@ export async function resolveNextEpisode(current: EpisodeContext, signal: AbortS
   const candidates = current.viaDebrid
     ? streams.filter((s) => s.kind === "torrent" && s.url.startsWith("magnet:?"))
     : streams.filter((s) => current.torrent || s.kind !== "torrent");
-  const ordered = orderedSources(similarSources(current, candidates), savedOrder(), () => false,
+  const ordered = orderedSources(similarSources(current, candidates.filter(safe)), savedOrder(), () => false,
     { episode: video, language: episodeLanguage(current) });
   const preferred = current.automatic
     ? await automaticNext(current, ordered, location, video, videoIdFor(meta, meta, video), signal)

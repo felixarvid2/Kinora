@@ -77,6 +77,7 @@ pub struct Track {
     pub default: bool,
     pub forced: bool,
     pub hearing_impaired: bool,
+    pub visual_impaired: bool,
     pub external: bool,
     #[serde(skip)]
     pub external_filename: Option<String>,
@@ -170,6 +171,8 @@ struct RawTrack {
     forced: bool,
     #[serde(default, rename = "hearing-impaired")]
     hearing_impaired: bool,
+    #[serde(default, rename = "visual-impaired")]
+    visual_impaired: bool,
     #[serde(default)]
     external: bool,
     #[serde(rename = "external-filename")]
@@ -269,6 +272,7 @@ pub(crate) fn parse_tracks(json: &str) -> Vec<Track> {
                 default: t.default,
                 forced,
                 hearing_impaired,
+                visual_impaired: t.visual_impaired,
                 external: t.external,
                 external_filename: t.external_filename,
                 ff_index: t.ff_index.and_then(|i| i.try_into().ok()),
@@ -339,7 +343,7 @@ mod tests {
     fn parses_track_list() {
         let json = r#"[
             {"id":1,"type":"video","codec":"h264","demux-w":1920,"demux-h":1080,"selected":true,"default":true},
-            {"id":1,"type":"audio","lang":"swe","codec":"aac","demux-channel-count":6,"title":"Svenska"},
+            {"id":1,"type":"audio","lang":"swe","codec":"aac","demux-channel-count":6,"title":"Svenska","visual-impaired":true},
             {"id":2,"type":"sub","lang":"eng","external":true,"external-filename":"/movie.srt","ff-index":0,"forced":true}
         ]"#;
         let t = parse_tracks(json);
@@ -347,6 +351,7 @@ mod tests {
         assert_eq!(t[0].kind, TrackKind::Video);
         assert_eq!(t[0].width, Some(1920));
         assert_eq!(t[1].channels, Some(6));
+        assert!(t[1].visual_impaired);
         assert_eq!(t[1].title.as_deref(), Some("Svenska"));
         assert!(t[2].external && t[2].forced);
         assert_eq!(t[2].external_filename.as_deref(), Some("/movie.srt"));

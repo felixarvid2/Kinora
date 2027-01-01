@@ -2,19 +2,23 @@ import { recordRoute, type ConfirmedRoute, type Delivery } from "@/services/cast
 import { beginHealth, castMilestone, classifyFailure, endHealth, localMilestone, observeHealth, playTimestamp } from "@/services/playbackHealth";
 import { castRetry, countFailure, observeCast } from "@/services/startupTimes";
 import { introSkipper } from "@/services/autoIntro";
+import { safeEpisodeFile } from "@/services/sourceOrder";
 import { libraryTracks } from "@/services/libraryTracks";
 import { learnOnProgress, playPreferences } from "@/services/playPreferences";
 import { cleanupFinished, offlineTracks } from "@/services/offlineEpisodes";
 import { mobileBudget } from "@/services/preloadPolicy";
 import { isAndroid } from "@/lib/device";
 import { matchingAudio, playingLanguage } from "@/services/episodeAudio";
-import { matchSubtitle, needsAudioCheck, playingTracks, preferredAudio, rememberPlayedAudio, rememberTrack, seriesTracks, type TrackPreferences } from "@/services/seriesTracks";
+import {
+  choice as trackChoice, preferences, matchSubtitle, needsTrackCheck, nextTracks, preferenceKeys, playingTracks,
+  preferredAudio, preferredSubtitle, rememberPlayedAudio, rememberTrack, seriesTracks, type TrackPreferences,
+} from "@/services/seriesTracks";
 import { debridError } from "@/services/debrid";
 import { create } from "zustand";
 import type { PlaybackSnapshot, PlayerCommand, QueueCommand, QueueView } from "@/types/api";
 import { backend, on, PLAYER_ENDED_EVENT, PLAYER_ERROR_EVENT, PLAYER_STATE_EVENT, QUEUE_EVENT } from "@/services/backend";
 import { cloudSourceKey, edition, isCloudSourceError, openCatalogueStream, type Selection, UnavailableCloudSource, UnavailableSource } from "@/services/savedStreams";
-import { episodeLanguage, resolveNextEpisode, type EpisodeContext } from "@/services/streamEpisodes";
+import { nextAudioLanguage, resolveNextEpisode, type EpisodeContext } from "@/services/streamEpisodes";
 import { useSettings } from "./settings";
 import { type CloudFailure, parseStreamLocation } from "@/services/streamResume";
 import { toast } from "./toasts";
@@ -39,7 +43,7 @@ interface Upcoming {
 }
 
 interface PlayerStore {
-  audioReview?: { location: string; language: string; choose: (id?: number) => void };
+  audioReview?: { location: string; language: string; subtitle?: boolean; choose: (id?: number | null) => void };
   castError: string | null;
   castRoute?: Delivery;
   castQuality?: ConfirmedRoute[2];
@@ -77,6 +81,9 @@ function resumingAt(start: number): string {
 
 let learn: ReturnType<typeof learnOnProgress>;
 const libraryLanguages = libraryTracks();
+export async function activeTrackKey(location: string) {
+  return preferenceKeys(location) ?? libraryLanguages.keyFor(location);
+}
 
 export const usePlayer = create<PlayerStore>((set, get) => ({
   castError: null,
@@ -202,7 +209,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
         if (!episode || episode.location !== location) return;
         // Consume once, even if the player sends another end notification.
         set({ episode: null });
-        if (reason === "eof" && canAdvance(queue, location)) void advance(episode, cast, previous && playingTracks(previous));
+        if (reason === "eof" && canAdvance(queue, location)) void advance(episode, cast, previous && nextTracks(previous));
         else cancelPreload();
       }),
       on<QueueView>(QUEUE_EVENT, (queue) => {
@@ -248,7 +255,7 @@ export const usePlayer = create<PlayerStore>((set, get) => ({
       const sameShow = previous?.kind === "episode" && previous.itemId !== id &&
         queue?.entries.some((e) => e.itemId === id && e.kind === "episode") &&
         snapshot?.location === previous.location && isActive(snapshot);
-      const carry = sameShow ? playingTracks(snapshot) : undefined;
+      const carry = sameShow ? nextTracks(snapshot, libraryLanguages.resolved(previous.location)) : undefined;
       const cast = sameShow && snapshot.castDevice && snapshot.castDevice === receiver?.name ? receiver : undefined;
       cancelAutoplay();
       manual?.abort();
@@ -487,7 +494,7 @@ export function cancelAutoplay() {
 function applySeriesTracks(location: string, start: number) {
   function ready({ snapshot: s, queue }: PlayerStore) {
     if (current(queue) !== location) return true;
-    if (!s || s.location !== location || s.idle || !s.tracks.length || s.buffering || s.checkingResume) return false;
+    if (!s || s.location !== location || s.idle || !s.tracks.length || s.buffering || s.checkingResume || s.resumeReview) return false;
     if (!s.castDevice) {
       if (start > 0 && !s.tracks.some((track) => track.kind === "audio")) return false;
       // The secondary language requires its primary to be selected first.
@@ -525,7 +532,7 @@ function episodeHandoff(location: string) {
     || snapshot.location.replace(/\/\d+\/\d+$/, "") !== location.replace(/\/\d+\/\d+$/, "")) return {};
   const cast = snapshot.castDevice && snapshot.castDevice === receiver?.name ? receiver : undefined;
   const carry = (!snapshot.paused || snapshot.position > 0) && !snapshot.checkingResume && !snapshot.resumeReview
-    ? playingTracks(snapshot) : undefined;
+    ? snapshot.location === location ? playingTracks(snapshot) : nextTracks(snapshot) : undefined;
   return { cast, carry };
 }
 
@@ -554,7 +561,7 @@ export async function playDownloaded(id: number, location?: string | null) {
     audioDelay: saved.audioDelay ?? handoff.carry?.audioDelay,
     subtitleDelay: saved.subtitleDelay ?? handoff.carry?.subtitleDelay,
   } : handoff.carry;
-  const guarded = location && (handoff.cast || carry?.audio || carry?.subtitle !== undefined || needsAudioCheck(location));
+  const guarded = location && (handoff.cast || carry?.audio || carry?.subtitle !== undefined || needsTrackCheck(location));
   const owner = guarded ? new AbortController() : undefined;
   manual = owner;
   const result = guarded ? await backend.playDownload(id, true) : await backend.playDownload(id);
@@ -571,8 +578,10 @@ let fallback: { location: string; choices: Selection[]; carry?: TrackPreferences
 
 export function replacements(selection: Selection, alternatives: Selection[]) {
   if (!selection.automatic || !playPreferences().retry) return [];
+  const episode = parseStreamLocation(selection.location)?.episode;
   const cut = edition(selection.edition ?? selection.filename);
   return alternatives.filter(candidate => candidate.automatic && candidate.location === selection.location
+    && (!episode || safeEpisodeFile(candidate.filename, candidate.source, candidate.title, episode))
     && edition(candidate.edition ?? candidate.filename) === cut
     && (candidate.kind !== "torrent" || candidate.viaDebrid)
     && (candidate.viaDebrid || candidate.stremio?.cached || (playPreferences().delivery !== "cloudOnly"
@@ -634,9 +643,10 @@ export async function playCatalogueStream(selection: Selection, signal: AbortSig
   const previousTracks = handoff.carry ?? (!startPaused && isActive(currentFile) && currentFile.location === selection.location
     && (!currentFile.paused || currentFile.position > 0) && !currentFile.checkingResume && !currentFile.resumeReview
     ? playingTracks(currentFile) : undefined);
+  if (previousTracks && currentFile?.location === selection.location) previousTracks.sameEpisode = true;
   const carry = selection.spokenLanguage
     ? { ...previousTracks, requestedAudio: selection.spokenLanguage } : previousTracks;
-  const guarded = !startPaused && !!(cast || carry?.requestedAudio || carry?.audio || carry?.subtitle !== undefined || needsAudioCheck(selection.location));
+  const guarded = !startPaused && !!(cast || carry?.requestedAudio || carry?.audio || carry?.subtitle !== undefined || needsTrackCheck(selection.location));
   const owner = guarded ? new AbortController() : undefined;
   manual = owner;
   const result = await openCatalogueStream(selection, signal, previous, startPaused || guarded);
@@ -708,17 +718,17 @@ export async function rememberExternal(before: PlaybackSnapshot, secondary: bool
   libraryLanguages.remember(current, command);
 }
 
-function askAudio(location: string, language: string, signal: AbortSignal) {
-  return new Promise<number | undefined>((resolve) => {
+function askTrack(location: string, language: string, signal: AbortSignal, subtitle = false) {
+  return new Promise<number | null | undefined>((resolve) => {
     const cancel = () => choose();
-    const choose = (id?: number) => {
+    const choose = (id?: number | null) => {
       signal.removeEventListener("abort", cancel);
       if (usePlayer.getState().audioReview?.choose === choose) usePlayer.setState({ audioReview: undefined });
       resolve(id);
     };
     signal.addEventListener("abort", cancel, { once: true });
     usePlayer.getState().audioReview?.choose();
-    usePlayer.setState({ audioReview: { location, language, choose } });
+    usePlayer.setState({ audioReview: { location, language, choose, subtitle } });
   });
 }
 
@@ -760,23 +770,41 @@ async function startPrepared(location: string, start: number, signal: AbortSigna
   if (usePlayer.getState().snapshot?.checkingResume || usePlayer.getState().snapshot?.resumeReview) return;
   const snapshot = loaded?.snapshot;
   if (!snapshot) throw new Error(t("Could not read the audio tracks. Playback is paused."));
-  const wanted = preferredAudio(location, recovering ? 0 : start, language, carry);
-  if (recovering && carry?.subtitle && matchSubtitle(snapshot, carry.subtitle) == null) return "mismatch";
-  const commands = seriesTracks(snapshot, recovering ? 0 : start, language, carry);
+  const key = libraryLanguages.resolved(location);
+  const wanted = preferredAudio(location, recovering ? 0 : start, language, carry, key);
+  const saved = preferences(location, key);
+  // A native resume checkpoint can have a different selection from the
+  // series. Review only a choice being applied to the new file.
+  const text = preferredSubtitle(saved, recovering ? 0 : start, carry);
+  const textId = text && matchSubtitle(snapshot, text);
+  const matched = text && snapshot.tracks.find(track => track.kind === "subtitle" && track.id === textId);
+  const missingText = text && (!matched || trackChoice(matched)?.sdh !== text.sdh);
+  if (missingText && (retry || recovering)) return "mismatch";
+  let commands = seriesTracks(snapshot, recovering ? 0 : start, language, carry, key);
   let picked: PlayerCommand | undefined;
   if (wanted && !matchingAudio(snapshot, wanted.language, wanted.role)) {
     if (retry || recovering) return "mismatch";
-    const id = await askAudio(location, wanted.language, signal);
+    const id = await askTrack(location, wanted.language, signal);
     if (id == null || !active()) return;
     const current = usePlayer.getState().snapshot!;
     if (!current.tracks.some((track) => track.kind === "audio" && track.id === id)) return;
     picked = { type: "set_audio_track", id };
     commands.unshift(picked);
   }
+  if (text && missingText) {
+    const id = await askTrack(location, text.language, signal, true);
+    if (id === undefined || !active()) return;
+    if (id !== null && !usePlayer.getState().snapshot?.tracks.some(t => t.kind === "subtitle" && t.id === id)) return;
+    // A one-off substitute must not erase the series preference or leave
+    // the same track selected as primary and secondary.
+    commands = commands.filter(c => c.type !== "set_subtitle_track" &&
+      (c.type !== "set_secondary_subtitle_track" || (id !== null && c.id !== id)));
+    commands.unshift({ type: "set_subtitle_track", id });
+  }
   for (const command of commands) {
     if (!active()) return;
     await backend.player(command);
-    if (command === picked) rememberTrack(snapshot, command);
+    if (command === picked) rememberTrack(snapshot, command, key);
   }
   if (!active()) return;
   if (cast) {
@@ -820,8 +848,8 @@ async function advance(episode: EpisodeContext, cast?: CastTarget, carry?: Track
     const { title, location, choices } = next;
     if (pending?.controller === controller) pending.to = location;
     usePlayer.setState({ upcoming: { title, location } });
-    const language = episodeLanguage(episode);
-    const paused = !!cast || !!language || needsAudioCheck(location)
+    const language = nextAudioLanguage(episode, location);
+    const paused = !!cast || !!language || needsTrackCheck(location)
       || carry?.subtitle !== undefined || !!carry?.audioDelay || !!carry?.subtitleDelay;
     // Keep the existing limit on attempts and avoid adding extra magnets
     // to the viewer's Real-Debrid account.
@@ -832,7 +860,7 @@ async function advance(episode: EpisodeContext, cast?: CastTarget, carry?: Track
       if (signal.aborted || !canAdvance(usePlayer.getState().queue, from)) return;
       let opened;
       try {
-        opened = await playCatalogueStream({ ...choice, clickedAt }, signal, undefined, paused, attempts.slice(index + 1));
+        opened = await playCatalogueStream({ ...choice, clickedAt, autoplay: true }, signal, undefined, paused, attempts.slice(index + 1));
       } catch (e) {
         if (e instanceof UnavailableCloudSource) cloudFailure = e.failure;
         if (episode.automatic && !(e instanceof UnavailableSource)) {

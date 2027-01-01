@@ -497,6 +497,9 @@ export const backend = {
   playerScreenshot: (withSubtitles: boolean) => call<string>("player_screenshot", { withSubtitles }),
   playbackHistory: (limit?: number) => call<HistoryEntry[]>("playback_history", { limit }),
   resumeThumbnail: (location: string, cachedFilename?: string) => call<string | null>("resume_thumbnail", { location, cachedFilename }),
+  playbackSample: (location: string, request: { kind: "scene"; review: number; seconds: number }
+    | { kind: "audio" | "subtitle"; id: number }) =>
+    call<ArrayBuffer>("playback_sample", { location, request }),
   previewFrames: (itemId: number) => call<ArrayBuffer | null>("preview_frames", { itemId }),
   tvInvitePhone: () => call<{ id: string; url: string }>("tv_invite_phone"),
   tvPhoneStatus: (id: string) => call<

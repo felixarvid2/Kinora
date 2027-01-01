@@ -150,6 +150,7 @@ export interface Track {
   default: boolean;
   forced: boolean;
   hearingImpaired?: boolean;
+  visualImpaired?: boolean;
   external: boolean;
   selected: boolean;
   channels: number | null;
@@ -173,6 +174,8 @@ export interface ResumeReview {
   previousDuration: number;
   duration: number;
   suggested: number;
+  editionChanged?: boolean;
+  chaptersChanged?: boolean;
 }
 
 export interface PlaybackSnapshot {
