@@ -52,7 +52,7 @@ export async function preferCached(streams: AddonStream[], signal: AbortSignal) 
     const provider = await backend.debridProvider();
     const hashes = sourceHashes(streams);
     if (signal.aborted || provider === "off" || !hashes.length) return streams;
-    const hits = new Set(await backend.debridCached(provider, hashes));
+    const hits = new Set(await backend.debridCached(provider, hashes, signal));
     const cached: AddonStream[] = [];
     const others: AddonStream[] = [];
     for (const stream of streams) {
@@ -68,25 +68,33 @@ export async function preferCached(streams: AddonStream[], signal: AbortSignal) 
 // Scope the short-lived reports to the active connection object. Reconnecting
 // or changing provider replaces it, so account changes never reuse reports.
 interface Report {
+  pending?: AbortSignal;
   expires: number;
   result: Promise<boolean>;
 }
 const reports = new WeakMap<object, Map<string, Report>>();
 
-export async function availability(connection: { provider: DebridProvider }, hashes: string[]) {
+export async function availability(connection: { provider: DebridProvider }, hashes: string[], signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const { provider } = connection;
   if (provider === "off" || !hashes.length) return new Set<string>();
   let cache = reports.get(connection);
   if (!cache) reports.set(connection, cache = new Map());
   const now = Date.now();
-  for (const [hash, entry] of cache) if (entry.expires <= now) cache.delete(hash);
+  for (const [hash, entry] of cache) if (entry.expires <= now || entry.pending?.aborted) cache.delete(hash);
   const missing = [...new Set(hashes)].filter((hash) => !cache.has(hash));
   if (missing.length) {
-    const lookup = backend.debridCached(provider, missing).then((hits) => new Set(hits));
+    const lookup = (signal ? backend.debridCached(provider, missing, signal)
+      : backend.debridCached(provider, missing)).then((hits) => {
+      signal?.throwIfAborted();
+      return new Set(hits);
+    });
     for (const hash of missing) {
       const entry: Report = {
+        pending: signal,
         expires: now + 60_000,
         result: lookup.then((hits) => {
+          entry.pending = undefined;
           const hit = hits.has(hash);
           entry.expires = Date.now() + (hit ? 60_000 : 15_000);
           return hit;

@@ -99,13 +99,33 @@ pub async fn debrid_configure(
 
 #[tauri::command]
 pub async fn debrid_cached(
+    app: AppHandle,
     state: State<'_, AppState>,
     provider: String,
     hashes: Vec<String>,
+    request_id: u32,
 ) -> CommandResult<Vec<String>> {
-    let (setting, token) = tokio::try_join!(plus_setting(&state), stored(&state))?;
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let listener = app.once(format!("debrid-cancel-{request_id}"), move |_| {
+        let _ = cancel.send(());
+    });
+    let result = tokio::select! {
+        biased;
+        _ = cancelled => Err(invalid("rd_cancelled")),
+        result = cached(&state, &provider, hashes) => result,
+    };
+    app.unlisten(listener);
+    result
+}
+
+async fn cached(
+    state: &AppState,
+    provider: &str,
+    hashes: Vec<String>,
+) -> CommandResult<Vec<String>> {
+    let (setting, token) = tokio::try_join!(plus_setting(state), stored(state))?;
     let token = token.ok_or_else(|| invalid("rd_auth"))?;
-    let lookup = match (provider.as_str(), setting.as_deref()) {
+    let lookup = match (provider, setting.as_deref()) {
         ("dmm", Some(value)) => Availability::Dmm(
             value
                 .strip_prefix("dmm:")
@@ -230,8 +250,11 @@ async fn existing(api: &Debrid, request: &TorrentRequest) -> CommandResult<Optio
 /// A cached magnet may be ready right away. For a longer transfer leave it
 /// in the user's cloud, where they can follow progress and play it later.
 async fn prepare(api: &Debrid, request: &TorrentRequest) -> CommandResult<Prepared> {
-    if let Ok(Ok(Some(ready))) =
-        tokio::time::timeout(Duration::from_secs(3), existing(api, request)).await
+    // Only a completed lookup may justify creating a new transfer.
+    // In particular, never turn rate limiting or cancellation into a POST.
+    if let Some(ready) = tokio::time::timeout(Duration::from_secs(5), existing(api, request))
+        .await
+        .map_err(|_| invalid("rd_network"))??
     {
         return Ok(ready);
     }

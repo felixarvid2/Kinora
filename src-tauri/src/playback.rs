@@ -330,6 +330,15 @@ impl PlaybackService {
         self.lock().session.as_ref().map(|s| s.location.clone())
     }
 
+    pub fn active_stream_url(&self, location: &str) -> Option<String> {
+        let inner = self.lock();
+        inner
+            .source
+            .as_ref()
+            .filter(|(key, _)| key == location)
+            .map(|(_, source)| source.url().to_owned())
+    }
+
     pub fn snapshot(&self) -> Option<PlaybackSnapshot> {
         let inner = self.lock();
         inner

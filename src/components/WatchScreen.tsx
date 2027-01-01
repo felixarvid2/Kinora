@@ -36,7 +36,7 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
   const first = useLocation().key === "default";
   const [shown, setShown] = useState(true);
   const [panel, setPanel] = useState(false);
-  const stalled = !!stallAction && s.buffering && !s.paused;
+  const stalled = !!stallAction && (s.checkingResume || (s.buffering && !s.paused));
   const [showAction, setShowAction] = useState(false);
   useEffect(() => {
     setShowAction(false);
@@ -156,7 +156,7 @@ export function WatchScreen({ s, title, subtitle, stallAction, children }: { sta
         </div>
       )}
       {stalled && showAction && !panel && (
-        <div className="absolute left-1/2 top-1/2 z-10 mt-12 -translate-x-1/2 whitespace-nowrap">{stallAction}</div>
+        <div className="absolute left-1/2 top-1/2 z-10 mt-7 w-max max-w-[90%] -translate-x-1/2 text-center">{stallAction}</div>
       )}
       {s.buffering && (
         <LoaderCircle size={44} aria-label={t("Buffering")} className={clsx("pointer-events-none absolute top-1/2 left-1/2 -mt-[22px] -ml-[22px] animate-spin", shown && "hidden")} />

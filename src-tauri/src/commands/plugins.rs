@@ -173,6 +173,20 @@ pub async fn retire_stream_torrent(
     Ok(())
 }
 
+/// The UI sends only the stable catalogue identity. A stale title or
+/// a non-torrent source cannot start a torrent or expose its private URL.
+#[tauri::command]
+pub async fn torrent_readiness(
+    playback: State<'_, crate::playback::PlaybackService>,
+    torrents: State<'_, kinora_torrent::TorrentService>,
+    location: String,
+) -> CommandResult<Option<kinora_torrent::Readiness>> {
+    let Some(source) = playback.active_stream_url(&location) else {
+        return Ok(None);
+    };
+    Ok(torrents.readiness(&source).await)
+}
+
 /// Open a magnet link or torrent URL in Kinora's built-in BitTorrent client.
 #[tauri::command]
 pub async fn stream_plugin_torrent(

@@ -102,6 +102,7 @@ import { rememberCatalogue, type LibraryStream } from "@/services/streamLibrary"
 import type { BundledPlugin, StreamPluginInfo } from "@/types/api";
 import { activateStreamPlugin, deactivateStreamPlugin, loadStreamPlugin, type LoadedStreamPlugin } from "@/services/streamPlugin";
 import { toast } from "@/stores/toasts";
+import { SourceEvidence } from "@/components/SourceEvidence";
 import { locale, t, tn } from "@/i18n";
 
 const CHROMECAST = "Chromecast";
@@ -1190,7 +1191,7 @@ function StreamDetail({
   // Scope reports to this retry rather than reusing the failed lookup's cache.
   const rdConnection = useMemo(() => recovery && debrid ? { ...debrid } : debrid,
     [debrid, recovery, retry]);
-  const rd = useRDPlus(streams, rdConnection ?? null);
+  const rd = useRDPlus(streams, rdConnection ?? null, location);
   const [order, setOrder] = useState<SourceOrder>(savedOrder);
   const [onlyCached, setOnlyCached] = useState(false);
   const hasAddonHits = !!extra?.some((s) => s.stremio?.cached);
@@ -1455,7 +1456,7 @@ function StreamDetail({
     if (pending && (bookmark || prior?.replay || prefersOther) && !suggestion.preferred) {
       // Share a single deadline across waves of results. An exact match
       // can start immediately, even when another provider is still busy.
-      waitUntil.current ||= performance.now() + 1200;
+      waitUntil.current ||= performance.now() + 300;
       const timer = setTimeout(() => { if (quick.current) void start(choices, true); }, Math.max(0, waitUntil.current - performance.now()));
       return () => clearTimeout(timer);
     }
@@ -1926,7 +1927,10 @@ function StreamDetail({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold">{stream.kind === "torrent" && !stream.addonId ? t("BitTorrent") : stream.sourceLabel}</span>
-                        {(cached || verified) && <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-xs font-semibold text-emerald-400">{verified ? t("RD+ · Verified") : t("RD+ · Reported")}</span>}
+                        {(cached || verified) && <span className={clsx("rounded-full px-2 py-0.5 text-xs font-semibold",
+                          verified ? "bg-emerald-400/15 text-emerald-400" : "bg-surface-2 text-muted")}>
+                          {verified ? t("RD+ · Verified") : t("RD+ · Reported")}
+                        </span>}
                         {stream.quality && (
                           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">{stream.quality}</span>
                         )}
@@ -1941,16 +1945,18 @@ function StreamDetail({
                       <div className="mt-1 truncate text-sm text-fg/90" title={stream.filename}>
                         {stream.filename}
                       </div>
+                      <SourceEvidence stream={stream} verified={verified}
+                        report={stream.stremio?.cached ? stream.sourceLabel : cached && debrid ? providerName(debrid.provider) : undefined} />
                       <div className="mt-1 flex items-center gap-1.5 text-xs text-faint">
                         {stream.kind === "torrent" ? (
                           <>
                             <Clock size={12} aria-hidden />
-                            {rdFilter ? t("Reported cached on Real-Debrid") : t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
+                            {rdFilter ? "Real-Debrid" : t("Peer-to-peer; the first seconds may buffer while pieces arrive.")}
                           </>
                         ) : (
                           <>
                             <Link2 size={12} aria-hidden />
-                            {stream.stremio?.cached ? t("Reported cached on Real-Debrid") : /^https?:\/\/archive\.org\//i.test(stream.url)
+                            {stream.stremio?.cached ? "Real-Debrid" : /^https?:\/\/archive\.org\//i.test(stream.url)
                               ? t("Direct HTTPS from the Internet Archive.")
                               : t("Direct link from {host}.", { host: stream.sourceLabel })}
                           </>

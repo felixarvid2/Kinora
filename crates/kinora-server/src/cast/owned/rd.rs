@@ -281,49 +281,60 @@ impl Plan {
         };
         // Check a small, bounded set. Do not query an indexer or select any new files.
         let mut choice = None;
-        for t in p
-            .api
-            .torrents(1)
-            .await
-            .map_err(|_| missing())?
-            .into_iter()
-            .filter(|t| t.status == "downloaded" && Some(&t.id) != same_transfer)
-            .filter(|t| {
-                t.filename.eq_ignore_ascii_case(&current)
-                    || (stem(&t.filename) == series
-                        && next.matches_filename(&t.filename) == Some(true))
-                    || (t
-                        .filename
-                        .split(|c: char| !c.is_alphanumeric())
-                        .filter(|v| !v.is_empty())
-                        .map(str::to_lowercase)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .starts_with(&(series.clone() + " s"))
-                        && !video(&t.filename))
-            })
-            .take(4)
-        {
-            if !p.check(false, true).await {
-                return Ok(None);
-            }
-            let info = p.api.info(&t.id).await.map_err(|_| missing())?;
-            let same = info.files.iter().any(|f| {
-                f.bytes == self.bytes
-                    && f.path
-                        .rsplit(['/', '\\'])
-                        .next()
-                        .is_some_and(|v| v.eq_ignore_ascii_case(&current))
-            });
-            if let Some(file) = next_in(&info, episode, &current, same) {
-                if choice.is_some() {
+        let mut seen = std::collections::HashSet::new();
+        let mut pages = p.api.transfer_pages();
+        while p.check(false, true).await {
+            let Some(page) = pages.next().await.map_err(|_| missing())? else {
+                break;
+            };
+            for t in page
+                .into_iter()
+                .filter(|t| t.status == "downloaded" && Some(&t.id) != same_transfer)
+                .filter(|t| {
+                    t.filename.eq_ignore_ascii_case(&current)
+                        || (stem(&t.filename) == series
+                            && next.matches_filename(&t.filename) == Some(true))
+                        || (t
+                            .filename
+                            .split(|c: char| !c.is_alphanumeric())
+                            .filter(|v| !v.is_empty())
+                            .map(str::to_lowercase)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .starts_with(&(series.clone() + " s"))
+                            && !video(&t.filename))
+                })
+            {
+                if !seen.insert(t.id.clone()) {
+                    continue;
+                }
+                if !p.check(false, true).await {
                     return Ok(None);
                 }
-                choice = Some(Next {
-                    info,
-                    file,
-                    transfer: t.id,
+                let info = p.api.info(&t.id).await.map_err(|_| missing())?;
+                let same = info.files.iter().any(|f| {
+                    f.bytes == self.bytes
+                        && f.path
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .is_some_and(|v| v.eq_ignore_ascii_case(&current))
                 });
+                if let Some(file) = next_in(&info, episode, &current, same) {
+                    if choice.is_some() {
+                        return Ok(None);
+                    }
+                    choice = Some(Next {
+                        info,
+                        file,
+                        transfer: t.id,
+                    });
+                }
+                if seen.len() == 4 {
+                    break;
+                }
+            }
+            if choice.is_some() || seen.len() == 4 {
+                break;
             }
         }
         Ok(choice)

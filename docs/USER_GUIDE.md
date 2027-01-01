@@ -171,6 +171,18 @@ The line below the button explains the choice. You might see the last
 source, a language listed by the provider or an estimated resolution.
 Filename hints are estimates. **Choose source** opens the manual list.
 
+The source list names the provider reporting each RD+ hit. **Playback
+verified now** applies to the active video. A checked filename means that
+Kinora read the torrent file list. The estimated format can still be wrong.
+You can choose an available result while other add-ons are searching.
+
+When a manually selected torrent buffers, Kinora shows how many pieces
+near the scene are verified. It starts with the saved position and follows
+the player's actual requests once it seeks. The wait estimate uses the
+missing pieces and current download speed. **Waiting for data** means
+there is no measurable speed yet. Select **Choose another source** if the
+pieces do not arrive. Ranking never starts a local torrent.
+
 On Android TV, the play button gets focus when a suggestion is ready.
 Press **OK** to play or move right and press **OK** to choose a source.
 If you have already moved the focus, Kinora leaves it in place.
@@ -190,7 +202,8 @@ turn off **Try another matching source**.
 
 Automatic selection never starts local file sharing or adds a transfer to
 your RD account. For a reported RD+ magnet, Kinora looks for a ready file
-among your 50 most recent transfers. Stremio add-ons can supply a playable
+among your 50 most recent transfers and checks up to two more pages of
+50 if necessary. Stremio add-ons can supply a playable
 RD+ link directly. When no source qualifies, choose one yourself. Select
 a torrent manually to start it. **Continue watching** can still reopen a
 torrent you played previously.
@@ -920,9 +933,11 @@ device keychain. **Disable RD+** removes the setting and any DMM key.
 Choose **RD+** under **Sources → Quality**. You can combine it with a resolution.
 For DMM and StremThru the badge applies to a whole torrent. A report can be stale or omit your
 episode. Unmarked sources may still work. Checking leaves your account unchanged.
-**Play via Real-Debrid** checks the 50 most recent transfers and reuses a
-matching file with its own link. Otherwise Kinora adds the magnet to your
-account and selects the file for playback. Real-Debrid autoplay
+**Play via Real-Debrid** checks up to 150 recent transfers and inspects
+at most four matching transfers in detail. It reuses the requested file
+when it has its own link. A manual selection can add a magnet if the search
+completes without a match. Access errors and rate limits stop the attempt.
+Changing titles cancels the lookup. Real-Debrid autoplay
 prioritizes reported hits among equally good audio language matches and
 tries at most one magnet per episode.
 

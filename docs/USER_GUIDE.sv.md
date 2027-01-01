@@ -178,6 +178,19 @@ vara den du använde sist, ha svenska som angivet ljudspråk eller ha ett
 filnamn som tyder på 1080p. Uppgifter från filnamn är uppskattningar.
 **Välj källa** öppnar listan för manuellt val.
 
+I källistan kan du se vem som rapporterat en RD+-träff. **Uppspelning
+bekräftad nu** gäller den aktiva videon. Ett kontrollerat filnamn betyder
+att Kinora har läst torrentens fillista. Upplösning och filtyp som härletts
+ur namnet visas som uppskattningar. Du kan välja en användbar träff även
+om ett annat tillägg fortfarande söker.
+
+När en manuellt vald torrent buffrar ser du hur många delar vid scenen
+som är verifierade. Kinora utgår från din sparade position tills spelaren
+begär rätt del av filen. Väntetiden uppskattas från saknade delar och
+aktuell hastighet. Utan mätbar hastighet visas **Väntar på data**.
+Tryck på **Välj en annan källa** om delarna uteblir. Kinora startar ingen
+fildelning för att sortera träffar.
+
 På Android TV får spelknappen fokus när ett förslag är klart. Tryck
 **OK** för att spela eller gå åt höger och tryck **OK** för att välja
 källa. Har du redan flyttat fokus låter Kinora det ligga kvar.
@@ -198,13 +211,15 @@ nätfel avbryter källbytet. Du kan stänga av **Prova en annan passande källa*
 
 Automatiskt källval startar ingen lokal fildelning och lägger inte till
 nya överföringar i ditt RD-konto. För en magnetlänk med RD+-träff söker
-Kinora efter en färdig fil bland de 50 senaste överföringarna. Ett
+Kinora först bland de 50 senaste överföringarna. Vid behov kontrolleras
+ytterligare två sidor med 50 överföringar per sida. Ett
 Stremio-tillägg kan i stället ge en direkt spelbar RD+-länk. Om ingen
 källa passar kan du välja själv. Vill du starta en torrent väljer du den
 manuellt. En redan sparad torrent kan fortfarande öppnas direkt via
 **Fortsätt titta**.
 
-Se även [prov och mätningar för v3.1 och v3.2](V3_1_3_2_VALIDATION.sv.md).
+Se även [prov och mätningar för v3.1 och v3.2](V3_1_3_2_VALIDATION.sv.md)
+och [kontroller av källval i v4.1.2](V4_1_2_VALIDATION.sv.md).
 
 ### Casta till Chromecast (experimentellt)
 
@@ -964,9 +979,12 @@ från DMM till StremThru. Nycklarna sparas i enhetens nyckelring.
 Välj **RD+** under **Källor → Kvalitet**. Du kan också välja en upplösning.
 För DMM och StremThru gäller märket hela torrenten. En träff kan vara inaktuell eller sakna just ditt
 avsnitt. En källa utan träff kan fortfarande fungera. Kontrollen lägger inte
-till något på kontot. **Spela via Real-Debrid** söker först bland de 50 senaste
-överföringarna. Finns rätt fil med en egen länk återanvänder Kinora den.
-Annars lägger Kinora till magnetlänken och väljer filen för uppspelning.
+till något på kontot. **Spela via Real-Debrid** söker bland högst 150
+överföringar och granskar högst fyra matchande överföringar i detalj.
+Finns rätt fil med en egen länk återanvänder Kinora den. Om sökningen
+slutförs utan träff kan ett manuellt val lägga till magnetlänken på kontot.
+Om tjänsten nekar åtkomst eller begränsar anrop avbryts försöket.
+När du byter titel avbryts den pågående sökningen.
 Vid automatisk uppspelning via Real-Debrid prioriteras cacheträffar bland
 källor som matchar ljudspråket lika bra. Kinora väljer högst en magnetlänk
 per avsnitt via Real-Debrid.

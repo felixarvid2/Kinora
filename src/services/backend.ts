@@ -396,8 +396,15 @@ export const backend = {
   debridConnected: () => call<boolean>("debrid_connected"),
   debridProvider: () => call<DebridProvider>("debrid_provider"),
   debridConfigure: (enabled: boolean, dmmKey?: string) => call<void>("debrid_configure", { enabled, dmmKey }),
-  debridCached: (provider: Exclude<DebridProvider, "off">, hashes: string[]) =>
-    call<string[]>("debrid_cached", { provider, hashes }),
+  debridCached: async (provider: Exclude<DebridProvider, "off">, hashes: string[], signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    const requestId = ++debridRequest;
+    const cancel = () => { if (inTauri()) void emit(`debrid-cancel-${requestId}`).catch(() => {}); };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await call<string[]>("debrid_cached", { requestId, provider, hashes });
+    } finally { signal?.removeEventListener("abort", cancel); }
+  },
   debridConnect: (token: string) => call<void>("debrid_connect", { token }),
   debridDisconnect: () => call<void>("debrid_disconnect"),
   debridTorrents: (page: number) => call<DebridTorrent[]>("debrid_torrents", { page }),
@@ -446,6 +453,8 @@ export const backend = {
       signal.removeEventListener("abort", cancel);
     }
   },
+  torrentReadiness: (location: string) =>
+    call<{ ready: number; total: number; seconds: number | null } | null>("torrent_readiness", { location }),
   retireStreamTorrent: (url: string) => call<void>("retire_stream_torrent", { url }),
   streamPluginTorrent: (request: StreamTorrentRequest, location: string) => call<StreamTorrentStream>("stream_plugin_torrent", { request, location }),
   loadStreamSubtitle: (request: { plugin: string; url: string; language: string; name: string; target: SubtitleSelection }) =>

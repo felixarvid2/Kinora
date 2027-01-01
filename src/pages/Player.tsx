@@ -24,6 +24,7 @@ import { SkipSegment } from "@/components/SkipSegment";
 import { VideoArea, useVideoAreaAvailable } from "@/components/VideoArea";
 import { AudioMenu, FullscreenButton, QueueMenu, SpeedMenu, SubtitleMenu, TransportButtons, VolumeControl } from "@/components/PlayerControls";
 import { displayName, formatTime, trackLabel } from "@/lib/format";
+import { TorrentWait } from "@/components/TorrentWait";
 import { PlaybackHealth } from "@/components/PlaybackHealth";
 import { ScreenHandoff } from "@/components/ScreenHandoff";
 import { CastButton, CastQualityControl } from "@/components/CastButton";
@@ -57,7 +58,7 @@ function ChangeStreamSource({ location, title }: { location: string; title: stri
     const { snapshot, send, cloudFailure } = usePlayer.getState();
     const active = isActive(snapshot) && snapshot.location === location;
     if (active && !snapshot.paused) await send({ type: "pause" });
-    const positionMs = active && snapshot.position > 0
+    const positionMs = active && !snapshot.checkingResume && snapshot.position > 0
       ? Math.round(snapshot.position * 1000)
       : (await backend.playbackPosition(location).catch(() => null))?.positionMs ?? 0;
     const resume = await streamResume(location, positionMs, title);
@@ -90,7 +91,8 @@ export function PlayerPage() {
     if (current && parseStreamLocation(current.location)) {
       return (
         <EmptyState page icon={Film} title={current.title}
-          action={<><ChangeStreamSource location={current.location} title={current.title} /><PlaybackHealth /></>}>
+          action={<><TorrentWait key={current.location} location={current.location} />
+            <ChangeStreamSource location={current.location} title={current.title} /><PlaybackHealth /></>}>
           {t("Your saved position follows you when you change sources.")}
         </EmptyState>
       );
@@ -180,7 +182,10 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
   }
   if (isAndroid() && s.hasVideo) {
     return <WatchScreen s={s} title={title} subtitle={fromQueue?.subtitle}
-      stallAction={s.location && parseStreamLocation(s.location) ? <ChangeStreamSource location={s.location} title={title} /> : null}
+      stallAction={s.location && parseStreamLocation(s.location) ? <>
+        <TorrentWait key={s.location} location={s.location} />
+        <ChangeStreamSource location={s.location} title={title} />
+      </> : null}
     >{panels}</WatchScreen>;
   }
 
@@ -201,6 +206,8 @@ function NowPlaying({ s }: { s: PlaybackSnapshot }) {
             <div className="mb-1 text-xs font-semibold tracking-[0.1em] text-accent uppercase">
               {s.buffering ? t("Buffering") : s.paused ? t("Paused") : t("Now playing")}
             </div>
+            {s.location && parseStreamLocation(s.location) && (s.buffering || s.checkingResume) &&
+              <TorrentWait key={s.location} location={s.location} />}
             <h1 className="truncate font-display text-3xl font-semibold tracking-tight phone:text-xl" title={title}>{title}</h1>
             {fromQueue?.subtitle && <p className="mt-1 truncate text-base text-muted">{fromQueue.subtitle}</p>}
             {!parseStreamLocation(s.location!) && <p className="mt-1 truncate text-sm text-faint" title={s.location!}>{s.location}</p>}

@@ -11,6 +11,8 @@ pub use cast::{CastStream, CastTorrent};
 mod episode;
 pub use episode::Episode;
 mod offline;
+mod readiness;
+pub use readiness::Readiness;
 mod resume;
 mod startup;
 #[cfg(test)]
@@ -81,6 +83,7 @@ struct Entry {
     retired: tokio::sync::watch::Sender<bool>,
     prime: tokio::task::AbortHandle,
     resume_hint: bool,
+    scene: Arc<std::sync::atomic::AtomicU64>,
     torrent: Arc<librqbit::ManagedTorrent>,
     file_index: usize,
     filename: String,
@@ -419,6 +422,7 @@ impl TorrentService {
                     retired,
                     prime: prime.abort_handle(),
                     resume_hint: offset.is_some(),
+                    scene: Arc::new(std::sync::atomic::AtomicU64::new(offset.unwrap_or(0))),
                     torrent,
                     file_index: picked.0,
                     filename: filename.clone(),
@@ -686,6 +690,7 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         retired,
         prime,
         resume_hint,
+        scene,
     }) = entry
     else {
         return respond(&mut sock, "404 Not Found").await;
@@ -727,6 +732,12 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
     drop(retired);
     let send = async {
         let replace_hint = start >= 256 * 1024 && size - start > 128 * 1024 && resume_hint;
+        // The container's real seek beats the proportional hint. Do not
+        // mistake the initial header or tail index for the requested scene.
+        let track = replace_hint || (!resume_hint && size - start > 128 * 1024);
+        if track {
+            scene.store(start, std::sync::atomic::Ordering::Relaxed);
+        }
         let start = resume::serve_cached(&mut sock, &torrent, file_index, start, end).await?;
         if start > end {
             if replace_hint {
@@ -750,6 +761,9 @@ async fn serve(mut sock: TcpStream, secret: &str, entries: &Entries) -> std::io:
         let mut buf = vec![0u8; CHUNK];
         while remaining > 0 {
             let want = remaining.min(buf.len() as u64) as usize;
+            if track {
+                scene.store(end + 1 - remaining, std::sync::atomic::Ordering::Relaxed);
+            }
             let n = stream.read(&mut buf[..want]).await?;
             if n == 0 {
                 break;

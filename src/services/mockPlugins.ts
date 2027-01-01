@@ -90,6 +90,8 @@ export function pluginCommand(command: string, a: Record<string, unknown>): unkn
       return streamPluginPage;
     case "inspect_stream_torrent":
       throw new Error("The browser preview cannot inspect torrent metadata.");
+    case "torrent_readiness":
+      return null;
     case "stream_plugin_torrent":
       return { url: "http://127.0.0.1:9/torrent", filename: "mock.mkv", size: 100 };
     case "load_stream_subtitle":

@@ -1345,7 +1345,7 @@ describe("streams page", () => {
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
     await screen.findByText(/Debrid Media Manager reports 1/);
-    expect(lookup).toHaveBeenCalledWith("dmm", [a, b]);
+    expect(lookup).toHaveBeenCalledWith("dmm", [a, b], expect.any(AbortSignal));
     expect(prepare).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "RD+" }));
     expect(screen.queryByText("Other.mp4")).toBeNull();
@@ -2027,6 +2027,8 @@ describe("Stremio stream providers", () => {
     await user.click(screen.getByRole("button", { name: "1080p" }));
     expect(screen.queryByText("series-s01e01-480.mp4")).toBeNull();
     expect(screen.getByText("RD+ · Reported")).toBeVisible();
+    expect(screen.getByText(/Cache reported by Torrentio/)).toHaveTextContent("Estimated from filename · MKV");
+    expect(screen.queryByText(/Playback verified now/)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Play Sample.S01E02.mkv via Real-Debrid" }));
     await screen.findByText("Player page");
     expect(cloud).toHaveBeenCalledWith(expect.objectContaining({ addon: "addon", video: "tt1234567:1:2", key: "chosen", cached: true }),
@@ -2080,6 +2082,7 @@ describe("Stremio stream providers", () => {
     await user.click(await screen.findByRole("tab", { name: "TV Shows" }));
     await user.click(await screen.findByRole("button", { name: "Open A Sample Series" }));
     await screen.findByText("RD+ · Verified");
+    expect(screen.getByText(/Playback verified now/)).toBeVisible();
     expect(screen.getByText("RD+ · Reported")).toBeVisible();
     act(() => usePlayer.setState({ snapshot: { ...snapshot, buffering: true } }));
     expect(screen.queryByText("RD+ · Verified")).toBeNull();
